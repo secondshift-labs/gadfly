@@ -198,6 +198,8 @@ gh api "repos/$PR_REPO/pulls/$PR_NUM/files" --paginate \
 
 (Binary files show as `0 0`, itself useful triage signal.) Lock files: acknowledge, don't review the contents (flag a lock change with no package change). Generated: skip. Large moves/renames: note. Huge diff (>2000 meaningful lines): SHOULD NOT stop to ask which areas to focus on — review all of it. Show the stat, auto-escalate to the parallel team (Step 7), announce rather than request approval, and note the scale in Coverage.
 
+Route the change per `<root>/core/references/routing.md`: pipe the same file list into its script, and keep its line for Coverage.
+
 ## Step 7 — Delegate to reviewer agent(s)
 
 **Worktree setup, and what the tree does not carry.** Before spawning, read [references/reviewer-worktrees.md](references/reviewer-worktrees.md): the PR-head checkout every reviewer MUST do first, `--detach` (and why `gh pr checkout` MUST NOT be used), the run-scoped `$SNAP` snapshots that MUST be taken before the spawns and the `$SNAP-spawned` log that MUST be appended to at each spawn, the absent-dependency contract and its two routes, the one-time toolchain probe, the ban on ref-moving commands in the invoking checkout, PR-file-list diff scoping, the manual-isolation fallback when Step 3 set that mode, and the in-place mode for a dedicated review worktree already at the head.

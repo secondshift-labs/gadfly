@@ -1,0 +1,27 @@
+# Routing a review
+
+Shared by `gadfly-review-local` and `gadfly-review-pr`. Routing proposes a review depth and a lens list from facts about the change. For now it is **report only**: it MUST NOT change which reviewers run or how many. It records one line in Coverage, so that a later release can compare the proposal with what the review actually needed.
+
+## What the script decides
+
+`<root>/core/scripts/route.py` reads the changed files and applies fixed rules from `<root>/core/scripts/routing.json`.
+
+- **Meaningful lines** are additions plus deletions in source files. Tests, generated files, docs, lock files, and vendored files count zero. These exclusions MUST NOT suppress a risk signal or a lens match: a generated public schema still carries a public-contract signal.
+- **Systems** are workspace packages from `package.json` workspaces, `pnpm-workspace.yaml`, or `go.work`. Without a workspace, a system is the top-level folder. A file at the repository root belongs to `repository`.
+- **Risk signals** are the seven path-detected risks in `routing.json`: auth, authorization, payments, secrets, data-migrations, public-contract, and deployment.
+- **Lenses** select themselves. A lens's optional `path-patterns` (Python regular expressions over changed paths) and `risk-signals` (names from `routing.json`) select it. Every `required: true` lens is always selected. A lens's optional `min-depth` sets the lowest depth when it is selected.
+- **Depth** is `deep` when meaningful lines reach 501, systems reach 3, or a risk signal comes with wide reach. It is `quick` only when meaningful lines are at most 150, one system changed, no risk signal fired, and no lens beyond the required ones matched. Otherwise it is `standard`. A risk signal forces at least `standard`.
+
+Wide reach means a changed shared boundary affects consumers beyond the changed system, or the change needs coordinated independent deployments. A path cannot show it, so the script reports `wide reach=unknown`.
+
+## Procedure
+
+1. Run the script on the same change the review reads:
+   - Local, pre-commit: `python3 <root>/core/scripts/route.py --working-tree --line`, or `--staged` when the review covers staged changes only.
+   - Local, pre-push: `python3 <root>/core/scripts/route.py --base <base> --line`, with the base that Step 1 resolved.
+   - Pull request: pipe the file list from the PR's stat step into `python3 <root>/core/scripts/route.py --numstat - --line`, run from the local clone so that workspace manifests resolve.
+2. Record the printed line in Coverage as it is. A script error MUST NOT block the review: record `routing: failed`, with the error, in Coverage.
+3. Read the change for the facts that no path shows: a behavior change, a shared contract, more than one system in practice, a hot path, a user interface, wide reach, or a retrieved ticket. Each lens's `when` names what it reads.
+4. Where those facts would raise the result, add one sentence after the line: the depth or lens you would raise to, and the evidence. For example: "would raise to deep: the changed result type has consumers in three packages."
+
+The model MAY raise the depth or add a lens. It MUST NOT lower the depth or drop a lens that the script selected. A word in the PR text or the commit messages is not evidence: the fact MUST come from the change or the context gathered for it.

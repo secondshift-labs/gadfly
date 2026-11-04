@@ -47,6 +47,8 @@ Per `<root>/core/references/stack-and-checklists.md`, which lists the `checklist
 
 `git diff --stat` to see the shape. Lock files: acknowledge, don't review the contents (flag a lock change with no package change). Generated files: skip. Large moves/renames: note, review only real modifications alongside. Meaningful source files: where the effort goes.
 
+Route the change per `<root>/core/references/routing.md`, and keep its line for Coverage.
+
 ## Step 5 — Delegate to reviewer agent(s)
 
 **Grounding.** List the `grounding` slot per `<root>/core/references/slots.md`, and follow each kept file's instructions before the spawn and at the merge. With no overlay set, the core has no grounding files, and this step does nothing.
