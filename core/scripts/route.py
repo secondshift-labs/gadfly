@@ -244,7 +244,8 @@ def glob_regex(glob):
             body = glob[i + 1:j]
             if body.startswith("!"):
                 body = "^" + body[1:]
-            out.append("[" + body.replace("\\", "\\\\") + "]")
+            # A class never matches the folder separator, negated or not.
+            out.append("(?:(?!/)[" + body.replace("\\", "\\\\") + "])")
             i = j + 1
         else:
             out.append(re.escape(glob[i]))

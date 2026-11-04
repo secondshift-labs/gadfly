@@ -388,6 +388,10 @@ class TestExtraction(unittest.TestCase):
         }))
         self.assertEqual(result["systems"], ["packages", "packages/api", "packages/bus"])
 
+    def test_negated_class_does_not_cross_folders(self):
+        self.assertIsNone(R.glob_regex("packages/a[!x]b").match("packages/a/b"))
+        self.assertIsNotNone(R.glob_regex("packages/a[!x]b").match("packages/ayb"))
+
     def test_deleted_workspaces_keep_their_systems(self):
         manifest = json.dumps({"workspaces": ["packages/*"]})
         root = repo_with({"package.json": manifest, **pkgs("packages/a", "packages/b", "packages/c"),
