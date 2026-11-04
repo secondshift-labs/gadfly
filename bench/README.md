@@ -48,7 +48,9 @@ A passing dry run prints `DRY RUN PASSED`. A failing dry run names one of two ca
 1. **Default config folder used.** `type40 run` dropped `CLAUDE_CONFIG_DIR`. This is a type40 change that blocks migration step 2. Report it and do not proceed.
 2. **Plugin not loaded.** The plugin was not installed interactively. Follow the plugin-install step above and repeat the dry run.
 
-**How the dry run proves the skill loaded.** `run_variance.py` does not record the type40 run id. So `run.sh` records each arm's start and end time, and `bench/skill_call.py` finds the Claude runs in `~/.type40/runs/` that started in that window. The arm passes only when one of those runs' `tool_use` events is a Skill call to the exact skill name: `gadfly-review-local` for the baseline, `gadfly:gadfly-review-local` for the candidate. A prompt that names the skill is not evidence. The candidate's output MUST also contain `overlay: none`.
+**How the dry run proves the skill loaded.** `run_variance.py` does not record the type40 run id. So `run.sh` records each arm's start and end time, and `bench/skill_call.py` finds the Claude runs in `~/.type40/runs/` that started in that window. The arm passes only when one of those runs' `tool_use` events is a Skill call to the exact skill name: `gadfly-review-local` for the baseline, `gadfly:gadfly-review-local` for the candidate. The candidate's prompt is a slash command, which expands the skill inline and makes no Skill call. So for the candidate, a `tool_use` on a path under the gadfly folder also counts, because only the skill text names that folder. A prompt that names the skill or the folder is not evidence. The candidate's output MUST also contain `overlay: none`.
+
+**Candidate permissions.** The plugin loads from the gadfly folder, which is outside the run's working folder, and a headless run denies anything that needs approval. So `run.sh` adds the gadfly folder to the candidate's `permissions.additionalDirectories`, and allows `python3 <gadfly>/core/scripts/route.py`. The baseline's skill sits inside its working folder and needs neither.
 
 ## Full run
 
