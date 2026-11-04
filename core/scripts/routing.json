@@ -1,0 +1,98 @@
+{
+  "version": 1,
+  "depths": ["quick", "standard", "deep"],
+  "thresholds": {
+    "quick": {
+      "maxMeaningfulLines": 150,
+      "maxSystems": 1,
+      "onlyRequiredLenses": true
+    },
+    "deep": {
+      "minMeaningfulLines": 501,
+      "minSystems": 3,
+      "riskSignalWithWideReach": true
+    },
+    "otherwise": "standard"
+  },
+  "meaningfulLines": {
+    "count": "additions + deletions",
+    "excludeKinds": ["tests", "generated", "docs", "locks", "vendored"]
+  },
+  "fileKinds": {
+    "order": ["vendored", "generated", "locks", "tests", "docs"],
+    "vendored": ["(^|/)(vendor|vendored|third_party|third-party|node_modules)/"],
+    "generated": [
+      "(^|/)(generated|__generated__|gen)/",
+      "\\.(generated|gen)\\.[^/]+$",
+      "\\.min\\.(js|css)$",
+      "\\.map$",
+      "_pb2(_grpc)?\\.py$",
+      "\\.pb(\\.gw)?\\.go$",
+      "\\.g\\.dart$"
+    ],
+    "locks": [
+      "(^|/)(pnpm-lock\\.yaml|package-lock\\.json|npm-shrinkwrap\\.json|yarn\\.lock|bun\\.lockb?|Cargo\\.lock|go\\.sum|poetry\\.lock|uv\\.lock|Pipfile\\.lock|Gemfile\\.lock|composer\\.lock|mix\\.lock|flake\\.lock|\\.terraform\\.lock\\.hcl)$"
+    ],
+    "tests": [
+      "(^|/)(__tests__|tests?|specs?)/",
+      "\\.(test|spec)\\.[^/]+$",
+      "(^|/)test_[^/]+\\.py$",
+      "_test\\.(py|go)$",
+      "(^|/)conftest\\.py$"
+    ],
+    "docs": [
+      "\\.(md|mdx|rst|adoc)$",
+      "(^|/)docs?/",
+      "(^|/)(LICENSE|NOTICE|CHANGELOG|AUTHORS)([.-][^/]*)?$"
+    ]
+  },
+  "systems": {
+    "source": "workspace manifests (package.json workspaces, pnpm-workspace.yaml, go.work), otherwise the top-level folder",
+    "rootFiles": "repository"
+  },
+  "wideReach": {
+    "evidence": "A changed shared boundary affects consumers beyond the changed system, or the change needs coordinated independent deployments.",
+    "fromPaths": "unknown"
+  },
+  "riskSignals": {
+    "auth": {
+      "description": "Authentication or session validation changes.",
+      "minDepth": "standard",
+      "paths": ["(^|/)(auth|authn|oauth|sessions?)(/|[.-]|$)"]
+    },
+    "authorization": {
+      "description": "Permission, role, tenant, or ownership enforcement changes.",
+      "minDepth": "standard",
+      "paths": ["(^|/)(authz|permissions?|policies|rbac)(/|[.-]|$)"]
+    },
+    "payments": {
+      "description": "Money movement, payment verification, or billing behavior changes.",
+      "minDepth": "standard",
+      "paths": ["(^|/)(payments?|billing|checkout)(/|[.-]|$)"]
+    },
+    "secrets": {
+      "description": "Secret storage, retrieval, redaction, or cryptographic key handling changes.",
+      "minDepth": "standard",
+      "paths": ["(^|/)(secrets?|credentials?|crypto)(/|[.-]|$)"]
+    },
+    "data-migrations": {
+      "description": "A schema transition or stored-data transformation changes.",
+      "minDepth": "standard",
+      "paths": ["(^|/)(migrations?|backfills?)(/|[.-]|$)"]
+    },
+    "public-contract": {
+      "description": "An externally consumed API, event, exported type, or schema changes.",
+      "minDepth": "standard",
+      "paths": ["(^|/)(openapi|swagger)\\.(json|ya?ml)$", "\\.(proto|graphql)$"]
+    },
+    "deployment": {
+      "description": "Deployment, release, infrastructure, or production configuration changes.",
+      "minDepth": "standard",
+      "paths": [
+        "(^|/)(deploy|deployment|infra|terraform|helm|k8s)(/|[.-]|$)",
+        "(^|/)Dockerfile([.-]|$)",
+        "^\\.github/workflows/(deploy|release)[^/]*\\.ya?ml$"
+      ]
+    }
+  }
+}

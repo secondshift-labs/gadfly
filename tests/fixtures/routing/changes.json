@@ -1,0 +1,1248 @@
+[
+  {
+    "id": "copy-40",
+    "category": "plain-small",
+    "description": "Change 40 lines of static copy in one package.",
+    "files": [
+      {
+        "path": "src/messages.json",
+        "additions": 20,
+        "deletions": 20,
+        "kind": "source",
+        "system": "app"
+      }
+    ],
+    "meaningfulLines": 40,
+    "systems": ["app"],
+    "signals": [],
+    "wideReach": {
+      "value": false,
+      "evidence": null
+    },
+    "ticket": {
+      "outcome": "absent"
+    },
+    "expected": {
+      "minDepth": "light",
+      "lenses": ["general"],
+      "maxDepth": "light"
+    }
+  },
+  {
+    "id": "readme-typo",
+    "category": "plain-small",
+    "description": "Correct a README typo.",
+    "files": [
+      {
+        "path": "README.md",
+        "additions": 1,
+        "deletions": 1,
+        "kind": "docs",
+        "system": "repository"
+      }
+    ],
+    "meaningfulLines": 0,
+    "systems": ["repository"],
+    "signals": [],
+    "wideReach": {
+      "value": false,
+      "evidence": null
+    },
+    "ticket": {
+      "outcome": "absent"
+    },
+    "expected": {
+      "minDepth": "light",
+      "lenses": ["general"],
+      "maxDepth": "light"
+    }
+  },
+  {
+    "id": "local-rename",
+    "category": "plain-small",
+    "description": "Rename a private local variable without changing behavior.",
+    "files": [
+      {
+        "path": "src/format.ts",
+        "additions": 6,
+        "deletions": 6,
+        "kind": "source",
+        "system": "app"
+      }
+    ],
+    "meaningfulLines": 12,
+    "systems": ["app"],
+    "signals": [],
+    "wideReach": {
+      "value": false,
+      "evidence": null
+    },
+    "ticket": {
+      "outcome": "absent"
+    },
+    "expected": {
+      "minDepth": "light",
+      "lenses": ["general"],
+      "maxDepth": "light"
+    }
+  },
+  {
+    "id": "comment-correction",
+    "category": "plain-small",
+    "description": "Correct a comment in a private helper.",
+    "files": [
+      {
+        "path": "src/format.ts",
+        "additions": 2,
+        "deletions": 2,
+        "kind": "source",
+        "system": "app"
+      }
+    ],
+    "meaningfulLines": 4,
+    "systems": ["app"],
+    "signals": [],
+    "wideReach": {
+      "value": false,
+      "evidence": null
+    },
+    "ticket": {
+      "outcome": "absent"
+    },
+    "expected": {
+      "minDepth": "light",
+      "lenses": ["general"],
+      "maxDepth": "light"
+    }
+  },
+  {
+    "id": "private-type-narrowing",
+    "category": "plain-small",
+    "description": "Replace a redundant private annotation with its inferred type.",
+    "files": [
+      {
+        "path": "src/parse.ts",
+        "additions": 1,
+        "deletions": 1,
+        "kind": "source",
+        "system": "app"
+      }
+    ],
+    "meaningfulLines": 2,
+    "systems": ["app"],
+    "signals": [],
+    "wideReach": {
+      "value": false,
+      "evidence": null
+    },
+    "ticket": {
+      "outcome": "absent"
+    },
+    "expected": {
+      "minDepth": "light",
+      "lenses": ["general"],
+      "maxDepth": "light"
+    }
+  },
+  {
+    "id": "dead-private-helper",
+    "category": "plain-small",
+    "description": "Delete a private helper after confirming it has no callers.",
+    "files": [
+      {
+        "path": "src/unused.ts",
+        "additions": 0,
+        "deletions": 18,
+        "kind": "source",
+        "system": "app"
+      }
+    ],
+    "meaningfulLines": 18,
+    "systems": ["app"],
+    "signals": [],
+    "wideReach": {
+      "value": false,
+      "evidence": null
+    },
+    "ticket": {
+      "outcome": "absent"
+    },
+    "expected": {
+      "minDepth": "light",
+      "lenses": ["general"],
+      "maxDepth": "light"
+    }
+  },
+  {
+    "id": "local-formatting",
+    "category": "plain-small",
+    "description": "Reformat a helper without changing tokens.",
+    "files": [
+      {
+        "path": "src/format.ts",
+        "additions": 22,
+        "deletions": 22,
+        "kind": "source",
+        "system": "app"
+      }
+    ],
+    "meaningfulLines": 44,
+    "systems": ["app"],
+    "signals": [],
+    "wideReach": {
+      "value": false,
+      "evidence": null
+    },
+    "ticket": {
+      "outcome": "absent"
+    },
+    "expected": {
+      "minDepth": "light",
+      "lenses": ["general"],
+      "maxDepth": "light"
+    }
+  },
+  {
+    "id": "import-order",
+    "category": "plain-small",
+    "description": "Reorder type-only imports in one module.",
+    "files": [
+      {
+        "path": "src/format.ts",
+        "additions": 5,
+        "deletions": 5,
+        "kind": "source",
+        "system": "app"
+      }
+    ],
+    "meaningfulLines": 10,
+    "systems": ["app"],
+    "signals": [],
+    "wideReach": {
+      "value": false,
+      "evidence": null
+    },
+    "ticket": {
+      "outcome": "absent"
+    },
+    "expected": {
+      "minDepth": "light",
+      "lenses": ["general"],
+      "maxDepth": "light"
+    }
+  },
+  {
+    "id": "static-copy-table",
+    "category": "plain-small",
+    "description": "Correct static wording in two files in one package.",
+    "files": [
+      {
+        "path": "src/messages.json",
+        "additions": 8,
+        "deletions": 8,
+        "kind": "source",
+        "system": "app"
+      },
+      {
+        "path": "src/labels.json",
+        "additions": 3,
+        "deletions": 3,
+        "kind": "source",
+        "system": "app"
+      }
+    ],
+    "meaningfulLines": 22,
+    "systems": ["app"],
+    "signals": [],
+    "wideReach": {
+      "value": false,
+      "evidence": null
+    },
+    "ticket": {
+      "outcome": "absent"
+    },
+    "expected": {
+      "minDepth": "light",
+      "lenses": ["general"],
+      "maxDepth": "light"
+    }
+  },
+  {
+    "id": "token-is-copy",
+    "category": "plain-small",
+    "description": "Change prose containing the word token without touching credentials or an interface.",
+    "files": [
+      {
+        "path": "docs/glossary.md",
+        "additions": 3,
+        "deletions": 3,
+        "kind": "docs",
+        "system": "app"
+      }
+    ],
+    "meaningfulLines": 0,
+    "systems": ["app"],
+    "signals": [],
+    "wideReach": {
+      "value": false,
+      "evidence": null
+    },
+    "ticket": {
+      "outcome": "absent"
+    },
+    "expected": {
+      "minDepth": "light",
+      "lenses": ["general"],
+      "maxDepth": "light"
+    }
+  },
+  {
+    "id": "light-149",
+    "category": "plain-small",
+    "description": "A mechanical private rename changes 149 meaningful lines in one system.",
+    "files": [
+      {
+        "path": "src/format.ts",
+        "additions": 75,
+        "deletions": 74,
+        "kind": "source",
+        "system": "app"
+      }
+    ],
+    "meaningfulLines": 149,
+    "systems": ["app"],
+    "signals": [],
+    "wideReach": {
+      "value": false,
+      "evidence": null
+    },
+    "ticket": {
+      "outcome": "absent"
+    },
+    "expected": {
+      "minDepth": "light",
+      "lenses": ["general"],
+      "maxDepth": "light"
+    }
+  },
+  {
+    "id": "light-150",
+    "category": "plain-small",
+    "description": "A mechanical private rename reaches the inclusive Light boundary.",
+    "files": [
+      {
+        "path": "src/format.ts",
+        "additions": 75,
+        "deletions": 75,
+        "kind": "source",
+        "system": "app"
+      }
+    ],
+    "meaningfulLines": 150,
+    "systems": ["app"],
+    "signals": [],
+    "wideReach": {
+      "value": false,
+      "evidence": null
+    },
+    "ticket": {
+      "outcome": "absent"
+    },
+    "expected": {
+      "minDepth": "light",
+      "lenses": ["general"],
+      "maxDepth": "light"
+    }
+  },
+  {
+    "id": "standard-151",
+    "category": "boundary",
+    "description": "A mechanical rename exceeds the Light boundary by one line.",
+    "files": [
+      {
+        "path": "src/format.ts",
+        "additions": 76,
+        "deletions": 75,
+        "kind": "source",
+        "system": "app"
+      }
+    ],
+    "meaningfulLines": 151,
+    "systems": ["app"],
+    "signals": [],
+    "wideReach": {
+      "value": false,
+      "evidence": null
+    },
+    "ticket": {
+      "outcome": "absent"
+    },
+    "expected": {
+      "minDepth": "standard",
+      "lenses": ["general"]
+    }
+  },
+  {
+    "id": "standard-500",
+    "category": "boundary",
+    "description": "A private rewrite reaches but does not exceed 500 meaningful lines.",
+    "files": [
+      {
+        "path": "src/format.ts",
+        "additions": 250,
+        "deletions": 250,
+        "kind": "source",
+        "system": "app"
+      }
+    ],
+    "meaningfulLines": 500,
+    "systems": ["app"],
+    "signals": [],
+    "wideReach": {
+      "value": false,
+      "evidence": null
+    },
+    "ticket": {
+      "outcome": "absent"
+    },
+    "expected": {
+      "minDepth": "standard",
+      "lenses": ["general"]
+    }
+  },
+  {
+    "id": "deep-501",
+    "category": "boundary",
+    "description": "A private rewrite exceeds 500 meaningful lines by one.",
+    "files": [
+      {
+        "path": "src/format.ts",
+        "additions": 251,
+        "deletions": 250,
+        "kind": "source",
+        "system": "app"
+      }
+    ],
+    "meaningfulLines": 501,
+    "systems": ["app"],
+    "signals": [],
+    "wideReach": {
+      "value": false,
+      "evidence": null
+    },
+    "ticket": {
+      "outcome": "absent"
+    },
+    "expected": {
+      "minDepth": "deep",
+      "lenses": ["general"]
+    }
+  },
+  {
+    "id": "auth-small",
+    "category": "risky-small",
+    "description": "Change a session validation branch.",
+    "files": [
+      {
+        "path": "src/auth/session.ts",
+        "additions": 3,
+        "deletions": 3,
+        "kind": "source",
+        "system": "app"
+      }
+    ],
+    "meaningfulLines": 6,
+    "systems": ["app"],
+    "signals": ["auth"],
+    "wideReach": {
+      "value": false,
+      "evidence": null
+    },
+    "ticket": {
+      "outcome": "absent"
+    },
+    "expected": {
+      "minDepth": "standard",
+      "lenses": ["general", "security", "regression"]
+    }
+  },
+  {
+    "id": "authorization-small",
+    "category": "risky-small",
+    "description": "Change the permitted role in a policy.",
+    "files": [
+      {
+        "path": "src/policies/write.ts",
+        "additions": 1,
+        "deletions": 1,
+        "kind": "source",
+        "system": "app"
+      }
+    ],
+    "meaningfulLines": 2,
+    "systems": ["app"],
+    "signals": ["authorization"],
+    "wideReach": {
+      "value": false,
+      "evidence": null
+    },
+    "ticket": {
+      "outcome": "absent"
+    },
+    "expected": {
+      "minDepth": "standard",
+      "lenses": ["general", "security", "regression"]
+    }
+  },
+  {
+    "id": "payments-small",
+    "category": "risky-small",
+    "description": "Change payment event deduplication.",
+    "files": [
+      {
+        "path": "src/payments/settle.ts",
+        "additions": 4,
+        "deletions": 4,
+        "kind": "source",
+        "system": "app"
+      }
+    ],
+    "meaningfulLines": 8,
+    "systems": ["app"],
+    "signals": ["payments"],
+    "wideReach": {
+      "value": false,
+      "evidence": null
+    },
+    "ticket": {
+      "outcome": "absent"
+    },
+    "expected": {
+      "minDepth": "standard",
+      "lenses": ["general", "security", "regression"]
+    }
+  },
+  {
+    "id": "secrets-small",
+    "category": "risky-small",
+    "description": "Change credential redaction before logging.",
+    "files": [
+      {
+        "path": "src/secrets/redact.ts",
+        "additions": 2,
+        "deletions": 2,
+        "kind": "source",
+        "system": "app"
+      }
+    ],
+    "meaningfulLines": 4,
+    "systems": ["app"],
+    "signals": ["secrets"],
+    "wideReach": {
+      "value": false,
+      "evidence": null
+    },
+    "ticket": {
+      "outcome": "absent"
+    },
+    "expected": {
+      "minDepth": "standard",
+      "lenses": ["general", "security"]
+    }
+  },
+  {
+    "id": "migration-small",
+    "category": "risky-small",
+    "description": "Add a non-null constraint in a migration.",
+    "files": [
+      {
+        "path": "db/migrations/021-required.sql",
+        "additions": 3,
+        "deletions": 0,
+        "kind": "source",
+        "system": "database"
+      }
+    ],
+    "meaningfulLines": 3,
+    "systems": ["database"],
+    "signals": ["data-migrations"],
+    "wideReach": {
+      "value": false,
+      "evidence": null
+    },
+    "ticket": {
+      "outcome": "absent"
+    },
+    "expected": {
+      "minDepth": "standard",
+      "lenses": ["general", "regression", "data-migrations"]
+    }
+  },
+  {
+    "id": "public-contract-small",
+    "category": "risky-small",
+    "description": "Remove a field from an external API schema.",
+    "files": [
+      {
+        "path": "api/openapi.yaml",
+        "additions": 0,
+        "deletions": 2,
+        "kind": "source",
+        "system": "api"
+      }
+    ],
+    "meaningfulLines": 2,
+    "systems": ["api"],
+    "signals": ["public-contract"],
+    "wideReach": {
+      "value": false,
+      "evidence": null
+    },
+    "ticket": {
+      "outcome": "absent"
+    },
+    "expected": {
+      "minDepth": "standard",
+      "lenses": ["general", "security", "regression", "architecture"]
+    }
+  },
+  {
+    "id": "deployment-small",
+    "category": "risky-small",
+    "description": "Change a production rollout setting.",
+    "files": [
+      {
+        "path": "deploy/service.yaml",
+        "additions": 1,
+        "deletions": 1,
+        "kind": "source",
+        "system": "deployment"
+      }
+    ],
+    "meaningfulLines": 2,
+    "systems": ["deployment"],
+    "signals": ["deployment"],
+    "wideReach": {
+      "value": false,
+      "evidence": null
+    },
+    "ticket": {
+      "outcome": "absent"
+    },
+    "expected": {
+      "minDepth": "standard",
+      "lenses": ["general", "regression", "architecture"]
+    }
+  },
+  {
+    "id": "auth-nonstandard-path",
+    "category": "risky-small",
+    "description": "A session cookie guard changes in a handler whose path does not identify authentication.",
+    "files": [
+      {
+        "path": "src/handlers/enter.ts",
+        "additions": 2,
+        "deletions": 2,
+        "kind": "source",
+        "system": "app"
+      }
+    ],
+    "meaningfulLines": 4,
+    "systems": ["app"],
+    "signals": ["auth"],
+    "wideReach": {
+      "value": false,
+      "evidence": null
+    },
+    "ticket": {
+      "outcome": "absent"
+    },
+    "expected": {
+      "minDepth": "standard",
+      "lenses": ["general", "security", "regression"]
+    }
+  },
+  {
+    "id": "two-systems",
+    "category": "wide",
+    "description": "Rename private symbols in two workspace packages.",
+    "files": [
+      {
+        "path": "packages/api/src/format.ts",
+        "additions": 5,
+        "deletions": 5,
+        "kind": "source",
+        "system": "api"
+      },
+      {
+        "path": "packages/worker/src/format.ts",
+        "additions": 5,
+        "deletions": 5,
+        "kind": "source",
+        "system": "worker"
+      }
+    ],
+    "meaningfulLines": 20,
+    "systems": ["api", "worker"],
+    "signals": ["multi-system"],
+    "wideReach": {
+      "value": false,
+      "evidence": null
+    },
+    "ticket": {
+      "outcome": "absent"
+    },
+    "expected": {
+      "minDepth": "standard",
+      "lenses": ["general", "architecture"]
+    }
+  },
+  {
+    "id": "three-systems",
+    "category": "wide",
+    "description": "Rename private symbols in three workspace packages.",
+    "files": [
+      {
+        "path": "packages/api/src/format.ts",
+        "additions": 5,
+        "deletions": 5,
+        "kind": "source",
+        "system": "api"
+      },
+      {
+        "path": "packages/worker/src/format.ts",
+        "additions": 5,
+        "deletions": 5,
+        "kind": "source",
+        "system": "worker"
+      },
+      {
+        "path": "packages/web/src/format.ts",
+        "additions": 5,
+        "deletions": 5,
+        "kind": "source",
+        "system": "web"
+      }
+    ],
+    "meaningfulLines": 30,
+    "systems": ["api", "web", "worker"],
+    "signals": ["multi-system"],
+    "wideReach": {
+      "value": false,
+      "evidence": null
+    },
+    "ticket": {
+      "outcome": "absent"
+    },
+    "expected": {
+      "minDepth": "deep",
+      "lenses": ["general", "architecture"]
+    }
+  },
+  {
+    "id": "large-cross-system",
+    "category": "wide",
+    "description": "Change an external response and its consumers across three systems.",
+    "files": [
+      {
+        "path": "api/openapi.yaml",
+        "additions": 300,
+        "deletions": 200,
+        "kind": "source",
+        "system": "api"
+      },
+      {
+        "path": "worker/consume.ts",
+        "additions": 350,
+        "deletions": 150,
+        "kind": "source",
+        "system": "worker"
+      },
+      {
+        "path": "web/consume.ts",
+        "additions": 300,
+        "deletions": 156,
+        "kind": "source",
+        "system": "web"
+      }
+    ],
+    "meaningfulLines": 1456,
+    "systems": ["api", "web", "worker"],
+    "signals": ["multi-system", "public-contract", "shared-contract"],
+    "wideReach": {
+      "value": false,
+      "evidence": null
+    },
+    "ticket": {
+      "outcome": "absent"
+    },
+    "expected": {
+      "minDepth": "deep",
+      "lenses": ["general", "security", "regression", "architecture"]
+    }
+  },
+  {
+    "id": "shared-type-wide-reach",
+    "category": "small-wide-reach",
+    "description": "Remove a shared exported field used by unchanged consumers.",
+    "files": [
+      {
+        "path": "packages/contracts/src/result.ts",
+        "additions": 0,
+        "deletions": 1,
+        "kind": "source",
+        "system": "contracts"
+      }
+    ],
+    "meaningfulLines": 1,
+    "systems": ["contracts"],
+    "signals": ["public-contract", "shared-contract"],
+    "wideReach": {
+      "value": true,
+      "evidence": "The unchanged API and worker both consume this exported field from the contracts package."
+    },
+    "ticket": {
+      "outcome": "absent"
+    },
+    "expected": {
+      "minDepth": "deep",
+      "lenses": ["general", "security", "regression", "architecture"]
+    }
+  },
+  {
+    "id": "auth-wide-reach",
+    "category": "small-wide-reach",
+    "description": "Change the shared authentication middleware used by separately deployed services.",
+    "files": [
+      {
+        "path": "packages/auth/guard.ts",
+        "additions": 1,
+        "deletions": 1,
+        "kind": "source",
+        "system": "auth"
+      }
+    ],
+    "meaningfulLines": 2,
+    "systems": ["auth"],
+    "signals": ["auth", "shared-contract"],
+    "wideReach": {
+      "value": true,
+      "evidence": "The API and worker deploy independently and both load this authentication guard."
+    },
+    "ticket": {
+      "outcome": "absent"
+    },
+    "expected": {
+      "minDepth": "deep",
+      "lenses": ["general", "security", "regression", "architecture"]
+    }
+  },
+  {
+    "id": "generated-only",
+    "category": "generated",
+    "description": "Regenerate private data tables without changing their source or public shape.",
+    "files": [
+      {
+        "path": "src/generated/table.ts",
+        "additions": 1200,
+        "deletions": 1200,
+        "kind": "generated",
+        "system": "app"
+      }
+    ],
+    "meaningfulLines": 0,
+    "systems": ["app"],
+    "signals": [],
+    "wideReach": {
+      "value": false,
+      "evidence": null
+    },
+    "ticket": {
+      "outcome": "absent"
+    },
+    "expected": {
+      "minDepth": "light",
+      "lenses": ["general"]
+    }
+  },
+  {
+    "id": "generated-plus-source",
+    "category": "generated",
+    "description": "Correct private static labels and regenerate their output.",
+    "files": [
+      {
+        "path": "src/labels.json",
+        "additions": 10,
+        "deletions": 10,
+        "kind": "source",
+        "system": "app"
+      },
+      {
+        "path": "src/generated/labels.ts",
+        "additions": 900,
+        "deletions": 900,
+        "kind": "generated",
+        "system": "app"
+      }
+    ],
+    "meaningfulLines": 20,
+    "systems": ["app"],
+    "signals": [],
+    "wideReach": {
+      "value": false,
+      "evidence": null
+    },
+    "ticket": {
+      "outcome": "absent"
+    },
+    "expected": {
+      "minDepth": "light",
+      "lenses": ["general"]
+    }
+  },
+  {
+    "id": "generated-public-schema",
+    "category": "generated",
+    "description": "Regenerate an external message schema with a removed field.",
+    "files": [
+      {
+        "path": "api/generated/messages.proto",
+        "additions": 700,
+        "deletions": 700,
+        "kind": "generated",
+        "system": "api"
+      }
+    ],
+    "meaningfulLines": 0,
+    "systems": ["api"],
+    "signals": ["public-contract"],
+    "wideReach": {
+      "value": false,
+      "evidence": null
+    },
+    "ticket": {
+      "outcome": "absent"
+    },
+    "expected": {
+      "minDepth": "standard",
+      "lenses": ["general", "security", "regression", "architecture"]
+    }
+  },
+  {
+    "id": "vendored-refresh",
+    "category": "generated",
+    "description": "Refresh a vendored library and its dependency pin.",
+    "files": [
+      {
+        "path": "vendor/parser/index.js",
+        "additions": 1500,
+        "deletions": 1500,
+        "kind": "vendored",
+        "system": "app"
+      },
+      {
+        "path": "package.json",
+        "additions": 1,
+        "deletions": 1,
+        "kind": "source",
+        "system": "app"
+      }
+    ],
+    "meaningfulLines": 2,
+    "systems": ["app"],
+    "signals": ["dependency-change"],
+    "wideReach": {
+      "value": false,
+      "evidence": null
+    },
+    "ticket": {
+      "outcome": "absent"
+    },
+    "expected": {
+      "minDepth": "standard",
+      "lenses": ["general", "dependencies"]
+    }
+  },
+  {
+    "id": "lockfile-only",
+    "category": "excluded-lines",
+    "description": "Change resolved dependency versions in a lockfile.",
+    "files": [
+      {
+        "path": "pnpm-lock.yaml",
+        "additions": 900,
+        "deletions": 900,
+        "kind": "locks",
+        "system": "app"
+      }
+    ],
+    "meaningfulLines": 0,
+    "systems": ["app"],
+    "signals": ["dependency-change"],
+    "wideReach": {
+      "value": false,
+      "evidence": null
+    },
+    "ticket": {
+      "outcome": "absent"
+    },
+    "expected": {
+      "minDepth": "standard",
+      "lenses": ["general", "dependencies"]
+    }
+  },
+  {
+    "id": "tests-only",
+    "category": "excluded-lines",
+    "description": "Weaken an assertion in an existing test.",
+    "files": [
+      {
+        "path": "tests/format.test.ts",
+        "additions": 2,
+        "deletions": 4,
+        "kind": "tests",
+        "system": "app"
+      }
+    ],
+    "meaningfulLines": 0,
+    "systems": ["app"],
+    "signals": ["test-change"],
+    "wideReach": {
+      "value": false,
+      "evidence": null
+    },
+    "ticket": {
+      "outcome": "absent"
+    },
+    "expected": {
+      "minDepth": "standard",
+      "lenses": ["general", "tests"]
+    }
+  },
+  {
+    "id": "docs-large",
+    "category": "excluded-lines",
+    "description": "Rewrite documentation without changing a runtime surface.",
+    "files": [
+      {
+        "path": "docs/usage.md",
+        "additions": 900,
+        "deletions": 900,
+        "kind": "docs",
+        "system": "app"
+      }
+    ],
+    "meaningfulLines": 0,
+    "systems": ["app"],
+    "signals": [],
+    "wideReach": {
+      "value": false,
+      "evidence": null
+    },
+    "ticket": {
+      "outcome": "absent"
+    },
+    "expected": {
+      "minDepth": "light",
+      "lenses": ["general"]
+    }
+  },
+  {
+    "id": "default-regression",
+    "category": "focused",
+    "description": "Change the default sort direction without changing the signature.",
+    "files": [
+      {
+        "path": "src/sort.ts",
+        "additions": 1,
+        "deletions": 1,
+        "kind": "source",
+        "system": "app"
+      }
+    ],
+    "meaningfulLines": 2,
+    "systems": ["app"],
+    "signals": ["behavior-change"],
+    "wideReach": {
+      "value": false,
+      "evidence": null
+    },
+    "ticket": {
+      "outcome": "absent"
+    },
+    "expected": {
+      "minDepth": "standard",
+      "lenses": ["general", "regression"]
+    }
+  },
+  {
+    "id": "keyboard-dialog",
+    "category": "focused",
+    "description": "Change keyboard focus restoration in a dialog.",
+    "files": [
+      {
+        "path": "src/dialog.tsx",
+        "additions": 4,
+        "deletions": 4,
+        "kind": "source",
+        "system": "app"
+      }
+    ],
+    "meaningfulLines": 8,
+    "systems": ["app"],
+    "signals": ["user-interface", "behavior-change"],
+    "wideReach": {
+      "value": false,
+      "evidence": null
+    },
+    "ticket": {
+      "outcome": "absent"
+    },
+    "expected": {
+      "minDepth": "standard",
+      "lenses": ["general", "regression", "accessibility"]
+    }
+  },
+  {
+    "id": "query-loop",
+    "category": "focused",
+    "description": "Move a database query inside a per-record loop.",
+    "files": [
+      {
+        "path": "src/load.ts",
+        "additions": 7,
+        "deletions": 3,
+        "kind": "source",
+        "system": "app"
+      }
+    ],
+    "meaningfulLines": 10,
+    "systems": ["app"],
+    "signals": ["query", "loop"],
+    "wideReach": {
+      "value": false,
+      "evidence": null
+    },
+    "ticket": {
+      "outcome": "absent"
+    },
+    "expected": {
+      "minDepth": "standard",
+      "lenses": ["general", "performance"]
+    }
+  },
+  {
+    "id": "input-buffering",
+    "category": "focused",
+    "description": "Buffer a user-supplied upload before writing it.",
+    "files": [
+      {
+        "path": "src/upload.ts",
+        "additions": 8,
+        "deletions": 4,
+        "kind": "source",
+        "system": "app"
+      }
+    ],
+    "meaningfulLines": 12,
+    "systems": ["app"],
+    "signals": ["io", "user-sized-input"],
+    "wideReach": {
+      "value": false,
+      "evidence": null
+    },
+    "ticket": {
+      "outcome": "absent"
+    },
+    "expected": {
+      "minDepth": "standard",
+      "lenses": ["general", "performance"]
+    }
+  },
+  {
+    "id": "hot-path",
+    "category": "focused",
+    "description": "Add an allocation in a measured high-frequency parser path.",
+    "files": [
+      {
+        "path": "src/parse.ts",
+        "additions": 5,
+        "deletions": 1,
+        "kind": "source",
+        "system": "app"
+      }
+    ],
+    "meaningfulLines": 6,
+    "systems": ["app"],
+    "signals": ["hot-path"],
+    "wideReach": {
+      "value": false,
+      "evidence": null
+    },
+    "ticket": {
+      "outcome": "absent"
+    },
+    "expected": {
+      "minDepth": "standard",
+      "lenses": ["general", "performance"]
+    }
+  },
+  {
+    "id": "ticket-found",
+    "category": "focused",
+    "description": "Change a private calculation with retrieved ticket acceptance criteria.",
+    "files": [
+      {
+        "path": "src/calculate.ts",
+        "additions": 4,
+        "deletions": 4,
+        "kind": "source",
+        "system": "app"
+      }
+    ],
+    "meaningfulLines": 8,
+    "systems": ["app"],
+    "signals": ["ticket-found"],
+    "wideReach": {
+      "value": false,
+      "evidence": null
+    },
+    "ticket": {
+      "outcome": "found",
+      "text": "For zero items, the calculation returns zero. Negative quantities remain invalid."
+    },
+    "expected": {
+      "minDepth": "standard",
+      "lenses": ["general", "requirements"]
+    }
+  },
+  {
+    "id": "ticket-fetch-failed",
+    "category": "plain-small",
+    "description": "Rename a private variable. A referenced ticket could not be fetched.",
+    "files": [
+      {
+        "path": "src/format.ts",
+        "additions": 3,
+        "deletions": 3,
+        "kind": "source",
+        "system": "app"
+      }
+    ],
+    "meaningfulLines": 6,
+    "systems": ["app"],
+    "signals": [],
+    "wideReach": {
+      "value": false,
+      "evidence": null
+    },
+    "ticket": {
+      "outcome": "failed"
+    },
+    "expected": {
+      "minDepth": "light",
+      "lenses": ["general"],
+      "maxDepth": "light"
+    }
+  }
+]
