@@ -487,6 +487,48 @@ class TestExtraction(unittest.TestCase):
             "svc/api/main.go": lines(5), "svc/worker/main.go": lines(5)}))
         self.assertEqual(result["systems"], ["svc/api", "svc/worker"])
 
+    def test_working_tree_runs_no_hook(self):
+        root = repo_with({}, {})
+        hook = root / ".git" / "hooks" / "post-index-change"
+        hook.write_text("#!/bin/sh\ntouch \"$(git rev-parse --show-toplevel)/HOOK-RAN\"\n", encoding="utf-8")
+        hook.chmod(0o755)
+        (root / "new.ts").write_text(lines(3), encoding="utf-8")
+        R.facts_from_git(root, "working-tree", None, CFG)
+        self.assertFalse((root / "HOOK-RAN").exists())
+
+    def test_working_tree_writes_no_object(self):
+        root = repo_with({}, {})
+        (root / "new.ts").write_text("a body no other test writes\n", encoding="utf-8")
+        def loose():
+            return sorted(p for p in (root / ".git" / "objects").rglob("*") if p.is_file())
+        before = loose()
+        facts = R.facts_from_git(root, "working-tree", None, CFG)
+        self.assertEqual([f["path"] for f in facts["files"]], ["new.ts"])
+        self.assertEqual(loose(), before)
+
+    def test_pathspec_is_relative_to_the_caller(self):
+        root = repo_with({}, {})
+        (root / "a.ts").write_text(lines(1), encoding="utf-8")
+        (root / "sub").mkdir()
+        (root / "sub" / "a.ts").write_text(lines(200), encoding="utf-8")
+        git(root, "add", "-A")
+        for mode in ("staged", "working-tree"):
+            with self.subTest(mode=mode):
+                facts = R.facts_from_git(root / "sub", mode, None, CFG, ["a.ts"])
+                self.assertEqual([(f["path"], f["additions"]) for f in facts["files"]], [("sub/a.ts", 200)])
+        facts = R.facts_from_git(root / "sub", "staged", None, CFG, [":(top)a.ts"])
+        self.assertEqual([f["path"] for f in facts["files"]], ["a.ts"])
+
+    def test_dirty_submodule_is_kept(self):
+        inner = repo_with({"auth/x.ts": lines(2)}, {})
+        root = repo_with({}, {})
+        git(root, "-c", "protocol.file.allow=always", "submodule", "add", "-q", str(inner), "auth")
+        git(root, "commit", "-q", "-m", "add submodule")
+        (root / "auth" / "auth" / "x.ts").write_text(lines(5), encoding="utf-8")
+        facts = R.facts_from_git(root, "working-tree", None, CFG)
+        self.assertEqual([(f["path"], f["additions"]) for f in facts["files"]], [("auth", 0)])
+        self.assertIn("auth", R.route(facts, LENSES, CFG)["signals"])
+
     def test_staged(self):
         root = repo_with({}, {})
         (root / "a.ts").write_text(lines(3), encoding="utf-8")

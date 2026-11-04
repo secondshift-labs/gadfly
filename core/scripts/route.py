@@ -23,6 +23,7 @@ The output is JSON. With --line it is the one line that Coverage records.
 import argparse
 import json
 import os
+import posixpath
 import re
 import shutil
 import subprocess
@@ -336,19 +337,46 @@ def working_tree_numstat(repo, spec):
     """Diff HEAD against the disk, untracked files included, through a throwaway index.
 
     A plain `git diff HEAD` never pairs a deleted file with an untracked one, so a move
-    made without `git mv` would count both sides. The real index stays as it was.
+    made without `git mv` would count both sides. The real index stays as it was. Hooks
+    do not run, and new blobs go to a throwaway object folder, so the repository is not
+    written. A clean filter, such as Git LFS, still runs, as it does for `git diff`.
     """
     index = repo / git_out(repo, "rev-parse", "--git-path", "index").strip()
+    objects = repo / git_out(repo, "rev-parse", "--git-path", "objects").strip()
+    no_hooks = ["-c", "core.hooksPath=" + os.devnull]
     with tempfile.TemporaryDirectory(prefix="route-") as tmp:
-        tmp_index = Path(tmp) / "index"
+        tmp_index, tmp_objects = Path(tmp) / "index", Path(tmp) / "objects"
+        tmp_objects.mkdir()
         if index.is_file():
             shutil.copyfile(index, tmp_index)
-        env = {**os.environ, "GIT_INDEX_FILE": str(tmp_index)}
-        git_out(repo, "add", "-A", *spec, env=env)
-        out = git_out(repo, "diff", "--cached", "--numstat", "-z", "-M", "HEAD", *spec, env=env)
+        env = {**os.environ, "GIT_INDEX_FILE": str(tmp_index),
+               "GIT_OBJECT_DIRECTORY": str(tmp_objects),
+               "GIT_ALTERNATE_OBJECT_DIRECTORIES": str(objects.resolve())}
+        git_out(repo, *no_hooks, "add", "-A", *spec, env=env)
+        out = git_out(repo, *no_hooks, "diff", "--cached", "--numstat", "-z", "-M", "HEAD", *spec, env=env)
+    entries = parse_numstat(out)
+    # `git add` records a submodule only when its commit moves, so a submodule with
+    # edits and no new commit comes from the ordinary diff instead.
+    seen = {p for p, *_ in entries}
+    plain = parse_numstat(git_out(repo, "diff", "--numstat", "-z", "HEAD", *spec))
+    entries += [e for e in plain if e[0] not in seen and (repo / e[0]).is_dir()]
     # A folder symlink or a nested repository is one entry, not lines of source.
     return [(p, 0, 0, old) if (repo / p).is_symlink() or (repo / p).is_dir() else (p, a, d, old)
-            for p, a, d, old in parse_numstat(out)]
+            for p, a, d, old in entries]
+
+
+def top_pathspec(cwd, pathspec):
+    """Make each pathspec relative to the repository top, as git reads it from cwd."""
+    prefix = git_out(cwd, "rev-parse", "--show-prefix").strip()
+    if not prefix:
+        return list(pathspec)
+    out = []
+    for s in pathspec:
+        if s.startswith(":"):
+            out.append(s)
+        else:
+            out.append(posixpath.normpath(posixpath.join(prefix, s)))
+    return out
 
 
 def parse_tsv(text):
@@ -393,7 +421,7 @@ def facts_from_git(cwd, mode, base, cfg, pathspec=()):
     """Facts from a git diff. A pathspec limits the change to the paths a scoped review reads."""
     repo = Path(git_out(cwd, "rev-parse", "--show-toplevel").strip())
     diff = ["diff", "--numstat", "-z", "-M"]
-    spec = ["--", *pathspec] if pathspec else []
+    spec = ["--", *top_pathspec(cwd, pathspec)] if pathspec else []
     if mode == "base":
         git_out(repo, "rev-parse", "--verify", "--quiet", f"{base}^{{commit}}")
         entries = parse_numstat(git_out(repo, *diff, f"{base}...HEAD", *spec))
