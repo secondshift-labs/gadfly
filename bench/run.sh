@@ -21,6 +21,8 @@
 #   BENCH_DIR             path to bench copy
 #                         (default: ~/.local/share/type40-reference/bench)
 #   OPENROUTER_API_KEY    judge API key (required for the full run)
+#   BENCH_WORKERS         runs in parallel within an arm (default: 2). More
+#                         workers cost no more quota, only reach a usage cap sooner.
 
 set -euo pipefail
 
@@ -34,6 +36,11 @@ BENCH_DIR="${BENCH_DIR:-${HOME}/.local/share/type40-reference/bench}"
 STATE_ROOT="${XDG_STATE_HOME:-${HOME}/.local/state}/gadfly-bench"
 BASELINE_CONFIG_DIR="${BASELINE_CONFIG_DIR:-${STATE_ROOT}/baseline}"
 CANDIDATE_CONFIG_DIR="${CANDIDATE_CONFIG_DIR:-${STATE_ROOT}/candidate}"
+BENCH_WORKERS="${BENCH_WORKERS:-2}"
+if ! [[ "${BENCH_WORKERS}" =~ ^[1-9][0-9]*$ ]]; then
+    echo "run.sh: BENCH_WORKERS must be a positive whole number, got '${BENCH_WORKERS}'" >&2
+    exit 2
+fi
 
 HARNESS="${BENCH_DIR}/evals/harness"
 CASES_FILE="${SCRIPT_DIR}/cases.txt"
@@ -203,6 +210,7 @@ run_one_arm() {
             --subjects "${SUBJECTS_TMP}" \
             --subject "${subject_id}" \
             --runs "${runs}" \
+            --workers "${BENCH_WORKERS}" \
             --manifest "${manifest}" \
             --skip-complete \
             "${CASE_ARGS[@]}"
