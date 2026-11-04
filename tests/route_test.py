@@ -428,6 +428,65 @@ class TestExtraction(unittest.TestCase):
         paths = {f["path"]: f["additions"] for f in facts["files"]}
         self.assertEqual(paths, {"README.md": 1, "src/new.ts": 7})
 
+    def test_working_tree_unstaged_rename_counts_once(self):
+        root = repo_with({"src/big.ts": lines(300)}, {})
+        (root / "src" / "big.ts").rename(root / "src" / "moved.ts")
+        facts = R.facts_from_git(root, "working-tree", None, CFG)
+        self.assertEqual([(f["path"], f["additions"], f["deletions"], f.get("oldPath"))
+                          for f in facts["files"]], [("src/moved.ts", 0, 0, "src/big.ts")])
+        staged = subprocess.run(["git", "diff", "--cached", "--name-only"], cwd=root,
+                                check=True, capture_output=True, text=True).stdout
+        self.assertEqual(staged, "")
+
+    def test_working_tree_keeps_staged_content(self):
+        root = repo_with({"a.ts": lines(2)}, {})
+        (root / "a.ts").write_text(lines(5), encoding="utf-8")
+        git(root, "add", "a.ts")
+        R.facts_from_git(root, "working-tree", None, CFG)
+        staged = subprocess.run(["git", "diff", "--cached", "--numstat"], cwd=root,
+                                check=True, capture_output=True, text=True).stdout
+        self.assertEqual(staged.split(), ["3", "0", "a.ts"])
+
+    def test_untracked_folder_symlink_counts_zero(self):
+        root = repo_with({}, {})
+        target = Path(tempfile.mkdtemp(prefix="target-"))
+        (target / "x.js").write_text(lines(50), encoding="utf-8")
+        (root / "node_modules").symlink_to(target, target_is_directory=True)
+        (root / "a.ts").write_text(lines(3), encoding="utf-8")
+        facts = R.facts_from_git(root, "working-tree", None, CFG)
+        paths = {f["path"]: f["additions"] for f in facts["files"]}
+        self.assertEqual(paths, {"a.ts": 3, "node_modules": 0})
+
+    def test_working_tree_pathspec(self):
+        root = repo_with({"a.ts": lines(1), "b.ts": lines(1)}, {})
+        (root / "a.ts").write_text(lines(4), encoding="utf-8")
+        (root / "b.ts").write_text(lines(9), encoding="utf-8")
+        (root / "c.ts").write_text(lines(9), encoding="utf-8")
+        facts = R.facts_from_git(root, "working-tree", None, CFG, ["a.ts"])
+        self.assertEqual([(f["path"], f["additions"]) for f in facts["files"]], [("a.ts", 3)])
+        out = subprocess.run([sys.executable, str(SCRIPT), "--working-tree", "--line", "--", "a.ts"],
+                             cwd=root, check=True, capture_output=True, text=True).stdout
+        self.assertIn("3 meaningful lines", out)
+
+    def test_pathspec_needs_a_git_mode(self):
+        proc = subprocess.run([sys.executable, str(SCRIPT), "--numstat", "-", "--", "a.ts"],
+                              input="1\t0\ta.ts\n", capture_output=True, text=True)
+        self.assertEqual(proc.returncode, 2)
+        self.assertIn("pathspec", proc.stderr)
+
+    def test_pnpm_column_zero_items_and_comments(self):
+        manifest = "# workspaces\npackages:\n- apps/*  # apps\n# libs next\n- 'libs/*'\n"
+        result = run_base(repo_with({"pnpm-workspace.yaml": manifest, **pkgs("apps/site", "libs/ui")}, {
+            "apps/site/a.ts": lines(5), "libs/ui/b.ts": lines(5)}))
+        self.assertEqual(result["systems"], ["apps/site", "libs/ui"])
+
+    def test_go_work_trailing_comment(self):
+        manifest = "go 1.22\n\nuse (\n\t./svc/api // main\n\t./svc/worker\n)\n"
+        result = run_base(repo_with({"go.work": manifest, "svc/api/go.mod": "module a\n",
+                                     "svc/worker/go.mod": "module w\n"}, {
+            "svc/api/main.go": lines(5), "svc/worker/main.go": lines(5)}))
+        self.assertEqual(result["systems"], ["svc/api", "svc/worker"])
+
     def test_staged(self):
         root = repo_with({}, {})
         (root / "a.ts").write_text(lines(3), encoding="utf-8")
@@ -482,6 +541,24 @@ class TestLensFrontmatter(unittest.TestCase):
         security = next(lens for lens in LENSES if lens["id"] == "security")
         self.assertTrue(security["path_patterns"])
         self.assertIn("auth", security["risk_signals"])
+
+    def lens(self, body):
+        d = Path(tempfile.mkdtemp(prefix="lens-"))
+        (d / "x.md").write_text(f"---\nname: X\n{body}\n---\n", encoding="utf-8")
+        return d
+
+    def test_inline_list_with_trailing_comment(self):
+        lenses = R.load_lenses([self.lens("risk-signals: [auth]  # sensitive")])
+        self.assertEqual(lenses[0]["risk_signals"], ["auth"])
+
+    def test_empty_min_depth_is_unset(self):
+        lenses = R.load_lenses([self.lens("min-depth:")])
+        self.assertIsNone(lenses[0]["min_depth"])
+
+    def test_scalar_routing_field_fails(self):
+        with self.assertRaises(R.RouteError) as ctx:
+            R.load_lenses([self.lens("risk-signals: auth")])
+        self.assertIn("risk-signals", str(ctx.exception))
 
     def test_bad_regex_fails(self):
         d = Path(tempfile.mkdtemp(prefix="lens-"))

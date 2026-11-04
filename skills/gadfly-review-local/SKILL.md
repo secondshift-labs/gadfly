@@ -47,7 +47,7 @@ Per `<root>/core/references/stack-and-checklists.md`, which lists the `checklist
 
 `git diff --stat` to see the shape. Lock files: acknowledge, don't review the contents (flag a lock change with no package change). Generated files: skip. Large moves/renames: note, review only real modifications alongside. Meaningful source files: where the effort goes.
 
-Route the change per `<root>/core/references/routing.md`, and keep its line for Coverage.
+Route the change per `<root>/core/references/routing.md`.
 
 ## Step 5 — Delegate to reviewer agent(s)
 
@@ -68,7 +68,7 @@ Group by file, ordered by severity. For a parallel review this is the merged, de
 MUST include two sections above the **Next:** line:
 
 - **Needs human judgment** — intent calls and trade-offs surviving `<root>/core/references/judgment-resolution.md`'s ladder, which settles in-run whatever the repo or a command answers. "Nothing" is valid, and common.
-- **Coverage** — what was and wasn't reviewed. Open with one sentence naming the lenses and how much of the diff they covered, then the gaps as bullets under a **Not exercised:** lead, each naming what its absence costs. No silent gaps. Name the overlay in use, with its `name` and `supports`, or `overlay: none`, and the slot files the run loaded.
+- **Coverage** — what was and wasn't reviewed. Open with one sentence naming the lenses and how much of the diff they covered, then the gaps as bullets under a **Not exercised:** lead, each naming what its absence costs. No silent gaps. Name the overlay in use, with its `name` and `supports`, or `overlay: none`, and the slot files the run loaded. Record Step 4's routing line or its failure.
 
 Write every finding and section to `<root>/core/references/review-prose.md`.
 

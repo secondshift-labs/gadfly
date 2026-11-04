@@ -17,9 +17,9 @@ Wide reach means a changed shared boundary affects consumers beyond the changed 
 ## Procedure
 
 1. Run the script on the same change the review reads:
-   - Local, pre-commit: `python3 <root>/core/scripts/route.py --working-tree --line`, or `--staged` when the review covers staged changes only.
+   - Local, pre-commit: `python3 <root>/core/scripts/route.py --working-tree --line`, or `--staged` when the review covers staged changes only. When the review is scoped to a file, append `-- <path>`.
    - Local, pre-push: `python3 <root>/core/scripts/route.py --base <base> --line`, with the base that Step 1 resolved.
-   - Pull request: pipe the file list from the PR's stat step into `python3 <root>/core/scripts/route.py --numstat - --line`, run from the local clone. Workspace manifests come from the clone's `HEAD`. When the PR head is local, pass `--rev <head>` so that they come from the PR.
+   - Pull request: pipe the file list from the PR's stat step into `python3 <root>/core/scripts/route.py --numstat - --rev "$CUR" --line`, run from the local clone. `$CUR` is the PR head that the PR skill already fetched. `--rev` makes the workspace manifests come from the PR head, not from the clone's checkout.
 2. Record the printed line in Coverage as it is. It names the depth, each lens with the path or signal that selected it, the signals, the meaningful lines, the systems, and wide reach. A script error MUST NOT block the review: record `routing: failed`, with the error, in Coverage.
 3. Read the change for the facts that no path shows: a behavior change, a shared contract, more than one system in practice, a hot path, a user interface, wide reach, or a retrieved ticket. Each lens's `when` names what it reads.
 4. Where those facts would raise the result, add one sentence after the line: the depth or lens you would raise to, and the evidence. For example: "would raise to deep: the changed result type has consumers in three packages."

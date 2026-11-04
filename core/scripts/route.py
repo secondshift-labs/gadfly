@@ -7,9 +7,12 @@ selects. The rules layer turns those facts into a depth (quick, standard, or dee
 a lens list. The model that runs the review MAY raise the result. It MUST NOT lower it.
 
 Usage:
-  route.py --base <ref> [--line]        changes on HEAD since its merge-base with <ref>
-  route.py --working-tree [--line]      staged, unstaged, and untracked changes
-  route.py --staged [--line]            staged changes only
+  route.py --base <ref> [--line] [-- <pathspec>...]
+                                        changes on HEAD since its merge-base with <ref>
+  route.py --working-tree [--line] [-- <pathspec>...]
+                                        staged, unstaged, and untracked changes
+  route.py --staged [--line] [-- <pathspec>...]
+                                        staged changes only
   route.py --numstat <file|-> [--rev <ref>] [--line]
                                         "additions<TAB>deletions<TAB>path" lines, such as a PR's
                                         file list; workspace manifests come from <ref> (HEAD)
@@ -21,8 +24,10 @@ import argparse
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -83,13 +88,24 @@ def read_frontmatter(text):
         key, val = kv.group(1), kv.group(2).strip()
         if val == "":
             out[key] = []
-        elif val.startswith("[") and val.endswith("]"):
-            out[key] = [unquote(x) for x in val[1:-1].split(",") if x.strip()]
+        elif val.startswith("[") and "]" in val:
+            # Match check_package.py, which drops what follows the closing bracket.
+            out[key] = [unquote(x) for x in val[1:val.rfind("]")].split(",") if x.strip()]
         elif val.lower() in ("true", "false"):
             out[key] = val.lower() == "true"
         else:
             out[key] = unquote(val)
-    return out
+    # An empty value with no items is unset, as check_package.py reads it.
+    return {k: (None if v == [] else v) for k, v in out.items()}
+
+
+def list_field(fm, key, md):
+    val = fm.get(key)
+    if val is None:
+        return []
+    if not isinstance(val, list):
+        raise RouteError(f"{key} must be a list in {md}, got {val!r}")
+    return val
 
 
 def default_lens_dirs():
@@ -117,8 +133,8 @@ def load_lenses(dirs):
                 "id": md.stem,
                 "name": fm.get("name", md.stem),
                 "required": fm.get("required") is True,
-                "path_patterns": compile_all(fm.get("path-patterns") or [], str(md)),
-                "risk_signals": list(fm.get("risk-signals") or []),
+                "path_patterns": compile_all(list_field(fm, "path-patterns", md), str(md)),
+                "risk_signals": list_field(fm, "risk-signals", md),
                 "min_depth": depth,
                 "source": str(md),
             })
@@ -192,20 +208,22 @@ def workspace_patterns(tree):
     if text is not None:
         in_packages = False
         for line in text.splitlines():
+            line = re.sub(r"(^|\s)#.*$", "", line)
             if re.match(r"^packages:\s*$", line):
                 in_packages = True
                 continue
             if in_packages:
-                m = re.match(r"^\s+-\s+(.+?)\s*$", line)
+                # YAML allows block items at the key's own indent, so column 0 counts.
+                m = re.match(r"^\s*-\s+(.+?)\s*$", line)
                 if m:
                     pats.append((unquote(m.group(1)), "package.json"))
-                elif line.strip() and not line.startswith((" ", "\t", "#")):
+                elif line.strip() and not line.startswith((" ", "\t")):
                     in_packages = False
     text = tree.read("go.work")
     if text is not None:
         for block in re.findall(r"^use\s*\((.*?)\)", text, re.M | re.S):
-            pats += [(x.strip(), "go.mod") for x in block.splitlines()
-                     if x.strip() and not x.strip().startswith("//")]
+            items = (x.split("//", 1)[0].strip() for x in block.splitlines())
+            pats += [(x, "go.mod") for x in items if x]
         pats += [(x, "go.mod") for x in re.findall(r"^use\s+([^\s(]+)", text, re.M)]
     out = []
     for glob, manifest in pats:
@@ -283,8 +301,8 @@ def system_for(path, roots):
     return parts[0] if len(parts) > 1 else "repository"
 
 
-def git_out(repo, *args):
-    proc = subprocess.run(["git", *args], cwd=repo, capture_output=True, text=True)
+def git_out(repo, *args, env=None):
+    proc = subprocess.run(["git", *args], cwd=repo, capture_output=True, text=True, env=env)
     if proc.returncode != 0:
         raise RouteError(f"git {' '.join(args)} failed: {proc.stderr.strip()}")
     return proc.stdout
@@ -314,11 +332,23 @@ def parse_numstat(out):
     return entries
 
 
-def count_lines(path):
-    data = path.read_bytes()
-    if b"\0" in data[:8192]:
-        return 0
-    return data.count(b"\n") + (1 if data and not data.endswith(b"\n") else 0)
+def working_tree_numstat(repo, spec):
+    """Diff HEAD against the disk, untracked files included, through a throwaway index.
+
+    A plain `git diff HEAD` never pairs a deleted file with an untracked one, so a move
+    made without `git mv` would count both sides. The real index stays as it was.
+    """
+    index = repo / git_out(repo, "rev-parse", "--git-path", "index").strip()
+    with tempfile.TemporaryDirectory(prefix="route-") as tmp:
+        tmp_index = Path(tmp) / "index"
+        if index.is_file():
+            shutil.copyfile(index, tmp_index)
+        env = {**os.environ, "GIT_INDEX_FILE": str(tmp_index)}
+        git_out(repo, "add", "-A", *spec, env=env)
+        out = git_out(repo, "diff", "--cached", "--numstat", "-z", "-M", "HEAD", *spec, env=env)
+    # A folder symlink or a nested repository is one entry, not lines of source.
+    return [(p, 0, 0, old) if (repo / p).is_symlink() or (repo / p).is_dir() else (p, a, d, old)
+            for p, a, d, old in parse_numstat(out)]
 
 
 def parse_tsv(text):
@@ -359,21 +389,21 @@ def facts_from_numstat(cwd, text, cfg, rev="HEAD"):
     return build_facts(trees, parse_tsv(text), cfg)
 
 
-def facts_from_git(cwd, mode, base, cfg):
+def facts_from_git(cwd, mode, base, cfg, pathspec=()):
+    """Facts from a git diff. A pathspec limits the change to the paths a scoped review reads."""
     repo = Path(git_out(cwd, "rev-parse", "--show-toplevel").strip())
     diff = ["diff", "--numstat", "-z", "-M"]
+    spec = ["--", *pathspec] if pathspec else []
     if mode == "base":
         git_out(repo, "rev-parse", "--verify", "--quiet", f"{base}^{{commit}}")
-        entries = parse_numstat(git_out(repo, *diff, f"{base}...HEAD"))
+        entries = parse_numstat(git_out(repo, *diff, f"{base}...HEAD", *spec))
         before = git_out(repo, "merge-base", base, "HEAD").strip()
         trees = [Tree(repo, before), Tree(repo, "HEAD")]
     elif mode == "staged":
-        entries = parse_numstat(git_out(repo, *diff, "--cached"))
+        entries = parse_numstat(git_out(repo, *diff, "--cached", *spec))
         trees = [Tree(repo, "HEAD"), Tree(repo, ":")]
     elif mode == "working-tree":
-        entries = parse_numstat(git_out(repo, *diff, "HEAD"))
-        untracked = git_out(repo, "ls-files", "-z", "--others", "--exclude-standard")
-        entries += [(p, count_lines(repo / p), 0, None) for p in untracked.split("\0") if p]
+        entries = working_tree_numstat(repo, spec)
         trees = [Tree(repo, "HEAD"), Tree(repo, None)]
     else:
         raise RouteError(f"unknown mode {mode!r}")
@@ -515,7 +545,11 @@ def main(argv=None):
     ap.add_argument("--line", action="store_true", help="print the Coverage line, not JSON")
     ap.add_argument("--lenses", action="append", metavar="DIR",
                     help="a lens folder; repeatable (default: core lenses plus the overlay's)")
+    ap.add_argument("pathspec", nargs="*",
+                    help="after --: limit --base, --staged, or --working-tree to these paths")
     args = ap.parse_args(argv)
+    if args.pathspec and (args.numstat or args.facts):
+        ap.error("a pathspec needs --base, --staged, or --working-tree")
     try:
         cfg = load_config()
         lenses = load_lenses(args.lenses or default_lens_dirs())
@@ -526,11 +560,11 @@ def main(argv=None):
             text = sys.stdin.read() if args.numstat == "-" else Path(args.numstat).read_text(encoding="utf-8")
             facts = facts_from_numstat(Path.cwd(), text, cfg, args.rev)
         elif args.base:
-            facts = facts_from_git(Path.cwd(), "base", args.base, cfg)
+            facts = facts_from_git(Path.cwd(), "base", args.base, cfg, args.pathspec)
         elif args.staged:
-            facts = facts_from_git(Path.cwd(), "staged", None, cfg)
+            facts = facts_from_git(Path.cwd(), "staged", None, cfg, args.pathspec)
         else:
-            facts = facts_from_git(Path.cwd(), "working-tree", None, cfg)
+            facts = facts_from_git(Path.cwd(), "working-tree", None, cfg, args.pathspec)
         result = route(facts, lenses, cfg)
     except (RouteError, OSError, json.JSONDecodeError, KeyError) as e:
         print(f"route.py: {e}", file=sys.stderr)
