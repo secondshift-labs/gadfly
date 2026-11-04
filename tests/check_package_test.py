@@ -216,6 +216,42 @@ class TestFrontmatter(unittest.TestCase):
         fails = rule_fails(r, "frontmatter")
         self.assertTrue(any("model-tier" in f[3] for f in fails), fails)
 
+    LENS_HEAD = "---\nname: Style\nwhen: always\nrequired: false\nmodel-tier: default\n"
+    ROUTING = '{"riskSignals": {"auth": {}, "deployment": {}}}\n'
+
+    def lens_with(self, extra, routing=True):
+        r = tmp()
+        minimal_tree(r)
+        if routing:
+            write(r, "core/scripts/routing.json", self.ROUTING)
+        write(r, "core/lenses/style.md", self.LENS_HEAD + extra + "---\n\n# Style\n")
+        return rule_fails(r, "frontmatter")
+
+    def test_lens_routing_fields_valid_pass(self):
+        fails = self.lens_with("path-patterns:\n  - '(^|/)auth/'\n  - '\\.tsx$'\n"
+                               "risk-signals: [auth, deployment]\nmin-depth: standard\n")
+        self.assertFalse(fails, fails)
+
+    def test_lens_bad_path_regex_fails(self):
+        fails = self.lens_with("path-patterns:\n  - '(unclosed'\n")
+        self.assertTrue(any("not a valid regex" in f[3] for f in fails), fails)
+
+    def test_lens_path_patterns_scalar_fails(self):
+        fails = self.lens_with("path-patterns: auth\n")
+        self.assertTrue(any("non-empty list" in f[3] for f in fails), fails)
+
+    def test_lens_unknown_risk_signal_fails(self):
+        fails = self.lens_with("risk-signals: [auth, billing]\n")
+        self.assertTrue(any("'billing'" in f[3] for f in fails), fails)
+
+    def test_lens_risk_signals_without_routing_fails(self):
+        fails = self.lens_with("risk-signals: [auth]\n", routing=False)
+        self.assertTrue(any("missing" in f[3] for f in fails), fails)
+
+    def test_lens_bad_min_depth_fails(self):
+        fails = self.lens_with("min-depth: light\n")
+        self.assertTrue(any("min-depth" in f[3] for f in fails), fails)
+
     def test_checklist_missing_applies_to_fails(self):
         r = tmp()
         minimal_tree(r)

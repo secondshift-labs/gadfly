@@ -90,7 +90,10 @@ def parse_frontmatter(text):
             block = []
             i += 1
             while i < len(lines) and re.match(r"^[ \t]+-\s+", lines[i]):
-                block.append(re.sub(r"^[ \t]+-\s+", "", lines[i]).strip())
+                item = re.sub(r"^[ \t]+-\s+", "", lines[i]).strip()
+                if len(item) >= 2 and item[0] == item[-1] and item[0] in ('"', "'"):
+                    item = item[1:-1]
+                block.append(item)
                 i += 1
             result[key] = block if block else None
             continue
@@ -341,6 +344,8 @@ def check_paths(root, failures):
 
 LENS_REQUIRED = {"name", "when", "required", "model-tier"}
 LENS_MODEL_TIERS = {"default", "second-opinion"}
+LENS_DEPTHS = ("quick", "standard", "deep")
+ROUTING_CONFIG = "core/scripts/routing.json"
 CHECKLIST_REQUIRED = {"applies-to"}
 RECON_REQUIRED = {"skills", "when"}
 GROUNDING_REQUIRED = {"skills"}
@@ -382,6 +387,7 @@ def check_frontmatter(root, failures):
                 for field in ("name", "when"):
                     if not blank(fm.get(field)) and not text_value(fm.get(field)):
                         add(md, f"'{field}' must be text in {rel}")
+                check_lens_routing(root, fm, rel, lambda msg, md=md: add(md, msg))
 
             elif slot == "checklists":
                 at = fm.get("applies-to")
@@ -422,6 +428,43 @@ def check_frontmatter(root, failures):
                 when = fm.get("when")
                 if not blank(when) and not text_value(when):
                     add(md, f"'when' must be text in {rel}")
+
+
+def risk_signal_names(root):
+    """Return the risk signal names in routing.json, or None when it is absent."""
+    path = root / ROUTING_CONFIG
+    if not path.is_file():
+        return None
+    return set(json.loads(path.read_text(encoding="utf-8")).get("riskSignals", {}))
+
+
+def check_lens_routing(root, fm, rel, add):
+    """Check the optional routing fields: path-patterns, risk-signals, and min-depth."""
+    pats = fm.get("path-patterns")
+    if pats is not None:
+        if not isinstance(pats, list) or not pats:
+            add(f"'path-patterns' must be a non-empty list in {rel}")
+        else:
+            for pat in pats:
+                try:
+                    re.compile(pat)
+                except re.error as e:
+                    add(f"'path-patterns' entry {pat!r} is not a valid regex ({e}) in {rel}")
+    sigs = fm.get("risk-signals")
+    if sigs is not None:
+        if not isinstance(sigs, list) or not sigs:
+            add(f"'risk-signals' must be a non-empty list in {rel}")
+        else:
+            known = risk_signal_names(root)
+            if known is None:
+                add(f"'risk-signals' needs {ROUTING_CONFIG}, which is missing, in {rel}")
+            else:
+                for s in sigs:
+                    if s not in known:
+                        add(f"'risk-signals' names '{s}', which {ROUTING_CONFIG} does not define, in {rel}")
+    depth = fm.get("min-depth")
+    if depth is not None and depth not in LENS_DEPTHS:
+        add(f"'min-depth' {depth!r} not in {{quick, standard, deep}} in {rel}")
 
 
 SEMVER_RE = re.compile(r"^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$")
