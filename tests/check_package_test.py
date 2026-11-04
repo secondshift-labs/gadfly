@@ -236,6 +236,10 @@ class TestFrontmatter(unittest.TestCase):
         fails = self.lens_with("path-patterns:\n  - '(unclosed'\n")
         self.assertTrue(any("not a valid regex" in f[3] for f in fails), fails)
 
+    def test_lens_bad_regex_after_comment_fails(self):
+        fails = self.lens_with("path-patterns:\n  # a comment\n\n  - '(unclosed'\n")
+        self.assertTrue(any("not a valid regex" in f[3] for f in fails), fails)
+
     def test_lens_path_patterns_scalar_fails(self):
         fails = self.lens_with("path-patterns: auth\n")
         self.assertTrue(any("non-empty list" in f[3] for f in fails), fails)

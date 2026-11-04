@@ -89,7 +89,14 @@ def parse_frontmatter(text):
         if val == "":
             block = []
             i += 1
-            while i < len(lines) and re.match(r"^[ \t]+-\s+", lines[i]):
+            while i < len(lines):
+                # Blank and comment lines inside a block list do not end it.
+                j = i
+                while j < len(lines) and (not lines[j].strip() or lines[j].strip().startswith("#")):
+                    j += 1
+                if j >= len(lines) or not re.match(r"^[ \t]+-\s+", lines[j]):
+                    break
+                i = j
                 item = re.sub(r"^[ \t]+-\s+", "", lines[i]).strip()
                 if len(item) >= 2 and item[0] == item[-1] and item[0] in ('"', "'"):
                     item = item[1:-1]

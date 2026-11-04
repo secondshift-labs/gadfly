@@ -10,13 +10,14 @@ Usage:
   route.py --base <ref> [--line]        changes on HEAD since its merge-base with <ref>
   route.py --working-tree [--line]      staged, unstaged, and untracked changes
   route.py --staged [--line]            staged changes only
-  route.py --numstat <file|-> [--line]  "additions<TAB>deletions<TAB>path" lines, such as a PR's file list
+  route.py --numstat <file|-> [--rev <ref>] [--line]
+                                        "additions<TAB>deletions<TAB>path" lines, such as a PR's
+                                        file list; workspace manifests come from <ref> (HEAD)
   route.py --facts <file.json> [--line] labeled facts, for tests
 
 The output is JSON. With --line it is the one line that Coverage records.
 """
 import argparse
-import fnmatch
 import json
 import os
 import re
@@ -143,65 +144,104 @@ def detect_signals(files, cfg):
     return found
 
 
-def workspace_patterns(repo):
-    """Read workspace globs from package.json, pnpm-workspace.yaml, and go.work."""
+class Tree:
+    """Read files from the reviewed revision: a commit, the index (":"), or the disk (None)."""
+
+    def __init__(self, repo, rev):
+        self.repo, self.rev = repo, rev
+
+    def read(self, path):
+        if self.rev is None:
+            f = self.repo / path
+            return f.read_text(encoding="utf-8") if f.is_file() else None
+        spec = f":{path}" if self.rev == ":" else f"{self.rev}:{path}"
+        proc = subprocess.run(["git", "show", spec], cwd=self.repo, capture_output=True, text=True)
+        return proc.stdout if proc.returncode == 0 else None
+
+    def paths(self):
+        if self.rev is None:
+            out = git_out(self.repo, "ls-files", "-z", "--cached", "--others", "--exclude-standard")
+        elif self.rev == ":":
+            out = git_out(self.repo, "ls-files", "-z")
+        else:
+            out = git_out(self.repo, "ls-tree", "-r", "-z", "--name-only", self.rev)
+        return [p for p in out.split("\0") if p]
+
+
+def workspace_patterns(tree):
+    """Return (glob, manifest) pairs from package.json, pnpm-workspace.yaml, and go.work."""
     pats = []
-    pkg = repo / "package.json"
-    if pkg.is_file():
+    text = tree.read("package.json")
+    if text is not None:
         try:
-            data = json.loads(pkg.read_text(encoding="utf-8"))
+            data = json.loads(text)
         except json.JSONDecodeError as e:
-            raise RouteError(f"cannot parse {pkg}: {e}") from e
+            raise RouteError(f"cannot parse package.json: {e}") from e
         ws = data.get("workspaces") if isinstance(data, dict) else None
         if isinstance(ws, dict):
             ws = ws.get("packages")
         if isinstance(ws, list):
-            pats += [w for w in ws if isinstance(w, str)]
-    pnpm = repo / "pnpm-workspace.yaml"
-    if pnpm.is_file():
+            pats += [(w, "package.json") for w in ws if isinstance(w, str)]
+    text = tree.read("pnpm-workspace.yaml")
+    if text is not None:
         in_packages = False
-        for line in pnpm.read_text(encoding="utf-8").splitlines():
+        for line in text.splitlines():
             if re.match(r"^packages:\s*$", line):
                 in_packages = True
                 continue
             if in_packages:
                 m = re.match(r"^\s+-\s+(.+?)\s*$", line)
                 if m:
-                    pats.append(unquote(m.group(1)))
+                    pats.append((unquote(m.group(1)), "package.json"))
                 elif line.strip() and not line.startswith((" ", "\t", "#")):
                     in_packages = False
-    gowork = repo / "go.work"
-    if gowork.is_file():
-        text = gowork.read_text(encoding="utf-8")
+    text = tree.read("go.work")
+    if text is not None:
         for block in re.findall(r"^use\s*\((.*?)\)", text, re.M | re.S):
-            pats += [x.strip() for x in block.splitlines() if x.strip() and not x.strip().startswith("//")]
-        pats += re.findall(r"^use\s+([^\s(]+)", text, re.M)
+            pats += [(x.strip(), "go.mod") for x in block.splitlines()
+                     if x.strip() and not x.strip().startswith("//")]
+        pats += [(x, "go.mod") for x in re.findall(r"^use\s+([^\s(]+)", text, re.M)]
     out = []
-    for p in pats:
-        if p.startswith("!"):
+    for glob, manifest in pats:
+        if glob.startswith("!"):
             continue
-        p = p.strip().removeprefix("./").rstrip("/")
-        if p and p != ".":
-            out.append(p)
+        glob = glob.strip().removeprefix("./").rstrip("/")
+        if glob and glob != ".":
+            out.append((glob, manifest))
     return out
 
 
-def system_for(path, workspaces):
-    """Return the workspace that holds path, else its top-level folder, else `repository`."""
-    parts = path.split("/")
+def glob_regex(glob):
+    """Turn a workspace glob into a regex: `**` spans folders, `*` and `?` stay in one."""
+    out = []
+    for part in re.split(r"(\*\*|\*|\?)", glob):
+        out.append({"**": ".*", "*": "[^/]*", "?": "[^/]"}.get(part, re.escape(part)))
+    return re.compile("".join(out) + r"\Z")
+
+
+def workspace_roots(tree):
+    """Return the folders that hold a workspace manifest and match a workspace glob."""
+    pats = workspace_patterns(tree) if tree else []
+    if not pats:
+        return []
+    compiled = [(glob_regex(g), m) for g, m in pats]
+    roots = set()
+    for path in tree.paths():
+        folder, _, name = path.rpartition("/")
+        if folder and any(name == m and rx.match(folder) for rx, m in compiled):
+            roots.add(folder)
+    return sorted(roots)
+
+
+def system_for(path, roots):
+    """Return the nearest workspace that holds path, else its top-level folder, else `repository`."""
     best = None
-    for ws in workspaces:
-        segs = ws.split("/")
-        if "**" in segs:
-            segs = segs[: segs.index("**")] + ["*"]
-        if len(parts) <= len(segs):
-            continue
-        if all(fnmatch.fnmatchcase(parts[i], segs[i]) for i in range(len(segs))):
-            cand = "/".join(parts[: len(segs)])
-            if best is None or len(cand) > len(best):
-                best = cand
+    for root in roots:
+        if path.startswith(root + "/") and (best is None or len(root) > len(best)):
+            best = root
     if best:
         return best
+    parts = path.split("/")
     return parts[0] if len(parts) > 1 else "repository"
 
 
@@ -213,12 +253,22 @@ def git_out(repo, *args):
 
 
 def parse_numstat(out):
-    """Parse `git diff --numstat -z --no-renames` output. Binary files count zero lines."""
+    """Parse `git diff --numstat -z -M` output. A rename keeps its new path and only its edits.
+
+    Binary files count zero lines.
+    """
     entries = []
-    for rec in out.split("\0"):
+    tokens = out.split("\0")
+    i = 0
+    while i < len(tokens):
+        rec = tokens[i]
+        i += 1
         if not rec:
             continue
         add, dele, path = rec.split("\t", 2)
+        if path == "":
+            path = tokens[i + 1]
+            i += 2
         entries.append((path, 0 if add == "-" else int(add), 0 if dele == "-" else int(dele)))
     return entries
 
@@ -244,37 +294,44 @@ def parse_tsv(text):
     return entries
 
 
-def build_facts(repo, entries, cfg):
-    workspaces = workspace_patterns(repo) if repo else []
+def build_facts(tree, entries, cfg):
+    roots = workspace_roots(tree)
     files = [{"path": p, "additions": a, "deletions": d,
-              "kind": classify(p, cfg), "system": system_for(p, workspaces)}
+              "kind": classify(p, cfg), "system": system_for(p, roots)}
              for p, a, d in sorted(entries)]
     return {"files": files, "signals": [], "wideReach": "unknown"}
 
 
-def facts_from_numstat(cwd, text, cfg):
-    """Facts from a file list. Workspace manifests come from the repo at cwd, if any."""
+def facts_from_numstat(cwd, text, cfg, rev="HEAD"):
+    """Facts from a file list. Workspace manifests come from `rev` in the repo at cwd, if any."""
     proc = subprocess.run(["git", "rev-parse", "--show-toplevel"], cwd=cwd,
                           capture_output=True, text=True)
-    repo = Path(proc.stdout.strip()) if proc.returncode == 0 else None
-    return build_facts(repo, parse_tsv(text), cfg)
+    tree = None
+    if proc.returncode == 0:
+        repo = Path(proc.stdout.strip())
+        git_out(repo, "rev-parse", "--verify", "--quiet", f"{rev}^{{commit}}")
+        tree = Tree(repo, rev)
+    return build_facts(tree, parse_tsv(text), cfg)
 
 
 def facts_from_git(cwd, mode, base, cfg):
     repo = Path(git_out(cwd, "rev-parse", "--show-toplevel").strip())
-    diff = ["diff", "--numstat", "-z", "--no-renames"]
+    diff = ["diff", "--numstat", "-z", "-M"]
     if mode == "base":
         git_out(repo, "rev-parse", "--verify", "--quiet", f"{base}^{{commit}}")
         entries = parse_numstat(git_out(repo, *diff, f"{base}...HEAD"))
+        tree = Tree(repo, "HEAD")
     elif mode == "staged":
         entries = parse_numstat(git_out(repo, *diff, "--cached"))
+        tree = Tree(repo, ":")
     elif mode == "working-tree":
         entries = parse_numstat(git_out(repo, *diff, "HEAD"))
         untracked = git_out(repo, "ls-files", "-z", "--others", "--exclude-standard")
         entries += [(p, count_lines(repo / p), 0) for p in untracked.split("\0") if p]
+        tree = Tree(repo, None)
     else:
         raise RouteError(f"unknown mode {mode!r}")
-    return build_facts(repo, entries, cfg)
+    return build_facts(tree, entries, cfg)
 
 
 # ── rules ─────────────────────────────────────────────────────────────────────
@@ -373,7 +430,11 @@ def route(facts, lenses, cfg, added_lenses=()):
 
 
 def format_line(result):
-    lenses = ", ".join(lens["id"] for lens in result["lenses"]) or "none"
+    names = []
+    for lens in sorted(result["lenses"], key=lambda x: not x["required"]):
+        why = [r for r in lens["reasons"] if r != "required"]
+        names.append(f"{lens['id']} ({'; '.join(why)})" if why else lens["id"])
+    lenses = ", ".join(names) or "none"
     sigs = []
     for name, paths in result["signals"].items():
         if not paths:
@@ -404,6 +465,8 @@ def main(argv=None):
     src.add_argument("--numstat", metavar="FILE",
                      help="additions<TAB>deletions<TAB>path lines, or - for stdin")
     src.add_argument("--facts", metavar="FILE", help="labeled facts as JSON, or - for stdin")
+    ap.add_argument("--rev", default="HEAD", metavar="REF",
+                    help="with --numstat: the commit whose workspace manifests apply (default HEAD)")
     ap.add_argument("--line", action="store_true", help="print the Coverage line, not JSON")
     ap.add_argument("--lenses", action="append", metavar="DIR",
                     help="a lens folder; repeatable (default: core lenses plus the overlay's)")
@@ -416,7 +479,7 @@ def main(argv=None):
             facts = json.loads(raw)
         elif args.numstat:
             text = sys.stdin.read() if args.numstat == "-" else Path(args.numstat).read_text(encoding="utf-8")
-            facts = facts_from_numstat(Path.cwd(), text, cfg)
+            facts = facts_from_numstat(Path.cwd(), text, cfg, args.rev)
         elif args.base:
             facts = facts_from_git(Path.cwd(), "base", args.base, cfg)
         elif args.staged:

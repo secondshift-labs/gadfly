@@ -204,7 +204,7 @@ class TestLine(unittest.TestCase):
                  "signals": [], "wideReach": "unknown"}
         line = R.format_line(R.route(facts, LENSES, CFG))
         self.assertTrue(line.startswith("routing (report only): depth=standard; "), line)
-        self.assertIn("lenses=correctness, security", line)
+        self.assertIn("lenses=correctness, security (path src/auth/session.ts; signal auth)", line)
         self.assertIn("signals=auth (src/auth/session.ts)", line)
         self.assertIn("212 meaningful lines in 2 systems", line)
         self.assertIn("wide reach=unknown", line)
@@ -241,6 +241,10 @@ def repo_with(base_files, change_files):
 
 def lines(n):
     return "".join(f"line {i}\n" for i in range(n))
+
+
+def pkgs(*folders):
+    return {f"{d}/package.json": json.dumps({"name": d}) for d in folders}
 
 
 def run_base(root):
@@ -290,7 +294,8 @@ class TestExtraction(unittest.TestCase):
 
     def test_npm_workspaces(self):
         manifest = json.dumps({"name": "root", "workspaces": ["packages/*"]})
-        result = run_base(repo_with({"package.json": manifest}, {
+        result = run_base(repo_with({"package.json": manifest, **pkgs("packages/api", "packages/worker",
+                                                                      "packages/web")}, {
             "packages/api/src/a.ts": lines(5),
             "packages/worker/src/a.ts": lines(5),
             "packages/web/src/a.ts": lines(5),
@@ -300,7 +305,7 @@ class TestExtraction(unittest.TestCase):
 
     def test_pnpm_workspace(self):
         manifest = "packages:\n  - 'apps/*'\n  - \"libs/**\"\n"
-        result = run_base(repo_with({"pnpm-workspace.yaml": manifest}, {
+        result = run_base(repo_with({"pnpm-workspace.yaml": manifest, **pkgs("apps/site", "libs/ui")}, {
             "apps/site/src/a.ts": lines(5),
             "apps/site/src/b.ts": lines(5),
             "libs/ui/deep/c.ts": lines(5),
@@ -310,7 +315,8 @@ class TestExtraction(unittest.TestCase):
 
     def test_go_work(self):
         manifest = "go 1.22\n\nuse (\n\t./svc/api\n\t./svc/worker\n)\n"
-        result = run_base(repo_with({"go.work": manifest}, {
+        result = run_base(repo_with({"go.work": manifest, "svc/api/go.mod": "module a\n",
+                                     "svc/worker/go.mod": "module w\n"}, {
             "svc/api/main.go": lines(5),
             "svc/worker/main.go": lines(5),
         }))
@@ -325,6 +331,33 @@ class TestExtraction(unittest.TestCase):
     def test_excluded_only_change_keeps_its_systems(self):
         result = run_base(repo_with({}, {"tests/a.test.ts": lines(5)}))
         self.assertEqual(result["systems"], ["tests"])
+
+    def test_double_star_keeps_nested_workspaces_apart(self):
+        manifest = json.dumps({"workspaces": ["packages/**"]})
+        result = run_base(repo_with({"package.json": manifest, **pkgs("packages/team/a", "packages/team/b",
+                                                                      "packages/team/c")}, {
+            "packages/team/a/x.ts": lines(5),
+            "packages/team/b/x.ts": lines(5),
+            "packages/team/c/x.ts": lines(5),
+        }))
+        self.assertEqual(result["systems"], ["packages/team/a", "packages/team/b", "packages/team/c"])
+        self.assertEqual(result["depth"], "deep")
+
+    def test_manifests_come_from_the_reviewed_commit(self):
+        manifest = json.dumps({"workspaces": ["packages/*"]})
+        root = repo_with({"package.json": manifest, **pkgs("packages/a", "packages/b", "packages/c")}, {
+            "packages/a/x.ts": lines(5), "packages/b/x.ts": lines(5), "packages/c/x.ts": lines(5)})
+        (root / "package.json").write_text("{}\n", encoding="utf-8")
+        self.assertEqual(run_base(root)["depth"], "deep")
+
+    def test_pure_rename_counts_no_lines(self):
+        root = repo_with({"src/big.ts": lines(300)}, {})
+        git(root, "mv", "src/big.ts", "src/moved.ts")
+        git(root, "commit", "-q", "-m", "move")
+        result = run_base(root)
+        self.assertEqual([(f["path"], f["additions"], f["deletions"]) for f in result["files"]],
+                         [("src/moved.ts", 0, 0)])
+        self.assertEqual(result["depth"], "quick")
 
     def test_root_file_is_repository(self):
         result = run_base(repo_with({}, {"Makefile": lines(5)}))
@@ -364,7 +397,8 @@ class TestExtraction(unittest.TestCase):
         out = subprocess.run([sys.executable, str(SCRIPT), "--base", "main", "--line"],
                              cwd=root, check=True, capture_output=True, text=True).stdout
         self.assertEqual(out.strip(),
-                         "routing (report only): depth=standard; lenses=correctness, security; "
+                         "routing (report only): depth=standard; "
+                         "lenses=correctness, security (path src/auth/session.ts; signal auth); "
                          "signals=auth (src/auth/session.ts); 6 meaningful lines in 1 system (src); "
                          "wide reach=unknown")
 
@@ -377,7 +411,8 @@ class TestExtraction(unittest.TestCase):
         self.assertEqual(json.loads(out)["depth"], "quick")
 
     def test_cli_numstat_stdin(self):
-        root = repo_with({"package.json": json.dumps({"workspaces": ["packages/*"]})}, {})
+        root = repo_with({"package.json": json.dumps({"workspaces": ["packages/*"]}),
+                          **pkgs("packages/api")}, {})
         tsv = "3\t1\tpackages/api/src/auth/login.ts\n0\t0\tassets/logo.png\n"
         out = subprocess.run([sys.executable, str(SCRIPT), "--numstat", "-"], input=tsv,
                              cwd=root, check=True, capture_output=True, text=True).stdout
