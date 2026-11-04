@@ -302,7 +302,7 @@ Present all of it in **one** chat message, in this order:
 3. **Blocking** — `file:line · title · finding id`, one line each. These become inline threads when published.
 4. **Withdrawn** — `id · label · title`, one line each. Each adds ` · <reason>`, ≤10 words naming which kind of no-effect it is (`naming only`, `test name; assertion unchanged`). Then once: `loupe edit <id> --run <ref> --include` restores one before publish.
 5. **Step 9's matches** — each dropped title with its thread state, and each kept one with who resolved it, then each peer-thread overlap.
-6. **Coverage**, per summary.md, and Step 10.5's two cleanup counts. Name the overlay in use, with its `name` and `supports`, or `overlay: none`, and the slot files the run loaded. Record Step 6's routing line, or `routing: failed` with its error.
+6. **Coverage**, per summary.md, and Step 10.5's two cleanup counts. Name the overlay in use, with its `name` and `supports`, or `overlay: none`, and the slot files the run loaded. Copy Step 6's routing line whole, in a code span, or `routing: failed` with its error.
 7. **The commands**, for the user to run in their own terminal, with any `LOUPE_HOME` override the run used:
 
 ```bash

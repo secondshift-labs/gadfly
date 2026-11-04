@@ -197,6 +197,20 @@ class TestRules(unittest.TestCase):
 
 
 class TestLine(unittest.TestCase):
+    def test_line_stays_short_on_a_wide_change(self):
+        """A long line invites the model to paraphrase it, and the bench reads it as written."""
+        paths = ["apps/web/components/auth/BackupCode.tsx", "apps/web/components/auth/TwoFactor.tsx",
+                 "apps/web/pages/api/auth/two-factor/totp/disable.ts", "apps/web/test/lib/auth.test.ts",
+                 "packages/features/auth/lib/verifyBackupCode.ts", "packages/ui/form/Dialog.tsx",
+                 "packages/prisma/migrations/20230804153419_add_backup_codes/migration.sql"]
+        files = [{"path": p, "additions": 40, "deletions": 5, "system": "/".join(p.split("/")[:2])}
+                 for p in paths]
+        line = R.format_line(R.route({"files": files, "signals": []}, LENSES, CFG))
+        self.assertLess(len(line), 250, line)
+        self.assertIn("security (path, signal auth)", line)
+        self.assertIn("signals=auth, data-migrations;", line)
+        self.assertIn("in 4 systems;", line)
+
     def test_line_names_depth_lenses_signals(self):
         facts = {"files": [{"path": "src/auth/session.ts", "additions": 150, "deletions": 62,
                             "kind": "source", "system": "app"},
@@ -205,8 +219,8 @@ class TestLine(unittest.TestCase):
                  "signals": [], "wideReach": "unknown"}
         line = R.format_line(R.route(facts, LENSES, CFG))
         self.assertTrue(line.startswith("routing (report only): depth=standard; "), line)
-        self.assertIn("lenses=correctness (required), security (path src/auth/session.ts; signal auth)", line)
-        self.assertIn("signals=auth (src/auth/session.ts)", line)
+        self.assertIn("lenses=correctness (required), security (path, signal auth)", line)
+        self.assertIn("signals=auth;", line)
         self.assertIn("212 meaningful lines in 2 systems", line)
         self.assertIn("wide reach=unknown", line)
 
@@ -579,8 +593,8 @@ class TestExtraction(unittest.TestCase):
                              cwd=root, check=True, capture_output=True, text=True).stdout
         self.assertEqual(out.strip(),
                          "routing (report only): depth=standard; "
-                         "lenses=correctness (required), security (path src/auth/session.ts; signal auth); "
-                         "signals=auth (src/auth/session.ts); 6 meaningful lines in 1 system (src); "
+                         "lenses=correctness (required), security (path, signal auth); "
+                         "signals=auth; 6 meaningful lines in 1 system; "
                          "wide reach=unknown")
 
     def test_cli_facts_json(self):

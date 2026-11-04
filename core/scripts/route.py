@@ -525,29 +525,23 @@ def route(facts, lenses, cfg, added_lenses=()):
     }
 
 
+def reason_kind(reason):
+    """Shorten a lens reason to its kind: `path src/a.ts` becomes `path`. The JSON keeps the path."""
+    return "path" if reason.startswith("path ") else reason
+
+
 def format_line(result):
+    """The one Coverage line. It stays short, so that the model copies it whole."""
     names = []
     for lens in sorted(result["lenses"], key=lambda x: not x["required"]):
-        names.append(f"{lens['id']} ({'; '.join(lens['reasons'])})")
+        names.append(f"{lens['id']} ({', '.join(reason_kind(r) for r in lens['reasons'])})")
     lenses = ", ".join(names) or "none"
-    sigs = []
-    for name, paths in result["signals"].items():
-        if not paths:
-            sigs.append(name)
-        elif len(paths) == 1:
-            sigs.append(f"{name} ({paths[0]})")
-        else:
-            sigs.append(f"{name} ({paths[0]} +{len(paths) - 1} more)")
     n = len(result["systems"])
     systems = f"{n} system{'s' if n != 1 else ''}"
-    if result["systems"]:
-        shown = result["systems"][:4]
-        more = f" +{n - 4} more" if n > 4 else ""
-        systems += f" ({', '.join(shown)}{more})"
     wide = result["wideReach"]
     wide = "unknown" if wide == "unknown" else ("yes" if wide else "no")
     return (f"routing (report only): depth={result['depth']}; lenses={lenses}; "
-            f"signals={', '.join(sigs) or 'none'}; "
+            f"signals={', '.join(result['signals']) or 'none'}; "
             f"{result['meaningfulLines']} meaningful lines in {systems}; wide reach={wide}")
 
 

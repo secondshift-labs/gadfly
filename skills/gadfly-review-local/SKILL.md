@@ -6,7 +6,7 @@ description: >-
 argument-hint: "[file path, 'staged', 'branch', or 'branch against <base>']"
 ---
 
-<!-- cap: 1300 -->
+<!-- cap: 1304 -->
 
 # Code Review
 
@@ -68,7 +68,7 @@ Group by file, ordered by severity. For a parallel review this is the merged, de
 MUST include two sections above the **Next:** line:
 
 - **Needs human judgment** — intent calls and trade-offs surviving `<root>/core/references/judgment-resolution.md`'s ladder, which settles in-run whatever the repo or a command answers. "Nothing" is valid, and common.
-- **Coverage** — what was and wasn't reviewed. Open with one sentence naming the lenses and how much of the diff they covered, then the gaps as bullets under a **Not exercised:** lead, each naming what its absence costs. No silent gaps. Name the overlay in use, with its `name` and `supports`, or `overlay: none`, and the slot files the run loaded. Record Step 4's routing line or its failure.
+- **Coverage** — what was and wasn't reviewed. Open with one sentence naming the lenses and how much of the diff they covered, then the gaps as bullets under a **Not exercised:** lead, each naming what its absence costs. No silent gaps. Name the overlay in use, with its `name` and `supports`, or `overlay: none`, and the slot files the run loaded. Copy Step 4's routing line whole, in a code span, or its failure.
 
 Write every finding and section to `<root>/core/references/review-prose.md`.
 
