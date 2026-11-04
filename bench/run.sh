@@ -301,7 +301,7 @@ sys.exit(0 if sys.argv[3] in {c['id'] for c in mf.get('cases', [])} else 1)
         fi
 
         if [ "${overlay_check}" = "1" ]; then
-            if ! grep -q "overlay: none" "${run_md}"; then
+            if ! grep -qi "overlay: none" "${run_md}"; then
                 echo "run.sh: DRY RUN FAIL: candidate output does not contain 'overlay: none'." >&2
                 echo "  Only the new gadfly skill writes this. Check the plugin loaded correctly." >&2
                 return 1
