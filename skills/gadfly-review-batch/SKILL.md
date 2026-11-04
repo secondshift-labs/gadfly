@@ -8,7 +8,7 @@ argument-hint: "sweep [--max N] [--dry-run] | <PR refs — numbers, owner/repo#N
 
 # Batch PR Review
 
-**Bind the root first.** In Claude Code the root is `${CLAUDE_PLUGIN_ROOT}`. Elsewhere, run `realpath "<folder of this SKILL.md>/../.."` and use the result. Then read `<root>/harnesses/<harness>/runtime.md`, where `<harness>` is the folder for the agent harness you run in. A missing core or runtime file stops the run with an error that names the harness and the path. Every `<root>/…` path below resolves against this root. In Pi and Codex, stop here with "gadfly-review-batch runs in Claude Code only".
+**Bind the root first.** In Claude Code the root is `${CLAUDE_PLUGIN_ROOT}`. Elsewhere, run `realpath "<folder of this SKILL.md>/../.."` and use the result. Then read `<root>/harnesses/<harness>/runtime.md`, where `<harness>` is `claude`, `pi`, or `codex`, for the harness you run in. A missing core or runtime file stops the run with an error that names the harness and the path. Every `<root>/…` path below resolves against this root. In Pi and Codex, stop here with "gadfly-review-batch runs in Claude Code only".
 
 Run one review command per PR — `/gadfly:gadfly-review-pr` unless `--review-cmd` or `REVIEW_BATCH_REVIEW_CMD` names another — in parallel, in isolated worktrees, with each agent told how its PR relates to the work around it. A batch of one is a normal use — the point is not the count, it is that the review runs in its own tab and worktree instead of in the calling session.
 

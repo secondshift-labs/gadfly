@@ -10,7 +10,7 @@ argument-hint: "[file path, 'staged', 'branch', or 'branch against <base>']"
 
 # Code Review
 
-**Bind the root first.** In Claude Code the root is `${CLAUDE_PLUGIN_ROOT}`. Elsewhere, run `realpath "<folder of this SKILL.md>/../.."` and use the result. Then read `<root>/harnesses/<harness>/runtime.md`, where `<harness>` is the folder for the agent harness you run in. A missing core or runtime file stops the review with an error that names the harness and the path. Every `<root>/…` path below resolves against this root. In Pi and Codex, every agent spawn passes the absolute path of `<root>/agents/<agent>.md` in its task.
+**Bind the root first.** In Claude Code the root is `${CLAUDE_PLUGIN_ROOT}`. Elsewhere, run `realpath "<folder of this SKILL.md>/../.."` and use the result. Then read `<root>/harnesses/<harness>/runtime.md`, where `<harness>` is `claude`, `pi`, or `codex`, for the harness you run in. A missing core or runtime file stops the review with an error that names the harness and the path. Every `<root>/…` path below resolves against this root. In Pi and Codex, every agent spawn passes the absolute path of `<root>/agents/<agent>.md` in its task.
 
 Review local code changes against project conventions, git state, and the intent behind them. Two modes, auto-detected.
 

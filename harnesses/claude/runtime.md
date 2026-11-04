@@ -39,3 +39,5 @@ Pass the tier's model as the spawn's `model`. Where Fable is unavailable, run th
 ## Mechanics
 
 The skills name Claude Code's own tools and options directly: `run_in_background`, `isolation: worktree`, `SendMessage`, Monitor, and `AskUserQuestion`. Use them as written. The overlay variable is read with `echo "${GADFLY_OVERLAY-}"` in the Bash tool.
+
+List a slot folder with Glob, such as `<root>/core/lenses/*.md`, and read files with Read. MUST NOT list or read gadfly files with a shell command: a shell command on a path outside the working folder needs approval, and a run with no one to approve denies it.
