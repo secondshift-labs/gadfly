@@ -25,3 +25,7 @@ Wide reach means a changed shared boundary affects consumers beyond the changed 
 4. Where those facts would raise the result, add one sentence after the line: the depth or lens you would raise to, and the evidence. For example: "would raise to deep: the changed result type has consumers in three packages."
 
 The model MAY raise the depth or add a lens. It MUST NOT lower the depth or drop a lens that the script selected. A word in the PR text or the commit messages is not evidence: the fact MUST come from the change or the context gathered for it.
+
+## Open questions
+
+- **Markdown as source.** `routing.json` puts `.md` files in the docs kind, so they count zero meaningful lines. In a skill or prompt repository, such as gadfly itself, the Markdown files are the source, and a large rewrite can route quick. A later release MAY read an optional per-repository list of the kinds that count. Until then, the model SHOULD raise the depth when the changed Markdown is what the repository ships.
