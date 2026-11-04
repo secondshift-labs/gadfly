@@ -122,6 +122,17 @@ existing["extraKnownMarketplaces"]["gadfly-bench"] = {
 }
 existing.setdefault("enabledPlugins", {})
 existing["enabledPlugins"]["gadfly@gadfly-bench"] = True
+# The plugin loads from gadfly_dir, outside the run's working folder. A headless run
+# denies what needs approval, so without these the skill cannot read its own files.
+# The baseline's skill sits inside the working folder and needs neither.
+perms = existing.setdefault("permissions", {})
+dirs = perms.setdefault("additionalDirectories", [])
+if gadfly_dir not in dirs:
+    dirs.append(gadfly_dir)
+allow = perms.setdefault("allow", [])
+route = f"Bash(python3 {gadfly_dir}/core/scripts/route.py:*)"
+if route not in allow:
+    allow.append(route)
 p.parent.mkdir(parents=True, exist_ok=True)
 p.write_text(json.dumps(existing, indent=2) + "\n")
 PYEOF
@@ -250,6 +261,7 @@ sys.exit(0 if sys.argv[3] in {c['id'] for c in mf.get('cases', [])} else 1)
         local subject_id="$1"
         local expected_skill_marker="$2"
         local overlay_check="$3"
+        local plugin_root="${4:-}"
 
         local run_md="${VARIANCE_WS}/${subject_id}/${DRY_CASE}/delegated/run-1.md"
         if [ ! -f "${run_md}" ]; then
@@ -257,9 +269,13 @@ sys.exit(0 if sys.argv[3] in {c['id'] for c in mf.get('cases', [])} else 1)
             return 1
         fi
 
-        # Evidence no prompt contains: a Skill tool_use in this arm's type40 runs.
+        # Evidence no prompt contains: a Skill tool_use in this arm's type40 runs, or for a
+        # slash-command prompt, which makes no Skill call, a tool call under the plugin root.
+        local root_args=()
+        [ -n "${plugin_root}" ] && root_args=(--plugin-root "${plugin_root}")
         if ! python3 "${SCRIPT_DIR}/skill_call.py" --since "${ARM_START[${subject_id}]}" \
-                --until "$(( ${ARM_END[${subject_id}]} + 5 ))" --skill "${expected_skill_marker}" >/dev/null; then
+                --until "$(( ${ARM_END[${subject_id}]} + 5 ))" --skill "${expected_skill_marker}" \
+                "${root_args[@]}" >/dev/null; then
             # Check whether the run used the default config dir
             local run_json="${run_md%.md}.json"
             local run_config
@@ -297,7 +313,7 @@ sys.exit(0 if sys.argv[3] in {c['id'] for c in mf.get('cases', [])} else 1)
     }
 
     verify_dry_run "gadfly-baseline-68c6c35" "gadfly-review-local" "0" || exit 1
-    verify_dry_run "${CANDIDATE_ID}" "gadfly:gadfly-review-local" "1" || exit 1
+    verify_dry_run "${CANDIDATE_ID}" "gadfly:gadfly-review-local" "1" "${GADFLY_DIR}" || exit 1
 
     echo "=== DRY RUN PASSED ===" >&2
     exit 0

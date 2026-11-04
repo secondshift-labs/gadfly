@@ -51,6 +51,26 @@ class SkillCallTest(unittest.TestCase):
         write_run(self.runs, "A", 1_000, [tool_use("Skill", skill="gadfly-review-local")], harness="pi")
         self.assertEqual(skill_call.find(self.runs, 0, 2_000, "gadfly-review-local"), [])
 
+    def test_a_plugin_root_path_counts_when_given(self):
+        write_run(self.runs, "A", 1_000, [tool_use("Read", file_path="/w/gadfly/harnesses/claude/runtime.md")],
+                  prompt="/gadfly:gadfly-review-local review my branch")
+        self.assertEqual(skill_call.find(self.runs, 0, 2_000, "gadfly:gadfly-review-local"), [])
+        self.assertEqual(skill_call.find(self.runs, 0, 2_000, "gadfly:gadfly-review-local",
+                                         plugin_root="/w/gadfly"), ["A"])
+
+    def test_a_plugin_root_in_bash_counts(self):
+        write_run(self.runs, "A", 1_000, [tool_use("Bash", command="R=/w/gadfly; cat $R/x; ls /w/gadfly/core")])
+        self.assertEqual(skill_call.find(self.runs, 0, 2_000, "s", plugin_root="/w/gadfly/"), ["A"])
+
+    def test_a_sibling_folder_is_not_the_plugin_root(self):
+        write_run(self.runs, "A", 1_000, [tool_use("Read", file_path="/w/gadfly-old/SKILL.md")])
+        self.assertEqual(skill_call.find(self.runs, 0, 2_000, "s", plugin_root="/w/gadfly"), [])
+
+    def test_a_plugin_root_in_the_prompt_is_not_evidence(self):
+        write_run(self.runs, "A", 1_000, [tool_use("Read", file_path="/w/gadfly/core/x.md")],
+                  prompt="read /w/gadfly/core/x.md")
+        self.assertEqual(skill_call.find(self.runs, 0, 2_000, "s", plugin_root="/w/gadfly"), [])
+
     def test_millisecond_timestamps(self):
         write_run(self.runs, "A", 1_762_250_000_000, [tool_use("Skill", skill="gadfly-review-local")])
         self.assertEqual(skill_call.find(self.runs, 1_762_249_990, 1_762_250_010, "gadfly-review-local"), ["A"])
