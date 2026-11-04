@@ -7,6 +7,7 @@ build small git repositories and prove how diffs and manifests produce the facts
 """
 import importlib.util
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -518,6 +519,28 @@ class TestExtraction(unittest.TestCase):
                 self.assertEqual([(f["path"], f["additions"]) for f in facts["files"]], [("sub/a.ts", 200)])
         facts = R.facts_from_git(root / "sub", "staged", None, CFG, [":(top)a.ts"])
         self.assertEqual([f["path"] for f in facts["files"]], ["a.ts"])
+        for spec in (":(literal)a.ts", ":(glob)*.ts"):
+            with self.subTest(spec=spec):
+                facts = R.facts_from_git(root / "sub", "working-tree", None, CFG, [spec])
+                self.assertEqual([f["path"] for f in facts["files"]], ["sub/a.ts"])
+
+    def test_alternates_from_the_environment_are_kept(self):
+        src = repo_with({}, {"a.ts": lines(3)})
+        head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=src, capture_output=True, text=True).stdout.strip()
+        root = Path(tempfile.mkdtemp(prefix="route-alt-"))
+        git(root, "init", "-q")
+        env = {"GIT_ALTERNATE_OBJECT_DIRECTORIES": str(src / ".git" / "objects")}
+        old = {k: os.environ.get(k) for k in env}
+        os.environ.update(env)
+        try:
+            git(root, "update-ref", "HEAD", head)
+            git(root, "checkout", "-q", "HEAD", "--", ".")
+            (root / "new.ts").write_text("export const n = 1\n", encoding="utf-8")
+            facts = R.facts_from_git(root, "working-tree", None, CFG)
+        finally:
+            for k, v in old.items():
+                os.environ.pop(k) if v is None else os.environ.__setitem__(k, v)
+        self.assertEqual([f["path"] for f in facts["files"]], ["new.ts"])
 
     def test_dirty_submodule_is_kept(self):
         inner = repo_with({"auth/x.ts": lines(2)}, {})
