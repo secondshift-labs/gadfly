@@ -134,13 +134,19 @@ def classify(path, cfg):
     return "source"
 
 
+def paths_of(f):
+    """The paths a file shows: its path, and its old path when it was renamed."""
+    return [f["path"]] + ([f["oldPath"]] if f.get("oldPath") else [])
+
+
 def detect_signals(files, cfg):
     """Map each risk signal whose path pattern matches to the paths it matched."""
     found = {}
     for f in files:
         for name, patterns in cfg["_risk"].items():
-            if any(p.search(f["path"]) for p in patterns):
-                found.setdefault(name, []).append(f["path"])
+            hit = next((p for p in paths_of(f) if any(rx.search(p) for rx in patterns)), None)
+            if hit:
+                found.setdefault(name, []).append(hit)
     return found
 
 
@@ -212,24 +218,55 @@ def workspace_patterns(tree):
 
 
 def glob_regex(glob):
-    """Turn a workspace glob into a regex: `**` spans folders, `*` and `?` stay in one."""
-    out = []
-    for part in re.split(r"(\*\*|\*|\?)", glob):
-        out.append({"**": ".*", "*": "[^/]*", "?": "[^/]"}.get(part, re.escape(part)))
+    """Turn a workspace glob into a regex.
+
+    `**` spans zero or more folders. `*`, `?`, and `[...]` stay inside one folder.
+    """
+    out, i, n = [], 0, len(glob)
+    while i < n:
+        if glob.startswith("**/", i):
+            out.append("(?:[^/]+/)*")
+            i += 3
+        elif glob.startswith("/**", i) and i + 3 == n:
+            out.append("(?:/[^/]+)*")
+            i += 3
+        elif glob.startswith("**", i):
+            out.append(".*")
+            i += 2
+        elif glob[i] == "*":
+            out.append("[^/]*")
+            i += 1
+        elif glob[i] == "?":
+            out.append("[^/]")
+            i += 1
+        elif glob[i] == "[" and "]" in glob[i + 2:]:
+            j = glob.index("]", i + 2)
+            body = glob[i + 1:j]
+            if body.startswith("!"):
+                body = "^" + body[1:]
+            out.append("[" + body.replace("\\", "\\\\") + "]")
+            i = j + 1
+        else:
+            out.append(re.escape(glob[i]))
+            i += 1
     return re.compile("".join(out) + r"\Z")
 
 
-def workspace_roots(tree):
-    """Return the folders that hold a workspace manifest and match a workspace glob."""
-    pats = workspace_patterns(tree) if tree else []
-    if not pats:
-        return []
-    compiled = [(glob_regex(g), m) for g, m in pats]
+def workspace_roots(*trees):
+    """Return the folders that hold a workspace manifest and match a workspace glob.
+
+    Pass the tree before and after the change, so that a deleted package keeps its system.
+    """
     roots = set()
-    for path in tree.paths():
-        folder, _, name = path.rpartition("/")
-        if folder and any(name == m and rx.match(folder) for rx, m in compiled):
-            roots.add(folder)
+    for tree in trees:
+        pats = workspace_patterns(tree) if tree else []
+        if not pats:
+            continue
+        compiled = [(glob_regex(g), m) for g, m in pats]
+        for path in tree.paths():
+            folder, _, name = path.rpartition("/")
+            if folder and any(name == m and rx.match(folder) for rx, m in compiled):
+                roots.add(folder)
     return sorted(roots)
 
 
@@ -253,7 +290,9 @@ def git_out(repo, *args):
 
 
 def parse_numstat(out):
-    """Parse `git diff --numstat -z -M` output. A rename keeps its new path and only its edits.
+    """Parse `git diff --numstat -z -M` into (path, additions, deletions, old path) tuples.
+
+    A rename counts only its edits, and keeps its old path for signal and lens matching.
 
     Binary files count zero lines.
     """
@@ -266,10 +305,11 @@ def parse_numstat(out):
         if not rec:
             continue
         add, dele, path = rec.split("\t", 2)
+        old = None
         if path == "":
-            path = tokens[i + 1]
+            old, path = tokens[i], tokens[i + 1]
             i += 2
-        entries.append((path, 0 if add == "-" else int(add), 0 if dele == "-" else int(dele)))
+        entries.append((path, 0 if add == "-" else int(add), 0 if dele == "-" else int(dele), old))
     return entries
 
 
@@ -290,15 +330,19 @@ def parse_tsv(text):
         if len(parts) != 3:
             raise RouteError(f"numstat line {n} is not additions<TAB>deletions<TAB>path: {line!r}")
         a, d, path = parts
-        entries.append((path, int(a) if a.isdigit() else 0, int(d) if d.isdigit() else 0))
+        entries.append((path, int(a) if a.isdigit() else 0, int(d) if d.isdigit() else 0, None))
     return entries
 
 
-def build_facts(tree, entries, cfg):
-    roots = workspace_roots(tree)
-    files = [{"path": p, "additions": a, "deletions": d,
-              "kind": classify(p, cfg), "system": system_for(p, roots)}
-             for p, a, d in sorted(entries)]
+def build_facts(trees, entries, cfg):
+    roots = workspace_roots(*trees)
+    files = []
+    for p, a, d, old in sorted(entries, key=lambda e: e[0]):
+        f = {"path": p, "additions": a, "deletions": d,
+             "kind": classify(p, cfg), "system": system_for(p, roots)}
+        if old:
+            f["oldPath"] = old
+        files.append(f)
     return {"files": files, "signals": [], "wideReach": "unknown"}
 
 
@@ -306,12 +350,12 @@ def facts_from_numstat(cwd, text, cfg, rev="HEAD"):
     """Facts from a file list. Workspace manifests come from `rev` in the repo at cwd, if any."""
     proc = subprocess.run(["git", "rev-parse", "--show-toplevel"], cwd=cwd,
                           capture_output=True, text=True)
-    tree = None
+    trees = []
     if proc.returncode == 0:
         repo = Path(proc.stdout.strip())
         git_out(repo, "rev-parse", "--verify", "--quiet", f"{rev}^{{commit}}")
-        tree = Tree(repo, rev)
-    return build_facts(tree, parse_tsv(text), cfg)
+        trees = [Tree(repo, rev)]
+    return build_facts(trees, parse_tsv(text), cfg)
 
 
 def facts_from_git(cwd, mode, base, cfg):
@@ -320,18 +364,19 @@ def facts_from_git(cwd, mode, base, cfg):
     if mode == "base":
         git_out(repo, "rev-parse", "--verify", "--quiet", f"{base}^{{commit}}")
         entries = parse_numstat(git_out(repo, *diff, f"{base}...HEAD"))
-        tree = Tree(repo, "HEAD")
+        before = git_out(repo, "merge-base", base, "HEAD").strip()
+        trees = [Tree(repo, before), Tree(repo, "HEAD")]
     elif mode == "staged":
         entries = parse_numstat(git_out(repo, *diff, "--cached"))
-        tree = Tree(repo, ":")
+        trees = [Tree(repo, "HEAD"), Tree(repo, ":")]
     elif mode == "working-tree":
         entries = parse_numstat(git_out(repo, *diff, "HEAD"))
         untracked = git_out(repo, "ls-files", "-z", "--others", "--exclude-standard")
-        entries += [(p, count_lines(repo / p), 0) for p in untracked.split("\0") if p]
-        tree = Tree(repo, None)
+        entries += [(p, count_lines(repo / p), 0, None) for p in untracked.split("\0") if p]
+        trees = [Tree(repo, "HEAD"), Tree(repo, None)]
     else:
         raise RouteError(f"unknown mode {mode!r}")
-    return build_facts(tree, entries, cfg)
+    return build_facts(trees, entries, cfg)
 
 
 # ── rules ─────────────────────────────────────────────────────────────────────
@@ -370,10 +415,10 @@ def route(facts, lenses, cfg, added_lenses=()):
         reasons = []
         if lens["required"]:
             reasons.append("required")
-        for f in files:
-            if any(p.search(f["path"]) for p in lens["path_patterns"]):
-                reasons.append(f"path {f['path']}")
-                break
+        hit = next((p for f in files for p in paths_of(f)
+                    if any(rx.search(p) for rx in lens["path_patterns"])), None)
+        if hit:
+            reasons.append(f"path {hit}")
         hit = [s for s in lens["risk_signals"] if s in signals]
         if hit:
             reasons.append("signal " + ", ".join(hit))
@@ -432,8 +477,7 @@ def route(facts, lenses, cfg, added_lenses=()):
 def format_line(result):
     names = []
     for lens in sorted(result["lenses"], key=lambda x: not x["required"]):
-        why = [r for r in lens["reasons"] if r != "required"]
-        names.append(f"{lens['id']} ({'; '.join(why)})" if why else lens["id"])
+        names.append(f"{lens['id']} ({'; '.join(lens['reasons'])})")
     lenses = ", ".join(names) or "none"
     sigs = []
     for name, paths in result["signals"].items():

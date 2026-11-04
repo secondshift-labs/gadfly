@@ -204,7 +204,7 @@ class TestLine(unittest.TestCase):
                  "signals": [], "wideReach": "unknown"}
         line = R.format_line(R.route(facts, LENSES, CFG))
         self.assertTrue(line.startswith("routing (report only): depth=standard; "), line)
-        self.assertIn("lenses=correctness, security (path src/auth/session.ts; signal auth)", line)
+        self.assertIn("lenses=correctness (required), security (path src/auth/session.ts; signal auth)", line)
         self.assertIn("signals=auth (src/auth/session.ts)", line)
         self.assertIn("212 meaningful lines in 2 systems", line)
         self.assertIn("wide reach=unknown", line)
@@ -359,6 +359,46 @@ class TestExtraction(unittest.TestCase):
                          [("src/moved.ts", 0, 0)])
         self.assertEqual(result["depth"], "quick")
 
+    def test_rename_out_of_a_risk_path_keeps_the_signal(self):
+        root = repo_with({"src/auth/check.ts": lines(20)}, {})
+        git(root, "mv", "src/auth/check.ts", "src/check.ts")
+        git(root, "commit", "-q", "-m", "move")
+        result = run_base(root)
+        self.assertEqual(result["files"][0]["oldPath"], "src/auth/check.ts")
+        self.assertEqual(result["signals"], {"auth": ["src/auth/check.ts"]})
+        self.assertIn("security", {lens["id"] for lens in result["lenses"]})
+        self.assertEqual(result["depth"], "standard")
+
+    def test_globstar_matches_zero_folders(self):
+        manifest = json.dumps({"workspaces": ["packages/**/modules/*"]})
+        result = run_base(repo_with({"package.json": manifest, **pkgs("packages/modules/a",
+                                                                      "packages/x/modules/b",
+                                                                      "packages/x/y/modules/c")}, {
+            "packages/modules/a/i.ts": lines(5),
+            "packages/x/modules/b/i.ts": lines(5),
+            "packages/x/y/modules/c/i.ts": lines(5),
+        }))
+        self.assertEqual(len(result["systems"]), 3, result["systems"])
+
+    def test_glob_character_class(self):
+        manifest = json.dumps({"workspaces": ["packages/[ab]*"]})
+        result = run_base(repo_with({"package.json": manifest, **pkgs("packages/api", "packages/bus",
+                                                                      "packages/core")}, {
+            "packages/api/i.ts": lines(5), "packages/bus/i.ts": lines(5), "packages/core/i.ts": lines(5),
+        }))
+        self.assertEqual(result["systems"], ["packages", "packages/api", "packages/bus"])
+
+    def test_deleted_workspaces_keep_their_systems(self):
+        manifest = json.dumps({"workspaces": ["packages/*"]})
+        root = repo_with({"package.json": manifest, **pkgs("packages/a", "packages/b", "packages/c"),
+                          "packages/a/i.ts": lines(5), "packages/b/i.ts": lines(5),
+                          "packages/c/i.ts": lines(5)}, {})
+        git(root, "rm", "-q", "-r", "packages/a", "packages/b", "packages/c")
+        facts = R.facts_from_git(root, "staged", None, CFG)
+        result = R.route(facts, LENSES, CFG)
+        self.assertEqual(result["systems"], ["packages/a", "packages/b", "packages/c"])
+        self.assertEqual(result["depth"], "deep")
+
     def test_root_file_is_repository(self):
         result = run_base(repo_with({}, {"Makefile": lines(5)}))
         self.assertEqual(result["systems"], ["repository"])
@@ -398,7 +438,7 @@ class TestExtraction(unittest.TestCase):
                              cwd=root, check=True, capture_output=True, text=True).stdout
         self.assertEqual(out.strip(),
                          "routing (report only): depth=standard; "
-                         "lenses=correctness, security (path src/auth/session.ts; signal auth); "
+                         "lenses=correctness (required), security (path src/auth/session.ts; signal auth); "
                          "signals=auth (src/auth/session.ts); 6 meaningful lines in 1 system (src); "
                          "wide reach=unknown")
 
