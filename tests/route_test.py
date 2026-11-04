@@ -316,6 +316,16 @@ class TestExtraction(unittest.TestCase):
         }))
         self.assertEqual(sorted(result["systems"]), ["svc/api", "svc/worker"])
 
+    def test_test_folder_adds_no_system(self):
+        result = run_base(repo_with({}, {"src/a.ts": lines(5), "tests/a.test.ts": lines(5),
+                                         "docs/a.md": lines(5)}))
+        self.assertEqual(result["systems"], ["src"])
+        self.assertEqual(result["depth"], "standard")
+
+    def test_excluded_only_change_keeps_its_systems(self):
+        result = run_base(repo_with({}, {"tests/a.test.ts": lines(5)}))
+        self.assertEqual(result["systems"], ["tests"])
+
     def test_root_file_is_repository(self):
         result = run_base(repo_with({}, {"Makefile": lines(5)}))
         self.assertEqual(result["systems"], ["repository"])

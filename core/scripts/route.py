@@ -298,7 +298,9 @@ def route(facts, lenses, cfg, added_lenses=()):
         f.setdefault("kind", classify(f["path"], cfg))
     excluded = set(cfg["meaningfulLines"]["excludeKinds"])
     meaningful = sum(f["additions"] + f["deletions"] for f in files if f["kind"] not in excluded)
-    systems = sorted({f["system"] for f in files})
+    # Excluded kinds, such as a test folder beside src, do not add a system.
+    counted = [f for f in files if f["kind"] not in excluded] or files
+    systems = sorted({f["system"] for f in counted})
 
     signals = detect_signals(files, cfg)
     for name in facts.get("signals") or []:

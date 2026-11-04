@@ -7,7 +7,7 @@ Shared by `gadfly-review-local` and `gadfly-review-pr`. Routing proposes a revie
 `<root>/core/scripts/route.py` reads the changed files and applies fixed rules from `<root>/core/scripts/routing.json`.
 
 - **Meaningful lines** are additions plus deletions in source files. Tests, generated files, docs, lock files, and vendored files count zero. These exclusions MUST NOT suppress a risk signal or a lens match: a generated public schema still carries a public-contract signal.
-- **Systems** are workspace packages from `package.json` workspaces, `pnpm-workspace.yaml`, or `go.work`. Without a workspace, a system is the top-level folder. A file at the repository root belongs to `repository`.
+- **Systems** are workspace packages from `package.json` workspaces, `pnpm-workspace.yaml`, or `go.work`. Without a workspace, a system is the top-level folder. A file at the repository root belongs to `repository`. Files of an excluded kind add no system, unless the change has nothing else.
 - **Risk signals** are the seven path-detected risks in `routing.json`: auth, authorization, payments, secrets, data-migrations, public-contract, and deployment.
 - **Lenses** select themselves. A lens's optional `path-patterns` (Python regular expressions over changed paths) and `risk-signals` (names from `routing.json`) select it. Every `required: true` lens is always selected. A lens's optional `min-depth` sets the lowest depth when it is selected.
 - **Depth** is `deep` when meaningful lines reach 501, systems reach 3, or a risk signal comes with wide reach. It is `quick` only when meaningful lines are at most 150, one system changed, no risk signal fired, and no lens beyond the required ones matched. Otherwise it is `standard`. A risk signal forces at least `standard`.
