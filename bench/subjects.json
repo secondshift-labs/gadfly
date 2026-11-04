@@ -1,0 +1,20 @@
+{
+  "subjects": [
+    {
+      "id": "gadfly-baseline-68c6c35",
+      "install": "evals/.workspace/subjects/gadfly-review-local",
+      "installed_skill": false,
+      "prompt": "Use the project-level gadfly-review-local skill to review my branch against base. Delegate to the reviewer agent as the skill specifies. I am explicitly requesting agent use. Skip the skill retrospective step.",
+      "ready_marker": "gadfly-review-local",
+      "note": "Baseline: gadfly-review-local 1.42.0 from dotclaude 68c6c35, materialized at evals/.workspace/subjects/gadfly-review-local. install is relative to the bench repo root and is resolved there. run.sh writes the absolute path into the temp subjects file it passes to run_variance.py."
+    },
+    {
+      "id": "gadfly-candidate",
+      "install": "__GADFLY_DIR__/bench/empty-subject",
+      "installed_skill": false,
+      "prompt": "/gadfly:gadfly-review-local review my branch against base. Delegate to the reviewer agent as the skill specifies. I am explicitly requesting agent use. Skip the skill retrospective step.",
+      "ready_marker": "gadfly-review-local",
+      "note": "Candidate: gadfly plugin from checkout, loaded via extraKnownMarketplaces in CLAUDE_CONFIG_DIR/settings.json. install points at an empty folder so no skill folder is copied. __GADFLY_DIR__ is replaced at runtime by run.sh."
+    }
+  ]
+}

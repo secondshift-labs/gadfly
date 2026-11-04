@@ -1,0 +1,10 @@
+{
+  "name": "gadfly",
+  "version": "3.0.0",
+  "description": "Code review for local changes, pull requests, whole repositories, and batches of PRs, with lens reviewers and a verifier panel.",
+  "author": {
+    "name": "Erik Saulnier"
+  },
+  "repository": "https://github.com/eriksaulnier/gadfly",
+  "license": "MIT"
+}

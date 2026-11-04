@@ -1,0 +1,34 @@
+# Deny-list regexes for scripts/check_package.py
+# One entry per line. # comments and blank lines are ignored.
+# All entries are matched case-insensitively.
+
+# Work names
+\btraackr\b
+\bdotclaude\b
+\btype40\b
+application-platform
+# Work ticket keys (project prefixes seen in the imported source)
+\b(ECO|PROM|PLAT)-[0-9]+
+
+# Hive tool names
+\bhive\b
+mcp__hive
+
+# Home paths
+/Users/
+
+# Home scripts
+ledger\.py
+
+# Personal names
+\bErik\b
+
+# Home skill names — matched in three forms only:
+#   after a slash (/pickup, not src/implementation),
+#   in single backticks exactly (`pickup`),
+#   or with 's (pickup's).
+# Plain prose ("should implement this", "pick up the PR") does NOT match.
+/pickup(?![A-Za-z0-9_-])|`pickup`|pickup's
+/implement(?![A-Za-z0-9_-])|`implement`|implement's
+/personal-voice(?![A-Za-z0-9_-])|`personal-voice`|personal-voice's
+/round-table(?![A-Za-z0-9_-])|`round-table`|round-table's

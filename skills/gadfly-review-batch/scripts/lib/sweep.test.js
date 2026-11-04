@@ -1,0 +1,194 @@
+'use strict';
+
+const { test } = require('node:test');
+const assert = require('node:assert');
+const { queueRefs, classifySweep, renderSweep } = require('./sweep.js');
+
+const O = 'acme';
+const review = (repo, number, bucket, extra = {}) => ({
+  repo: `${O}/${repo}`,
+  number,
+  bucket,
+  title: `title ${number}`,
+  url: `https://github.com/${O}/${repo}/pull/${number}`,
+  author: 'someone',
+  size: { additions: 10, deletions: 2, files: 1 },
+  ...extra,
+});
+const entry = (repo, number, extra = {}) => ({ ref: `${O}/${repo}#${number}`, openRun: null, ...extra });
+
+test('queueRefs spells each entry as owner/repo#n', () => {
+  assert.deepStrictEqual(queueRefs([review('ap', 1, 'never_reviewed')]), [`${O}/ap#1`]);
+});
+
+test('an unread draft aborts: nothing auto-launches, even a never-reviewed PR', () => {
+  const reviews = [review('ap', 1, 'never_reviewed'), review('ds', 2, 'team_only')];
+  const plan = {
+    launch: [entry('ap', 1)],
+    skipped: [entry('ds', 2, { openRun: { ref: `${O}/ds#2@1` }, skipReason: 'live agent x (done) in /w' })],
+  };
+  const r = classifySweep(reviews, plan, 4);
+  assert.strictEqual(r.unread.length, 1);
+  assert.deepStrictEqual(r.auto, []);
+  assert.deepStrictEqual(r.rest.map((x) => x.number), [1]);
+  assert.deepStrictEqual(r.skipped, []);
+});
+
+test('a live agent with no finished draft does not abort', () => {
+  const reviews = [review('ap', 1, 'never_reviewed'), review('ds', 2, 'team_only')];
+  const plan = { launch: [entry('ap', 1)], skipped: [entry('ds', 2, { skipReason: 'live agent x (working) in /w' })] };
+  const r = classifySweep(reviews, plan, 4);
+  assert.deepStrictEqual(r.unread, []);
+  assert.deepStrictEqual(r.auto.map((x) => x.number), [1]);
+  assert.strictEqual(r.skipped.length, 1);
+});
+
+test('only never-reviewed launchable PRs auto-launch, capped at max, in queue order', () => {
+  const reviews = [
+    review('ap', 5, 'never_reviewed'),
+    review('ap', 3, 'changed_since_review'),
+    review('ap', 1, 'never_reviewed'),
+    review('ap', 9, 'never_reviewed'),
+    review('ap', 7, 'never_reviewed'),
+  ];
+  // Plan order differs from queue order on purpose, and ap#7 was skipped.
+  const plan = {
+    launch: [entry('ap', 1), entry('ap', 3), entry('ap', 5), entry('ap', 9)],
+    skipped: [entry('ap', 7, { skipReason: 'already reviewed at this head — loupe run x' })],
+  };
+  const r = classifySweep(reviews, plan, 2);
+  assert.deepStrictEqual(r.auto.map((x) => x.number), [5, 1]);
+  assert.deepStrictEqual(r.rest.map((x) => x.number), [3, 9]);
+});
+
+test('refs match across case', () => {
+  const reviews = [review('AP', 1, 'never_reviewed')];
+  const r = classifySweep(reviews, { launch: [entry('ap', 1)], skipped: [] }, 4);
+  assert.strictEqual(r.auto.length, 1);
+});
+
+test('the abort report lists each unread draft with its loupe command and stops', () => {
+  const reviews = [review('ds', 2, 'team_only'), review('ap', 1, 'never_reviewed')];
+  const result = {
+    unread: [entry('ds', 2, { openRun: { ref: `${O}/ds#2@1` } })],
+    auto: [],
+    rest: [reviews[1]],
+    skipped: [],
+  };
+  assert.strictEqual(
+    renderSweep(result, { reviews }),
+    [
+      '## Unread reviews (1) — nothing launched',
+      '',
+      `- [**ds#2**](https://github.com/${O}/ds/pull/2) — title 2`,
+      '  someone · +10/−2, 1 file',
+      `  \`loupe review ${O}/ds#2@1\``,
+      '',
+      '1 other PR is launchable. Read these first, then sweep again.',
+      '',
+    ].join('\n'),
+  );
+});
+
+test('the launch report takes the launch list from the auto plan and names it last', () => {
+  const reviews = [review('ap', 1, 'never_reviewed'), review('ap', 2, 'never_reviewed'), review('ds', 3, 'team_only', { size: null })];
+  const result = { unread: [], auto: reviews.slice(0, 2), rest: [reviews[2]], skipped: [entry('ap', 4, { skipReason: 'r4' })] };
+  const out = renderSweep(result, {
+    reviews,
+    launched: [entry('ap', 1)],
+    lateSkips: [entry('ap', 2, { skipReason: 'live agent y (working) in /w' })],
+    autoPlan: '/tmp/review-batch-plan-abc.json',
+  });
+  assert.strictEqual(
+    out,
+    [
+      '## Launching (1)',
+      '',
+      `- [**ap#1**](https://github.com/${O}/ap/pull/1) — title 1`,
+      '  someone · +10/−2, 1 file',
+      '',
+      '## Your pick (1)',
+      '',
+      `- [**ds#3**](https://github.com/${O}/ds/pull/3) — title 3`,
+      '  someone · `team only`',
+      '',
+      '## Skipped (2)',
+      '',
+      '- ap#4 — r4',
+      '- ap#2 — live agent y (working) in /w',
+      '',
+      'auto plan: /tmp/review-batch-plan-abc.json',
+      '',
+    ].join('\n'),
+  );
+});
+
+test('nothing launchable says so and prints no plan line', () => {
+  const out = renderSweep({ unread: [], auto: [], rest: [], skipped: [] }, { reviews: [] });
+  assert.strictEqual(out, '## Your pick (0)\n\nNothing else is launchable.\n');
+});
+
+test('a plan entry missing from the queue fails loudly', () => {
+  const result = { unread: [], auto: [], rest: [], skipped: [] };
+  assert.throws(() => renderSweep(result, { reviews: [], launched: [entry('ap', 1)] }), /in the plan but not in the queue/);
+});
+
+const { queueSnapshot, leftQueue, renderLeft, renderNudges, renderCleanup } = require('./sweep.js');
+
+test('a first sweep has no previous queue, so nothing left it', () => {
+  assert.strictEqual(leftQueue(null, [review('ap', 1, 'never_reviewed')]), null);
+  assert.strictEqual(renderLeft(null), null);
+});
+
+test('leftQueue lists refs from the last queue missing from this one, case-blind', () => {
+  const before = queueSnapshot([review('ap', 1, 'never_reviewed'), review('ip', 1087, 'team_only'), review('ds', 2, 'never_reviewed')]);
+  assert.deepStrictEqual(before[1], { ref: `${O}/ip#1087`, title: 'title 1087' });
+  const now = [review('AP', 1, 'never_reviewed'), review('ds', 2, 'never_reviewed')];
+  assert.deepStrictEqual(leftQueue(before, now), [{ ref: `${O}/ip#1087`, title: 'title 1087' }]);
+  assert.strictEqual(renderLeft(leftQueue(before, now)), '## Left the queue since the last sweep (1)\n\n- ip#1087 — title 1087');
+  assert.strictEqual(renderLeft(leftQueue(before, before.map((p) => ({ repo: p.ref.split('#')[0], number: Number(p.ref.split('#')[1]) })))), null);
+});
+
+test('housekeeping sections print before the auto plan line', () => {
+  const reviews = [review('ap', 1, 'never_reviewed')];
+  const r = classifySweep(reviews, { launch: [entry('ap', 1)], skipped: [] }, 4);
+  const out = renderSweep(r, { reviews, launched: [entry('ap', 1)], autoPlan: '/tmp/p.json', sections: ['## Left the queue since the last sweep (1)\n\n- ip#9 — gone'] });
+  assert.match(out, /## Left the queue since the last sweep \(1\)\n\n- ip#9 — gone\n\nauto plan: \/tmp\/p.json\n$/);
+});
+
+test('housekeeping sections still print when an unread draft stops the sweep', () => {
+  const reviews = [review('ds', 2, 'team_only')];
+  const plan = { launch: [], skipped: [entry('ds', 2, { openRun: { ref: `${O}/ds#2@1` } })] };
+  const out = renderSweep(classifySweep(reviews, plan, 4), { reviews, sections: ['## Held for a session limit (1)\n\n- ap#1 — held until x (t)'] });
+  assert.match(out, /sweep again\.\n\n## Held for a session limit \(1\)/);
+});
+
+test('renderNudges names what was sent and what is held', () => {
+  const out = renderNudges({
+    nudged: [{ ref: `${O}/ap#1084`, terminal: 'term_1', why: 'stopped on an API error', text: '/gadfly-review-pr 1084' }, { ref: `${O}/ap#7`, terminal: 'term_2', error: 'terminal gone' }],
+    held: [{ ref: `${O}/cp#37`, terminal: 'term_3', until: '2026-10-19 15:00' }],
+  });
+  assert.strictEqual(out, [
+    '## Nudged (2)',
+    '',
+    '- ap#1084 — stopped on an API error; sent `/gadfly-review-pr 1084` to term_1',
+    '- ap#7 — nudge FAILED in term_2: terminal gone',
+    '',
+    '## Held for a session limit (1)',
+    '',
+    '- cp#37 — held until 2026-10-19 15:00 (term_3)',
+  ].join('\n'));
+  assert.strictEqual(renderNudges({}), null);
+});
+
+test('renderCleanup reports removed, kept with reasons, and failures', () => {
+  const out = renderCleanup({ removed: ['/c/.claude/worktrees/agent-1'], kept: [{ path: '/c/.claude/worktrees/agent-2', reason: 'uncommitted changes' }], failed: [{ path: '/w/c-agent-3', error: 'survived removal' }] }, true);
+  assert.strictEqual(out, [
+    '## Cleaned up subagent worktrees — 1 would be removed, 1 kept, 1 failed',
+    '',
+    '- would remove /c/.claude/worktrees/agent-1',
+    '- kept /c/.claude/worktrees/agent-2 — uncommitted changes',
+    '- FAILED /w/c-agent-3 — survived removal',
+  ].join('\n'));
+  assert.strictEqual(renderCleanup({}), null);
+});

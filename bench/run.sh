@@ -1,0 +1,362 @@
+#!/usr/bin/env bash
+# Regression check: run both gadfly arms on the CRB bench and score the result.
+#
+# Usage:
+#   bench/run.sh [--dry-run] [--judge] [--help]
+#
+# MUST be run from the gadfly repository root, or any working directory;
+# the script resolves its own location.
+#
+# Prerequisites:
+#   - type40 installed and on PATH
+#   - python3 3.12+ on PATH
+#   - Bench copy at ~/.local/share/type40-reference/bench/
+#   - One-time login per config folder (see README.md)
+#
+# Environment (all optional):
+#   BASELINE_CONFIG_DIR   config dir for the baseline arm
+#                         (default: ${XDG_STATE_HOME:-~/.local/state}/gadfly-bench/baseline)
+#   CANDIDATE_CONFIG_DIR  config dir for the candidate arm
+#                         (default: ${XDG_STATE_HOME:-~/.local/state}/gadfly-bench/candidate)
+#   BENCH_DIR             path to bench copy
+#                         (default: ~/.local/share/type40-reference/bench)
+#   OPENROUTER_API_KEY    judge API key (required for the full run)
+
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+GADFLY_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
+# The candidate subject is keyed by the checkout's commit, so a run of a new
+# revision never reuses run_variance records of an earlier one. A resumed run
+# of the same commit still picks up where it stopped.
+
+BENCH_DIR="${BENCH_DIR:-${HOME}/.local/share/type40-reference/bench}"
+STATE_ROOT="${XDG_STATE_HOME:-${HOME}/.local/state}/gadfly-bench"
+BASELINE_CONFIG_DIR="${BASELINE_CONFIG_DIR:-${STATE_ROOT}/baseline}"
+CANDIDATE_CONFIG_DIR="${CANDIDATE_CONFIG_DIR:-${STATE_ROOT}/candidate}"
+
+HARNESS="${BENCH_DIR}/evals/harness"
+CASES_FILE="${SCRIPT_DIR}/cases.txt"
+
+DRY_RUN=0
+
+usage() {
+    cat <<'EOF'
+bench/run.sh [--dry-run] [--judge] [--help]
+
+Run the gadfly regression check on the CRB bench.
+
+  --dry-run   Run one case per arm, verify skill loading, then stop.
+              The full run proceeds only after a passing dry run.
+  --judge     After the runs and the export, also run the judge and the
+              pass rule. The judge calls Claude Opus 4.5 through OpenRouter,
+              which is billed per token. Without this flag, run.sh stops
+              after the export and prints the judge and score commands.
+  --help      Print this message and exit.
+
+Reads cases from bench/cases.txt (16 cases).
+Writes run outputs to the bench variance workspace.
+Writes benchmark_data.json under the bench crb-run workspace.
+The judge step (--judge only) requires OPENROUTER_API_KEY.
+EOF
+}
+
+for arg in "$@"; do
+    case "$arg" in
+        --help|-h) usage; exit 0 ;;
+        --dry-run) DRY_RUN=1 ;;
+        --judge) RUN_JUDGE=1 ;;
+        *) echo "run.sh: unknown argument: $arg" >&2; exit 1 ;;
+    esac
+done
+
+# Never bill per token.
+unset EVAL_ANTHROPIC_API_KEY
+unset GADFLY_OVERLAY
+
+# ---------------------------------------------------------------------------
+# Guard: refuse the user's primary config dir
+# ---------------------------------------------------------------------------
+PRIMARY_CLAUDE="${HOME}/.claude"
+primary_real="$(realpath "${PRIMARY_CLAUDE}" 2>/dev/null || echo "${PRIMARY_CLAUDE}")"
+
+for dir in "${BASELINE_CONFIG_DIR}" "${CANDIDATE_CONFIG_DIR}"; do
+    dir_real="$(realpath "${dir}" 2>/dev/null || echo "${dir}")"
+    if [ "${dir_real}" = "${primary_real}" ]; then
+        echo "run.sh: ${dir} is the primary Claude config folder." >&2
+        echo "  Set BASELINE_CONFIG_DIR / CANDIDATE_CONFIG_DIR to isolated folders." >&2
+        exit 1
+    fi
+done
+
+# ---------------------------------------------------------------------------
+# Prepare config dirs
+# ---------------------------------------------------------------------------
+mkdir -p "${BASELINE_CONFIG_DIR}/agents"
+mkdir -p "${CANDIDATE_CONFIG_DIR}"
+
+# Copy the three dotclaude reviewer agents at 68c6c35 into the baseline config.
+# TODO(verify): confirm which three agents gadfly-review-local needs at this
+# commit. reviewer.md is required. verifier.md and codebase-reviewer.md are
+# included as the most likely other two; remove any that cause preflight errors.
+for agent in reviewer verifier codebase-reviewer; do
+    git -C "${HOME}/.dotclaude" show "68c6c35:agents/${agent}.md" \
+        > "${BASELINE_CONFIG_DIR}/agents/${agent}.md" 2>/dev/null || {
+        echo "run.sh: WARNING: could not read 68c6c35:agents/${agent}.md from ~/.dotclaude" >&2
+    }
+done
+
+# ---------------------------------------------------------------------------
+# Write candidate settings.json (merge into existing if present)
+# ---------------------------------------------------------------------------
+CANDIDATE_SETTINGS="${CANDIDATE_CONFIG_DIR}/settings.json"
+python3 - "${CANDIDATE_SETTINGS}" "${GADFLY_DIR}" <<'PYEOF'
+import json, sys
+path, gadfly_dir = sys.argv[1], sys.argv[2]
+import pathlib
+p = pathlib.Path(path)
+existing = json.loads(p.read_text()) if p.is_file() else {}
+existing.setdefault("extraKnownMarketplaces", {})
+existing["extraKnownMarketplaces"]["gadfly-bench"] = {
+    "source": {"source": "directory", "path": gadfly_dir}
+}
+existing.setdefault("enabledPlugins", {})
+existing["enabledPlugins"]["gadfly@gadfly-bench"] = True
+p.parent.mkdir(parents=True, exist_ok=True)
+p.write_text(json.dumps(existing, indent=2) + "\n")
+PYEOF
+
+# ---------------------------------------------------------------------------
+# Build temp subjects.json with absolute paths
+# ---------------------------------------------------------------------------
+if [[ -n "$(git -C "${GADFLY_DIR}" status --porcelain --untracked-files=all)" ]]; then
+    echo "run.sh: the gadfly checkout has uncommitted or untracked files; commit or remove them first, because the candidate is keyed by its commit and the skills discover files by listing folders." >&2
+    exit 1
+fi
+CANDIDATE_ID="gadfly-candidate-$(git -C "${GADFLY_DIR}" rev-parse --short=12 HEAD)"
+
+SUBJECTS_TMP="$(mktemp /tmp/gadfly-bench-subjects.XXXXXX.json)"
+trap 'rm -f "${SUBJECTS_TMP}"' EXIT
+
+python3 - "${SCRIPT_DIR}/subjects.json" "${GADFLY_DIR}" "${BENCH_DIR}" "${SUBJECTS_TMP}" "${CANDIDATE_ID}" <<'PYEOF'
+import json, sys
+src, gadfly_dir, bench_dir, out, candidate_id = sys.argv[1:]
+data = json.loads(open(src).read())
+for s in data["subjects"]:
+    if s.get("id") == "gadfly-candidate":
+        s["id"] = candidate_id
+    if "install" in s:
+        s["install"] = s["install"].replace("__GADFLY_DIR__", gadfly_dir)
+        # Resolve bench-relative paths to absolute
+        import pathlib
+        p = pathlib.Path(s["install"])
+        if not p.is_absolute():
+            p = pathlib.Path(bench_dir) / s["install"]
+        s["install"] = str(p)
+open(out, "w").write(json.dumps(data, indent=2) + "\n")
+PYEOF
+
+# ---------------------------------------------------------------------------
+# Build --case flags from cases.txt
+# ---------------------------------------------------------------------------
+mapfile -t CASES < "${CASES_FILE}"
+CASE_ARGS=()
+for c in "${CASES[@]}"; do
+    [[ -z "${c}" ]] && continue
+    CASE_ARGS+=(--case "${c}")
+done
+
+# Pilot and large manifests each contain a subset of the 16 cases.
+# run_variance.py filters --case ids against the loaded manifest, so passing
+# all 16 --case flags to each manifest silently selects only the matching ones.
+# This requires two calls per arm instead of the one the design describes.
+# TODO(verify): confirm whether a combined manifest exists that covers all 16.
+MANIFESTS=("evals/corpus/crb-pilot.json" "evals/corpus/crb-large.json")
+
+RUN_LABEL="gadfly-bench-$(date +%Y%m%d-%H%M%S)"
+export RUN_LABEL
+
+# ---------------------------------------------------------------------------
+# run_one_arm: run_variance.py for one subject across both manifests
+# ---------------------------------------------------------------------------
+run_one_arm() {
+    local subject_id="$1"
+    local config_dir="$2"
+    local runs="$3"
+
+    echo "=== arm: ${subject_id} (config: ${config_dir}) ===" >&2
+
+    for manifest in "${MANIFESTS[@]}"; do
+        echo "--- manifest: ${manifest} ---" >&2
+        CLAUDE_CONFIG_DIR="${config_dir}" python3 "${HARNESS}/run_variance.py" \
+            --subjects "${SUBJECTS_TMP}" \
+            --subject "${subject_id}" \
+            --runs "${runs}" \
+            --manifest "${manifest}" \
+            --skip-complete \
+            "${CASE_ARGS[@]}"
+    done
+}
+
+# ---------------------------------------------------------------------------
+# Dry run
+# ---------------------------------------------------------------------------
+if [ "${DRY_RUN}" = "1" ]; then
+    echo "=== DRY RUN ===" >&2
+
+    # One case, one run per arm.
+    DRY_CASE="${CASES[0]}"
+    DRY_CASE_ARGS=(--case "${DRY_CASE}")
+
+    VARIANCE_WS="${BENCH_DIR}/evals/.workspace/variance"
+
+    # Find the manifest that holds the dry-run case.
+    DRY_MANIFEST=""
+    for manifest in "${MANIFESTS[@]}"; do
+        if python3 -c "
+import json, sys
+from pathlib import Path
+mf = json.load(open(Path(sys.argv[1]) / sys.argv[2]))
+sys.exit(0 if sys.argv[3] in {c['id'] for c in mf.get('cases', [])} else 1)
+" "${BENCH_DIR}" "${manifest}" "${DRY_CASE}"; then
+            DRY_MANIFEST="${manifest}"
+            break
+        fi
+    done
+    if [ -z "${DRY_MANIFEST}" ]; then
+        echo "run.sh: DRY RUN FAIL: case ${DRY_CASE} is in no manifest: ${MANIFESTS[*]}" >&2
+        exit 1
+    fi
+
+    declare -A ARM_START ARM_END
+    for arm_info in "gadfly-baseline-68c6c35:${BASELINE_CONFIG_DIR}" "${CANDIDATE_ID}:${CANDIDATE_CONFIG_DIR}"; do
+        subj="${arm_info%%:*}"
+        cfgdir="${arm_info##*:}"
+        echo "--- dry run: ${subj} ---" >&2
+        ARM_START[${subj}]="$(date +%s)"
+        if ! CLAUDE_CONFIG_DIR="${cfgdir}" python3 "${HARNESS}/run_variance.py" \
+                --subjects "${SUBJECTS_TMP}" \
+                --subject "${subj}" \
+                --runs 1 \
+                --manifest "${DRY_MANIFEST}" \
+                "${DRY_CASE_ARGS[@]}"; then
+            echo "run.sh: DRY RUN FAIL: run_variance.py failed for ${subj}" >&2
+            exit 1
+        fi
+        ARM_END[${subj}]="$(date +%s)"
+    done
+
+    verify_dry_run() {
+        local subject_id="$1"
+        local expected_skill_marker="$2"
+        local overlay_check="$3"
+
+        local run_md="${VARIANCE_WS}/${subject_id}/${DRY_CASE}/delegated/run-1.md"
+        if [ ! -f "${run_md}" ]; then
+            echo "run.sh: DRY RUN FAIL: no output at ${run_md}" >&2
+            return 1
+        fi
+
+        # Evidence no prompt contains: a Skill tool_use in this arm's type40 runs.
+        if ! python3 "${SCRIPT_DIR}/skill_call.py" --since "${ARM_START[${subject_id}]}" \
+                --until "$(( ${ARM_END[${subject_id}]} + 5 ))" --skill "${expected_skill_marker}" >/dev/null; then
+            # Check whether the run used the default config dir
+            local run_json="${run_md%.md}.json"
+            local run_config
+            run_config="$(python3 -c "import json,sys; r=json.load(open(sys.argv[1])); print(r.get('config',''))" "${run_json}" 2>/dev/null || echo "")"
+            local primary_real
+            primary_real="$(realpath "${HOME}/.claude" 2>/dev/null || echo "${HOME}/.claude")"
+            if [ "${run_config}" = "${primary_real}" ] || [ "${run_config}" = "${HOME}/.claude" ]; then
+                echo "run.sh: DRY RUN FAIL: ${subject_id} ran with the default config folder." >&2
+                echo "  type40 run dropped CLAUDE_CONFIG_DIR. This needs a type40 run option." >&2
+                echo "  (This is a type40 change that blocks migration step 2.)" >&2
+            else
+                echo "run.sh: DRY RUN FAIL: ${subject_id} did not load the expected skill." >&2
+                echo "  No Skill call to '${expected_skill_marker}' in the type40 run events for this arm." >&2
+                echo "  Config dir was: ${run_config}" >&2
+                echo "  The plugin likely was not installed in that folder." >&2
+                echo "  Run an interactive Claude Code session with:" >&2
+                echo "    CLAUDE_CONFIG_DIR=${CANDIDATE_CONFIG_DIR} claude" >&2
+                echo "  then: /plugin marketplace add ${GADFLY_DIR}" >&2
+                echo "  then: /plugin install gadfly@gadfly-bench" >&2
+                echo "  Then re-run bench/run.sh --dry-run." >&2
+            fi
+            return 1
+        fi
+
+        if [ "${overlay_check}" = "1" ]; then
+            if ! grep -q "overlay: none" "${run_md}"; then
+                echo "run.sh: DRY RUN FAIL: candidate output does not contain 'overlay: none'." >&2
+                echo "  Only the new gadfly skill writes this. Check the plugin loaded correctly." >&2
+                return 1
+            fi
+        fi
+
+        echo "DRY RUN OK: ${subject_id}" >&2
+        return 0
+    }
+
+    verify_dry_run "gadfly-baseline-68c6c35" "gadfly-review-local" "0" || exit 1
+    verify_dry_run "${CANDIDATE_ID}" "gadfly:gadfly-review-local" "1" || exit 1
+
+    echo "=== DRY RUN PASSED ===" >&2
+    exit 0
+fi
+
+# ---------------------------------------------------------------------------
+# Full run: dry run first, then all cases
+# ---------------------------------------------------------------------------
+echo "Running dry run before full sweep..." >&2
+"${BASH_SOURCE[0]}" --dry-run || {
+    echo "run.sh: dry run failed — aborting full run." >&2
+    exit 1
+}
+
+echo "=== FULL RUN ===" >&2
+run_one_arm "gadfly-baseline-68c6c35" "${BASELINE_CONFIG_DIR}" 3
+run_one_arm "${CANDIDATE_ID}" "${CANDIDATE_CONFIG_DIR}" 3
+
+# ---------------------------------------------------------------------------
+# Export, judge, and score
+# ---------------------------------------------------------------------------
+echo "=== EXPORT ===" >&2
+python3 "${SCRIPT_DIR}/export.py" \
+    --bench-dir "${BENCH_DIR}" \
+    --gadfly-dir "${GADFLY_DIR}" \
+    --label "${RUN_LABEL}" \
+    --candidate-id "${CANDIDATE_ID}" \
+    --cases "${CASES_FILE}"
+
+# Judge via OpenRouter (requires OPENROUTER_API_KEY). The judge model is
+# Claude, billed per token, so it runs only on an explicit --judge.
+if [[ -z "${RUN_JUDGE:-}" ]]; then
+    echo "=== STOPPED BEFORE THE JUDGE ===" >&2
+    echo "The judge calls Claude through OpenRouter, billed per token. Run it only on the engineer's decision:" >&2
+    echo "  python3 ${HARNESS}/crb_judge.py --label ${RUN_LABEL} --transport http" >&2
+    echo "Then rerun with --judge, or run bench/pass_rule.py on the judge's results." >&2
+    exit 0
+fi
+# crb_judge.py --label reads from bench crb-run workspace.
+echo "=== JUDGE ===" >&2
+echo "Command: python3 ${HARNESS}/crb_judge.py --label ${RUN_LABEL} --transport http" >&2
+python3 "${HARNESS}/crb_judge.py" \
+    --label "${RUN_LABEL}" \
+    --transport http
+
+# Score by D5 rule.
+echo "=== SCORE ===" >&2
+JUDGE_SLUG="$(python3 -c "
+import sys
+sys.path.insert(0, '${HARNESS}')
+import crb_judge, crb_score
+model = crb_judge.MODEL
+slug = model.replace('/', '_') + '-batched-http'
+print(slug)
+")"
+EVAL_DIR="${BENCH_DIR}/evals/.workspace/crb-run/${RUN_LABEL}/results/${JUDGE_SLUG}"
+
+python3 "${SCRIPT_DIR}/pass_rule.py" \
+    --eval-dir "${EVAL_DIR}" \
+    --bench-dir "${BENCH_DIR}" \
+    --candidate-id "${CANDIDATE_ID}" \
+    --cases "${CASES_FILE}"

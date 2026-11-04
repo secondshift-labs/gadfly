@@ -1,0 +1,175 @@
+#!/usr/bin/env python3
+"""Build a crb_judge-compatible benchmark_data.json from gadfly bench run records.
+
+Each of the three runs for each subject becomes its own tool entry, so the
+judge treats runs independently and pass_rule.py can compute per-run F1.
+
+Output: {bench_crb_run_workspace}/{label}/results/benchmark_data.json
+
+Usage:
+    python3 bench/export.py --bench-dir ~/.local/share/type40-reference/bench \\
+        --gadfly-dir /path/to/gadfly --label gadfly-bench-20260101-120000 \\
+        --cases bench/cases.txt
+"""
+import argparse
+import json
+import re
+import sys
+from pathlib import Path
+
+SUBJECTS = ["gadfly-baseline-68c6c35", "gadfly-candidate"]
+RUNS = 3
+ARM = "delegated"
+FENCED = re.compile(r"```.*?```", re.DOTALL)
+PROSE_FLOOR = 500
+
+
+def _captured_prose(md_path: Path) -> str | None:
+    """Full review text from the .md file, or None when only a manifest remains."""
+    if not md_path.is_file():
+        return None
+    body = md_path.read_text()
+    return body if len(FENCED.sub("", body).strip()) >= PROSE_FLOOR else None
+
+
+def _review_comments_from_record(record: dict) -> list[dict]:
+    """Fallback: one comment per finding title when no prose is captured."""
+    out = []
+    for f in record.get("findings") or []:
+        body = f.get("title") or f.get("text") or ""
+        label = f.get("label", "")
+        if label:
+            body = f"[{label}] {body}"
+        out.append({"path": f.get("file") or "", "line": f.get("line"),
+                    "body": body, "created_at": None})
+    return out
+
+
+def load_cases(cases_file: Path, bench_dir: Path) -> list[dict]:
+    """All 16 case entries from the bench corpus manifests."""
+    sys.path.insert(0, str(bench_dir / "evals" / "harness"))
+    import corpus  # noqa: PLC0415 (bench harness, not a package dep)
+    case_ids = {l.strip() for l in cases_file.read_text().splitlines() if l.strip()}
+    result = []
+    seen = set()
+    for mf_name in ("evals/corpus/crb-pilot.json", "evals/corpus/crb-large.json"):
+        mf = bench_dir / mf_name
+        if not mf.is_file():
+            continue
+        for c in corpus.load_manifest(mf):
+            if c["id"] in case_ids and c["id"] not in seen:
+                result.append(c)
+                seen.add(c["id"])
+    missing = case_ids - seen
+    if missing:
+        print(f"export.py: WARNING: cases not found in manifests: {sorted(missing)}",
+              file=sys.stderr)
+    return result
+
+
+def load_golden(cases: list[dict], bench_dir: Path) -> dict[str, list]:
+    """Golden comments keyed by case id, read from the pinned CRB clone."""
+    sys.path.insert(0, str(bench_dir / "evals" / "harness"))
+    import crb  # noqa: PLC0415
+    # golden_comments() reads from the clone and keys by case id.
+    # It needs the manifest to build the url->id mapping. Use crb-pilot first;
+    # the large cases share the same golden sources as their pilot counterparts.
+    # TODO(verify): confirm that crb.golden_comments() covers -pad cases
+    # (they share the golden_url with the non-pad case, so they should map).
+    combined = {}
+    for mf_name in ("evals/corpus/crb-pilot.json", "evals/corpus/crb-large.json"):
+        mf = bench_dir / mf_name
+        if not mf.is_file():
+            continue
+        combined.update(crb.golden_comments(str(mf)))
+    return combined
+
+
+def case_key(url: str, case_id: str) -> str:
+    """The export key for one case.
+
+    Pad cases share a golden_url with their source case, so the URL alone would
+    let one case overwrite another. The judge treats the key as opaque.
+    """
+    return f"{url}#{case_id}"
+
+
+def build_export(cases: list[dict], golden: dict, variance_ws: Path,
+                 subjects: list[str] | None = None) -> dict:
+    """Build benchmark_data.json content, one entry per case and one tool per (subject, run)."""
+    subjects = subjects or SUBJECTS
+    data: dict[str, dict] = {}
+    for case in cases:
+        url = case["golden_url"]
+        entry = {
+            "pr_title": case.get("title", ""),
+            "original_url": case.get("original_url"),
+            "source_repo": case.get("golden_source", "").removesuffix(".json"),
+            "golden_comments": golden.get(case["id"], []),
+            "golden_source_file": case.get("golden_source", ""),
+            "az_comment": case.get("az_comment"),
+            "reviews": [],
+        }
+        for subject in subjects:
+            for run_no in range(1, RUNS + 1):
+                tool = f"{subject}-run{run_no}"
+                run_json = variance_ws / subject / case["id"] / ARM / f"run-{run_no}.json"
+                run_md = run_json.with_suffix(".md")
+                if not run_json.is_file():
+                    print(f"export.py: missing {run_json}", file=sys.stderr)
+                    continue
+                record = json.loads(run_json.read_text())
+                if record.get("findings") is None or record.get("is_error"):
+                    print(f"export.py: skipping failed run {tool}/{case['id']}",
+                          file=sys.stderr)
+                    continue
+                prose = _captured_prose(run_md)
+                if prose:
+                    review_comments = [{"path": None, "line": None,
+                                        "body": prose, "created_at": None}]
+                else:
+                    review_comments = _review_comments_from_record(record)
+                entry["reviews"].append({
+                    "tool": tool,
+                    "repo_name": case["id"],
+                    "pr_url": url,
+                    "review_comments": review_comments,
+                })
+        key = case_key(url, case["id"])
+        if key in data:
+            raise SystemExit(f"export.py: duplicate case {case['id']}")
+        data[key] = entry
+    return data
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument("--bench-dir", required=True, type=Path)
+    ap.add_argument("--gadfly-dir", required=True, type=Path)
+    ap.add_argument("--label", required=True)
+    ap.add_argument("--cases", required=True, type=Path)
+    ap.add_argument("--candidate-id", default="gadfly-candidate",
+                    help="the candidate subject id, which run.sh keys by commit")
+    args = ap.parse_args()
+
+    bench_dir = args.bench_dir.expanduser().resolve()
+    variance_ws = bench_dir / "evals" / ".workspace" / "variance"
+    crb_run_ws = bench_dir / "evals" / ".workspace" / "crb-run"
+
+    cases = load_cases(args.cases, bench_dir)
+    golden = load_golden(cases, bench_dir)
+    data = build_export(cases, golden, variance_ws, [SUBJECTS[0], args.candidate_id])
+
+    out_dir = crb_run_ws / args.label / "results"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    out_path = out_dir / "benchmark_data.json"
+    out_path.write_text(json.dumps(data, indent=2) + "\n")
+
+    tools = {r["tool"] for entry in data.values() for r in entry["reviews"]}
+    print(f"export.py: wrote {len(data)} cases, {len(tools)} tools to {out_path}",
+          file=sys.stderr)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

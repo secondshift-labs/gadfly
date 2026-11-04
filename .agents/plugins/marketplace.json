@@ -1,0 +1,17 @@
+{
+  "name": "gadfly",
+  "interface": {
+    "displayName": "Gadfly"
+  },
+  "plugins": [
+    {
+      "name": "gadfly",
+      "source": "./",
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "Productivity"
+    }
+  ]
+}

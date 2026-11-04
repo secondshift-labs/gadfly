@@ -1,0 +1,15 @@
+[tools]
+node = "22"
+python = "3.12"
+
+[tasks.check]
+description = "Run the package check, its tests, and the batch script tests"
+run = [
+  "python3 scripts/check_package.py",
+  "python3 -m unittest discover -s tests -p '*_test.py'",
+  "node --test 'skills/gadfly-review-batch/scripts/lib/*.test.js'",
+]
+
+[tasks.bench]
+description = "Run the CRB regression check (costs real money; read bench/README.md first)"
+run = "bench/run.sh"

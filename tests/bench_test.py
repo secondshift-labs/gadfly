@@ -1,0 +1,325 @@
+"""Unit tests for bench/export.py and bench/pass_rule.py."""
+import importlib.util
+import json
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parents[1]
+BENCH = REPO / "bench"
+
+
+def _load(name: str, path: Path):
+    spec = importlib.util.spec_from_file_location(name, path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+export = _load("export", BENCH / "export.py")
+pass_rule = _load("pass_rule", BENCH / "pass_rule.py")
+
+
+# ---------------------------------------------------------------------------
+# Helpers
+# ---------------------------------------------------------------------------
+
+def _make_record(findings=None, is_error=False, cost_usd=None):
+    return {
+        "case": "test-case",
+        "arm": "delegated",
+        "run": 1,
+        "subject": "gadfly-baseline-68c6c35",
+        "exit": 0,
+        "is_error": is_error,
+        "cost_usd": cost_usd,
+        "findings": findings,
+    }
+
+
+def _make_evaluations(baseline_tp, baseline_fp, baseline_fn,
+                      candidate_tp, candidate_fp, candidate_fn,
+                      url="https://github.com/example/repo/pull/1",
+                      runs=3):
+    """Build a minimal evaluations.json structure for three runs each."""
+    entry = {}
+    for run_no in range(1, runs + 1):
+        entry[f"gadfly-baseline-68c6c35-run{run_no}"] = {
+            "skipped": False,
+            "tp": baseline_tp,
+            "fp": baseline_fp,
+            "fn": baseline_fn,
+            "precision": baseline_tp / (baseline_tp + baseline_fp) if (baseline_tp + baseline_fp) else 0.0,
+            "recall": baseline_tp / (baseline_tp + baseline_fn) if (baseline_tp + baseline_fn) else 0.0,
+            "true_positives": [{"golden_comment": f"finding-{i}"}
+                               for i in range(baseline_tp)],
+            "false_positives": [],
+            "false_negatives": [],
+        }
+        entry[f"gadfly-candidate-run{run_no}"] = {
+            "skipped": False,
+            "tp": candidate_tp,
+            "fp": candidate_fp,
+            "fn": candidate_fn,
+            "precision": candidate_tp / (candidate_tp + candidate_fp) if (candidate_tp + candidate_fp) else 0.0,
+            "recall": candidate_tp / (candidate_tp + candidate_fn) if (candidate_tp + candidate_fn) else 0.0,
+            "true_positives": [{"golden_comment": f"finding-{i}"}
+                               for i in range(candidate_tp)],
+            "false_positives": [],
+            "false_negatives": [],
+        }
+    return {f"{url}#test-case": entry}
+
+
+# ---------------------------------------------------------------------------
+# export.py tests
+# ---------------------------------------------------------------------------
+
+class TestCapturedProse(unittest.TestCase):
+
+    def test_prose_returned_when_long_enough(self):
+        body = "This is a code review. " * 40  # > 500 chars outside fences
+        result = export._captured_prose.__wrapped__(body) if hasattr(
+            export._captured_prose, "__wrapped__") else None
+        # Call directly by writing a temp file
+        with tempfile.NamedTemporaryFile(suffix=".md", mode="w", delete=False) as f:
+            f.write(body)
+            tmp = Path(f.name)
+        try:
+            result = export._captured_prose(tmp)
+            self.assertEqual(result, body)
+        finally:
+            tmp.unlink()
+
+    def test_prose_none_when_only_fence(self):
+        body = "```json\n{\"findings\": []}\n```\n"
+        with tempfile.NamedTemporaryFile(suffix=".md", mode="w", delete=False) as f:
+            f.write(body)
+            tmp = Path(f.name)
+        try:
+            result = export._captured_prose(tmp)
+            self.assertIsNone(result)
+        finally:
+            tmp.unlink()
+
+    def test_prose_none_for_missing_file(self):
+        result = export._captured_prose(Path("/nonexistent/path.md"))
+        self.assertIsNone(result)
+
+
+class TestReviewCommentsFromRecord(unittest.TestCase):
+
+    def test_builds_comments_from_findings(self):
+        record = _make_record(findings=[
+            {"file": "foo.py", "line": 10, "label": "issue", "title": "Bug A"},
+            {"file": "bar.py", "line": None, "label": "suggestion", "title": "Suggestion B"},
+        ])
+        comments = export._review_comments_from_record(record)
+        self.assertEqual(len(comments), 2)
+        self.assertIn("Bug A", comments[0]["body"])
+        self.assertIn("issue", comments[0]["body"])
+        self.assertIsNone(comments[0]["created_at"])
+
+    def test_empty_findings(self):
+        record = _make_record(findings=[])
+        self.assertEqual(export._review_comments_from_record(record), [])
+
+
+CASE = {
+    "id": "test-case",
+    "golden_url": "https://github.com/example/repo/pull/1",
+    "title": "Test PR",
+    "original_url": None,
+    "golden_source": "example.json",
+    "az_comment": None,
+}
+KEY = "https://github.com/example/repo/pull/1#test-case"
+
+
+class TestBuildExport(unittest.TestCase):
+
+    def _make_run_files(self, tmp: Path, subject: str, case_id: str,
+                        run_no: int, findings=None, prose=None):
+        arm_dir = tmp / subject / case_id / "delegated"
+        arm_dir.mkdir(parents=True, exist_ok=True)
+        record = _make_record(findings=findings or [
+            {"file": "f.py", "line": 1, "label": "issue", "title": "Title"}
+        ])
+        record["subject"] = subject
+        (arm_dir / f"run-{run_no}.json").write_text(json.dumps(record))
+        md_body = prose or ("This is a review. " * 40)
+        (arm_dir / f"run-{run_no}.md").write_text(md_body)
+
+    def _all_runs(self, ws, case_id, subjects=export.SUBJECTS):
+        for subject in subjects:
+            for run_no in range(1, export.RUNS + 1):
+                self._make_run_files(ws, subject, case_id, run_no)
+
+    def test_builds_one_tool_per_run(self):
+        with tempfile.TemporaryDirectory() as tmp_str:
+            ws = Path(tmp_str)
+            self._all_runs(ws, "test-case")
+            data = export.build_export([CASE], {}, ws)
+            tools = {r["tool"] for r in data[KEY]["reviews"]}
+            self.assertEqual(len(tools), 6)
+            self.assertIn("gadfly-baseline-68c6c35-run1", tools)
+            self.assertIn("gadfly-candidate-run3", tools)
+
+    def test_cases_sharing_a_url_stay_separate(self):
+        with tempfile.TemporaryDirectory() as tmp_str:
+            ws = Path(tmp_str)
+            pad = {**CASE, "id": "test-case-pad"}
+            self._all_runs(ws, "test-case")
+            self._all_runs(ws, "test-case-pad")
+            data = export.build_export([CASE, pad], {}, ws)
+            self.assertEqual(sorted(data), [KEY, KEY + "-pad"])
+            self.assertEqual({r["repo_name"] for r in data[KEY + "-pad"]["reviews"]}, {"test-case-pad"})
+
+    def test_candidate_id_names_the_tools(self):
+        with tempfile.TemporaryDirectory() as tmp_str:
+            ws = Path(tmp_str)
+            subjects = ["gadfly-baseline-68c6c35", "gadfly-candidate-abc123"]
+            self._all_runs(ws, "test-case", subjects)
+            data = export.build_export([CASE], {}, ws, subjects)
+            tools = {r["tool"] for r in data[KEY]["reviews"]}
+            self.assertIn("gadfly-candidate-abc123-run2", tools)
+
+    def test_skips_failed_run(self):
+        with tempfile.TemporaryDirectory() as tmp_str:
+            ws = Path(tmp_str)
+            arm_dir = ws / "gadfly-baseline-68c6c35" / "test-case" / "delegated"
+            arm_dir.mkdir(parents=True, exist_ok=True)
+            (arm_dir / "run-1.json").write_text(json.dumps(_make_record(findings=None, is_error=True)))
+            (arm_dir / "run-1.md").write_text("")
+            for run_no in [2, 3]:
+                self._make_run_files(ws, "gadfly-baseline-68c6c35", "test-case", run_no)
+            for run_no in range(1, export.RUNS + 1):
+                self._make_run_files(ws, "gadfly-candidate", "test-case", run_no)
+            data = export.build_export([CASE], {}, ws)
+            tools = {r["tool"] for r in data[KEY]["reviews"]}
+            self.assertEqual(len(tools), 5)
+            self.assertNotIn("gadfly-baseline-68c6c35-run1", tools)
+
+
+# ---------------------------------------------------------------------------
+# pass_rule.py tests
+# ---------------------------------------------------------------------------
+
+class TestF1(unittest.TestCase):
+
+    def test_perfect(self):
+        self.assertAlmostEqual(pass_rule.f1(5, 0, 0), 1.0)
+
+    def test_zero_tp(self):
+        self.assertAlmostEqual(pass_rule.f1(0, 3, 2), 0.0)
+
+    def test_typical(self):
+        # tp=3 fp=1 fn=1 -> F1 = 3 / (3 + 0.5*2) = 3/4 = 0.75
+        self.assertAlmostEqual(pass_rule.f1(3, 1, 1), 0.75)
+
+    def test_all_zero(self):
+        self.assertAlmostEqual(pass_rule.f1(0, 0, 0), 0.0)
+
+
+class TestStddev(unittest.TestCase):
+
+    def test_zero_variance(self):
+        self.assertAlmostEqual(pass_rule._stddev([0.5, 0.5, 0.5]), 0.0)
+
+    def test_single_value(self):
+        self.assertAlmostEqual(pass_rule._stddev([0.5]), 0.0)
+
+    def test_typical(self):
+        # [0.4, 0.5, 0.6] -> mean=0.5, sum_sq_dev=0.02, var=0.01, sd=0.1
+        self.assertAlmostEqual(pass_rule._stddev([0.4, 0.5, 0.6]), 0.1)
+
+
+BASE, CAND = "gadfly-baseline-68c6c35", "gadfly-candidate"
+
+
+class TestPerRunF1s(unittest.TestCase):
+    def test_computes_per_run_means(self):
+        cases = pass_rule.by_case(_make_evaluations(4, 1, 1, 3, 1, 2))
+        means = pass_rule.per_run_f1s(cases, ["test-case"], BASE)
+        self.assertEqual(len(means), 3)
+        self.assertAlmostEqual(means[0], pass_rule.f1(4, 1, 1))
+
+
+class TestPassRule(unittest.TestCase):
+    def _main(self, evaluations, cases_lines=("test-case",)):
+        with tempfile.TemporaryDirectory() as tmp_str:
+            tmp = Path(tmp_str)
+            (tmp / "evaluations.json").write_text(json.dumps(evaluations))
+            (tmp / "cases.txt").write_text("\n".join(cases_lines) + "\n")
+            argv = sys.argv
+            sys.argv = ["pass_rule.py", "--eval-dir", str(tmp), "--bench-dir", str(tmp),
+                        "--cases", str(tmp / "cases.txt")]
+            import io, contextlib
+            out = io.StringIO()
+            try:
+                with contextlib.redirect_stdout(out):
+                    code = pass_rule.main()
+            finally:
+                sys.argv = argv
+            return code, out.getvalue()
+
+    def test_pass_case(self):
+        code, out = self._main(_make_evaluations(4, 1, 1, 4, 1, 1))
+        self.assertEqual(code, 0, out)
+        self.assertIn("PASS", out)
+
+    def test_f1_drop_fail(self):
+        code, out = self._main(_make_evaluations(4, 0, 0, 1, 3, 3))
+        self.assertEqual(code, 1, out)
+
+    def test_lost_finding_fail(self):
+        evaluations = _make_evaluations(2, 0, 0, 2, 0, 0)
+        entry = evaluations[KEY]
+        for run_no in range(1, 4):
+            entry[f"{CAND}-run{run_no}"]["true_positives"] = [{"golden_comment": "finding-0"}]
+        lost = pass_rule.find_lost_findings(pass_rule.by_case(evaluations), ["test-case"], BASE, CAND)
+        self.assertEqual(lost, [{"case": "test-case", "missing_findings": ["finding-1"]}])
+        code, _ = self._main(evaluations)
+        self.assertEqual(code, 1)
+
+    def test_no_lost_findings_when_candidate_matches(self):
+        evaluations = _make_evaluations(2, 0, 0, 2, 0, 0)
+        self.assertEqual(pass_rule.find_lost_findings(pass_rule.by_case(evaluations), ["test-case"], BASE, CAND), [])
+
+    def test_empty_evaluations_are_incomplete(self):
+        code, out = self._main({})
+        self.assertEqual(code, 2, out)
+        self.assertIn("INCOMPLETE", out)
+
+    def test_missing_case_is_incomplete(self):
+        code, out = self._main(_make_evaluations(4, 1, 1, 4, 1, 1), ("test-case", "other-case"))
+        self.assertEqual(code, 2, out)
+        self.assertIn("other-case: no judge entry", out)
+
+    def test_missing_baseline_run_is_incomplete(self):
+        evaluations = _make_evaluations(4, 1, 1, 4, 1, 1)
+        del evaluations[KEY][f"{BASE}-run2"]
+        code, out = self._main(evaluations)
+        self.assertEqual(code, 2, out)
+
+    def test_skipped_candidate_run_is_incomplete(self):
+        evaluations = _make_evaluations(4, 1, 1, 4, 1, 1)
+        evaluations[KEY][f"{CAND}-run3"]["skipped"] = True
+        code, out = self._main(evaluations)
+        self.assertEqual(code, 2, out)
+
+
+class TestJudgeErrors(unittest.TestCase):
+    _main = TestPassRule._main
+
+    def test_judge_errors_are_incomplete(self):
+        evaluations = _make_evaluations(4, 1, 1, 4, 1, 1)
+        evaluations[KEY][f"{CAND}-run1"]["errors_count"] = 1
+        code, out = self._main(evaluations)
+        self.assertEqual(code, 2, out)
+        self.assertIn("judge reported errors", out)
+
+
+if __name__ == "__main__":
+    unittest.main()

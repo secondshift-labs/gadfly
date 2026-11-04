@@ -1,0 +1,25 @@
+{
+  "name": "gadfly",
+  "version": "3.0.0",
+  "description": "Code review for local changes, pull requests, whole repositories, and batches of PRs, with lens reviewers and a verifier panel.",
+  "license": "MIT",
+  "repository": "github:eriksaulnier/gadfly",
+  "keywords": [
+    "pi-package",
+    "skills",
+    "code-review"
+  ],
+  "scripts": {
+    "test": "node --test 'skills/gadfly-review-batch/scripts/lib/*.test.js'"
+  },
+  "pi": {
+    "skills": [
+      "./skills"
+    ],
+    "subagents": {
+      "agents": [
+        "./harnesses/pi/agents"
+      ]
+    }
+  }
+}

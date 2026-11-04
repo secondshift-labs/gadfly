@@ -1,0 +1,858 @@
+#!/usr/bin/env python3
+"""Tests for scripts/check_package.py.
+
+Each rule gets a failing and a passing fixture (temp dir trees).
+Deny-list entries each get a true-hit line and a clean line.
+Skill-rules cases port the relevant cases from dotclaude's test-skill-rules.py.
+"""
+import importlib.util
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+SCRIPT = Path(__file__).resolve().parent.parent / "scripts" / "check_package.py"
+
+
+def load_module():
+    spec = importlib.util.spec_from_file_location("check_package", SCRIPT)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+MOD = load_module()
+
+
+# ── fixture helpers ───────────────────────────────────────────────────────────
+
+def tmp():
+    return Path(tempfile.mkdtemp(prefix="chkpkg-"))
+
+
+def write(root, rel, content):
+    p = root / rel
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(content, encoding="utf-8")
+    return p
+
+
+def minimal_tree(root, skill_version="3.0.0"):
+    """Write the minimum valid package skeleton."""
+    write(root, "package.json", f'{{"name":"gadfly","version":"{skill_version}"}}\n')
+    write(root, ".claude-plugin/plugin.json", f'{{"name":"gadfly","version":"{skill_version}"}}\n')
+    write(root, ".codex-plugin/plugin.json", f'{{"name":"gadfly","version":"{skill_version}"}}\n')
+    write(root, "harnesses/codex/runtime.md",
+          "---\nharness: codex\nagent-adapters: none\n---\n\n# Codex\n")
+    write(root, "harnesses/claude/runtime.md",
+          "---\nharness: claude\nagent-adapters: none\n---\n\n# Claude\n")
+
+
+def skill_md(root, name, description="A short description.", body="Body.\n",
+             version="3.0.0", extra_fm=""):
+    content = (
+        f"---\nname: {name}\nversion: {version}\n"
+        f"{extra_fm}"
+        f"description: >-\n  {description}\n---\n\n# {name}\n\n{body}"
+    )
+    write(root, f"skills/{name}/SKILL.md", content)
+
+
+def run(root):
+    """Run the checker against root; return (exit_code, stdout_lines)."""
+    import io, contextlib
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        code = MOD.main.__wrapped__(root) if hasattr(MOD.main, "__wrapped__") else _run_main(root)
+    return code, out.getvalue().splitlines()
+
+
+def _run_main(root):
+    """Call main() with --root root by patching sys.argv."""
+    import sys as _sys
+    old = _sys.argv
+    _sys.argv = ["check_package.py", "--root", str(root)]
+    try:
+        import io, contextlib
+        code = None
+        try:
+            code = MOD.main()
+        except SystemExit as e:
+            code = e.code
+        return code if code is not None else 0
+    finally:
+        _sys.argv = old
+
+
+def failures_for(root):
+    """Return list of failure tuples from running all checks."""
+    fails = []
+    deny = MOD.load_deny_patterns(root)
+    MOD.check_paths(root, fails)
+    MOD.check_frontmatter(root, fails)
+    MOD.check_slot_link(root, fails)
+    MOD.check_adapters(root, fails)
+    MOD.check_deny(root, fails)
+    MOD.check_cap(root, fails)
+    MOD.check_version(root, fails)
+    MOD.check_skill_rules(root, deny, fails)
+    return fails
+
+
+def rule_fails(root, rule):
+    return [f for f in failures_for(root) if f[2] == rule]
+
+
+# ── rule 1: paths ─────────────────────────────────────────────────────────────
+
+class TestPaths(unittest.TestCase):
+    def test_missing_core_path_fails(self):
+        r = tmp()
+        minimal_tree(r)
+        skill_md(r, "alpha")
+        # Reference a core path that doesn't exist
+        write(r, "skills/alpha/SKILL.md",
+              "---\nname: alpha\nversion: 3.0.0\ndescription: >-\n  Fine.\n---\n\n"
+              "Read `core/references/nonexistent.md` now.\n")
+        fails = rule_fails(r, "paths")
+        self.assertTrue(any("nonexistent.md" in f[3] for f in fails), fails)
+
+    def test_existing_core_path_passes(self):
+        r = tmp()
+        minimal_tree(r)
+        skill_md(r, "alpha")
+        write(r, "core/references/real.md", "# real\n")
+        write(r, "skills/alpha/SKILL.md",
+              "---\nname: alpha\nversion: 3.0.0\ndescription: >-\n  Fine.\n---\n\n"
+              "Read `core/references/real.md` now.\n")
+        fails = rule_fails(r, "paths")
+        self.assertFalse(any("real.md" in f[3] for f in fails), fails)
+
+    def test_skill_sibling_ref_missing_fails(self):
+        r = tmp()
+        minimal_tree(r)
+        write(r, "skills/alpha/SKILL.md",
+              "---\nname: alpha\nversion: 3.0.0\ndescription: >-\n  Fine.\n---\n\n"
+              "Read `references/guide.md`.\n")
+        fails = rule_fails(r, "paths")
+        self.assertTrue(any("guide.md" in f[3] for f in fails), fails)
+
+    def test_skill_sibling_ref_exists_passes(self):
+        r = tmp()
+        minimal_tree(r)
+        write(r, "skills/alpha/references/guide.md", "# guide\n")
+        write(r, "skills/alpha/SKILL.md",
+              "---\nname: alpha\nversion: 3.0.0\ndescription: >-\n  Fine.\n---\n\n"
+              "Read `references/guide.md`.\n")
+        fails = rule_fails(r, "paths")
+        self.assertFalse(any("guide.md" in f[3] for f in fails), fails)
+
+    def test_placeholder_path_checks_prefix_only(self):
+        """A path with <agent> in it checks only up to the folder before it."""
+        r = tmp()
+        minimal_tree(r)
+        # agents/ exists (empty dir is fine — we check prefix)
+        (r / "agents").mkdir(exist_ok=True)
+        write(r, "skills/alpha/SKILL.md",
+              "---\nname: alpha\nversion: 3.0.0\ndescription: >-\n  Fine.\n---\n\n"
+              "Read `agents/<agent>.md`.\n")
+        fails = rule_fails(r, "paths")
+        self.assertFalse(any("<agent>" in f[3] for f in fails), fails)
+
+    def test_skill_dir_shared_path_errors(self):
+        r = tmp()
+        minimal_tree(r)
+        write(r, "skills/alpha/SKILL.md",
+              "---\nname: alpha\nversion: 3.0.0\ndescription: >-\n  Fine.\n---\n\n"
+              "Read `${CLAUDE_SKILL_DIR}/shared/something.md`.\n")
+        fails = rule_fails(r, "paths")
+        self.assertTrue(any("shared/" in f[3] for f in fails), fails)
+
+    def test_fenced_paths_skipped(self):
+        r = tmp()
+        minimal_tree(r)
+        write(r, "skills/alpha/SKILL.md",
+              "---\nname: alpha\nversion: 3.0.0\ndescription: >-\n  Fine.\n---\n\n"
+              "Example:\n\n```\nRead `core/references/no-exist.md`.\n```\n")
+        fails = rule_fails(r, "paths")
+        self.assertFalse(any("no-exist.md" in f[3] for f in fails), fails)
+
+    def test_slot_file_paths_not_checked(self):
+        """Slot files describe the repo under review; their agent/path examples must not be checked."""
+        r = tmp()
+        minimal_tree(r)
+        # A checklist referencing agents/README.md (like skill.md does) must not trigger rule 1
+        write(r, "core/checklists/example.md",
+              "---\napplies-to:\n  - \"*.md\"\n---\n\n"
+              "Agent MUST exist as `agents/x.md`. Verify against `agents/README.md`.\n")
+        fails = rule_fails(r, "paths")
+        self.assertFalse(fails, fails)
+
+
+# ── rule 2: frontmatter ───────────────────────────────────────────────────────
+
+class TestFrontmatter(unittest.TestCase):
+    def test_lens_missing_fields_fails(self):
+        r = tmp()
+        minimal_tree(r)
+        # Lens missing 'when' and 'required'
+        write(r, "core/lenses/style.md", "---\nname: Style\nmodel-tier: default\n---\n\n# Style\n")
+        fails = rule_fails(r, "frontmatter")
+        self.assertTrue(any("when" in f[3] for f in fails), fails)
+
+    def test_lens_valid_passes(self):
+        r = tmp()
+        minimal_tree(r)
+        write(r, "core/lenses/style.md",
+              "---\nname: Style\nwhen: always\nrequired: false\nmodel-tier: default\n---\n\n# Style\n")
+        fails = rule_fails(r, "frontmatter")
+        self.assertFalse(fails, fails)
+
+    def test_lens_bad_model_tier_fails(self):
+        r = tmp()
+        minimal_tree(r)
+        write(r, "core/lenses/style.md",
+              "---\nname: Style\nwhen: always\nrequired: false\nmodel-tier: turbo\n---\n\n# Style\n")
+        fails = rule_fails(r, "frontmatter")
+        self.assertTrue(any("model-tier" in f[3] for f in fails), fails)
+
+    def test_checklist_missing_applies_to_fails(self):
+        r = tmp()
+        minimal_tree(r)
+        write(r, "core/checklists/rust.md", "---\n# no applies-to\n---\n\n# Rust\n")
+        fails = rule_fails(r, "frontmatter")
+        self.assertTrue(any("applies-to" in f[3] for f in fails), fails)
+
+    def test_checklist_valid_passes(self):
+        r = tmp()
+        minimal_tree(r)
+        write(r, "core/checklists/rust.md",
+              "---\napplies-to:\n  - \"*.rs\"\n---\n\n# Rust\n")
+        fails = rule_fails(r, "frontmatter")
+        self.assertFalse(fails, fails)
+
+    def test_recon_missing_skills_fails(self):
+        r = tmp()
+        minimal_tree(r)
+        write(r, "skills/alpha/SKILL.md",
+              "---\nname: alpha\nversion: 3.0.0\ndescription: >-\n  Fine.\n---\n\n# alpha\n")
+        write(r, "core/recon/axis.md", "---\nwhen: always\n---\n\n# axis\n")
+        fails = rule_fails(r, "frontmatter")
+        self.assertTrue(any("skills" in f[3] for f in fails), fails)
+
+    def test_recon_valid_passes(self):
+        r = tmp()
+        minimal_tree(r)
+        write(r, "skills/alpha/SKILL.md",
+              "---\nname: alpha\nversion: 3.0.0\ndescription: >-\n  Fine.\n---\n\n# alpha\n")
+        write(r, "core/recon/axis.md",
+              "---\nskills: [alpha]\nwhen: always\n---\n\n# axis\n")
+        fails = rule_fails(r, "frontmatter")
+        self.assertFalse(fails, fails)
+
+    def test_absent_slot_folder_fine(self):
+        """A missing core/grounding/ is not a failure."""
+        r = tmp()
+        minimal_tree(r)
+        # No core/grounding/ at all
+        fails = rule_fails(r, "frontmatter")
+        self.assertFalse(fails, fails)
+
+
+# ── rule 3: slot-link ─────────────────────────────────────────────────────────
+
+class TestSlotLink(unittest.TestCase):
+    def test_link_to_slot_file_fails(self):
+        r = tmp()
+        minimal_tree(r)
+        write(r, "core/lenses/style.md",
+              "---\nname: Style\nwhen: always\nrequired: false\nmodel-tier: default\n---\n\n# Style\n")
+        write(r, "skills/alpha/SKILL.md",
+              "---\nname: alpha\nversion: 3.0.0\ndescription: >-\n  Fine.\n---\n\n"
+              "See [style lens](core/lenses/style.md).\n")
+        fails = rule_fails(r, "slot-link")
+        self.assertTrue(fails, fails)
+
+    def test_link_to_slot_folder_passes(self):
+        r = tmp()
+        minimal_tree(r)
+        write(r, "core/lenses/style.md",
+              "---\nname: Style\nwhen: always\nrequired: false\nmodel-tier: default\n---\n\n# Style\n")
+        write(r, "skills/alpha/SKILL.md",
+              "---\nname: alpha\nversion: 3.0.0\ndescription: >-\n  Fine.\n---\n\n"
+              "Lenses live in `core/lenses/`.\n")
+        fails = rule_fails(r, "slot-link")
+        self.assertFalse(fails, fails)
+
+    def test_placeholder_path_to_slot_passes(self):
+        r = tmp()
+        minimal_tree(r)
+        write(r, "core/lenses/style.md",
+              "---\nname: Style\nwhen: always\nrequired: false\nmodel-tier: default\n---\n\n# Style\n")
+        write(r, "skills/alpha/SKILL.md",
+              "---\nname: alpha\nversion: 3.0.0\ndescription: >-\n  Fine.\n---\n\n"
+              "See `core/lenses/<name>.md`.\n")
+        fails = rule_fails(r, "slot-link")
+        self.assertFalse(fails, fails)
+
+    def test_slot_file_linking_itself_ok(self):
+        """A slot file may reference its own path without triggering the rule."""
+        r = tmp()
+        minimal_tree(r)
+        # checklist file links to a different checklist — the slot file IS being scanned
+        write(r, "core/checklists/node.md",
+              "---\napplies-to:\n  - \"*.js\"\n---\n\n# Node\n\nSee also `core/checklists/node.md`.\n")
+        fails = rule_fails(r, "slot-link")
+        # slot-link skips the file when it IS the slot file
+        self.assertFalse(fails, fails)
+
+
+# ── rule 4: adapters ──────────────────────────────────────────────────────────
+
+class TestAdapters(unittest.TestCase):
+    def test_missing_agent_adapters_frontmatter_fails(self):
+        r = tmp()
+        minimal_tree(r)
+        # Overwrite claude runtime without agent-adapters
+        write(r, "harnesses/claude/runtime.md", "---\nharness: claude\n---\n\n# Claude\n")
+        fails = rule_fails(r, "adapters")
+        self.assertTrue(any("agent-adapters" in f[3] for f in fails), fails)
+
+    def test_agent_adapters_none_passes(self):
+        r = tmp()
+        minimal_tree(r)
+        fails = rule_fails(r, "adapters")
+        self.assertFalse(fails, fails)
+
+    def test_missing_pi_adapter_for_agent_fails(self):
+        r = tmp()
+        minimal_tree(r)
+        # Pi harness with pattern, but no adapter files
+        write(r, "harnesses/pi/runtime.md",
+              "---\nharness: pi\nagent-adapters: harnesses/pi/agents/<agent>.md\n---\n\n# Pi\n")
+        write(r, "agents/reviewer.md",
+              "---\nname: reviewer\n---\n\n# reviewer\n")
+        # No harnesses/pi/agents/reviewer.md
+        fails = rule_fails(r, "adapters")
+        self.assertTrue(any("reviewer" in f[3] for f in fails), fails)
+
+    def test_pi_adapter_exists_passes(self):
+        r = tmp()
+        minimal_tree(r)
+        write(r, "harnesses/pi/runtime.md",
+              "---\nharness: pi\nagent-adapters: harnesses/pi/agents/<agent>.md\n---\n\n# Pi\n")
+        write(r, "agents/reviewer.md",
+              "---\nname: reviewer\n---\n\n# reviewer\n")
+        write(r, "harnesses/pi/agents/reviewer.md",
+              "---\nname: reviewer\npackage: gadfly\n---\n\nRead the contract.\n")
+        fails = rule_fails(r, "adapters")
+        self.assertFalse(fails, fails)
+
+
+# ── rule 5: deny ─────────────────────────────────────────────────────────────
+
+class TestDeny(unittest.TestCase):
+    def _deny_hit(self, text, expected_hit=True):
+        r = tmp()
+        # Need deny-strings.txt in the fixture
+        import shutil
+        shutil.copy(
+            str(Path(__file__).resolve().parent.parent / "scripts" / "deny-strings.txt"),
+            str(write(r, "scripts/deny-strings.txt", "")),
+        )
+        write(r, "skills/alpha/SKILL.md",
+              f"---\nname: alpha\nversion: 3.0.0\ndescription: >-\n  Fine.\n---\n\n{text}\n")
+        fails = rule_fails(r, "deny")
+        if expected_hit:
+            self.assertTrue(fails, f"expected deny hit for: {text!r}")
+        else:
+            self.assertFalse(fails, f"expected no deny hit for: {text!r}, got: {fails}")
+
+    def setUp(self):
+        # Copy the real deny-strings.txt into each test's fixture root
+        self.deny_src = Path(__file__).resolve().parent.parent / "scripts" / "deny-strings.txt"
+
+    def _root_with_deny(self):
+        r = tmp()
+        import shutil
+        dest = r / "scripts" / "deny-strings.txt"
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy(str(self.deny_src), str(dest))
+        return r
+
+    def _check(self, text, expected_hit):
+        r = self._root_with_deny()
+        write(r, "skills/alpha/check.md", text + "\n")
+        fails = rule_fails(r, "deny")
+        if expected_hit:
+            self.assertTrue(fails, f"expected deny hit for: {text!r}")
+        else:
+            self.assertFalse(fails, f"expected no deny hit for: {text!r}, got: {fails}")
+
+    # \btraackr\b
+    def test_traackr_hit(self):
+        self._check("The traackr platform.", True)
+
+    def test_traackr_clean(self):
+        self._check("The tracking platform.", False)
+
+    # \bdotclaude\b
+    def test_dotclaude_hit(self):
+        self._check("See dotclaude for details.", True)
+
+    def test_dotclaude_clean(self):
+        self._check("See the upstream repository.", False)
+
+    # \btype40\b
+    def test_type40_hit(self):
+        self._check("Run type40 install.", True)
+
+    def test_type40_clean(self):
+        self._check("Run the installer.", False)
+
+    # application-platform
+    def test_application_platform_hit(self):
+        self._check("The application-platform module.", True)
+
+    def test_application_platform_clean(self):
+        self._check("The application module.", False)
+
+    # \b(ECO|PROM|PLAT)-[0-9]+
+    def test_work_ticket_key_hit(self):
+        self._check("Measured on PROM-1.", True)
+        self._check("See ECO-2 and PLAT-3.", True)
+
+    def test_work_ticket_key_clean(self):
+        self._check("Measured on ABC-296, an economy of PLATforms, PSR-4.", False)
+
+    # \bhive\b
+    def test_hive_hit(self):
+        self._check("Query the hive service.", True)
+
+    def test_hive_clean(self):
+        self._check("Query the archive service.", False)
+
+    # mcp__hive
+    def test_mcp_hive_hit(self):
+        self._check("Call mcp__hive__list_components.", True)
+
+    def test_mcp_hive_clean(self):
+        self._check("Call the list-components tool.", False)
+
+    # /Users/
+    def test_users_path_hit(self):
+        self._check("Path: /Users/someone/projects", True)
+
+    def test_users_path_clean(self):
+        self._check("Path: ~/projects", False)
+
+    # ledger\.py
+    def test_ledger_py_hit(self):
+        self._check("Run ledger.py to record.", True)
+
+    def test_ledger_py_clean(self):
+        self._check("Run the ledger tool to record.", False)
+
+    # \bErik\b
+    def test_erik_hit(self):
+        self._check("Author: Erik", True)
+
+    def test_erik_clean(self):
+        self._check("Author: the engineer", False)
+
+    # pickup — slash form
+    def test_pickup_slash_hit(self):
+        self._check("Invoke /pickup to start.", True)
+
+    def test_pickup_slash_clean(self):
+        # /pickups does NOT match (longer path word)
+        self._check("No /pickups available.", False)
+
+    # pickup — backtick form
+    def test_pickup_backtick_hit(self):
+        self._check("Use `pickup` to pick up PRs.", True)
+
+    def test_pickup_backtick_clean(self):
+        # Plain prose does not hit
+        self._check("Pick up the PR from the queue.", False)
+
+    # pickup — 's form
+    def test_pickup_apostrophe_hit(self):
+        self._check("See pickup's output.", True)
+
+    # implement — slash form
+    def test_implement_slash_hit(self):
+        self._check("Run /implement for the task.", True)
+
+    def test_implement_slash_clean(self):
+        # Plain prose must NOT hit
+        self._check("Should implement this feature.", False)
+
+    # implement — backtick form
+    def test_implement_backtick_hit(self):
+        self._check("Use `implement` skill.", True)
+
+    def test_implement_backtick_clean(self):
+        # 'implementation' in backticks must not match the backtick form
+        self._check("See `implementation` guide.", False)
+
+    # personal-voice
+    def test_personal_voice_slash_hit(self):
+        self._check("Invoke /personal-voice.", True)
+
+    def test_personal_voice_clean(self):
+        self._check("Use your personal voice in writing.", False)
+
+    # round-table
+    def test_round_table_slash_hit(self):
+        self._check("Run /round-table now.", True)
+
+    def test_round_table_clean(self):
+        self._check("Gather around the round table.", False)
+
+    def test_test_file_excluded(self):
+        """Test files are excluded from deny scanning."""
+        r = self._root_with_deny()
+        # Write a file inside a tests/ folder — should be excluded
+        write(r, "tests/something_test.py", "# dotclaude traackr\n")
+        fails = rule_fails(r, "deny")
+        self.assertFalse(fails, fails)
+
+
+# ── rule 6: cap ───────────────────────────────────────────────────────────────
+
+class TestCap(unittest.TestCase):
+    def _cap_root(self):
+        r = tmp()
+        minimal_tree(r)
+        # Need a skill so the tree is valid
+        write(r, "skills/alpha/SKILL.md",
+              "---\nname: alpha\nversion: 3.0.0\ndescription: >-\n  Fine.\n---\n\n# alpha\n")
+        return r
+
+    def test_cap_under_passes(self):
+        r = self._cap_root()
+        write(r, "core/notes.md",
+              "# notes\n\n<!-- cap: 50 -->\n\n" + " ".join(["word"] * 10) + "\n\n<!-- /cap -->\n")
+        fails = rule_fails(r, "cap")
+        self.assertFalse(fails, fails)
+
+    def test_cap_over_fails(self):
+        r = self._cap_root()
+        write(r, "core/notes.md",
+              "# notes\n\n<!-- cap: 10 -->\n\n" + " ".join(["word"] * 50) + "\n\n<!-- /cap -->\n")
+        fails = rule_fails(r, "cap")
+        self.assertTrue(any("50 words" in f[3] and "10-word cap" in f[3] for f in fails), fails)
+
+    def test_cap_unclosed_fails(self):
+        r = self._cap_root()
+        write(r, "core/notes.md",
+              "# notes\n\n<!-- cap: 50 -->\n\nword word word\n")
+        fails = rule_fails(r, "cap")
+        self.assertTrue(any("never closed" in f[3] for f in fails), fails)
+
+    def test_cap_orphan_close_fails(self):
+        r = self._cap_root()
+        write(r, "core/notes.md",
+              "# notes\n\nword word\n\n<!-- /cap -->\n")
+        fails = rule_fails(r, "cap")
+        self.assertTrue(any("never opened" in f[3] for f in fails), fails)
+
+    def test_cap_non_integer_fails(self):
+        r = self._cap_root()
+        write(r, "core/notes.md",
+              "# notes\n\n<!-- cap: six -->\n\nword word\n\n<!-- /cap -->\n")
+        fails = rule_fails(r, "cap")
+        self.assertTrue(any("not a whole number" in f[3] for f in fails), fails)
+
+    def test_cap_in_fence_is_example(self):
+        r = self._cap_root()
+        write(r, "core/notes.md",
+              "# notes\n\n```markdown\n<!-- cap: 5 -->\n"
+              + " ".join(["word"] * 80)
+              + "\n<!-- /cap -->\n```\n")
+        fails = rule_fails(r, "cap")
+        self.assertFalse(fails, fails)
+
+    def test_cap_nearmiss_inline_fails(self):
+        r = self._cap_root()
+        write(r, "core/notes.md",
+              "# notes\n\ntext <!-- cap: 50 --> more\n")
+        fails = rule_fails(r, "cap")
+        self.assertTrue(any("reads as a cap marker" in f[3] for f in fails), fails)
+
+    def test_cap_absent_passes(self):
+        r = self._cap_root()
+        write(r, "core/notes.md", "# notes\n\nOrdinary prose.\n")
+        fails = rule_fails(r, "cap")
+        self.assertFalse(fails, fails)
+
+
+# ── rule 7: version ───────────────────────────────────────────────────────────
+
+class TestVersion(unittest.TestCase):
+    def test_all_match_passes(self):
+        r = tmp()
+        minimal_tree(r)
+        skill_md(r, "alpha", version="3.0.0")
+        fails = rule_fails(r, "version")
+        self.assertFalse(fails, fails)
+
+    def test_skill_version_mismatch_fails(self):
+        r = tmp()
+        minimal_tree(r)  # writes 3.0.0 everywhere
+        # Write skill with different version
+        skill_md(r, "alpha", version="1.0.0")
+        fails = rule_fails(r, "version")
+        self.assertTrue(fails, fails)
+        self.assertTrue(any("mismatch" in f[3] for f in fails), fails)
+
+    def test_plugin_json_mismatch_fails(self):
+        r = tmp()
+        minimal_tree(r)
+        # Overwrite .claude-plugin/plugin.json with different version
+        write(r, ".claude-plugin/plugin.json", '{"name":"gadfly","version":"99.0.0"}\n')
+        fails = rule_fails(r, "version")
+        self.assertTrue(fails, fails)
+
+    def test_case_sensitive_skill_md_name(self):
+        """core/checklists/skill.md must NOT be counted as a SKILL.md."""
+        r = tmp()
+        minimal_tree(r)
+        # skill.md (lowercase) with different version — should not trigger version rule
+        write(r, "core/checklists/skill.md",
+              "---\napplies-to:\n  - \"*.md\"\nversion: 0.0.1\n---\n\n# skill\n")
+        fails = rule_fails(r, "version")
+        self.assertFalse(fails, fails)
+
+
+# ── rule 8: skill-rules ───────────────────────────────────────────────────────
+
+class TestSkillRules(unittest.TestCase):
+    def _deny(self, r):
+        import shutil
+        dest = r / "scripts" / "deny-strings.txt"
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy(
+            str(Path(__file__).resolve().parent.parent / "scripts" / "deny-strings.txt"),
+            str(dest),
+        )
+
+    def _fails(self, r):
+        deny = MOD.load_deny_patterns(r)
+        fails = []
+        MOD.check_skill_rules(r, deny, fails)
+        return fails
+
+    def test_literal_description_fails(self):
+        r = tmp()
+        minimal_tree(r)
+        self._deny(r)
+        write(r, "skills/alpha/SKILL.md",
+              "---\nname: alpha\nversion: 3.0.0\ndescription: |\n  Line one.\n  Line two.\n---\n\n# alpha\n")
+        fails = self._fails(r)
+        self.assertTrue(any("literal" in f[3] for f in fails), fails)
+
+    def test_folded_description_passes(self):
+        r = tmp()
+        minimal_tree(r)
+        self._deny(r)
+        skill_md(r, "alpha")
+        fails = self._fails(r)
+        self.assertFalse(fails, fails)
+
+    def test_description_over_cap_fails(self):
+        r = tmp()
+        minimal_tree(r)
+        self._deny(r)
+        skill_md(r, "alpha", description=" ".join(["word"] * 250))
+        fails = self._fails(r)
+        self.assertTrue(any("over the" in f[3] and "cap" in f[3] for f in fails), fails)
+
+    def test_description_at_cap_passes(self):
+        r = tmp()
+        minimal_tree(r)
+        self._deny(r)
+        skill_md(r, "alpha", description=" ".join(["word"] * 100))
+        fails = self._fails(r)
+        self.assertFalse(fails, fails)
+
+    def test_fork_with_fanout_and_consume_fails(self):
+        r = tmp()
+        minimal_tree(r)
+        self._deny(r)
+        skill_md(r, "alpha", extra_fm="context: fork\n",
+                 body="Spawn three reviewer agents.\n\nAfter the agents return, merge their findings.\n")
+        fails = self._fails(r)
+        self.assertTrue(any("context: fork" in f[3] for f in fails), fails)
+
+    def test_fork_single_agent_frontmatter_passes(self):
+        """A fork that delegates entirely via agent: frontmatter is legal."""
+        r = tmp()
+        minimal_tree(r)
+        self._deny(r)
+        skill_md(r, "alpha", extra_fm="context: fork\nagent: reviewer\n",
+                 body="Delegates entirely to one agent via frontmatter.\n")
+        fails = self._fails(r)
+        self.assertFalse(fails, fails)
+
+    def test_missing_trailing_newline_fails(self):
+        r = tmp()
+        minimal_tree(r)
+        self._deny(r)
+        # Write without trailing newline
+        p = write(r, "skills/alpha/SKILL.md",
+                  "---\nname: alpha\nversion: 3.0.0\ndescription: >-\n  Fine.\n---\n\n# alpha\n\nNo newline.")
+        p.write_bytes(p.read_bytes())  # already no newline
+        fails = self._fails(r)
+        self.assertTrue(any("does not end with a newline" in f[3] for f in fails), fails)
+
+    def test_trailing_newline_passes(self):
+        r = tmp()
+        minimal_tree(r)
+        self._deny(r)
+        skill_md(r, "alpha")
+        fails = self._fails(r)
+        self.assertFalse(fails, fails)
+
+    def test_emoji_in_body_fails(self):
+        r = tmp()
+        minimal_tree(r)
+        self._deny(r)
+        skill_md(r, "alpha", body="Ship it \U0001F680 now.\n")
+        fails = self._fails(r)
+        self.assertTrue(any("emoji" in f[3] for f in fails), fails)
+
+    def test_typographic_marks_pass(self):
+        """Dingbats and check marks in prose are not emoji."""
+        r = tmp()
+        minimal_tree(r)
+        self._deny(r)
+        skill_md(r, "alpha", body="Ran lint ✓, ran tests ✓. Arrows → and stars ★.\n")
+        fails = self._fails(r)
+        self.assertFalse(fails, fails)
+
+    def test_emoji_in_code_span_passes(self):
+        """An emoji inside a code span is quoted material, not an authored emoji."""
+        r = tmp()
+        minimal_tree(r)
+        self._deny(r)
+        skill_md(r, "alpha", body="Do not output `\U0001F680` glyphs.\n")
+        fails = self._fails(r)
+        self.assertFalse(fails, fails)
+
+    def test_home_skill_in_description_fails(self):
+        """A description that names a home skill by its slash form is rejected."""
+        r = tmp()
+        minimal_tree(r)
+        self._deny(r)
+        skill_md(r, "alpha", description="Like /pickup but for local reviews.")
+        fails = self._fails(r)
+        self.assertTrue(any("home skill" in f[3] for f in fails), fails)
+
+    def test_plain_prose_home_skill_word_passes(self):
+        """'should implement this' in a description does not hit the home-skill check."""
+        r = tmp()
+        minimal_tree(r)
+        self._deny(r)
+        skill_md(r, "alpha", description="Helps teams implement this workflow well.")
+        fails = self._fails(r)
+        self.assertFalse(fails, fails)
+
+
+if __name__ == "__main__":
+    unittest.main()
+
+
+# ── regressions from the cross-vendor review ─────────────────────────────────
+
+LENS_OK = "---\nname: Style\nwhen: always\nrequired: false\nmodel-tier: default\n---\n\n"
+
+
+class TestReviewRegressions(unittest.TestCase):
+    def test_slot_file_missing_root_path_fails(self):
+        r = tmp()
+        minimal_tree(r)
+        write(r, "core/lenses/style.md", LENS_OK + "Read `<root>/core/references/missing.md`.\n")
+        fails = rule_fails(r, "paths")
+        self.assertTrue(any("missing.md" in f[3] for f in fails), fails)
+
+    def test_slot_file_repo_example_path_passes(self):
+        r = tmp()
+        minimal_tree(r)
+        write(r, "core/checklists/skill.md",
+              "---\napplies-to:\n  - \"SKILL.md\"\n---\n\nAn agent MUST exist as `agents/x.md`; see `agents/README.md`.\n")
+        self.assertFalse(rule_fails(r, "paths"))
+
+    def test_slot_file_naming_another_slot_file_fails(self):
+        r = tmp()
+        minimal_tree(r)
+        write(r, "core/lenses/a.md", LENS_OK + "See [b](b.md) and `<root>/core/lenses/b.md`.\n")
+        write(r, "core/lenses/b.md", LENS_OK + "Body.\n")
+        fails = rule_fails(r, "slot-link")
+        self.assertEqual(len(fails), 2, fails)
+
+    def test_slot_file_naming_itself_passes(self):
+        r = tmp()
+        minimal_tree(r)
+        write(r, "core/lenses/a.md", LENS_OK + "This file, `<root>/core/lenses/a.md`.\n")
+        self.assertFalse(rule_fails(r, "slot-link"))
+
+    def test_empty_lens_fields_fail(self):
+        r = tmp()
+        minimal_tree(r)
+        write(r, "core/lenses/style.md", "---\nname:\nwhen:\nrequired:\nmodel-tier:\n---\n\nBody.\n")
+        fails = rule_fails(r, "frontmatter")
+        for field in ("name", "when", "required", "model-tier"):
+            self.assertTrue(any(f"'{field}'" in f[3] for f in fails), (field, fails))
+
+    def test_empty_recon_when_fails(self):
+        r = tmp()
+        minimal_tree(r)
+        skill_md(r, "alpha")
+        write(r, "core/recon/x.md", "---\nskills: [alpha]\nwhen: \"\"\n---\n\nBody.\n")
+        self.assertTrue(any("'when'" in f[3] for f in rule_fails(r, "frontmatter")))
+
+    def test_manifest_without_version_fails(self):
+        r = tmp()
+        minimal_tree(r)
+        write(r, ".claude-plugin/plugin.json", "{}\n")
+        fails = rule_fails(r, "version")
+        self.assertTrue(any(".claude-plugin/plugin.json" in f[0] for f in fails), fails)
+
+    def test_skill_without_version_fails(self):
+        r = tmp()
+        minimal_tree(r)
+        write(r, "skills/alpha/SKILL.md", "---\nname: alpha\ndescription: >-\n  A skill.\n---\n\nBody.\n")
+        fails = rule_fails(r, "version")
+        self.assertTrue(any("skills/alpha/SKILL.md" in f[0] for f in fails), fails)
+
+
+class TestReReviewRegressions(unittest.TestCase):
+    def test_lens_boolean_name_and_when_fail(self):
+        r = tmp()
+        minimal_tree(r)
+        write(r, "core/lenses/style.md", "---\nname: false\nwhen: false\nrequired: false\nmodel-tier: default\n---\n\nBody.\n")
+        fails = rule_fails(r, "frontmatter")
+        self.assertTrue(any("'name' must be text" in f[3] for f in fails), fails)
+        self.assertTrue(any("'when' must be text" in f[3] for f in fails), fails)
+
+    def test_recon_skills_must_be_names(self):
+        r = tmp()
+        minimal_tree(r)
+        skill_md(r, "alpha")
+        write(r, "core/recon/x.md", "---\nskills: [alpha]\nwhen: true\n---\n\nBody.\n")
+        self.assertTrue(any("'when' must be text" in f[3] for f in rule_fails(r, "frontmatter")))
+
+    def test_missing_package_json_fails(self):
+        r = tmp()
+        minimal_tree(r)
+        (r / "package.json").unlink()
+        fails = rule_fails(r, "version")
+        self.assertTrue(any(f[0] == "package.json" and "missing version" in f[3] for f in fails), fails)
+
+    def test_non_semver_versions_fail(self):
+        r = tmp()
+        minimal_tree(r, skill_version="not-a-version")
+        fails = rule_fails(r, "version")
+        self.assertEqual(sum("not semver" in f[3] for f in fails), 3, fails)

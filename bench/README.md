@@ -1,0 +1,100 @@
+# Gadfly bench regression check
+
+This directory holds the regression check for the gadfly plugin migration. It runs the gadfly-review-local skill in two configurations against the CRB bench's 16 stored cases, scores the result with the bench's existing Opus judge, and reports PASS or FAIL by the D5 = A rule.
+
+## Prerequisites
+
+You MUST complete these steps once before running the bench.
+
+**Bench copy.** The bench lives at `~/.local/share/type40-reference/bench/`. It MUST include the materialized subject at `evals/.workspace/subjects/gadfly-review-local` and the CRB clone at `evals/.workspace/crb/`.
+
+**Config folders.** The bench creates two isolated config folders — one per arm. The defaults are:
+
+- Baseline: `${XDG_STATE_HOME:-~/.local/state}/gadfly-bench/baseline`
+- Candidate: `${XDG_STATE_HOME:-~/.local/state}/gadfly-bench/candidate`
+
+You MUST log in to each folder once with the Claude Code subscription:
+
+```
+CLAUDE_CONFIG_DIR=~/.local/state/gadfly-bench/baseline claude
+CLAUDE_CONFIG_DIR=~/.local/state/gadfly-bench/candidate claude
+```
+
+Run `/login` in each session. Do not use the default `~/.claude` folder. Do not set `EVAL_ANTHROPIC_API_KEY`; the bench uses the subscription route.
+
+**Plugin install (candidate only).** After logging in to the candidate folder, install the plugin:
+
+```
+CLAUDE_CONFIG_DIR=~/.local/state/gadfly-bench/candidate claude
+# inside the session:
+/plugin marketplace add /path/to/gadfly
+/plugin install gadfly@gadfly-bench
+```
+
+Then exit. `run.sh` writes `settings.json` before each run, but the plugin MUST be installed interactively once first so Claude Code recognizes it in headless mode.
+
+**Judge.** The bench's judge, `crb_judge.py`, calls Claude Opus 4.5 through OpenRouter with `OPENROUTER_API_KEY`. That is a Claude call billed per token. So `run.sh` MUST NOT start the judge unless you pass `--judge`. Without it, `run.sh` stops after the export and prints the judge command. Decide how the judge runs before you pass the flag.
+
+## Dry run
+
+Always run the dry run first. It runs one case per arm and verifies that each arm loaded the correct skill. It fails fast with a named cause if the skill did not load.
+
+```bash
+bench/run.sh --dry-run
+```
+
+A passing dry run prints `DRY RUN PASSED`. A failing dry run names one of two causes:
+
+1. **Default config folder used.** `type40 run` dropped `CLAUDE_CONFIG_DIR`. This is a type40 change that blocks migration step 2. Report it and do not proceed.
+2. **Plugin not loaded.** The plugin was not installed interactively. Follow the plugin-install step above and repeat the dry run.
+
+**How the dry run proves the skill loaded.** `run_variance.py` does not record the type40 run id. So `run.sh` records each arm's start and end time, and `bench/skill_call.py` finds the Claude runs in `~/.type40/runs/` that started in that window. The arm passes only when one of those runs' `tool_use` events is a Skill call to the exact skill name: `gadfly-review-local` for the baseline, `gadfly:gadfly-review-local` for the candidate. A prompt that names the skill is not evidence. The candidate's output MUST also contain `overlay: none`.
+
+## Full run
+
+After a passing dry run:
+
+```bash
+bench/run.sh            # runs and export, then stops before the judge
+bench/run.sh --judge    # also runs the per-token judge and the pass rule
+```
+
+The full run:
+
+1. Repeats the dry run. It stops if the dry run fails.
+2. Runs both arms (3 runs each) across the 16 cases. Each arm runs against the pilot manifest (10 cases) and the large manifest (6 cases) in sequence.
+3. Runs `bench/export.py` to build the judge input.
+4. With `--judge` only: runs `crb_judge.py` with the OpenRouter HTTP transport.
+5. With `--judge` only: runs `bench/pass_rule.py` to print PASS or FAIL.
+
+The run is resumable: `--skip-complete` is passed to run_variance, so a re-run picks up where it left off. The candidate subject is named `gadfly-candidate-<commit>`, so a run of a new gadfly commit never reuses the runs of an earlier one. `run.sh` refuses a checkout with uncommitted or untracked files for that reason, because the skills find slot files by listing folders.
+
+`export.py` keys each case as `<golden_url>#<case id>`, because the pad cases share a URL with their source case. `pass_rule.py` scores only complete input: every case in `cases.txt`, with three scored runs per arm. Otherwise, or when the judge reported errors for a run, it prints `INCOMPLETE` with what is missing and exits 2.
+
+## Cost
+
+The design puts the 16-case, 3-run-per-arm sweep at about **$580** as an upper bound, priced at the most expensive recorded local run. The arms run on the subscription, so that figure is quota, not a bill. The judge is billed per token through OpenRouter.
+
+## D5 = A pass rule
+
+The candidate passes when both conditions hold:
+
+1. Candidate mean F1 ≥ baseline mean F1 − baseline SD. The SD is the standard deviation of the baseline's per-run mean F1 values across its three runs (run-to-run variability of the baseline arm).
+2. No case loses a finding that all three baseline runs found. A finding is "found" when the judge records it as a true positive. A case fails this check when at least one matched golden comment that all three baseline runs found does not appear in any candidate run.
+
+## Manual checks (also required by D5)
+
+The automated bench does not cover the PR skill or the repo skill. You MUST also:
+
+- Run one real PR review with both versions and compare the finding lists.
+- Run one real repository review with both versions and compare the finding lists.
+
+These gate checkpoint 4 alongside `pass_rule.py`.
+
+## Failure causes
+
+**run.sh exits non-zero after the dry run.** See the named cause in the output.
+
+**pass_rule.py prints FAIL.** Either the candidate's mean F1 fell more than one baseline SD below the baseline, or at least one case lost a finding all three baseline runs found. The report names which condition failed and which cases are affected.
+
+**crb_judge.py exits non-zero.** Check that `OPENROUTER_API_KEY` is set and not expired.

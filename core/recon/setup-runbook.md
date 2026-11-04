@@ -1,0 +1,8 @@
+---
+skills: [gadfly-review-pr]
+when: "the diff touches the developer environment or credentials"
+---
+
+# Developer environment or credentials → the team's setup runbook
+
+Resolve the onboarding or setup page alongside the ticket and pass it into the brief.

@@ -1,0 +1,45 @@
+# The summary, the verdict, and Coverage
+
+Read this at SKILL.md Step 10, before writing `summary.json`, and again at Step 10.9's hand-off. Loupe composes the published review around the summary — a blocking-count callout, count chips, one block per finding, footer and markers — so this file governs only what the run authors: the summary text and the chat hand-off.
+
+## The loupe summary
+
+Written to the scratch `…-summary.json` as `{"summary": "…"}` with the file tool, then set by Step 10's `summary`. It is public once the user publishes.
+
+- **One short assessment paragraph**: the overall read and the principal risk, without repeating any finding's diagnosis. At most one sentence of read on the PR, and that sentence is one clause. It MUST NOT open by describing what the change does — the author wrote it, and every reader has the title and the diff. It MUST NOT diagnose a finding: name the principal risk by its mechanism in a clause, and let the finding carry the argument, or the reader reads the same case twice.
+- **One sentence of consequential verification limits**, taken from Coverage: tests not run, a browser path not exercised, an external dependency not verified. Only limits that change how the findings read.
+- **Only when needed, one human-decision sentence** naming an unanswered product question whose answer changes the recommendation. A defect the run can diagnose is a finding, not this sentence.
+
+The summary MUST NOT exceed 5 sentences and follows `<root>/core/references/review-prose.md`. It MUST NOT restate or count findings, list files, give a verdict, name a publish action, or add a footer. Loupe renders the counts, findings and footer, and a copy here disagrees with them the moment a finding is excluded. A verdict or action named here can contradict the action the human publishes with. Keep it about the change, never the process: no "this is a draft", no mention of loupe, gadfly or how the review was produced. Only `<details>`/`<summary>` HTML is accepted, and no HTML comments.
+
+## The verdict
+
+Derived, not composed, so two runs holding the same findings produce the same verdict. It goes to chat at Step 10.9 only; the published review carries loupe's blocking count, never a verdict. **Take the first row that matches:**
+
+| # | condition | verdict |
+| --- | --- | --- |
+| 1 | one or more blocking findings in the draft, of any label | `Changes needed` |
+| 2 | Needs human judgment is non-empty | `No blockers found, Y calls are yours`, `Y` being Step 10.9's still-open count |
+| 3 | otherwise | `Nothing blocking found` |
+
+There is deliberately no "checks are red" row: this skill never reads CI state, so such a row would be a condition the reviewer must invent an answer for.
+
+**It MUST NOT imply completeness.** "Nothing blocking found" is a claim about what was reviewed; "looks good", "LGTM" and "approved" are claims about the change, which the review cannot support. Add a parenthetical only where a gap changes how the verdict reads — `Nothing blocking found (browser paths not exercised)` — naming the gap, never its consequence, in four words at most. MUST NOT attach one to `Changes needed`. Row 2's count MUST NOT be zero.
+
+## The inline mode
+
+Step 10.9 recommends one, chosen by the draft's blocking count. `--inline blocking`, loupe's default, opens threads only for blocking findings, so a draft with none publishes a body-only review. **Take the first row that matches:**
+
+| # | condition | recommend |
+| --- | --- | --- |
+| 1 | the PR closed or merged mid-run | `--inline none` |
+| 2 | one or more blocking findings in the draft | `--inline blocking` |
+| 3 | otherwise | `--inline all`, and say that `blocking` would open no threads |
+
+## Coverage
+
+Coverage is the audit trail Steps 3–8 record into. It is chat-only; its consequential limits reach the summary above.
+
+- **Open with a sentence, not bullets.** What ran, over how much: `Four lenses — correctness, security, CI/release, conventions — over 38 of the 41 changed files.`
+- **The gaps get the bullets**, under a `Not exercised:` lead, and **every gap names its cost** — "the composite actions were never run, so every claim about them is read from source".
+- **Cap it at eight lines.** Past the cap keep the gaps and the caveat the verdict depends on, and let the sentence carry the rest at a coarser grain.

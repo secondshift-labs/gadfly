@@ -1,0 +1,41 @@
+---
+harness: claude
+agent-adapters: none
+---
+
+# Gadfly on Claude Code
+
+Read this in Claude Code, at the first step of every gadfly skill. The skills are written in Claude Code's terms, so this file only binds the names that vary by harness.
+
+## Root
+
+The root is `${CLAUDE_PLUGIN_ROOT}`. Claude Code copies the whole plugin folder into its cache, so every `<root>/…` path that a skill names is inside that folder. `${CLAUDE_SKILL_DIR}` is the folder of the invoked `SKILL.md`.
+
+## Agents
+
+The agents ship in `<root>/agents/` and load as Claude Code agents. Each contract file is the agent's system prompt, and its frontmatter sets its tools and model. No adapter is needed, so `agent-adapters` is `none`.
+
+| Contract | Spawn as | Mention as |
+|---|---|---|
+| `<root>/agents/reviewer.md` | `subagent_type: gadfly:reviewer` | `@agent-gadfly:reviewer` |
+| `<root>/agents/verifier.md` | `subagent_type: gadfly:verifier` | `@agent-gadfly:verifier` |
+| `<root>/agents/codebase-reviewer.md` | `subagent_type: gadfly:codebase-reviewer` | `@agent-gadfly:codebase-reviewer` |
+
+A spawn in Claude Code does not pass the contract path, because Claude Code delivers the contract as the system prompt.
+
+## Models
+
+Agent models come from each contract's frontmatter: Opus for `reviewer` and `codebase-reviewer`, and Sonnet for `verifier`.
+
+A lens's `model-tier` maps to a model:
+
+| `model-tier` | Model |
+|---|---|
+| `default` | `opus` |
+| `second-opinion` | `fable` |
+
+Pass the tier's model as the spawn's `model`. Where Fable is unavailable, run the lens on Opus and say so in Coverage. The verifier stays on a model other than the reviewer's, as `<root>/core/references/verification-panel.md` requires.
+
+## Mechanics
+
+The skills name Claude Code's own tools and options directly: `run_in_background`, `isolation: worktree`, `SendMessage`, Monitor, and `AskUserQuestion`. Use them as written. The overlay variable is read with `echo "${GADFLY_OVERLAY-}"` in the Bash tool.

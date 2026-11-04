@@ -1,0 +1,60 @@
+import importlib.util
+import json
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+spec = importlib.util.spec_from_file_location("skill_call", ROOT / "bench" / "skill_call.py")
+skill_call = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(skill_call)
+
+
+def write_run(runs, run_id, started, events, harness="claude", prompt=""):
+    (runs / f"{run_id}.json").write_text(json.dumps(
+        {"id": run_id, "harness": harness, "startedAt": started, "prompt": prompt}))
+    (runs / f"{run_id}.events.jsonl").write_text("\n".join(json.dumps(e) for e in events) + "\n")
+
+
+def tool_use(name, **inp):
+    return {"type": "assistant", "message": {"content": [{"type": "tool_use", "name": name, "input": inp}]}}
+
+
+class SkillCallTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.runs = Path(self.tmp.name)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_finds_skill_call_in_window(self):
+        write_run(self.runs, "A", "2026-11-04T10:00:05Z", [tool_use("Skill", skill="gadfly:gadfly-review-local")])
+        since = skill_call.started({"startedAt": "2026-11-04T10:00:00Z"})
+        self.assertEqual(skill_call.find(self.runs, since, since + 60, "gadfly:gadfly-review-local"), ["A"])
+
+    def test_ignores_runs_outside_the_window(self):
+        write_run(self.runs, "A", "2026-11-04T09:00:00Z", [tool_use("Skill", skill="gadfly-review-local")])
+        since = skill_call.started({"startedAt": "2026-11-04T10:00:00Z"})
+        self.assertEqual(skill_call.find(self.runs, since, since + 60, "gadfly-review-local"), [])
+
+    def test_skill_name_must_match_exactly(self):
+        write_run(self.runs, "A", 1_000, [tool_use("Skill", skill="gadfly:gadfly-review-local")])
+        self.assertEqual(skill_call.find(self.runs, 0, 2_000, "gadfly-review-local"), [])
+
+    def test_a_prompt_mention_is_not_evidence(self):
+        write_run(self.runs, "A", 1_000, [tool_use("Read", file_path="x"), {"type": "user", "message": "gadfly:gadfly-review-local"}],
+                  prompt="/gadfly:gadfly-review-local")
+        self.assertEqual(skill_call.find(self.runs, 0, 2_000, "gadfly:gadfly-review-local"), [])
+
+    def test_only_claude_runs_count(self):
+        write_run(self.runs, "A", 1_000, [tool_use("Skill", skill="gadfly-review-local")], harness="pi")
+        self.assertEqual(skill_call.find(self.runs, 0, 2_000, "gadfly-review-local"), [])
+
+    def test_millisecond_timestamps(self):
+        write_run(self.runs, "A", 1_762_250_000_000, [tool_use("Skill", skill="gadfly-review-local")])
+        self.assertEqual(skill_call.find(self.runs, 1_762_249_990, 1_762_250_010, "gadfly-review-local"), ["A"])
+
+
+if __name__ == "__main__":
+    unittest.main()
