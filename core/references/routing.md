@@ -1,6 +1,6 @@
 # Routing a review
 
-Shared by `gadfly-review-local` and `gadfly-review-pr`. Routing proposes a review depth and a lens list from facts about the change. For now it is **report only**: it MUST NOT change which reviewers run or how many. It records one line in Coverage, so that a later release can compare the proposal with what the review actually needed.
+Shared by `gadfly-review-local` and `gadfly-review-pr`. Routing proposes a review depth and a lens list from facts about the change. For now it is **report only**: it MUST NOT change which reviewers run or how many. It records one line in Coverage, so that a later release can compare the proposal with what the review actually needed. The bench collects that line: `bench/export.py` writes each run's line to `routing.json`, beside the scores.
 
 ## What the script decides
 

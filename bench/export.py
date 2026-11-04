@@ -142,6 +142,28 @@ def build_export(cases: list[dict], golden: dict, variance_ws: Path,
     return data
 
 
+ROUTING_LINE = re.compile(r"routing \(report only\):[^`\n]*|routing: failed[^`\n]*")
+
+
+def collect_routing(cases: list[dict], variance_ws: Path,
+                    subjects: list[str] | None = None) -> dict:
+    """The routing line each run recorded in its Coverage, or None, keyed like build_export.
+
+    It goes to its own file, so that the judge's input stays as it was.
+    """
+    subjects = subjects or SUBJECTS
+    out: dict[str, dict] = {}
+    for case in cases:
+        runs = {}
+        for subject in subjects:
+            for run_no in range(1, RUNS + 1):
+                md = variance_ws / subject / case["id"] / ARM / f"run-{run_no}.md"
+                m = ROUTING_LINE.search(md.read_text()) if md.is_file() else None
+                runs[f"{subject}-run{run_no}"] = m.group(0).strip() if m else None
+        out[case_key(case["golden_url"], case["id"])] = runs
+    return out
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--bench-dir", required=True, type=Path)
@@ -158,12 +180,15 @@ def main() -> int:
 
     cases = load_cases(args.cases, bench_dir)
     golden = load_golden(cases, bench_dir)
-    data = build_export(cases, golden, variance_ws, [SUBJECTS[0], args.candidate_id])
+    subjects = [SUBJECTS[0], args.candidate_id]
+    data = build_export(cases, golden, variance_ws, subjects)
 
     out_dir = crb_run_ws / args.label / "results"
     out_dir.mkdir(parents=True, exist_ok=True)
     out_path = out_dir / "benchmark_data.json"
     out_path.write_text(json.dumps(data, indent=2) + "\n")
+    routing = collect_routing(cases, variance_ws, subjects)
+    (out_dir / "routing.json").write_text(json.dumps(routing, indent=2) + "\n")
 
     tools = {r["tool"] for entry in data.values() for r in entry["reviews"]}
     print(f"export.py: wrote {len(data)} cases, {len(tools)} tools to {out_path}",

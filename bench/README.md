@@ -65,7 +65,7 @@ The full run:
 
 1. Repeats the dry run. It stops if the dry run fails.
 2. Runs both arms (3 runs each) across the 16 cases. Each arm runs against the pilot manifest (10 cases) and the large manifest (6 cases) in sequence.
-3. Runs `bench/export.py` to build the judge input.
+3. Runs `bench/export.py` to build the judge input. It also writes `routing.json` beside it, with the routing line that each run recorded in Coverage, or `null`.
 4. With `--judge` only: runs `crb_judge.py` with the OpenRouter HTTP transport.
 5. With `--judge` only: runs `bench/pass_rule.py` to print PASS or FAIL.
 

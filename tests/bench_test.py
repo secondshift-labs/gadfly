@@ -202,6 +202,29 @@ class TestBuildExport(unittest.TestCase):
             self.assertNotIn("gadfly-baseline-68c6c35-run1", tools)
 
 
+class TestCollectRouting(unittest.TestCase):
+
+    def test_collects_the_line_per_run(self):
+        line = ("routing (report only): depth=quick; lenses=correctness (required); "
+                "signals=none; 4 meaningful lines in 1 system (src); wide reach=unknown")
+        with tempfile.TemporaryDirectory() as tmp_str:
+            ws = Path(tmp_str)
+            for subject in export.SUBJECTS:
+                arm = ws / subject / "test-case" / "delegated"
+                arm.mkdir(parents=True)
+                for run_no in range(1, export.RUNS + 1):
+                    (arm / f"run-{run_no}.json").write_text(json.dumps(_make_record()))
+            cand = ws / "gadfly-candidate" / "test-case" / "delegated"
+            (cand / "run-1.md").write_text(f"Coverage\n- Routing: `{line}`\n")
+            (cand / "run-2.md").write_text("Coverage\n- routing: failed (no such ref)\n")
+            routing = export.collect_routing([CASE], ws)
+            runs = routing[KEY]
+            self.assertEqual(runs["gadfly-candidate-run1"], line)
+            self.assertEqual(runs["gadfly-candidate-run2"], "routing: failed (no such ref)")
+            self.assertIsNone(runs["gadfly-candidate-run3"])
+            self.assertIsNone(runs["gadfly-baseline-68c6c35-run1"])
+
+
 # ---------------------------------------------------------------------------
 # pass_rule.py tests
 # ---------------------------------------------------------------------------
