@@ -524,6 +524,19 @@ class TestExtraction(unittest.TestCase):
                 facts = R.facts_from_git(root / "sub", "working-tree", None, CFG, [spec])
                 self.assertEqual([f["path"] for f in facts["files"]], ["sub/a.ts"])
 
+    def test_diff_relative_config_is_ignored(self):
+        root = repo_with({}, {})
+        git(root, "config", "diff.relative", "true")
+        (root / "auth").mkdir()
+        (root / "auth" / "a.ts").write_text(lines(2), encoding="utf-8")
+        (root / "other").mkdir()
+        (root / "other" / "b.ts").write_text(lines(2), encoding="utf-8")
+        git(root, "add", "-A")
+        for mode in ("staged", "working-tree"):
+            with self.subTest(mode=mode):
+                facts = R.facts_from_git(root / "auth", mode, None, CFG)
+                self.assertEqual(sorted(f["path"] for f in facts["files"]), ["auth/a.ts", "other/b.ts"])
+
     def test_alternates_from_the_environment_are_kept(self):
         src = repo_with({}, {"a.ts": lines(3)})
         head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=src, capture_output=True, text=True).stdout.strip()

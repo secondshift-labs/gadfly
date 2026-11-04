@@ -356,12 +356,12 @@ def working_tree_numstat(repo, cwd, spec):
                        "GIT_ALTERNATE_OBJECT_DIRECTORIES": os.pathsep.join(alternates)}
         env = {**objects_env, "GIT_INDEX_FILE": str(tmp_index)}
         git_out(cwd, *no_hooks, "add", "-A", *spec, env=env)
-        entries = parse_numstat(git_out(cwd, *no_hooks, "diff", "--cached", "--numstat", "-z", "-M",
+        entries = parse_numstat(git_out(cwd, *no_hooks, "diff", "--no-relative", "--cached", "--numstat", "-z", "-M",
                                         "HEAD", *spec, env=env))
         # `git add` records a submodule only when its commit moves, so a submodule with
         # edits and no new commit comes from the ordinary diff, against the real index.
         seen = {p for p, *_ in entries}
-        plain = parse_numstat(git_out(cwd, *no_hooks, "diff", "--numstat", "-z", "HEAD", *spec,
+        plain = parse_numstat(git_out(cwd, *no_hooks, "diff", "--no-relative", "--numstat", "-z", "HEAD", *spec,
                                       env=objects_env))
     entries += [e for e in plain if e[0] not in seen and (repo / e[0]).is_dir()]
     # A folder symlink or a nested repository is one entry, not lines of source.
@@ -410,7 +410,8 @@ def facts_from_numstat(cwd, text, cfg, rev="HEAD"):
 def facts_from_git(cwd, mode, base, cfg, pathspec=()):
     """Facts from a git diff. A pathspec limits the change to the paths a scoped review reads."""
     repo = Path(git_out(cwd, "rev-parse", "--show-toplevel").strip())
-    diff = ["diff", "--numstat", "-z", "-M"]
+    # --no-relative: a diff.relative setting would drop paths outside the caller's folder.
+    diff = ["diff", "--no-relative", "--numstat", "-z", "-M"]
     # Git runs from cwd for each diff, so it reads a pathspec as the caller wrote it.
     spec = ["--", *pathspec] if pathspec else []
     if mode == "base":
