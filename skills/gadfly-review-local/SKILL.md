@@ -6,7 +6,7 @@ description: >-
 argument-hint: "[file path, 'staged', 'branch', or 'branch against <base>']"
 ---
 
-<!-- cap: 1308 -->
+<!-- cap: 1336 -->
 
 # Code Review
 
@@ -63,12 +63,13 @@ Route the change per `<root>/core/references/routing.md`.
 
 ## Step 6 — Present findings
 
-Group by file, ordered by severity. For a parallel review this is the merged, deduped list — mark corroborated vs. solo only where the lenses shared scope; where the diff was split by file set the distinction is unavailable rather than unfavorable (see `<root>/core/references/parallel-review.md`).
+First run `<root>/core/references/compression.md`, then `<root>/core/references/selection.md`, over the whole list. Group what stays by file, ordered by severity. For a parallel review this is the merged, deduped list — mark corroborated vs. solo only where the lenses shared scope; where the diff was split by file set the distinction is unavailable rather than unfavorable (see `<root>/core/references/parallel-review.md`).
 
-MUST include two sections above the **Next:** line:
+MUST include three sections above the **Next:** line:
 
 - **Needs human judgment** — intent calls and trade-offs surviving `<root>/core/references/judgment-resolution.md`'s ladder, which settles in-run whatever the repo or a command answers. "Nothing" is valid, and common.
 - **Coverage** — what was and wasn't reviewed. Open with one sentence naming the lenses and how much of the diff they covered, then the gaps as bullets under a **Not exercised:** lead, each naming what its absence costs. No silent gaps. Name the overlay in use, with its `name` and `supports`, or `overlay: none`, and the slot files the run loaded. Copy Step 4's routing line whole, in a code span, or its failure.
+- **Withdrawn** — what selection withdrew, one line each: the title, then its reason. "Nothing" is valid.
 
 Write every finding and section to `<root>/core/references/review-prose.md`.
 
