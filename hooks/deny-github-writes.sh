@@ -155,34 +155,46 @@ check_gh_api() {
 }
 
 check_http() {
-  local k word flags write=false
+  local k word flags method_write=false body=false as_query=false
   printf '%s' "$raw" | grep -qiE '(api|uploads)\.github\.com|github\.com/api|/graphql' || return 0
+  # HTTPie and xh send a body from stdin or from request items, and default to
+  # POST when either is present, so only an explicit GET is allowed.
+  case "${w[0]}" in http|https|xh)
+    for ((k = 1; k < ${#w[@]}; k++)); do
+      case "$(lower "${w[k]}")" in get) return 0 ;; esac
+    done
+    deny "gadfly agents never write to GitHub: http, https and xh against the GitHub API need an explicit GET. Prefer gh api." ;;
+  esac
   for ((k = 1; k < ${#w[@]}; k++)); do
     word="${w[k]}"
     case "$word" in
-      --request|--method) [ "$(lower "${w[k+1]:-}")" != get ] && write=true ;;
-      --request=*|--method=*) [ "$(lower "${word#*=}")" != get ] && write=true ;;
-      --data*|--form*|--upload-file*|--json*|--post-data*|--post-file*|--body-*) write=true ;;
+      # wget accepts any unambiguous prefix of a long option, so prefixes match.
+      --request|--meth|--metho|--method) [ "$(lower "${w[k+1]:-}")" != get ] && method_write=true ;;
+      --request=*|--meth*=*) [ "$(lower "${word#*=}")" != get ] && method_write=true ;;
+      --get) as_query=true ;;
+      --data*|--form*|--upload*|--json*|--post*|--body*) body=true ;;
       --*) ;;
       -*)
-        # A short-flag cluster: X takes the rest as the method, and d, F or T
-        # sends a body (-XPOST, -sXPOST, -sd x, -Fa=b).
+        # A short-flag cluster: X takes the rest as the method, G turns data
+        # into a query, and d, F or T sends a body (-XPOST, -sd x, -Fa=b).
         flags="${word#-}"
-        case "${flags%%X*}" in *d*|*F*|*T*) write=true ;; esac
+        case "${flags%%X*}" in *G*) as_query=true ;; esac
+        case "${flags%%X*}" in *d*|*F*|*T*) body=true ;; esac
         if [ "${flags%%X*}" != "$flags" ]; then
           word="${flags#*X}"
           [ -z "$word" ] && word="${w[k+1]:-}"
-          [ "$(lower "$word")" != get ] && write=true
+          [ "$(lower "$word")" != get ] && method_write=true
         fi ;;
-      *://*|*github.com*) ;;
-      *)
-        # HTTPie and xh take the method and the body as plain words: POST, or
-        # an item such as title=x, n:=1 or f@file. key==value is a query.
-        case "$(lower "$word")" in post|put|patch|delete) write=true ;; esac
-        case "$word" in *==*) ;; *=*|*@*) write=true ;; esac ;;
     esac
   done
-  if $write; then
+  # curl -G sends -d fields as a query string on a GET, but -F and -T still
+  # send a body. Only -d forms are excused, and only without a write method.
+  if $as_query && ! $method_write; then
+    for ((k = 1; k < ${#w[@]}; k++)); do
+      case "${w[k]}" in --form*|--upload*|--json*|--post*|--body*|-*F*|-*T*) body=true; break ;; *) body=false ;; esac
+    done
+  fi
+  if $method_write || $body; then
     deny "gadfly agents never write to GitHub: a write request to the GitHub API is denied."
   fi
   return 0
