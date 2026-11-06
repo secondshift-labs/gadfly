@@ -21,7 +21,7 @@ Review local code changes against project conventions, git state, and the intent
 From `$ARGUMENTS` and git state:
 
 - **Pre-commit** — dirty tree with no mode arg, or `$ARGUMENTS` is `staged` or a file path. Input: `git diff` + `git diff --cached` (scope to the file if given).
-- **Pre-push** — clean tree on a non-default branch, or `$ARGUMENTS` starts with `branch`. Base: `branch against <name>` uses `<name>` (stacked branches); otherwise the closest merge-base of `main`/`master`/`develop`. Input: `git diff $(git merge-base HEAD <base>)..HEAD` plus `git log <base>..HEAD --oneline` for intent.
+- **Pre-push** — clean tree on a non-default branch, or `$ARGUMENTS` starts with `branch`. Base: `branch against <name>` uses `<name>` (stacked branches); otherwise the closest merge-base of `main`/`master`/`develop`. Input: `git diff <base>...HEAD` plus `git log <base>..HEAD --oneline` for intent.
 
 **Sanity-check the resolved base.** The pre-push resolution assumes the base is behind `HEAD`. When it is *ahead*, `merge-base` returns `HEAD` itself and the review has nothing to read. After resolving the base, read both sides — `git rev-list --left-right --count <base>...HEAD`. Zero on the right means the base is wrong: look for other local refs before reporting nothing to review. **Non-zero on the left** means the local base has diverged — `merge-base` still resolves cleanly while the diff carries phantom changes, measured twice, a local `main` 3 ahead/1 behind putting a CHANGELOG deletion nobody made into the brief. Say so and offer to fetch first.
 
