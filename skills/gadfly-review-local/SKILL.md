@@ -6,7 +6,7 @@ description: >-
 argument-hint: "[file path, 'staged', 'branch', or 'branch against <base>']"
 ---
 
-<!-- cap: 1349 -->
+<!-- cap: 1350 -->
 
 # Code Review
 
@@ -23,7 +23,7 @@ From `$ARGUMENTS` and git state:
 - **Pre-commit** — dirty tree with no mode arg, or `$ARGUMENTS` is `staged` or a file path. Input: `git diff` + `git diff --cached` (scope to the file if given).
 - **Pre-push** — clean tree on a non-default branch, or `$ARGUMENTS` starts with `branch`. Base: `branch against <name>` uses `<name>` (stacked branches); otherwise the closest merge-base of `main`/`master`/`develop`. Input: `git diff <base>...HEAD` plus `git log <base>..HEAD --oneline` for intent.
 
-**Sanity-check the resolved base.** The pre-push resolution assumes the base is behind `HEAD`. When it is *ahead*, `merge-base` returns `HEAD` itself and the review has nothing to read. After resolving the base, read both sides — `git rev-list --left-right --count <base>...HEAD`. Zero on the right means the base is wrong: look for other local refs before reporting nothing to review. **Non-zero on the left** means the local base has diverged — `merge-base` still resolves cleanly while the diff carries phantom changes, measured twice, a local `main` 3 ahead/1 behind putting a CHANGELOG deletion nobody made into the brief. Say so and offer to fetch first.
+**Sanity-check the resolved base.** The pre-push resolution assumes the base is behind `HEAD`. When it is *ahead*, `merge-base` returns `HEAD` itself and the review has nothing to read. After resolving the base, read both sides — `git log --oneline <base>..HEAD`, then `git log --oneline HEAD..<base>`. An empty first list means the base is wrong: look for other local refs before reporting nothing to review. **A non-empty second list** means the local base has diverged — `merge-base` still resolves cleanly while the diff carries phantom changes, measured twice, a local `main` 3 ahead/1 behind putting a CHANGELOG deletion nobody made into the brief. Say so and offer to fetch first.
 
 Edge cases:
 - Nothing to review is decided by the **resolved inputs, not the branch name**: bail only when the resolved diff is empty *and* `git status` shows no untracked source. A non-default branch with a 0-line diff against base but untracked content present is a reviewable state (the untracked files), not a clean one.
