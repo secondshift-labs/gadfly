@@ -41,3 +41,5 @@ Pass the tier's model as the spawn's `model`. Where Fable is unavailable, run th
 The skills name Claude Code's own tools and options directly: `run_in_background`, `isolation: worktree`, `SendMessage`, Monitor, and `AskUserQuestion`. Use them as written. The overlay variable is read with `echo "${GADFLY_OVERLAY-}"` in the Bash tool.
 
 List a slot folder with Glob, such as `<root>/core/lenses/*.md`, and read files with Read. You SHOULD NOT reach gadfly files with a compound shell command, such as `R=…; cat $R/…`: outside the working folder it needs approval, and a run with no one to approve denies it.
+
+Run git against the repository under review as one plain command per Bash call, from the working folder, such as `git diff base...HEAD`. MUST NOT wrap it in `cd`, a shell variable, `&&`, or `git -C <path>`. A run with no one to approve denies those forms, and then neither you nor the reviewer reads the diff. Measured: 7 of 48 headless Sonnet runs reviewed nothing for this reason, and Opus, which wrote plain commands, lost none.
