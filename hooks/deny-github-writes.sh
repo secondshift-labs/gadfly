@@ -67,7 +67,7 @@ if printf '%s' "$raw" | grep -qE '(^|[^[:alnum:]_.-])(gh|git|loupe)([^[:alnum:]_
 fi
 
 # Reading the token in any form is denied: a review agent needs none of its own.
-if printf '%s' "$raw" | grep -qE '\$\{?(GH|GITHUB)_(ENTERPRISE_)?TOKEN|\.config/gh(/|[[:space:]]|$)'; then
+if printf '%s' "$raw" | grep -qE '\$\{?(GH|GITHUB)_(ENTERPRISE_)?TOKEN|\.config/gh(/|[[:space:]]|$)|hosts\.yml|/proc/[^[:space:]]*/environ'; then
   deny "gadfly agents never write to GitHub: reading the GitHub token or the gh config folder is denied."
 fi
 
@@ -76,7 +76,18 @@ is_tool() {
 }
 
 check_gh() {
+  # -R and --repo take a value and may come before the subcommand.
+  while [ "${#w[@]}" -gt 1 ]; do
+    case "${w[1]}" in
+      -R|--repo) w=("${w[0]}" "${w[@]:3}") ;;
+      -*) w=("${w[0]}" "${w[@]:2}") ;;
+      *) break ;;
+    esac
+  done
   local sub="${w[1]:-}" verb="${w[2]:-}"
+  if [ "$sub" = label ] && [ "$verb" = clone ]; then
+    deny "gadfly agents never write to GitHub: gh label clone is denied."
+  fi
   case "$sub" in
     auth|alias)
       deny "gadfly agents never write to GitHub: gh auth and gh alias are denied." ;;
@@ -85,7 +96,7 @@ check_gh() {
         deny "gadfly agents never write to GitHub: gh pr $verb is denied. Report the finding; the orchestrator files it and the human publishes." ;;
       esac ;;
     issue|release|workflow|run|repo|label|secret|variable|gist|project|cache|ruleset)
-      case "$verb" in comment|create|close|edit|delete|reopen|lock|unlock|pin|unpin|transfer|develop|upload|delete-asset|run|enable|disable|rerun|cancel|rename|archive|unarchive|fork|sync|clone|set|item-add|item-edit|item-delete|link|unlink)
+      case "$verb" in comment|create|close|edit|delete|reopen|lock|unlock|pin|unpin|transfer|develop|upload|delete-asset|run|enable|disable|rerun|cancel|rename|archive|unarchive|fork|sync|set|item-add|item-edit|item-delete|link|unlink)
         deny "gadfly agents never write to GitHub: gh $sub $verb is denied." ;;
       esac ;;
     api) check_gh_api ;;
@@ -130,6 +141,25 @@ check_gh_api() {
     fi
   elif $fields && [ "$(lower "$method")" != "get" ]; then
     deny "gadfly agents never write to GitHub: gh api with -f, -F, --field, --raw-field or --input sends a POST. Use a plain GET, or pass -X GET for query parameters."
+  fi
+  return 0
+}
+
+check_http() {
+  local k word write=false
+  printf '%s' "$raw" | grep -qiE '(api|uploads)\.github\.com|github\.com/api|/graphql' || return 0
+  for ((k = 1; k < ${#w[@]}; k++)); do
+    word="${w[k]}"
+    case "$word" in
+      -X|--request|--method) [ "$(lower "${w[k+1]:-}")" != get ] && write=true ;;
+      -X*|--request=*|--method=*)
+        word="${word#-X}"; word="${word#*=}"
+        [ "$(lower "$word")" != get ] && write=true ;;
+      -d*|--data*|-F|--form*|-T|--upload-file*|--json*|--post-data*|--post-file*|--body-*) write=true ;;
+    esac
+  done
+  if $write; then
+    deny "gadfly agents never write to GitHub: a write request to the GitHub API is denied."
   fi
   return 0
 }
@@ -181,6 +211,7 @@ while IFS= read -r seg; do
     case "${w[k]}" in '#'*) w=("${w[@]:0:k}"); break ;; esac
   done
   [ "${#w[@]}" -gt 0 ] || continue
+  words=("${w[@]}")
 
   # Drop the words that run the next one: variable assignments, env and its
   # options, and wrappers such as command, exec, time and nohup. An env with no
@@ -191,7 +222,17 @@ while IFS= read -r seg; do
       GIT_CONFIG_KEY*|GIT_CONFIG_VALUE*|GIT_CONFIG_COUNT=*|GIT_CONFIG_PARAMETERS=*)
         deny "gadfly agents never push: GIT_CONFIG_* variables are denied, because they can define an alias that hides a push." ;;
       env) ran_env=true; w=("${w[@]:1}") ;;
-      [A-Za-z_]*=*|command|builtin|exec|time|nohup|nice|sudo|doas|'{'|'!'|if|then|else|elif|while|until|do|-*)
+      timeout)
+        # timeout takes a duration before the command, and -s and -k take values.
+        w=("${w[@]:1}")
+        while [ "${#w[@]}" -gt 0 ]; do
+          case "${w[0]}" in -s|-k) w=("${w[@]:2}") ;; -*) w=("${w[@]:1}") ;; *) break ;; esac
+        done
+        [ "${#w[@]}" -gt 0 ] && w=("${w[@]:1}") ;;
+      -u|-g|-n|-C|-S|-o|-e|-i|-p|-c)
+        # Option values for sudo, nice, env, stdbuf and ionice.
+        w=("${w[@]:2}") ;;
+      [A-Za-z_]*=*|command|builtin|exec|time|nohup|nice|sudo|doas|stdbuf|setsid|ionice|chrt|unbuffer|caffeinate|watch|flock|'{'|'!'|if|then|else|elif|while|until|do|-*)
         w=("${w[@]:1}") ;;
       *) break ;;
     esac
@@ -249,11 +290,32 @@ while IFS= read -r seg; do
       done ;;
     printenv)
       deny "gadfly agents never write to GitHub: printenv is denied, because it prints the GitHub token." ;;
+    export|declare|typeset|set)
+      case "${w[1]:-}" in ''|-p|-x|-px|-xp)
+        deny "gadfly agents never write to GitHub: $name ${w[1]:-} is denied, because it prints the environment, token included." ;;
+      esac ;;
     \$*)
       if $mentions_tool; then
         deny "gadfly agents never write to GitHub: a command named by a variable cannot be checked when the line uses gh, git or loupe."
       fi ;;
+    curl|wget|http|https) check_http ;;
   esac
+
+  # Backstop for wrappers and runners this file does not know (watch, script,
+  # an xargs or find -exec sub-command): every gh, git or loupe word in the
+  # simple command is judged as if it began the command. A search for the literal text "git push"
+  # is denied too. Write the pattern so the words are not adjacent, such as
+  # git\s+push.
+  for ((p = 0; p < ${#words[@]}; p++)); do
+    case "${words[p]##*/}" in
+      gh) w=("${words[@]:p}"); w[0]=gh; check_gh ;;
+      git) w=("${words[@]:p}"); w[0]=git; check_git ;;
+      loupe)
+        case "${words[p+1]:-}" in publish|review)
+          deny "loupe publish and loupe review are human-only, and a gadfly agent files nothing into loupe itself: the orchestrator does, from the main thread." ;;
+        esac ;;
+    esac
+  done
 done <<< "$segments"
 
 exit 0
