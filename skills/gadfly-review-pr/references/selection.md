@@ -33,12 +33,24 @@ Judge it per finding at Step 8 and state it in `impact`. It tells the author how
 ## Exceptions
 
 - **Every blocking finding is kept.**
-- **A doc finding is kept when the PR adds or rewrites that doc, or when the finding breaks a repo MUST rule.** There the doc is the deliverable or a binding rule, so its falsity is live the moment the PR merges. Measured: one PR's doc defects were 3 of its 4 findings.
+- **A doc finding is kept when the PR adds or rewrites that doc.** There the doc is the deliverable, so its falsity is live the moment the PR merges. Measured: one PR's doc defects were 3 of its 4 findings.
+- **A finding of any kind is kept when it breaks a rule that is written down.** That means a rule in the repository's standards, its ADRs or its agent instructions, or in the overlay's grounding, and the finding SHOULD name it. Where it does not, add the rule's file before Step 10. MUST NOT withdraw the finding because the name is missing. A written rule is a decision the team already took, so breaking it is a defect even where nothing observable changes. Measured: a name that used a term the grounding had retired was withdrawn as `naming only`, and a human reviewer had asked for exactly that rename. Naming taste that no written rule states is still withdrawn.
 - **A `question` that survived the judgment ladder is kept.** It asserts no consequence, so the line cannot read it.
 - **A `note` the scope cap made from an `issue` is judged as that `issue`.** Its label was capped for where it sits, not for what it costs, and Step 8's scope rule requires a real out-of-diff defect to reach the reader. The cap's own clause, naming the change that introduced the defect, is what marks one.
 - **A `note` the judgment ladder produced is withdrawn like any other `note`** when it asserts no consequence. Listed at Step 10.9 and counted in Coverage, it has not vanished in the sense judgment-resolution.md forbids.
 
-**A withdrawn finding carries its reason to Step 10.9**: which kind of no-effect it is, in ten words or fewer, such as `naming only` or `test name; assertion unchanged`. A reason that argues the claim is false MUST NOT stand in for one. Route that finding per the first rule above.
+**A withdrawn finding carries its reason to Step 10.9**: which kind of no-effect it is, in ten words or fewer. The reason MUST name one of these kinds and nothing else:
+
+- `style` or `formatting`
+- `naming only`
+- `stale comment` or `stale doc`
+- `test name; assertion unchanged`
+- `praise`
+- `thought; no consequence` or `note; no consequence`
+
+`style`, `formatting` and `naming only` apply only where no written rule states the convention. Where one does, the written-rule exception above keeps the finding.
+
+A finding whose reason fits none of these is kept. A reason that argues the claim is false, or that says the defect does not fire today, MUST NOT stand in for one. Route the first per "MUST NOT withdraw a finding by arguing it away", and keep the second per "MUST NOT withdraw on reachability". Measured: a Jackson 2 import in a module standardized on Jackson 3 was withdrawn as `module convention; compiles today`, which is a reachability reason, and the author fixed it.
 
 ## Why the line sits here
 
