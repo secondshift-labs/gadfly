@@ -123,6 +123,14 @@ def build_export(cases: list[dict], golden: dict, variance_ws: Path,
                     print(f"export.py: skipping failed run {tool}/{case['id']}",
                           file=sys.stderr)
                     continue
+                # An empty findings list is a review that did not run, not a clean one:
+                # every bench case has known defects. Its prose explains the failure, and
+                # the judge would score that text, so the run is left out and pass_rule
+                # reports the arm INCOMPLETE.
+                if not record["findings"]:
+                    print(f"export.py: skipping empty run {tool}/{case['id']}",
+                          file=sys.stderr)
+                    continue
                 prose = _captured_prose(run_md)
                 if prose:
                     review_comments = [{"path": None, "line": None,

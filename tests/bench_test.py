@@ -204,6 +204,24 @@ class TestBuildExport(unittest.TestCase):
             self.assertNotIn("gadfly-baseline-68c6c35-run1", tools)
 
 
+    def test_skips_empty_run_even_with_long_prose(self):
+        # A run that reviewed nothing can still write long Coverage prose about why.
+        # The judge would score that prose, so the export MUST leave the run out.
+        with tempfile.TemporaryDirectory() as tmp_str:
+            ws = Path(tmp_str)
+            arm_dir = ws / "gadfly-candidate" / "test-case" / "delegated"
+            arm_dir.mkdir(parents=True, exist_ok=True)
+            (arm_dir / "run-1.json").write_text(json.dumps(_make_record(findings=[])))
+            (arm_dir / "run-1.md").write_text("The review did not run. " * 40)
+            for run_no in range(1, export.RUNS + 1):
+                self._make_run_files(ws, "gadfly-baseline-68c6c35", "test-case", run_no)
+            for run_no in [2, 3]:
+                self._make_run_files(ws, "gadfly-candidate", "test-case", run_no)
+            data = export.build_export([CASE], {}, ws)
+            tools = {r["tool"] for r in data[KEY]["reviews"]}
+            self.assertEqual(len(tools), 5)
+            self.assertNotIn("gadfly-candidate-run1", tools)
+
 class TestCollectRouting(unittest.TestCase):
 
     def test_collects_the_line_per_run(self):
