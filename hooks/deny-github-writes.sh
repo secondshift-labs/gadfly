@@ -84,7 +84,16 @@ check_gh() {
       *) break ;;
     esac
   done
-  local sub="${w[1]:-}" verb="${w[2]:-}"
+  local sub="${w[1]:-}" verb
+  # Flags may also sit between the command group and its verb (gh pr -R o/r merge).
+  while [ "$sub" != api ] && [ "${#w[@]}" -gt 2 ]; do
+    case "${w[2]}" in
+      -R|--repo) w=("${w[@]:0:2}" "${w[@]:4}") ;;
+      -*) w=("${w[@]:0:2}" "${w[@]:3}") ;;
+      *) break ;;
+    esac
+  done
+  verb="${w[2]:-}"
   if [ "$sub" = label ] && [ "$verb" = clone ]; then
     deny "gadfly agents never write to GitHub: gh label clone is denied."
   fi
@@ -146,16 +155,31 @@ check_gh_api() {
 }
 
 check_http() {
-  local k word write=false
+  local k word flags write=false
   printf '%s' "$raw" | grep -qiE '(api|uploads)\.github\.com|github\.com/api|/graphql' || return 0
   for ((k = 1; k < ${#w[@]}; k++)); do
     word="${w[k]}"
     case "$word" in
-      -X|--request|--method) [ "$(lower "${w[k+1]:-}")" != get ] && write=true ;;
-      -X*|--request=*|--method=*)
-        word="${word#-X}"; word="${word#*=}"
-        [ "$(lower "$word")" != get ] && write=true ;;
-      -d*|--data*|-F|--form*|-T|--upload-file*|--json*|--post-data*|--post-file*|--body-*) write=true ;;
+      --request|--method) [ "$(lower "${w[k+1]:-}")" != get ] && write=true ;;
+      --request=*|--method=*) [ "$(lower "${word#*=}")" != get ] && write=true ;;
+      --data*|--form*|--upload-file*|--json*|--post-data*|--post-file*|--body-*) write=true ;;
+      --*) ;;
+      -*)
+        # A short-flag cluster: X takes the rest as the method, and d, F or T
+        # sends a body (-XPOST, -sXPOST, -sd x, -Fa=b).
+        flags="${word#-}"
+        case "${flags%%X*}" in *d*|*F*|*T*) write=true ;; esac
+        if [ "${flags%%X*}" != "$flags" ]; then
+          word="${flags#*X}"
+          [ -z "$word" ] && word="${w[k+1]:-}"
+          [ "$(lower "$word")" != get ] && write=true
+        fi ;;
+      *://*|*github.com*) ;;
+      *)
+        # HTTPie and xh take the method and the body as plain words: POST, or
+        # an item such as title=x, n:=1 or f@file. key==value is a query.
+        case "$(lower "$word")" in post|put|patch|delete) write=true ;; esac
+        case "$word" in *==*) ;; *=*|*@*) write=true ;; esac ;;
     esac
   done
   if $write; then
@@ -237,15 +261,13 @@ while IFS= read -r seg; do
       *) break ;;
     esac
   done
-  if [ "${#w[@]}" -eq 0 ]; then
-    if $ran_env; then
-      deny "gadfly agents never write to GitHub: env with no command is denied, because it prints the GitHub token."
-    fi
-    continue
+  if [ "${#w[@]}" -eq 0 ] && $ran_env; then
+    deny "gadfly agents never write to GitHub: env with no command is denied, because it prints the GitHub token."
   fi
 
-  name="${w[0]##*/}"
-  w[0]="$name"
+  name="${w[0]:-}"
+  name="${name##*/}"
+  [ "${#w[@]}" -eq 0 ] || w[0]="$name"
   case "$name" in
     gh) check_gh ;;
     git) check_git ;;
@@ -298,7 +320,7 @@ while IFS= read -r seg; do
       if $mentions_tool; then
         deny "gadfly agents never write to GitHub: a command named by a variable cannot be checked when the line uses gh, git or loupe."
       fi ;;
-    curl|wget|http|https) check_http ;;
+    curl|wget|http|https|xh) check_http ;;
   esac
 
   # Backstop for wrappers and runners this file does not know (watch, script,
@@ -314,6 +336,8 @@ while IFS= read -r seg; do
         case "${words[p+1]:-}" in publish|review)
           deny "loupe publish and loupe review are human-only, and a gadfly agent files nothing into loupe itself: the orchestrator does, from the main thread." ;;
         esac ;;
+      curl|wget|http|https|xh) w=("${words[@]:p}"); check_http ;;
+      printenv) deny "gadfly agents never write to GitHub: printenv is denied, because it prints the GitHub token." ;;
     esac
   done
 done <<< "$segments"
