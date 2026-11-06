@@ -44,15 +44,17 @@ esac
 cmd=$(printf '%s' "$input" | jq -r '.tool_input.command // ""')
 [ -n "$cmd" ] || exit 0
 
-# The patterns below match bare words, so the command is normalized first:
-# quotes and backslashes go ('g''h' and g\h are gh to the shell), and a
-# $(which gh) lookup or a path prefix folds to the name. The fold is limited to
-# the commands the rules name, so an option value such as --input=/tmp/q or
-# query=@./q keeps the text the file rules look for.
+# The patterns below match bare words, so two normalized views are built.
+# Both drop quotes and backslashes ('g''h' and g\h are gh to the shell).
+# `cmd` also folds a $(which gh) lookup or any path prefix to the command name,
+# and the command-name rules read it. `raw` keeps paths, and the rules on option
+# values (--input=/tmp/q, query=@./q, -XPOST) read it, so neither fold can hide
+# text from the other kind of rule.
 tools='gh|git|loupe|(ba|z|da|k)?sh|xargs|parallel|find|env'
-cmd=$(printf '%s' "$cmd" | tr -d "'\"\\\\" | sed -E \
+raw=$(printf '%s' "$cmd" | tr -d "'\"\\\\")
+cmd=$(printf '%s' "$raw" | sed -E \
   -e "s#\\\$\\((which|command -v) +($tools)\\)#\\2#g" \
-  -e "s#(^|[[:space:];&|(])[^[:space:];&|()=@]*/($tools)([[:space:]]|\$)#\\1\\2\\4#g")
+  -e "s#(^|[[:space:];&|(])[^[:space:];&|()]*/($tools)([[:space:]]|\$)#\\1\\2\\4#g")
 
 deny() {
   jq -nc --arg reason "$1" '{hookSpecificOutput: {hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: $reason}}'
@@ -85,21 +87,21 @@ fi
 
 if printf '%s' "$cmd" | grep -qE '(^|[[:space:];&|(])gh[[:space:]]+api([[:space:]]|$)'; then
   # -XPOST attaches the value, so the method is read with and without a space.
-  if printf '%s' "$cmd" | grep -oiE '(^|[[:space:]])(-X|--method)[[:space:]=]*[^[:space:]]+' \
+  if printf '%s' "$raw" | grep -oiE '(^|[[:space:]])(-X|--method)[[:space:]=]*[^[:space:]]+' \
     | sed -E 's/^[[:space:]]*(-X|--method)[[:space:]=]*//' | grep -qviE '^["'\'']?GET["'\'']?$'; then
     deny "gadfly agents never write to GitHub: gh api with any method other than GET is denied."
   fi
   if printf '%s' "$cmd" | grep -qE 'gh[[:space:]]+api[[:space:]]+graphql'; then
-    if printf '%s' "$cmd" | grep -qE '(^|[^[:alnum:]_])mutation([^[:alnum:]_]|$)'; then
+    if printf '%s' "$raw" | grep -qE '(^|[^[:alnum:]_])mutation([^[:alnum:]_]|$)'; then
       deny "gadfly agents never write to GitHub: a GraphQL mutation is denied."
     fi
-    if printf '%s' "$cmd" | grep -qE '(^|[[:space:]])--input([[:space:]=]|$)|=@'; then
+    if printf '%s' "$raw" | grep -qE '(^|[[:space:]])--input([[:space:]=]|$)|=@'; then
       deny "gadfly agents never write to GitHub: gh api graphql --input and field=@file are denied, because a mutation in a file cannot be checked here. Pass the query inline with -f query=."
     fi
   # Body fields on a REST endpoint switch gh api to POST, unless the method is
   # an explicit GET, which sends them as query parameters instead.
-  elif printf '%s' "$cmd" | grep -qE '(^|[[:space:]])(-f|-F|--field|--raw-field|--input)([[:space:]=]|$)' \
-    && ! printf '%s' "$cmd" | grep -qiE '(^|[[:space:]])(-X|--method)[[:space:]=]+GET([[:space:]]|$)'; then
+  elif printf '%s' "$raw" | grep -qE '(^|[[:space:]])(-f|-F|--field|--raw-field|--input)([[:space:]=]|$)' \
+    && ! printf '%s' "$raw" | grep -qiE '(^|[[:space:]])(-X|--method)[[:space:]=]+GET([[:space:]]|$)'; then
     deny "gadfly agents never write to GitHub: gh api with -f, -F, --field, --raw-field or --input sends a POST. Use a plain GET, or pass -X GET for query parameters."
   fi
 fi
