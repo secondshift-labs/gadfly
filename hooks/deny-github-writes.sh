@@ -44,12 +44,12 @@ esac
 cmd=$(printf '%s' "$input" | jq -r '.tool_input.command // ""')
 [ -n "$cmd" ] || exit 0
 
-# The patterns below match the bare binary name, so a path prefix
-# (/opt/homebrew/bin/gh) or a $(which gh) lookup is folded to it first. Without
-# this, either form bypasses the guard.
-cmd=$(printf '%s' "$cmd" | sed -E \
-  -e 's#\$\((which|command -v) +(gh|git|loupe)\)#\2#g' \
-  -e 's#(^|[[:space:];&|(])[^[:space:];&|()]*/(gh|git|loupe)([[:space:]]|$)#\1\2\3#g')
+# The patterns below match bare words, so the command is normalized first:
+# quotes and backslashes go ('g''h' and g\h are gh to the shell), a $(which gh)
+# lookup folds to its name, and so does a path prefix on any command word.
+cmd=$(printf '%s' "$cmd" | tr -d "'\"\\\\" | sed -E \
+  -e 's#\$\((which|command -v) +([[:alnum:]_.-]+)\)#\2#g' \
+  -e 's#(^|[[:space:];&|(])[^[:space:];&|()]*/([[:alnum:]_.-]+)([[:space:]]|$)#\1\2\3#g')
 
 deny() {
   jq -nc --arg reason "$1" '{hookSpecificOutput: {hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: $reason}}'
@@ -60,12 +60,14 @@ deny() {
 # command built at run time cannot be read here, so indirection around these
 # tools is denied rather than parsed.
 if printf '%s' "$cmd" | grep -qE '(^|[^[:alnum:]_])(gh|git|loupe)([^[:alnum:]_]|$)' \
-  && printf '%s' "$cmd" | grep -qE '(^|[[:space:];&|(])(eval|((ba|z|da|k)?sh)[[:space:]]+(-[a-z]*c)|xargs([[:space:]]+-[^[:space:]]+)*[[:space:]]+(gh|git|loupe))([[:space:]]|$)'; then
-  deny "gadfly agents never write to GitHub: eval, xargs and sh -c around gh, git or loupe are denied, because the command they run cannot be checked. Run the command directly."
+  && printf '%s' "$cmd" | grep -qE '(^|[[:space:];&|(])(eval|source|(ba|z|da|k)?sh([[:space:]]+-[^[:space:]]+)*[[:space:]]+-[[:alpha:]]*c)([[:space:]]|$)|(xargs|-exec|-execdir|parallel)[^;&|]*(^|[^[:alnum:]_])(gh|git|loupe)([^[:alnum:]_]|$)'; then
+  deny "gadfly agents never write to GitHub: eval, source, sh -c, xargs, find -exec and parallel around gh, git or loupe are denied, because the command they run cannot be checked. Run the command directly."
 fi
 
-if printf '%s' "$cmd" | grep -qE '(^|[[:space:];&|(])gh[[:space:]]+(auth[[:space:]]+token|auth[[:space:]]+status[^;&|]*--show-token|alias[[:space:]]+(set|import))([[:space:]]|$)'; then
-  deny "gadfly agents never write to GitHub: printing the gh token and defining gh aliases are denied."
+# A review agent needs no credentials of its own: reading the token in any
+# form, or defining an alias that could hide a write, is denied.
+if printf '%s' "$cmd" | grep -qiE '(^|[[:space:];&|(])gh[[:space:]]+(auth|alias)([[:space:]]|$)|hosts\.yml|(GH|GITHUB)_(ENTERPRISE_)?TOKEN'; then
+  deny "gadfly agents never write to GitHub: gh auth, gh alias, the gh hosts file and the GitHub token variables are denied."
 fi
 
 # `gh pr <verb>` that writes, anywhere in the command line (compound commands included).
@@ -88,8 +90,8 @@ if printf '%s' "$cmd" | grep -qE '(^|[[:space:];&|(])gh[[:space:]]+api([[:space:
     if printf '%s' "$cmd" | grep -qE '(^|[^[:alnum:]_])mutation([^[:alnum:]_]|$)'; then
       deny "gadfly agents never write to GitHub: a GraphQL mutation is denied."
     fi
-    if printf '%s' "$cmd" | grep -qE '(^|[[:space:]])--input([[:space:]=]|$)|query=@'; then
-      deny "gadfly agents never write to GitHub: gh api graphql --input and query=@file are denied, because a mutation in a file cannot be checked here. Pass the query inline with -f query=."
+    if printf '%s' "$cmd" | grep -qE '(^|[[:space:]])--input([[:space:]=]|$)|=@'; then
+      deny "gadfly agents never write to GitHub: gh api graphql --input and field=@file are denied, because a mutation in a file cannot be checked here. Pass the query inline with -f query=."
     fi
   # Body fields on a REST endpoint switch gh api to POST, unless the method is
   # an explicit GET, which sends them as query parameters instead.
@@ -103,8 +105,9 @@ fi
 if printf '%s' "$cmd" | grep -qE '(^|[[:space:];&|(])git[[:space:]]+((-[Cc][[:space:]]+[^[:space:]]+|--(git-dir|work-tree|namespace|exec-path)[[:space:]]+[^[:space:]]+|-[A-Za-z]+|--[a-z-]+(=[^[:space:]]+)?)[[:space:]]+)*push([[:space:]]|$)'; then
   deny "gadfly agents never push: git push is denied. Nothing you do in a review tree is meant to leave the machine."
 fi
-if printf '%s' "$cmd" | grep -qE '(^|[[:space:];&|(])git[[:space:]]+([^;&|]*[[:space:]])?(send-pack|-c[[:space:]]*alias\.)'; then
-  deny "gadfly agents never push: git send-pack and git -c alias definitions are denied."
+# Git reads config keys case-insensitively, so alias definitions are matched with -i.
+if printf '%s' "$cmd" | grep -qiE '(^|[[:space:];&|(])git[[:space:]]+([^;&|]*[[:space:]])?(send-pack|http-push|--config-env|-c[[:space:]]*alias\.|config[[:space:]][^;&|]*alias\.)|GIT_CONFIG_(KEY|VALUE|COUNT|PARAMETERS)'; then
+  deny "gadfly agents never push: git send-pack, git http-push, git alias definitions, --config-env and GIT_CONFIG_* variables are denied."
 fi
 
 if printf '%s' "$cmd" | grep -qE '(^|[[:space:];&|(])loupe[[:space:]]+(publish|review)([[:space:]]|$)'; then
