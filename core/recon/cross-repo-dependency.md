@@ -11,6 +11,6 @@ The links in the PR body and the commit messages are recon, not decoration. Wher
 
 **Resolve the pin's source, not only the pin.** Where the diff pins a prerelease build of the other repo (a `-dev` version, a sha), find the PR or branch that built it. Measured: a pinned `-dev` sha was the head of a different PR than the one the body named as the blocker, and that mismatch was the round's top non-blocking finding.
 
-**Compare the dependency's merge time against the prose that describes it.** Read the dependency's merge timestamp and the authoring time of each sentence in this PR about it. A sentence written before the merge can be true when written and false at the head. Measured: a body was written at 19:36Z, the dependency merged at 22:01Z, and two sentences were false at the head under review.
+**Compare the dependency's merge time against the prose that describes it.** Read the dependency's merge timestamp and the authoring time of each sentence in this PR about it. A sentence written before the merge can be true when written and false at the head. In a local review, the prose is the commit messages, and each one's commit time stands in for its authoring time. Measured: a body was written at 19:36Z, the dependency merged at 22:01Z, and two sentences were false at the head under review.
 
 **ADRs and docs the diff or body cite are part of this axis.** Fetch each one from the other repo into the brief. Measured: a cross-repo ADR named in a diff comment decided the panel vote, and the brief did not carry it.
