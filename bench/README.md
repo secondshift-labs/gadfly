@@ -71,7 +71,7 @@ The full run:
 
 The run is resumable: `--skip-complete` is passed to run_variance, so a re-run picks up where it left off. The candidate subject is named `gadfly-candidate-<commit>`, so a run of a new gadfly commit never reuses the runs of an earlier one. `run.sh` refuses a checkout with uncommitted or untracked files for that reason, because the skills find slot files by listing folders.
 
-`export.py` keys each case as `<golden_url>#<case id>`, because the pad cases share a URL with their source case. `pass_rule.py` scores only complete input: every case in `cases.txt`, with three scored runs per arm. Otherwise, or when the judge reported errors for a run, it prints `INCOMPLETE` with what is missing and exits 2.
+`export.py` keys each case as `<golden_url>#<case id>`, because the pad cases share a URL with their source case. `pass_rule.py` scores only complete input: every case in `cases.txt`, with three scored runs per arm. Otherwise, or when the judge reported errors for a run, it prints `INCOMPLETE` with what is missing and exits 2. `export.py` leaves out a run whose findings list is empty, because the record cannot tell a review that failed from one that found nothing, and the judge would otherwise score the run's prose. Read that run's Coverage to decide which it was.
 
 ## Variants
 

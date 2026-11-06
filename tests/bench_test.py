@@ -222,6 +222,22 @@ class TestBuildExport(unittest.TestCase):
             self.assertEqual(len(tools), 5)
             self.assertNotIn("gadfly-candidate-run1", tools)
 
+    def test_skips_a_completed_empty_review_too(self):
+        # The record cannot tell a clean review from a failed one, so both are left out
+        # for a person to decide. This pins that choice.
+        with tempfile.TemporaryDirectory() as tmp_str:
+            ws = Path(tmp_str)
+            arm_dir = ws / "gadfly-candidate" / "test-case" / "delegated"
+            arm_dir.mkdir(parents=True, exist_ok=True)
+            (arm_dir / "run-1.json").write_text(json.dumps(_make_record(findings=[])))
+            (arm_dir / "run-1.md").write_text("Reviewed the whole diff and found no defects.")
+            for run_no in range(1, export.RUNS + 1):
+                self._make_run_files(ws, "gadfly-baseline-68c6c35", "test-case", run_no)
+            for run_no in [2, 3]:
+                self._make_run_files(ws, "gadfly-candidate", "test-case", run_no)
+            data = export.build_export([CASE], {}, ws)
+            self.assertNotIn("gadfly-candidate-run1", {r["tool"] for r in data[KEY]["reviews"]})
+
 class TestCollectRouting(unittest.TestCase):
 
     def test_collects_the_line_per_run(self):
