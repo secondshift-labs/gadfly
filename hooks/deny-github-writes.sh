@@ -44,79 +44,216 @@ esac
 cmd=$(printf '%s' "$input" | jq -r '.tool_input.command // ""')
 [ -n "$cmd" ] || exit 0
 
-# The patterns below match bare words, so two normalized views are built.
-# Both drop quotes and backslashes ('g''h' and g\h are gh to the shell).
-# `cmd` also folds a $(which gh) lookup or any path prefix to the command name,
-# and the command-name rules read it. `raw` keeps paths, and the rules on option
-# values (--input=/tmp/q, query=@./q, -XPOST) read it, so neither fold can hide
-# text from the other kind of rule.
-tools='gh|git|loupe|(ba|z|da|k)?sh|xargs|parallel|find|env'
-raw=$(printf '%s' "$cmd" | tr -d "'\"\\\\")
-cmd=$(printf '%s' "$raw" | sed -E \
-  -e "s#\\\$\\((which|command -v) +($tools)\\)#\\2#g" \
-  -e "s#(^|[[:space:];&|(])[^[:space:];&|()]*/($tools)([[:space:]]|\$)#\\1\\2\\4#g")
+# This is a guard for agents that follow their contract, not a sandbox. The
+# command is split into simple commands and each one is judged by its command
+# word, so a search term such as `git grep eval` is not mistaken for a command.
+# Quotes and backslashes are dropped first ('g''h' and g\h are gh to the shell),
+# which also exposes the commands inside an sh -c string.
 
 deny() {
   jq -nc --arg reason "$1" '{hookSpecificOutput: {hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: $reason}}'
   exit 0
 }
 
-# This is a guard for agents that follow their contract, not a sandbox: a
-# command built at run time cannot be read here, so indirection around these
-# tools is denied rather than parsed.
-if printf '%s' "$cmd" | grep -qE '(^|[^[:alnum:]_])(gh|git|loupe)([^[:alnum:]_]|$)' \
-  && printf '%s' "$cmd" | grep -qE '(^|[[:space:];&|(])(eval|source|(ba|z|da|k)?sh([[:space:]]+-[^[:space:]]+)*[[:space:]]+-[[:alpha:]]*c)([[:space:]]|$)|(xargs|-exec|-execdir|parallel)[^;&|]*(^|[^[:alnum:]_])(gh|git|loupe)([^[:alnum:]_]|$)'; then
-  deny "gadfly agents never write to GitHub: eval, source, sh -c, xargs, find -exec and parallel around gh, git or loupe are denied, because the command they run cannot be checked. Run the command directly."
+lower() { printf '%s' "$1" | tr '[:upper:]' '[:lower:]'; }
+
+# shellcheck disable=SC2016 # the $( and backticks are literal text to match
+raw=$(printf '%s' "$cmd" | tr -d "'\"\\\\" \
+  | sed -E 's#\$\((which|command -v|type -p) +([^)]+)\)#\2#g; s#`(which|command -v|type -p) +([^`]+)`#\2#g')
+
+mentions_tool=false
+if printf '%s' "$raw" | grep -qE '(^|[^[:alnum:]_.-])(gh|git|loupe)([^[:alnum:]_-]|$)'; then
+  mentions_tool=true
 fi
 
-# A review agent needs no credentials of its own: reading the token in any
-# form, or defining an alias that could hide a write, is denied.
-if printf '%s' "$cmd" | grep -qiE '(^|[[:space:];&|(])gh[[:space:]]+(auth|alias)([[:space:]]|$)|hosts\.yml|(GH|GITHUB)_(ENTERPRISE_)?TOKEN'; then
-  deny "gadfly agents never write to GitHub: gh auth, gh alias, the gh hosts file and the GitHub token variables are denied."
+# Reading the token in any form is denied: a review agent needs none of its own.
+if printf '%s' "$raw" | grep -qE '\$\{?(GH|GITHUB)_(ENTERPRISE_)?TOKEN|\.config/gh(/|[[:space:]]|$)'; then
+  deny "gadfly agents never write to GitHub: reading the GitHub token or the gh config folder is denied."
 fi
 
-# `gh pr <verb>` that writes, anywhere in the command line (compound commands included).
-if printf '%s' "$cmd" | grep -qE '(^|[[:space:];&|(])gh[[:space:]]+pr[[:space:]]+(review|comment|merge|edit|close|ready|reopen|create|checkout|update-branch|lock|unlock)([[:space:]]|$)'; then
-  deny "gadfly agents never write to GitHub: gh pr review/comment/merge/edit/close/ready/reopen/create/checkout/update-branch/lock/unlock is denied. Report the finding; the orchestrator files it and the human publishes."
-fi
+is_tool() {
+  case "$1" in gh|git|loupe|sh|bash|zsh|dash|ksh) return 0 ;; *) return 1 ;; esac
+}
 
-# Writes through the other gh subcommands.
-if printf '%s' "$cmd" | grep -qE '(^|[[:space:];&|(])gh[[:space:]]+(issue[[:space:]]+(comment|create|close|edit|delete|reopen|lock|unlock|pin|unpin|transfer|develop)|release[[:space:]]+(create|delete|edit|upload|delete-asset)|workflow[[:space:]]+(run|enable|disable)|run[[:space:]]+(rerun|cancel|delete)|repo[[:space:]]+(create|delete|edit|rename|archive|unarchive|fork|sync)|label[[:space:]]+(create|edit|delete|clone)|secret[[:space:]]+(set|delete)|variable[[:space:]]+(set|delete)|gist[[:space:]]+(create|edit|delete))([[:space:]]|$)'; then
-  deny "gadfly agents never write to GitHub: the write verbs of gh issue, release, workflow, run, repo, label, secret, variable and gist are denied."
-fi
+check_gh() {
+  local sub="${w[1]:-}" verb="${w[2]:-}"
+  case "$sub" in
+    auth|alias)
+      deny "gadfly agents never write to GitHub: gh auth and gh alias are denied." ;;
+    pr)
+      case "$verb" in review|comment|merge|edit|close|ready|reopen|create|checkout|update-branch|lock|unlock)
+        deny "gadfly agents never write to GitHub: gh pr $verb is denied. Report the finding; the orchestrator files it and the human publishes." ;;
+      esac ;;
+    issue|release|workflow|run|repo|label|secret|variable|gist|project|cache|ruleset)
+      case "$verb" in comment|create|close|edit|delete|reopen|lock|unlock|pin|unpin|transfer|develop|upload|delete-asset|run|enable|disable|rerun|cancel|rename|archive|unarchive|fork|sync|clone|set|item-add|item-edit|item-delete|link|unlink)
+        deny "gadfly agents never write to GitHub: gh $sub $verb is denied." ;;
+      esac ;;
+    api) check_gh_api ;;
+  esac
+  return 0
+}
 
-if printf '%s' "$cmd" | grep -qE '(^|[[:space:];&|(])gh[[:space:]]+api([[:space:]]|$)'; then
-  # -XPOST attaches the value, so the method is read with and without a space.
-  if printf '%s' "$raw" | grep -oiE '(^|[[:space:]])(-X|--method)[[:space:]=]*[^[:space:]]+' \
-    | sed -E 's/^[[:space:]]*(-X|--method)[[:space:]=]*//' | grep -qviE '^["'\'']?GET["'\'']?$'; then
+check_gh_api() {
+  local i word method="" fields=false graphql=false file_input=false mutation=false
+  for ((i = 2; i < ${#w[@]}; i++)); do
+    word="${w[i]}"
+    case "$word" in
+      graphql) graphql=true ;;
+      --method=*) method="${word#--method=}" ;;
+      --method) method="${w[i+1]:-}"; i=$((i + 1)) ;;
+      --input|--input=*) fields=true; file_input=true ;;
+      --field|--field=*|--raw-field|--raw-field=*) fields=true ;;
+      --*) ;;
+      -*)
+        # A short-flag cluster: -X takes the rest as its value (-XPOST, -iXPOST),
+        # and f or F before it marks a body field (-f, -Fkey=v, -if).
+        local flags="${word#-}" head
+        head="${flags%%X*}"
+        case "$head" in *f*|*F*) fields=true ;; esac
+        if [ "$head" != "$flags" ]; then
+          method="${flags#*X}"
+          if [ -z "$method" ]; then method="${w[i+1]:-}"; i=$((i + 1)); fi
+        fi ;;
+    esac
+    case "$word" in *=@*) file_input=true ;; esac
+    case "$word" in *mutation*) mutation=true ;; esac
+  done
+  if [ -n "$method" ] && [ "$(lower "$method")" != "get" ]; then
     deny "gadfly agents never write to GitHub: gh api with any method other than GET is denied."
   fi
-  if printf '%s' "$cmd" | grep -qE 'gh[[:space:]]+api[[:space:]]+graphql'; then
-    if printf '%s' "$raw" | grep -qE '(^|[^[:alnum:]_])mutation([^[:alnum:]_]|$)'; then
+  if $graphql; then
+    if $mutation; then
       deny "gadfly agents never write to GitHub: a GraphQL mutation is denied."
     fi
-    if printf '%s' "$raw" | grep -qE '(^|[[:space:]])--input([[:space:]=]|$)|=@'; then
+    if $file_input; then
       deny "gadfly agents never write to GitHub: gh api graphql --input and field=@file are denied, because a mutation in a file cannot be checked here. Pass the query inline with -f query=."
     fi
-  # Body fields on a REST endpoint switch gh api to POST, unless the method is
-  # an explicit GET, which sends them as query parameters instead.
-  elif printf '%s' "$raw" | grep -qE '(^|[[:space:]])(-f|-F|--field|--raw-field|--input)([[:space:]=]|$)' \
-    && ! printf '%s' "$raw" | grep -qiE '(^|[[:space:]])(-X|--method)[[:space:]=]+GET([[:space:]]|$)'; then
+  elif $fields && [ "$(lower "$method")" != "get" ]; then
     deny "gadfly agents never write to GitHub: gh api with -f, -F, --field, --raw-field or --input sends a POST. Use a plain GET, or pass -X GET for query parameters."
   fi
-fi
+  return 0
+}
 
-# git push, with any global options between git and push.
-if printf '%s' "$cmd" | grep -qE '(^|[[:space:];&|(])git[[:space:]]+((-[Cc][[:space:]]+[^[:space:]]+|--(git-dir|work-tree|namespace|exec-path)[[:space:]]+[^[:space:]]+|-[A-Za-z]+|--[a-z-]+(=[^[:space:]]+)?)[[:space:]]+)*push([[:space:]]|$)'; then
-  deny "gadfly agents never push: git push is denied. Nothing you do in a review tree is meant to leave the machine."
-fi
-# Git reads config keys case-insensitively, so alias definitions are matched with -i.
-if printf '%s' "$cmd" | grep -qiE '(^|[[:space:];&|(])git[[:space:]]+([^;&|]*[[:space:]])?(send-pack|http-push|--config-env|-c[[:space:]]*alias\.|config[[:space:]][^;&|]*alias\.)|GIT_CONFIG_(KEY|VALUE|COUNT|PARAMETERS)'; then
-  deny "gadfly agents never push: git send-pack, git http-push, git alias definitions, --config-env and GIT_CONFIG_* variables are denied."
-fi
+check_git() {
+  local i=1 word value sub
+  # Global options come before the subcommand. -c and --config-env can define
+  # an alias that hides a push, and git reads config keys case-insensitively.
+  while [ "$i" -lt "${#w[@]}" ]; do
+    word="${w[i]}"
+    case "$word" in
+      -C|-c|--git-dir|--work-tree|--namespace|--exec-path|--super-prefix|--config-env)
+        value="${w[i+1]:-}"; i=$((i + 2)) ;;
+      --config-env=*|--git-dir=*|--work-tree=*|--namespace=*|--exec-path=*|--super-prefix=*)
+        value="$word"; i=$((i + 1)) ;;
+      -c*) value="${word#-c}"; i=$((i + 1)) ;;
+      -*) value=""; i=$((i + 1)) ;;
+      *) break ;;
+    esac
+    case "$word" in --config-env*) deny "gadfly agents never push: git --config-env is denied." ;; esac
+    case "$(lower "$value")" in alias.*) deny "gadfly agents never push: git -c alias definitions are denied." ;; esac
+  done
+  sub="${w[i]:-}"
+  case "$sub" in
+    push|send-pack|http-push|credential)
+      deny "gadfly agents never push: git $sub is denied. Nothing you do in a review tree is meant to leave the machine." ;;
+    config)
+      local j has_alias=false reading=false
+      for ((j = i + 1; j < ${#w[@]}; j++)); do
+        case "$(lower "${w[j]}")" in
+          alias.*) has_alias=true ;;
+          --get|--get-all|--get-regexp|--list|-l|get) reading=true ;;
+        esac
+      done
+      if $has_alias && ! $reading; then
+        deny "gadfly agents never push: writing a git alias is denied."
+      fi ;;
+  esac
+  return 0
+}
 
-if printf '%s' "$cmd" | grep -qE '(^|[[:space:];&|(])loupe[[:space:]]+(publish|review)([[:space:]]|$)'; then
-  deny "loupe publish and loupe review are human-only, and a gadfly agent files nothing into loupe itself: the orchestrator does, from the main thread."
-fi
+# Each simple command gets its own line: ; & | ( ) and backticks end one.
+# shellcheck disable=SC2020 # each of the six characters maps to a newline
+segments=$(printf '%s\n' "$raw" | tr ';&|()`' '\n\n\n\n\n\n')
+while IFS= read -r seg; do
+  read -ra w <<< "$seg" || true
+  # A word that starts with # begins a comment, which the shell never runs.
+  for ((k = 0; k < ${#w[@]}; k++)); do
+    case "${w[k]}" in '#'*) w=("${w[@]:0:k}"); break ;; esac
+  done
+  [ "${#w[@]}" -gt 0 ] || continue
+
+  # Drop the words that run the next one: variable assignments, env and its
+  # options, and wrappers such as command, exec, time and nohup. An env with no
+  # command left prints the environment, token included.
+  ran_env=false
+  while [ "${#w[@]}" -gt 0 ]; do
+    case "${w[0]}" in
+      GIT_CONFIG_KEY*|GIT_CONFIG_VALUE*|GIT_CONFIG_COUNT=*|GIT_CONFIG_PARAMETERS=*)
+        deny "gadfly agents never push: GIT_CONFIG_* variables are denied, because they can define an alias that hides a push." ;;
+      env) ran_env=true; w=("${w[@]:1}") ;;
+      [A-Za-z_]*=*|command|builtin|exec|time|nohup|nice|sudo|doas|'{'|'!'|if|then|else|elif|while|until|do|-*)
+        w=("${w[@]:1}") ;;
+      *) break ;;
+    esac
+  done
+  if [ "${#w[@]}" -eq 0 ]; then
+    if $ran_env; then
+      deny "gadfly agents never write to GitHub: env with no command is denied, because it prints the GitHub token."
+    fi
+    continue
+  fi
+
+  name="${w[0]##*/}"
+  w[0]="$name"
+  case "$name" in
+    gh) check_gh ;;
+    git) check_git ;;
+    loupe)
+      case "${w[1]:-}" in publish|review)
+        deny "loupe publish and loupe review are human-only, and a gadfly agent files nothing into loupe itself: the orchestrator does, from the main thread." ;;
+      esac ;;
+    eval|source|.)
+      if $mentions_tool; then
+        deny "gadfly agents never write to GitHub: $name around gh, git or loupe is denied, because the command it runs cannot be checked. Run the command directly."
+      fi ;;
+    sh|bash|zsh|dash|ksh)
+      for ((k = 1; k < ${#w[@]}; k++)); do
+        case "${w[k]}" in
+          -*c*)
+            if $mentions_tool; then
+              deny "gadfly agents never write to GitHub: $name -c around gh, git or loupe is denied. Run the command directly."
+            fi ;;
+          -*) ;;
+          *) break ;;
+        esac
+      done ;;
+    xargs|parallel)
+      for ((k = 1; k < ${#w[@]}; k++)); do
+        case "${w[k]}" in
+          -I|-n|-P|-L|-d|-E|-s|-a|-j) k=$((k + 1)) ;;
+          -*) ;;
+          *)
+            if is_tool "${w[k]##*/}"; then
+              deny "gadfly agents never write to GitHub: $name running ${w[k]##*/} is denied, because the command it runs cannot be checked."
+            fi
+            break ;;
+        esac
+      done ;;
+    find)
+      for ((k = 1; k < ${#w[@]} - 1; k++)); do
+        case "${w[k]}" in -exec|-execdir|-ok|-okdir)
+          if is_tool "${w[k+1]##*/}"; then
+            deny "gadfly agents never write to GitHub: find ${w[k]} running ${w[k+1]##*/} is denied."
+          fi ;;
+        esac
+      done ;;
+    printenv)
+      deny "gadfly agents never write to GitHub: printenv is denied, because it prints the GitHub token." ;;
+    \$*)
+      if $mentions_tool; then
+        deny "gadfly agents never write to GitHub: a command named by a variable cannot be checked when the line uses gh, git or loupe."
+      fi ;;
+  esac
+done <<< "$segments"
 
 exit 0
