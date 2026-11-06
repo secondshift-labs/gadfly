@@ -56,6 +56,18 @@ deny() {
   exit 0
 }
 
+# This is a guard for agents that follow their contract, not a sandbox: a
+# command built at run time cannot be read here, so indirection around these
+# tools is denied rather than parsed.
+if printf '%s' "$cmd" | grep -qE '(^|[^[:alnum:]_])(gh|git|loupe)([^[:alnum:]_]|$)' \
+  && printf '%s' "$cmd" | grep -qE '(^|[[:space:];&|(])(eval|((ba|z|da|k)?sh)[[:space:]]+(-[a-z]*c)|xargs([[:space:]]+-[^[:space:]]+)*[[:space:]]+(gh|git|loupe))([[:space:]]|$)'; then
+  deny "gadfly agents never write to GitHub: eval, xargs and sh -c around gh, git or loupe are denied, because the command they run cannot be checked. Run the command directly."
+fi
+
+if printf '%s' "$cmd" | grep -qE '(^|[[:space:];&|(])gh[[:space:]]+(auth[[:space:]]+token|auth[[:space:]]+status[^;&|]*--show-token|alias[[:space:]]+(set|import))([[:space:]]|$)'; then
+  deny "gadfly agents never write to GitHub: printing the gh token and defining gh aliases are denied."
+fi
+
 # `gh pr <verb>` that writes, anywhere in the command line (compound commands included).
 if printf '%s' "$cmd" | grep -qE '(^|[[:space:];&|(])gh[[:space:]]+pr[[:space:]]+(review|comment|merge|edit|close|ready|reopen|create|checkout|update-branch|lock|unlock)([[:space:]]|$)'; then
   deny "gadfly agents never write to GitHub: gh pr review/comment/merge/edit/close/ready/reopen/create/checkout/update-branch/lock/unlock is denied. Report the finding; the orchestrator files it and the human publishes."
@@ -67,15 +79,17 @@ if printf '%s' "$cmd" | grep -qE '(^|[[:space:];&|(])gh[[:space:]]+(issue[[:spac
 fi
 
 if printf '%s' "$cmd" | grep -qE '(^|[[:space:];&|(])gh[[:space:]]+api([[:space:]]|$)'; then
-  if printf '%s' "$cmd" | grep -qiE '(^|[[:space:]])(-X|--method)[[:space:]=]+(POST|PUT|PATCH|DELETE)([[:space:]]|$)'; then
-    deny "gadfly agents never write to GitHub: gh api with a POST, PUT, PATCH or DELETE method is denied."
+  # -XPOST attaches the value, so the method is read with and without a space.
+  if printf '%s' "$cmd" | grep -oiE '(^|[[:space:]])(-X|--method)[[:space:]=]*[^[:space:]]+' \
+    | sed -E 's/^[[:space:]]*(-X|--method)[[:space:]=]*//' | grep -qviE '^["'\'']?GET["'\'']?$'; then
+    deny "gadfly agents never write to GitHub: gh api with any method other than GET is denied."
   fi
   if printf '%s' "$cmd" | grep -qE 'gh[[:space:]]+api[[:space:]]+graphql'; then
     if printf '%s' "$cmd" | grep -qE '(^|[^[:alnum:]_])mutation([^[:alnum:]_]|$)'; then
       deny "gadfly agents never write to GitHub: a GraphQL mutation is denied."
     fi
-    if printf '%s' "$cmd" | grep -qE '(^|[[:space:]])--input([[:space:]=]|$)'; then
-      deny "gadfly agents never write to GitHub: gh api graphql --input is denied, because a mutation in a file cannot be checked here. Pass the query inline with -f query=."
+    if printf '%s' "$cmd" | grep -qE '(^|[[:space:]])--input([[:space:]=]|$)|query=@'; then
+      deny "gadfly agents never write to GitHub: gh api graphql --input and query=@file are denied, because a mutation in a file cannot be checked here. Pass the query inline with -f query=."
     fi
   # Body fields on a REST endpoint switch gh api to POST, unless the method is
   # an explicit GET, which sends them as query parameters instead.
@@ -88,6 +102,9 @@ fi
 # git push, with any global options between git and push.
 if printf '%s' "$cmd" | grep -qE '(^|[[:space:];&|(])git[[:space:]]+((-[Cc][[:space:]]+[^[:space:]]+|--(git-dir|work-tree|namespace|exec-path)[[:space:]]+[^[:space:]]+|-[A-Za-z]+|--[a-z-]+(=[^[:space:]]+)?)[[:space:]]+)*push([[:space:]]|$)'; then
   deny "gadfly agents never push: git push is denied. Nothing you do in a review tree is meant to leave the machine."
+fi
+if printf '%s' "$cmd" | grep -qE '(^|[[:space:];&|(])git[[:space:]]+([^;&|]*[[:space:]])?(send-pack|-c[[:space:]]*alias\.)'; then
+  deny "gadfly agents never push: git send-pack and git -c alias definitions are denied."
 fi
 
 if printf '%s' "$cmd" | grep -qE '(^|[[:space:];&|(])loupe[[:space:]]+(publish|review)([[:space:]]|$)'; then
