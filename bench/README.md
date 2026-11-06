@@ -73,6 +73,20 @@ The run is resumable: `--skip-complete` is passed to run_variance, so a re-run p
 
 `export.py` keys each case as `<golden_url>#<case id>`, because the pad cases share a URL with their source case. `pass_rule.py` scores only complete input: every case in `cases.txt`, with three scored runs per arm. Otherwise, or when the judge reported errors for a run, it prints `INCOMPLETE` with what is missing and exits 2.
 
+## Variants
+
+Three environment variables change what one run measures. `run.sh` checks each value before it does anything else, and exits 2 on a bad one.
+
+- `BENCH_ARMS=candidate` skips the baseline arm in the dry run and the full run. The default is `both`. The baseline's runs are keyed by its ID and stored in the variance workspace, so the export still reads them, and `pass_rule.py` scores the candidate against them.
+- `BENCH_MODEL=vendor/model` runs every run on that model. `run_variance.py` reads it, and its default is `anthropic/claude-opus-5-5`. When it is set, the candidate ID gains `_<vendor>_<model>`, such as `gadfly-candidate-<commit>_anthropic_claude-sonnet-5-5`, so `--skip-complete` never reuses a run of another model. Neither part of a model name can hold `_`, so no two configurations share an ID. It MUST be used with `BENCH_ARMS=candidate`, because the baseline ID names no model.
+- `BENCH_PROMPT=team` adds "Run an in-depth review with multiple agents." to the candidate's prompt and `_team` to its ID. The default is `single`. Lenses run only in a team review, so a lens change needs this variant to show up in the scores.
+
+`bench/run.sh --print-candidate-id` checks the variables and prints the ID that a run would use. Pass that ID to `pass_rule.py --candidate-id`.
+
+```bash
+BENCH_ARMS=candidate BENCH_MODEL=anthropic/claude-sonnet-5-5 bench/run.sh --dry-run
+```
+
 ## Cost
 
 The design puts the 16-case, 3-run-per-arm sweep at about **$580** as an upper bound, priced at the most expensive recorded local run. The arms run on the subscription, so that figure is quota, not a bill. The judge is billed per token through OpenRouter.

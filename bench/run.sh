@@ -2,7 +2,7 @@
 # Regression check: run both gadfly arms on the CRB bench and score the result.
 #
 # Usage:
-#   bench/run.sh [--dry-run] [--judge] [--help]
+#   bench/run.sh [--dry-run] [--judge] [--print-candidate-id] [--help]
 #
 # MUST be run from the gadfly repository root, or any working directory;
 # the script resolves its own location.
@@ -23,14 +23,20 @@
 #   OPENROUTER_API_KEY    judge API key (required for the full run)
 #   BENCH_WORKERS         runs in parallel within an arm (default: 2). More
 #                         workers cost no more quota, only reach a usage cap sooner.
+#   BENCH_MODEL           model for every run, as vendor/model (read by
+#                         run_variance.py, default anthropic/claude-opus-5-5).
+#                         When set, the candidate ID gains _<vendor>_<model>,
+#                         and BENCH_ARMS MUST be candidate.
+#   BENCH_ARMS            both (default) or candidate. candidate skips the
+#                         baseline arm in the dry run and the full run. The
+#                         export still reads the baseline's stored runs.
+#   BENCH_PROMPT          single (default) or team. team asks the candidate for
+#                         a multi-agent review and adds _team to its ID.
 
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 GADFLY_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
-# The candidate subject is keyed by the checkout's commit, so a run of a new
-# revision never reuses run_variance records of an earlier one. A resumed run
-# of the same commit still picks up where it stopped.
 
 BENCH_DIR="${BENCH_DIR:-${HOME}/.local/share/type40-reference/bench}"
 STATE_ROOT="${XDG_STATE_HOME:-${HOME}/.local/state}/gadfly-bench"
@@ -41,11 +47,36 @@ if ! [[ "${BENCH_WORKERS}" =~ ^[1-9][0-9]*$ ]]; then
     echo "run.sh: BENCH_WORKERS must be a positive whole number, got '${BENCH_WORKERS}'" >&2
     exit 2
 fi
+BENCH_ARMS="${BENCH_ARMS:-both}"
+case "${BENCH_ARMS}" in
+    both|candidate) ;;
+    *) echo "run.sh: BENCH_ARMS must be both or candidate, got '${BENCH_ARMS}'" >&2; exit 2 ;;
+esac
+BENCH_PROMPT="${BENCH_PROMPT:-single}"
+case "${BENCH_PROMPT}" in
+    single|team) ;;
+    *) echo "run.sh: BENCH_PROMPT must be single or team, got '${BENCH_PROMPT}'" >&2; exit 2 ;;
+esac
+MODEL_SLUG=""
+if [[ -n "${BENCH_MODEL:-}" ]]; then
+    if ! [[ "${BENCH_MODEL}" =~ ^[a-z0-9][a-z0-9-]*/[a-z0-9][a-z0-9.-]*$ ]]; then
+        echo "run.sh: BENCH_MODEL must be vendor/model in lowercase, got '${BENCH_MODEL}'" >&2
+        exit 2
+    fi
+    # The baseline's ID names no model, so a baseline run on another model
+    # would reuse, or mix with, the stored runs of the default model.
+    if [[ "${BENCH_ARMS}" != "candidate" ]]; then
+        echo "run.sh: BENCH_MODEL needs BENCH_ARMS=candidate, because the baseline ID names no model" >&2
+        exit 2
+    fi
+    MODEL_SLUG="${BENCH_MODEL/\//_}"
+fi
 
 HARNESS="${BENCH_DIR}/evals/harness"
 CASES_FILE="${SCRIPT_DIR}/cases.txt"
 
 DRY_RUN=0
+PRINT_ID=0
 
 usage() {
     cat <<'EOF'
@@ -59,6 +90,8 @@ Run the gadfly regression check on the CRB bench.
               pass rule. The judge calls Claude Opus 4.5 through OpenRouter,
               which is billed per token. Without this flag, run.sh stops
               after the export and prints the judge and score commands.
+  --print-candidate-id
+              Check the environment, print the candidate ID, and exit.
   --help      Print this message and exit.
 
 Reads cases from bench/cases.txt (16 cases).
@@ -73,9 +106,21 @@ for arg in "$@"; do
         --help|-h) usage; exit 0 ;;
         --dry-run) DRY_RUN=1 ;;
         --judge) RUN_JUDGE=1 ;;
+        --print-candidate-id) PRINT_ID=1 ;;
         *) echo "run.sh: unknown argument: $arg" >&2; exit 1 ;;
     esac
 done
+
+# The candidate subject is keyed by its commit, model, and prompt, so
+# --skip-complete never reuses a run of another configuration. Neither part of
+# a model name can hold _, so _ separates the fields and no two IDs collide.
+CANDIDATE_ID="gadfly-candidate-$(git -C "${GADFLY_DIR}" rev-parse --short=12 HEAD)"
+[[ -n "${MODEL_SLUG}" ]] && CANDIDATE_ID="${CANDIDATE_ID}_${MODEL_SLUG}"
+[[ "${BENCH_PROMPT}" == "team" ]] && CANDIDATE_ID="${CANDIDATE_ID}_team"
+if [ "${PRINT_ID}" = "1" ]; then
+    echo "${CANDIDATE_ID}"
+    exit 0
+fi
 
 # Never bill per token.
 unset EVAL_ANTHROPIC_API_KEY
@@ -151,18 +196,19 @@ if [[ -n "$(git -C "${GADFLY_DIR}" status --porcelain --untracked-files=all)" ]]
     echo "run.sh: the gadfly checkout has uncommitted or untracked files; commit or remove them first, because the candidate is keyed by its commit and the skills discover files by listing folders." >&2
     exit 1
 fi
-CANDIDATE_ID="gadfly-candidate-$(git -C "${GADFLY_DIR}" rev-parse --short=12 HEAD)"
 
 SUBJECTS_TMP="$(mktemp /tmp/gadfly-bench-subjects.XXXXXX.json)"
 trap 'rm -f "${SUBJECTS_TMP}"' EXIT
 
-python3 - "${SCRIPT_DIR}/subjects.json" "${GADFLY_DIR}" "${BENCH_DIR}" "${SUBJECTS_TMP}" "${CANDIDATE_ID}" <<'PYEOF'
+python3 - "${SCRIPT_DIR}/subjects.json" "${GADFLY_DIR}" "${BENCH_DIR}" "${SUBJECTS_TMP}" "${CANDIDATE_ID}" "${BENCH_PROMPT}" <<'PYEOF'
 import json, sys
-src, gadfly_dir, bench_dir, out, candidate_id = sys.argv[1:]
+src, gadfly_dir, bench_dir, out, candidate_id, prompt_mode = sys.argv[1:]
 data = json.loads(open(src).read())
 for s in data["subjects"]:
     if s.get("id") == "gadfly-candidate":
         s["id"] = candidate_id
+        if prompt_mode == "team":
+            s["prompt"] = s["prompt"].rstrip() + " Run an in-depth review with multiple agents."
     if "install" in s:
         s["install"] = s["install"].replace("__GADFLY_DIR__", gadfly_dir)
         # Resolve bench-relative paths to absolute
@@ -248,7 +294,9 @@ sys.exit(0 if sys.argv[3] in {c['id'] for c in mf.get('cases', [])} else 1)
     fi
 
     declare -A ARM_START ARM_END
-    for arm_info in "gadfly-baseline-68c6c35:${BASELINE_CONFIG_DIR}" "${CANDIDATE_ID}:${CANDIDATE_CONFIG_DIR}"; do
+    DRY_ARMS=("${CANDIDATE_ID}:${CANDIDATE_CONFIG_DIR}")
+    [[ "${BENCH_ARMS}" == "both" ]] && DRY_ARMS=("gadfly-baseline-68c6c35:${BASELINE_CONFIG_DIR}" "${DRY_ARMS[@]}")
+    for arm_info in "${DRY_ARMS[@]}"; do
         subj="${arm_info%%:*}"
         cfgdir="${arm_info##*:}"
         echo "--- dry run: ${subj} ---" >&2
@@ -320,7 +368,9 @@ sys.exit(0 if sys.argv[3] in {c['id'] for c in mf.get('cases', [])} else 1)
         return 0
     }
 
-    verify_dry_run "gadfly-baseline-68c6c35" "gadfly-review-local" "0" || exit 1
+    if [[ "${BENCH_ARMS}" == "both" ]]; then
+        verify_dry_run "gadfly-baseline-68c6c35" "gadfly-review-local" "0" || exit 1
+    fi
     verify_dry_run "${CANDIDATE_ID}" "gadfly:gadfly-review-local" "1" "${GADFLY_DIR}" || exit 1
 
     echo "=== DRY RUN PASSED ===" >&2
@@ -337,7 +387,9 @@ echo "Running dry run before full sweep..." >&2
 }
 
 echo "=== FULL RUN ===" >&2
-run_one_arm "gadfly-baseline-68c6c35" "${BASELINE_CONFIG_DIR}" 3
+if [[ "${BENCH_ARMS}" == "both" ]]; then
+    run_one_arm "gadfly-baseline-68c6c35" "${BASELINE_CONFIG_DIR}" 3
+fi
 run_one_arm "${CANDIDATE_ID}" "${CANDIDATE_CONFIG_DIR}" 3
 
 # ---------------------------------------------------------------------------

@@ -1,6 +1,8 @@
 """Unit tests for bench/export.py and bench/pass_rule.py."""
 import importlib.util
 import json
+import os
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -270,7 +272,7 @@ class TestPerRunF1s(unittest.TestCase):
 
 
 class TestPassRule(unittest.TestCase):
-    def _main(self, evaluations, cases_lines=("test-case",)):
+    def _main(self, evaluations, cases_lines=("test-case",), candidate_id=None):
         with tempfile.TemporaryDirectory() as tmp_str:
             tmp = Path(tmp_str)
             (tmp / "evaluations.json").write_text(json.dumps(evaluations))
@@ -278,6 +280,8 @@ class TestPassRule(unittest.TestCase):
             argv = sys.argv
             sys.argv = ["pass_rule.py", "--eval-dir", str(tmp), "--bench-dir", str(tmp),
                         "--cases", str(tmp / "cases.txt")]
+            if candidate_id:
+                sys.argv += ["--candidate-id", candidate_id]
             import io, contextlib
             out = io.StringIO()
             try:
@@ -331,6 +335,151 @@ class TestPassRule(unittest.TestCase):
         evaluations[KEY][f"{CAND}-run3"]["skipped"] = True
         code, out = self._main(evaluations)
         self.assertEqual(code, 2, out)
+
+
+    def test_model_suffixed_candidate_id(self):
+        cid = "gadfly-candidate-0123456789ab_anthropic_claude-sonnet-5-5_team"
+        evaluations = _make_evaluations(4, 1, 1, 4, 1, 1)
+        entry = evaluations[KEY]
+        for run_no in range(1, 4):
+            entry[f"{cid}-run{run_no}"] = entry.pop(f"{CAND}-run{run_no}")
+        code, out = self._main(evaluations, candidate_id=cid)
+        self.assertEqual(code, 0, out)
+        self.assertIn("PASS", out)
+
+
+class TestCandidateId(unittest.TestCase):
+    """bench/run.sh --print-candidate-id: the ID rules and the input checks."""
+
+    def _run(self, **env):
+        clean = {k: v for k, v in os.environ.items() if not k.startswith("BENCH_")}
+        clean.update(env)
+        return subprocess.run([str(BENCH / "run.sh"), "--print-candidate-id"], env=clean,
+                              capture_output=True, text=True, check=False)
+
+    @classmethod
+    def setUpClass(cls):
+        sha = subprocess.run(["git", "-C", str(REPO), "rev-parse", "--short=12", "HEAD"],
+                             capture_output=True, text=True, check=True).stdout.strip()
+        cls.base = f"gadfly-candidate-{sha}"
+
+    def assert_id(self, expected, **env):
+        result = self._run(**env)
+        self.assertEqual((result.returncode, result.stdout.strip()), (0, expected), result.stderr)
+
+    def assert_refused(self, message, **env):
+        result = self._run(**env)
+        self.assertEqual((result.returncode, result.stdout), (2, ""))
+        self.assertIn(message, result.stderr)
+
+    def test_default_id_is_the_commit(self):
+        self.assert_id(self.base)
+        self.assert_id(self.base, BENCH_ARMS="candidate", BENCH_PROMPT="single")
+
+    def test_model_adds_its_slug(self):
+        self.assert_id(f"{self.base}_anthropic_claude-sonnet-5-5",
+                       BENCH_ARMS="candidate", BENCH_MODEL="anthropic/claude-sonnet-5-5")
+
+    def test_ids_do_not_collide(self):
+        configs = [("openai/gpt-6.astra", "single"), ("openai/gpt-6-astra", "single"),
+                   ("a/b", "team"), ("a/b-team", "single"), ("a-b/c", "single"), ("a/b-c", "single"),
+                   ("", "team"), ("", "single")]
+        ids = set()
+        for model, prompt in configs:
+            env = {"BENCH_ARMS": "candidate", "BENCH_PROMPT": prompt}
+            if model:
+                env["BENCH_MODEL"] = model
+            result = self._run(**env)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            ids.add(result.stdout.strip())
+        self.assertEqual(len(ids), len(configs), ids)
+
+    def test_team_prompt_adds_team_last(self):
+        self.assert_id(f"{self.base}_team", BENCH_PROMPT="team")
+        self.assert_id(f"{self.base}_anthropic_claude-opus-5-5_team", BENCH_ARMS="candidate",
+                       BENCH_MODEL="anthropic/claude-opus-5-5", BENCH_PROMPT="team")
+
+    def test_model_needs_candidate_only(self):
+        self.assert_refused("BENCH_MODEL needs BENCH_ARMS=candidate",
+                            BENCH_MODEL="anthropic/claude-sonnet-5-5")
+
+    def test_bad_values_are_refused(self):
+        self.assert_refused("BENCH_ARMS must be", BENCH_ARMS="baseline")
+        self.assert_refused("BENCH_PROMPT must be", BENCH_PROMPT="solo")
+        self.assert_refused("BENCH_WORKERS must be", BENCH_WORKERS="0")
+        for model in ("claude-sonnet-5-5", "Anthropic/claude", "anthropic/claude sonnet", "a/b/c"):
+            self.assert_refused("BENCH_MODEL must be", BENCH_ARMS="candidate", BENCH_MODEL=model)
+
+
+STUB_RUN_VARIANCE = """
+import json, os, sys
+from pathlib import Path
+args = sys.argv[1:]
+def opt(name):
+    return args[args.index(name) + 1]
+cases = [args[i + 1] for i, a in enumerate(args) if a == "--case"]
+subject = opt("--subject")
+bench = Path(__file__).resolve().parents[2]
+prompt = next(s["prompt"] for s in json.loads(Path(opt("--subjects")).read_text())["subjects"]
+              if s["id"] == subject)
+with open(bench / "calls.jsonl", "a") as log:
+    log.write(json.dumps({"subject": subject, "runs": opt("--runs"), "prompt": prompt,
+                          "model": os.environ.get("BENCH_MODEL"),
+                          "config": os.environ.get("CLAUDE_CONFIG_DIR")}) + "\\n")
+for case in cases:
+    out = bench / "evals/.workspace/variance" / subject / case / "delegated"
+    out.mkdir(parents=True, exist_ok=True)
+    (out / "run-1.md").write_text("overlay: none\\n")
+"""
+
+
+class TestArmSelection(unittest.TestCase):
+    """bench/run.sh end to end against a stub run_variance.py: which arms run, and with what."""
+
+    def _run(self, **env):
+        tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(__import__("shutil").rmtree, tmp)
+        repo = tmp / "gadfly"
+        __import__("shutil").copytree(BENCH, repo / "bench", ignore=lambda *_: ["__pycache__"])
+        (repo / "bench" / "empty-subject" / ".keep").write_text("")
+        for stub in ("skill_call.py", "export.py"):
+            (repo / "bench" / stub).write_text("raise SystemExit(0)\n")
+        git = ["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@t", "-c", "core.hooksPath=/dev/null"]
+        subprocess.run(["git", "init", "-q", str(repo)], check=True)
+        subprocess.run(git + ["add", "-A"], check=True)
+        subprocess.run(git + ["commit", "-q", "-m", "x"], check=True)
+        bench = tmp / "bench"
+        (bench / "evals" / "harness").mkdir(parents=True)
+        (bench / "evals" / "corpus").mkdir()
+        (bench / "evals" / "harness" / "run_variance.py").write_text(STUB_RUN_VARIANCE)
+        cases = [c for c in (BENCH / "cases.txt").read_text().split() if c]
+        (bench / "evals" / "corpus" / "crb-pilot.json").write_text(json.dumps({"cases": [{"id": c} for c in cases]}))
+        (bench / "evals" / "corpus" / "crb-large.json").write_text(json.dumps({"cases": []}))
+        clean = {k: v for k, v in os.environ.items() if not k.startswith("BENCH_")}
+        clean.update({"BENCH_DIR": str(bench), "XDG_STATE_HOME": str(tmp / "state"),
+                      "BASELINE_CONFIG_DIR": str(tmp / "base-cfg"),
+                      "CANDIDATE_CONFIG_DIR": str(tmp / "cand-cfg")}, **env)
+        result = subprocess.run([str(repo / "bench" / "run.sh")], env=clean,
+                                capture_output=True, text=True, check=False)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("STOPPED BEFORE THE JUDGE", result.stderr)
+        calls = [json.loads(line) for line in (bench / "calls.jsonl").read_text().splitlines()]
+        return [(c["subject"].split("-")[1], c["runs"]) for c in calls], calls
+
+    def test_both_arms_run_by_default(self):
+        arms, _ = self._run()
+        self.assertEqual(arms, [("baseline", "1"), ("candidate", "1")]
+                         + [("baseline", "3")] * 2 + [("candidate", "3")] * 2)
+
+    def test_candidate_only_skips_the_baseline(self):
+        arms, calls = self._run(BENCH_ARMS="candidate", BENCH_MODEL="anthropic/claude-sonnet-5-5",
+                                BENCH_PROMPT="team", BENCH_WORKERS="4")
+        self.assertEqual(arms, [("candidate", "1")] + [("candidate", "3")] * 2)
+        for call in calls:
+            self.assertTrue(call["subject"].endswith("_anthropic_claude-sonnet-5-5_team"), call)
+            self.assertEqual(call["model"], "anthropic/claude-sonnet-5-5")
+            self.assertTrue(call["prompt"].endswith("Run an in-depth review with multiple agents."), call)
+            self.assertTrue(call["config"].endswith("cand-cfg"), call)
 
 
 class TestJudgeErrors(unittest.TestCase):
