@@ -36,6 +36,7 @@ Settings are environment variables. Set them at user level.
 - `skills/` holds the four skills. A reference that one skill reads stays in that skill's `references/` folder.
 - `core/` holds the shared method: `references/` for the flow steps, and the slot folders `lenses/`, `checklists/`, and `recon/`.
 - `agents/` holds the agent contracts. Claude Code loads them as agents. Pi and Codex read them by path.
+- `hooks/` holds a Claude Code hook that denies GitHub writes, `git push`, and `loupe publish` or `loupe review` inside the reviewer, verifier, and codebase-reviewer agents. The main thread is not affected. Pi and Codex do not load it.
 - `harnesses/<name>/runtime.md` maps the skills' Claude Code mechanics onto one harness. Each skill reads it at its first step.
 - `scripts/check_package.py` checks the package. `bench/` runs the regression check.
 
