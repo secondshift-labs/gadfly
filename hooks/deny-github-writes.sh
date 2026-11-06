@@ -155,15 +155,13 @@ check_gh_api() {
 }
 
 check_http() {
-  local k word flags method_write=false body=false as_query=false
+  local k word flags method_write=false body=false
   printf '%s' "$raw" | grep -qiE '(api|uploads)\.github\.com|github\.com/api|/graphql' || return 0
-  # HTTPie and xh send a body from stdin or from request items, and default to
-  # POST when either is present, so only an explicit GET is allowed.
-  case "${w[0]}" in http|https|xh)
-    for ((k = 1; k < ${#w[@]}; k++)); do
-      case "$(lower "${w[k]}")" in get) return 0 ;; esac
-    done
-    deny "gadfly agents never write to GitHub: http, https and xh against the GitHub API need an explicit GET. Prefer gh api." ;;
+  # HTTPie and xh read a body from stdin or from request items and then
+  # default to POST, which a word scan cannot rule out. Review agents have
+  # gh api for reads, so these clients are denied against the GitHub API.
+  case "${w[0]##*/}" in http|https|xh)
+    deny "gadfly agents never write to GitHub: http, https and xh against the GitHub API are denied. Use gh api." ;;
   esac
   for ((k = 1; k < ${#w[@]}; k++)); do
     word="${w[k]}"
@@ -171,14 +169,14 @@ check_http() {
       # wget accepts any unambiguous prefix of a long option, so prefixes match.
       --request|--meth|--metho|--method) [ "$(lower "${w[k+1]:-}")" != get ] && method_write=true ;;
       --request=*|--meth*=*) [ "$(lower "${word#*=}")" != get ] && method_write=true ;;
-      --get) as_query=true ;;
-      --data*|--form*|--upload*|--json*|--post*|--body*) body=true ;;
+      --data*|--form*|--upload*|--json*|--post-*|--body*) body=true ;;
       --*) ;;
-      -*)
-        # A short-flag cluster: X takes the rest as the method, G turns data
-        # into a query, and d, F or T sends a body (-XPOST, -sd x, -Fa=b).
+      # wget's short options (-T timeout, -d debug, -nd) are not curl's, and its
+      # body options are all long, so short clusters are read for curl only.
+      -*) [ "${w[0]##*/}" = curl ] || continue
+        # A short-flag cluster: X takes the rest as the method, and d, F or T
+        # sends a body (-XPOST, -sd x, -Fa=b).
         flags="${word#-}"
-        case "${flags%%X*}" in *G*) as_query=true ;; esac
         case "${flags%%X*}" in *d*|*F*|*T*) body=true ;; esac
         if [ "${flags%%X*}" != "$flags" ]; then
           word="${flags#*X}"
@@ -187,13 +185,8 @@ check_http() {
         fi ;;
     esac
   done
-  # curl -G sends -d fields as a query string on a GET, but -F and -T still
-  # send a body. Only -d forms are excused, and only without a write method.
-  if $as_query && ! $method_write; then
-    for ((k = 1; k < ${#w[@]}; k++)); do
-      case "${w[k]}" in --form*|--upload*|--json*|--post*|--body*|-*F*|-*T*) body=true; break ;; *) body=false ;; esac
-    done
-  fi
+  # curl -G would turn -d fields into a query, but telling its -G from a value
+  # needs a full option parser, so any body is denied: use gh api -X GET.
   if $method_write || $body; then
     deny "gadfly agents never write to GitHub: a write request to the GitHub API is denied."
   fi
