@@ -45,11 +45,14 @@ cmd=$(printf '%s' "$input" | jq -r '.tool_input.command // ""')
 [ -n "$cmd" ] || exit 0
 
 # The patterns below match bare words, so the command is normalized first:
-# quotes and backslashes go ('g''h' and g\h are gh to the shell), a $(which gh)
-# lookup folds to its name, and so does a path prefix on any command word.
+# quotes and backslashes go ('g''h' and g\h are gh to the shell), and a
+# $(which gh) lookup or a path prefix folds to the name. The fold is limited to
+# the commands the rules name, so an option value such as --input=/tmp/q or
+# query=@./q keeps the text the file rules look for.
+tools='gh|git|loupe|(ba|z|da|k)?sh|xargs|parallel|find|env'
 cmd=$(printf '%s' "$cmd" | tr -d "'\"\\\\" | sed -E \
-  -e 's#\$\((which|command -v) +([[:alnum:]_.-]+)\)#\2#g' \
-  -e 's#(^|[[:space:];&|(])[^[:space:];&|()]*/([[:alnum:]_.-]+)([[:space:]]|$)#\1\2\3#g')
+  -e "s#\\\$\\((which|command -v) +($tools)\\)#\\2#g" \
+  -e "s#(^|[[:space:];&|(])[^[:space:];&|()=@]*/($tools)([[:space:]]|\$)#\\1\\2\\4#g")
 
 deny() {
   jq -nc --arg reason "$1" '{hookSpecificOutput: {hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: $reason}}'
