@@ -18,7 +18,7 @@ Everything else is kept. That includes a wrong result on a narrow path, a lost l
 
 ## What selection MUST NOT do
 
-- **MUST NOT withdraw a finding by arguing it away.** Selection does not decide whether a claim is true. That is the panel's job, and a counter-argument written here is checked by nobody. If you doubt a finding's mechanism, route it to the panel, or to Needs human judgment when the panel has already run. Measured: two golden defects, one of them Critical, were withdrawn on one-line rebuttals ("it renders fine today", "`html_escape` covers it") that no verifier saw.
+- **MUST NOT withdraw a finding by arguing it away.** Selection does not decide whether a claim is true. That is the panel's job, and a counter-argument written here is checked by nobody. If you doubt a finding's mechanism, route it to the panel, or to Needs human judgment when the panel has already run or the review runs none, as a local review does. Measured: two golden defects, one of them Critical, were withdrawn on one-line rebuttals ("it renders fine today", "`html_escape` covers it") that no verifier saw.
 - **MUST NOT withdraw on reachability.** A defect in code this change adds or changes is the change's defect even when no caller reaches it today: the next caller inherits it, and the author is the person placed to fix it. Measured: three golden defects, one High, were withdrawn as latent because today's callers happened to work around them. State reachability in the finding's consequence for the reader, which is `impact` in a PR review. It informs, and it does not cut.
 - **MUST NOT withdraw on severity alone.** A `minor` finding with a runtime effect is kept. Severity orders the draft and sets `blocking`. It does not decide visibility.
 
