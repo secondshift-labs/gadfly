@@ -170,10 +170,16 @@ check_http() {
       --request|--meth|--metho|--method) [ "$(lower "${w[k+1]:-}")" != get ] && method_write=true ;;
       --request=*|--meth*=*) [ "$(lower "${word#*=}")" != get ] && method_write=true ;;
       --data*|--form*|--upload*|--json*|--post-*|--body*) body=true ;;
+      # wget -e runs a wgetrc command such as method=POST, so it is denied here.
+      --exe*) [ "${w[0]##*/}" = wget ] && body=true ;;
       --*) ;;
       # wget's short options (-T timeout, -d debug, -nd) are not curl's, and its
       # body options are all long, so short clusters are read for curl only.
-      -*) [ "${w[0]##*/}" = curl ] || continue
+      -*)
+        if [ "${w[0]##*/}" != curl ]; then
+          case "$word" in -*e*) [ "${w[0]##*/}" = wget ] && body=true ;; esac
+          continue
+        fi
         # A short-flag cluster: X takes the rest as the method, and d, F or T
         # sends a body (-XPOST, -sd x, -Fa=b).
         flags="${word#-}"
