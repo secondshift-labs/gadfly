@@ -1,5 +1,5 @@
 ---
-skills: [gadfly-review-pr]
+skills: [gadfly-review-local, gadfly-review-pr]
 when: "the diff changes bundler, service-worker or build config"
 ---
 

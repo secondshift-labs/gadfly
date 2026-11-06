@@ -1,5 +1,5 @@
 ---
-skills: [gadfly-review-pr]
+skills: [gadfly-review-local, gadfly-review-pr]
 when: "a toolchain probe reports a tool absent, or the diff changes build or lint tooling"
 ---
 

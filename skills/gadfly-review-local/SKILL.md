@@ -6,7 +6,7 @@ description: >-
 argument-hint: "[file path, 'staged', 'branch', or 'branch against <base>']"
 ---
 
-<!-- cap: 1304 -->
+<!-- cap: 1308 -->
 
 # Code Review
 
@@ -41,7 +41,7 @@ Per `<root>/core/references/stack-and-checklists.md`, which lists the `checklist
 2. In branch mode, read commit messages for intent.
 3. Note whether changed source files have matching test changes — as context for the reviewer, not as reassurance. Tests written in the same change as the code they cover are not independent evidence that the code works.
 4. Scan `git status` for untracked files that should be committed or gitignored.
-5. List the `recon` slot per `<root>/core/references/slots.md`, and work every axis it keeps into the brief. Each local axis runs on every review.
+5. List the `recon` slot per `<root>/core/references/slots.md`, and work every axis it keeps into the brief. A conditional axis records its outcome in Coverage, found or not.
 
 ## Step 4 — Triage with `--stat`
 

@@ -1,5 +1,5 @@
 ---
-skills: [gadfly-review-local]
+skills: [gadfly-review-local, gadfly-review-pr]
 when: always
 ---
 

@@ -1,11 +1,11 @@
 ---
-skills: [gadfly-review-pr]
-when: "the PR body or diff names a PR, a pinned build, an ADR or a doc in another repo"
+skills: [gadfly-review-local, gadfly-review-pr]
+when: "the PR body, a commit message, or the diff names a PR, a pinned build, an ADR or a doc in another repo"
 ---
 
 # A cross-repo dependency → its diff, its pin, its merge time, and what it cites
 
-The PR body's links are recon, not decoration. Where one names a PR in **another repo** as something that must land first or alongside, fetch that PR's file list and diff into the brief. Measured: both real findings on one review turned on source in another repo's PR that the reviewer had to go and discover for itself.
+The links in the PR body and the commit messages are recon, not decoration. Where one names a PR in **another repo** as something that must land first or alongside, fetch that PR's file list and diff into the brief. Measured: both real findings on one review turned on source in another repo's PR that the reviewer had to go and discover for itself.
 
 **Probe for a local clone before the API.** When the PR is a client of another repo, look once for a local clone of that repo. Pass its path and its checked-out commit into the brief, so no lens reads a stale clone as current. Measured: three lenses each found the same sibling clone on their own.
 
