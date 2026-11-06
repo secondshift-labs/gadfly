@@ -47,6 +47,8 @@ Under the first release, Pi uses the Claude models that Claude Code uses, throug
 
 Pass a lens's tier model as a per-spawn model override. The verifier model is set only in `<root>/harnesses/pi/agents/verifier.md` and in the table above. It MUST differ from the reviewer's. Where a model is unavailable, say so in Coverage and name the model that ran.
 
+In `gadfly-review-local`, the single reviewer keeps its configured model at every change size. No smaller reviewer has been measured on Pi.
+
 ## Worktrees
 
 Pi agents have no `isolation: worktree`. For a PR review only, the parent creates one detached worktree at the captured head SHA before any spawn, verifies its `HEAD`, and passes its path as the child's working folder. Every reviewer and verifier job reuses it. The parent removes only that worktree, after the last job finishes. A local review reads the working tree: capture the diff before and after, and disclose or restart if it changed during the review. Child agents MUST NOT run a checkout or create a worktree.

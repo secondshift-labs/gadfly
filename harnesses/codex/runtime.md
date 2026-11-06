@@ -39,6 +39,8 @@ Tests needing build caches, temp writes, containers, or network may be unavailab
 
 Both lens tiers, `default` and `second-opinion`, map to `gpt-6-astra`, so Codex keeps a single reviewer model. Pass it as the spawn's `model`, with the `[reviewer]` entry's reasoning effort.
 
+In `gadfly-review-local`, the single reviewer keeps its configured model at every change size. No smaller reviewer has been measured on Codex.
+
 ## Repository review
 
 For `gadfly-review-repo`, run one `codebase-reviewer` job per chunk, at most three at a time, through native agents or `--role codebase-reviewer`. A child job MUST NOT run a checkout. The parent merges the chunk findings, then runs the verifier panel once over the merged findings, as the skill says. The `codebase-reviewer` model MUST differ from the verifier's.

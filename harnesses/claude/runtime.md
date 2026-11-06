@@ -34,6 +34,8 @@ A lens's `model-tier` maps to a model:
 | `default` | `opus` |
 | `second-opinion` | `fable` |
 
+In `gadfly-review-local`, a single reviewer for a change under 700 meaningful lines, by Step 4's routing line, runs on Sonnet: pass `model: sonnet`. At 700 lines or more, or when routing failed, it keeps its frontmatter model. Measured under 700 lines, 24 runs each: a Sonnet reviewer scored within noise of Opus (+0.012 against +0.017 F1 over the baseline) at about a third of the cost. Local review runs no verification panel, so the verifier rule below does not apply.
+
 Pass the tier's model as the spawn's `model`. Where Fable is unavailable, run the lens on Opus and say so in Coverage. The verifier stays on a model other than the reviewer's, as `<root>/core/references/verification-panel.md` requires.
 
 ## Mechanics
