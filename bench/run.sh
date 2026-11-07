@@ -169,11 +169,14 @@ import pathlib
 p = pathlib.Path(path)
 existing = json.loads(p.read_text()) if p.is_file() else {}
 existing.setdefault("extraKnownMarketplaces", {})
-existing["extraKnownMarketplaces"]["gadfly-bench"] = {
+# The marketplace was once named gadfly-bench. A stale entry would load a second copy of the plugin.
+existing["extraKnownMarketplaces"].pop("gadfly-bench", None)
+existing["extraKnownMarketplaces"]["gadfly"] = {
     "source": {"source": "directory", "path": gadfly_dir}
 }
 existing.setdefault("enabledPlugins", {})
-existing["enabledPlugins"]["gadfly@gadfly-bench"] = True
+existing["enabledPlugins"].pop("gadfly@gadfly-bench", None)
+existing["enabledPlugins"]["gadfly@gadfly"] = True
 # The plugin loads from gadfly_dir, outside the run's working folder. A headless run
 # denies what needs approval, so without these the skill cannot read its own files.
 # The baseline's skill sits inside the working folder and needs neither.
@@ -350,7 +353,7 @@ sys.exit(0 if sys.argv[3] in {c['id'] for c in mf.get('cases', [])} else 1)
                 echo "  Run an interactive Claude Code session with:" >&2
                 echo "    CLAUDE_CONFIG_DIR=${CANDIDATE_CONFIG_DIR} claude" >&2
                 echo "  then: /plugin marketplace add ${GADFLY_DIR}" >&2
-                echo "  then: /plugin install gadfly@gadfly-bench" >&2
+                echo "  then: /plugin install gadfly@gadfly" >&2
                 echo "  Then re-run bench/run.sh --dry-run." >&2
             fi
             return 1

@@ -28,10 +28,10 @@ Run `/login` in each session. Do not use the default `~/.claude` folder. Do not 
 CLAUDE_CONFIG_DIR=~/.local/state/gadfly-bench/candidate claude
 # inside the session:
 /plugin marketplace add /path/to/gadfly
-/plugin install gadfly@gadfly-bench
+/plugin install gadfly@gadfly
 ```
 
-Then exit. `run.sh` writes `settings.json` before each run, but the plugin MUST be installed interactively once first so Claude Code recognizes it in headless mode.
+Then exit. `run.sh` writes `settings.json` before each run, but the plugin MUST be installed interactively once first so Claude Code recognizes it in headless mode. A candidate folder set up before the marketplace was renamed holds `gadfly@gadfly-bench`. `run.sh` removes that entry, so install `gadfly@gadfly` once in that folder.
 
 **Judge.** The bench's judge, `crb_judge.py`, calls Claude Opus 4.5 through OpenRouter with `OPENROUTER_API_KEY`. That is a Claude call billed per token. So `run.sh` MUST NOT start the judge unless you pass `--judge`. Without it, `run.sh` stops after the export and prints the judge command. Decide how the judge runs before you pass the flag.
 

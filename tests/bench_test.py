@@ -470,9 +470,13 @@ for case in cases:
 class TestArmSelection(unittest.TestCase):
     """bench/run.sh end to end against a stub run_variance.py: which arms run, and with what."""
 
-    def _run(self, **env):
+    def _run(self, seed_settings=None, **env):
         tmp = Path(tempfile.mkdtemp())
         self.addCleanup(__import__("shutil").rmtree, tmp)
+        self.tmp = tmp
+        if seed_settings is not None:
+            (tmp / "cand-cfg").mkdir()
+            (tmp / "cand-cfg" / "settings.json").write_text(json.dumps(seed_settings))
         repo = tmp / "gadfly"
         __import__("shutil").copytree(BENCH, repo / "bench", ignore=lambda *_: ["__pycache__"])
         (repo / "bench" / "empty-subject" / ".keep").write_text("")
@@ -499,6 +503,18 @@ class TestArmSelection(unittest.TestCase):
         self.assertIn("STOPPED BEFORE THE JUDGE", result.stderr)
         calls = [json.loads(line) for line in (bench / "calls.jsonl").read_text().splitlines()]
         return [(c["subject"].split("-")[1], c["runs"]) for c in calls], calls
+
+    def test_candidate_settings_name_the_gadfly_marketplace(self):
+        self._run(seed_settings={
+            "extraKnownMarketplaces": {"gadfly-bench": {"source": {"source": "directory", "path": "/old"}},
+                                       "other": {"source": {"source": "github", "repo": "o/r"}}},
+            "enabledPlugins": {"gadfly@gadfly-bench": True, "x@other": True},
+        })
+        settings = json.loads((self.tmp / "cand-cfg" / "settings.json").read_text())
+        self.assertEqual(set(settings["extraKnownMarketplaces"]), {"gadfly", "other"})
+        self.assertEqual(settings["extraKnownMarketplaces"]["gadfly"]["source"],
+                         {"source": "directory", "path": str(self.tmp / "gadfly")})
+        self.assertEqual(settings["enabledPlugins"], {"gadfly@gadfly": True, "x@other": True})
 
     def test_both_arms_run_by_default(self):
         arms, _ = self._run()
