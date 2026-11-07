@@ -688,6 +688,14 @@ class TestVersion(unittest.TestCase):
         fails = rule_fails(r, "version")
         self.assertTrue(any(".release-please-manifest.json" in f[3] for f in fails), fails)
 
+    def test_manifest_without_version_fails(self):
+        for text in ('{}\n', '{".": null}\n', '{".": "three"}\n'):
+            r = tmp()
+            minimal_tree(r)
+            write(r, ".release-please-manifest.json", text)
+            fails = rule_fails(r, "version")
+            self.assertTrue(any(".release-please-manifest.json" in f[3] for f in fails), (text, fails))
+
     def test_versioned_file_missing_from_release_config_fails(self):
         r = tmp()
         minimal_tree(r)
@@ -947,4 +955,5 @@ class TestReReviewRegressions(unittest.TestCase):
         r = tmp()
         minimal_tree(r, skill_version="not-a-version")
         fails = rule_fails(r, "version")
-        self.assertEqual(sum("not semver" in f[3] for f in fails), 3, fails)
+        # package.json, both plugin manifests, and the release-please manifest
+        self.assertEqual(sum("not semver" in f[3] for f in fails), 4, fails)

@@ -807,12 +807,17 @@ def check_version(root, failures):
 
     manifest = root / ".release-please-manifest.json"
     try:
-        released = json.loads(manifest.read_text(encoding="utf-8")).get(".")
+        data = json.loads(manifest.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as e:
         failures.append((manifest.name, 1, "version", f"cannot read {manifest.name}: {e}"))
-        released = None
-    if released is not None:
-        versions[manifest.name] = released
+    else:
+        released = data.get(".") if isinstance(data, dict) else None
+        if released is None:
+            failures.append((manifest.name, 1, "version", f"{manifest.name} has no '.' version"))
+        elif not isinstance(released, str) or not SEMVER_RE.match(released):
+            failures.append((manifest.name, 1, "version", f"version '{released}' is not semver in {manifest.name}"))
+        else:
+            versions[manifest.name] = released
 
     check_release_config(root, required, failures)
 
