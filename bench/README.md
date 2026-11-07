@@ -1,6 +1,6 @@
 # Gadfly bench regression check
 
-This directory holds the regression check for the gadfly plugin migration. It runs the gadfly-review-local skill in two configurations against the CRB bench's 16 stored cases, scores the result with the bench's existing Opus judge, and reports PASS or FAIL by the D5 = A rule.
+This directory holds the regression check that gates each gadfly release. It runs the gadfly-review-local skill in two configurations against the CRB bench's 16 stored cases, scores the result with the bench's existing Opus judge, and reports PASS or FAIL by the D5 = A rule.
 
 ## Prerequisites
 
@@ -45,7 +45,7 @@ bench/run.sh --dry-run
 
 A passing dry run prints `DRY RUN PASSED`. A failing dry run names one of two causes:
 
-1. **Default config folder used.** `type40 run` dropped `CLAUDE_CONFIG_DIR`. This is a type40 change that blocks migration step 2. Report it and do not proceed.
+1. **Default config folder used.** `type40 run` dropped `CLAUDE_CONFIG_DIR`. This is a type40 change. Report it and do not proceed.
 2. **Plugin not loaded.** The plugin was not installed interactively. Follow the plugin-install step above and repeat the dry run.
 
 **How the dry run proves the skill loaded.** `run_variance.py` does not record the type40 run id. So `run.sh` records each arm's start and end time, and `bench/skill_call.py` finds the Claude runs in `~/.type40/runs/` that started in that window. The arm passes only when one of those runs' `tool_use` events is a Skill call to the exact skill name: `gadfly-review-local` for the baseline, `gadfly:gadfly-review-local` for the candidate. The candidate's prompt is a slash command, which expands the skill inline and makes no Skill call. So for the candidate, a `tool_use` on a path under the gadfly folder also counts, because only the skill text names that folder. A prompt that names the skill or the folder is not evidence. The candidate's output MUST also name its overlay with an `overlay:` line, which the old skill never writes. The value varies: `none`, or `not resolved` when the run denies the overlay probe.
@@ -105,7 +105,7 @@ The automated bench does not cover the PR skill or the repo skill. You MUST also
 - Run one real PR review with both versions and compare the finding lists.
 - Run one real repository review with both versions and compare the finding lists.
 
-These gate checkpoint 4 alongside `pass_rule.py`.
+A release needs these alongside a PASS from `pass_rule.py`.
 
 ## Recording a pass
 
