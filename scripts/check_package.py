@@ -7,6 +7,7 @@ Exits 0 with a one-line OK when all checks pass.
 Exits 1 and prints `file:line: [rule] message` lines on failure.
 """
 import argparse
+import fnmatch
 import json
 import os
 import re
@@ -21,7 +22,8 @@ LINK_ANY = re.compile(r"\]\(([^)\s]+)\)")
 SKILL_DIR_REF = re.compile(r"\$\{CLAUDE_SKILL_DIR\}/([A-Za-z0-9_./${}-]+)")
 BACKTICK_RE = re.compile(r"`([^`\n]+)`")
 FM_RE = re.compile(r"\A---\n(.*?)\n---\n", re.S)
-VERSION_LINE_RE = re.compile(r"^version:\s*(.+)$", re.M)
+VERSION_LINE_RE = re.compile(r"^version:[ \t]*([^\s#]+)[ \t]*(#.*)?$", re.M)
+RELEASE_MARKER = "x-release-please-version"
 DESC_STYLE_RE = re.compile(r"^description:[ \t]*(\S*)[ \t]*$", re.M)
 DESC_FOLDED_RE = re.compile(r"^description:[ \t]*>-?\n((?:[ \t]+.*\n)+)", re.M)
 FORK_RE = re.compile(r"^context:\s*fork\b", re.M)
@@ -786,7 +788,12 @@ def check_version(root, failures):
         if fm:
             m = VERSION_LINE_RE.search(fm)
             if m:
-                versions[str(skill_md.relative_to(root))] = m.group(1).strip()
+                rel = str(skill_md.relative_to(root))
+                versions[rel] = m.group(1).strip()
+                if RELEASE_MARKER not in (m.group(2) or ""):
+                    failures.append((rel, 1, "version",
+                                     f"version line in {rel} lacks '# {RELEASE_MARKER}', "
+                                     "so release-please will not bump it"))
 
     required = ["package.json", ".claude-plugin/plugin.json", ".codex-plugin/plugin.json"]
     for sd in sdirs:
@@ -798,9 +805,52 @@ def check_version(root, failures):
         elif not SEMVER_RE.match(str(versions[name])):
             failures.append((name, 1, "version", f"version '{versions[name]}' is not semver in {name}"))
 
+    manifest = root / ".release-please-manifest.json"
+    try:
+        released = json.loads(manifest.read_text(encoding="utf-8")).get(".")
+    except (OSError, json.JSONDecodeError) as e:
+        failures.append((manifest.name, 1, "version", f"cannot read {manifest.name}: {e}"))
+        released = None
+    if released is not None:
+        versions[manifest.name] = released
+
+    check_release_config(root, required, failures)
+
     if len(set(versions.values())) > 1:
         lines = ", ".join(f"{k}={v}" for k, v in sorted(versions.items()))
         failures.append(("package.json", 1, "version", f"version mismatch: {lines}"))
+
+
+def check_release_config(root, versioned, failures):
+    """Every versioned file MUST be an extra-file that release-please bumps."""
+    name = "release-please-config.json"
+    try:
+        config = json.loads((root / name).read_text(encoding="utf-8"))
+        extra = config["packages"]["."]["extra-files"]
+    except (OSError, json.JSONDecodeError, KeyError, TypeError) as e:
+        failures.append((name, 1, "version", f"cannot read packages['.']['extra-files'] in {name}: {e!r}"))
+        return
+    entries = [e if isinstance(e, dict) else {"path": e} for e in extra]
+    for rel in versioned:
+        covered = False
+        for e in entries:
+            path = e.get("path", "")
+            if e.get("glob"):
+                match = fnmatch.fnmatchcase(rel, path)
+            else:
+                match = rel == path
+            if not match:
+                continue
+            if rel.endswith(".json"):
+                covered = e.get("type") == "json" and e.get("jsonpath") == "$.version"
+            else:
+                covered = e.get("type") == "generic"
+            if covered:
+                break
+        if not covered:
+            failures.append((name, 1, "version",
+                             f"{rel} is versioned but no extra-file in {name} bumps it "
+                             "(JSON needs type json with jsonpath $.version, SKILL.md needs type generic)"))
 
 
 # ── rule 8: skill-rules ───────────────────────────────────────────────────────

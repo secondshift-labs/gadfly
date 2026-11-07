@@ -1,5 +1,6 @@
 [tools]
 node = "22"
+"npm:release-please" = "17.11.2"
 python = "3.12"
 
 [tasks.check]

@@ -6,6 +6,7 @@ Deny-list entries each get a true-hit line and a clean line.
 Skill-rules cases port the relevant cases from dotclaude's test-skill-rules.py.
 """
 import importlib.util
+import json
 import sys
 import tempfile
 import unittest
@@ -37,11 +38,21 @@ def write(root, rel, content):
     return p
 
 
+RELEASE_CONFIG = {"packages": {".": {"extra-files": [
+    {"type": "json", "path": "package.json", "jsonpath": "$.version"},
+    {"type": "json", "path": ".claude-plugin/plugin.json", "jsonpath": "$.version"},
+    {"type": "json", "path": ".codex-plugin/plugin.json", "jsonpath": "$.version"},
+    {"type": "generic", "path": "skills/*/SKILL.md", "glob": True},
+]}}}
+
+
 def minimal_tree(root, skill_version="3.0.0"):
     """Write the minimum valid package skeleton."""
     write(root, "package.json", f'{{"name":"gadfly","version":"{skill_version}"}}\n')
     write(root, ".claude-plugin/plugin.json", f'{{"name":"gadfly","version":"{skill_version}"}}\n')
     write(root, ".codex-plugin/plugin.json", f'{{"name":"gadfly","version":"{skill_version}"}}\n')
+    write(root, ".release-please-manifest.json", f'{{".": "{skill_version}"}}\n')
+    write(root, "release-please-config.json", json.dumps(RELEASE_CONFIG) + "\n")
     write(root, "harnesses/codex/runtime.md",
           "---\nharness: codex\nagent-adapters: none\n---\n\n# Codex\n")
     write(root, "harnesses/claude/runtime.md",
@@ -51,7 +62,7 @@ def minimal_tree(root, skill_version="3.0.0"):
 def skill_md(root, name, description="A short description.", body="Body.\n",
              version="3.0.0", extra_fm=""):
     content = (
-        f"---\nname: {name}\nversion: {version}\n"
+        f"---\nname: {name}\nversion: {version} # x-release-please-version\n"
         f"{extra_fm}"
         f"description: >-\n  {description}\n---\n\n# {name}\n\n{body}"
     )
@@ -654,6 +665,47 @@ class TestVersion(unittest.TestCase):
         write(r, ".claude-plugin/plugin.json", '{"name":"gadfly","version":"99.0.0"}\n')
         fails = rule_fails(r, "version")
         self.assertTrue(fails, fails)
+
+    def test_skill_version_without_marker_fails(self):
+        r = tmp()
+        minimal_tree(r)
+        write(r, "skills/alpha/SKILL.md",
+              "---\nname: alpha\nversion: 3.0.0\ndescription: >-\n  Fine.\n---\n\n# alpha\n")
+        fails = rule_fails(r, "version")
+        self.assertTrue(any("x-release-please-version" in f[3] for f in fails), fails)
+
+    def test_manifest_mismatch_fails(self):
+        r = tmp()
+        minimal_tree(r)
+        write(r, ".release-please-manifest.json", '{".": "3.0.1"}\n')
+        fails = rule_fails(r, "version")
+        self.assertTrue(any("mismatch" in f[3] for f in fails), fails)
+
+    def test_missing_manifest_fails(self):
+        r = tmp()
+        minimal_tree(r)
+        (r / ".release-please-manifest.json").unlink()
+        fails = rule_fails(r, "version")
+        self.assertTrue(any(".release-please-manifest.json" in f[3] for f in fails), fails)
+
+    def test_versioned_file_missing_from_release_config_fails(self):
+        r = tmp()
+        minimal_tree(r)
+        skill_md(r, "alpha")
+        config = json.loads(json.dumps(RELEASE_CONFIG))
+        config["packages"]["."]["extra-files"] = config["packages"]["."]["extra-files"][:3]
+        write(r, "release-please-config.json", json.dumps(config))
+        fails = rule_fails(r, "version")
+        self.assertTrue(any("skills/alpha/SKILL.md is versioned" in f[3] for f in fails), fails)
+
+    def test_json_extra_file_needs_version_jsonpath(self):
+        r = tmp()
+        minimal_tree(r)
+        config = json.loads(json.dumps(RELEASE_CONFIG))
+        config["packages"]["."]["extra-files"][0]["jsonpath"] = "$.name"
+        write(r, "release-please-config.json", json.dumps(config))
+        fails = rule_fails(r, "version")
+        self.assertTrue(any("package.json is versioned" in f[3] for f in fails), fails)
 
     def test_case_sensitive_skill_md_name(self):
         """core/checklists/skill.md must NOT be counted as a SKILL.md."""
