@@ -16,9 +16,9 @@ Daily work does not change: commit on a branch, fast-forward `main`, and push. O
 release-please reads the commit subjects on `main` since the last release. The subject decides the version bump and the changelog entry:
 
 - `feat:` bumps the minor version, under Features.
-- `fix:` bumps the patch version, under Bug Fixes.
+- `fix:`, `perf:`, and `revert:` bump the patch version, under Bug Fixes, Performance Improvements, and Reverts.
 - `!` after the type, as in `feat!:`, or a `BREAKING CHANGE:` footer bumps the major version.
-- `docs`, `style`, `refactor`, `perf`, `test`, `build`, `ci`, `chore`, and `revert` cut no release and get no changelog entry.
+- `docs`, `style`, `refactor`, `test`, `build`, `ci`, and `chore` cut no release and get no changelog entry. `changelog-sections` in `release-please-config.json` sets this.
 
 Pick the type for what a user of gadfly would notice. A change to what a review finds or reports is `feat` or `fix`. The commit-msg hook in `lefthook.yml` refuses a subject that is not a Conventional Commit. Run `mise exec -- lefthook install` once per clone to enable it.
 
