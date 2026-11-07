@@ -1,5 +1,14 @@
 # Changelog
 
+## 3.1.0 (2026-11-06)
+
+### Changed
+
+- In Claude Code, local review runs its single reviewer on Sonnet when routing counts fewer than 700 meaningful lines. Larger changes, and runs where routing failed, keep Opus. Pi and Codex keep their configured reviewer. On the bench, small diffs scored +0.010 F1 over the baseline at about 40% less list cost per review ($1.76 against $2.91). The regression check passed: 0.3482 against a threshold of 0.3352, with no lost findings.
+- The skills prescribe git forms that run without approval: `git log` replaces `git rev-list` in local Step 1, and `git ls-files --cached --ignored --exclude-standard` replaces `git check-ignore` in the blind-spot recon axis. In Claude Code, a denied Bash call MUST NOT end a review, and a denied overlay read records `overlay: not resolved`.
+- Local review reads gadfly's own files with the Read tool.
+- The bench export leaves out a run with an empty findings list, so the pass rule reports the arm INCOMPLETE for a person to check.
+
 ## 3.0.0 (2026-11-06)
 
 The first release from the gadfly repository. It imports the gadfly skills, agents, and shared review material from dotclaude commit `68c6c35`, in a layout that ships one package to Claude Code, Pi, and Codex.
