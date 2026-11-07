@@ -15,3 +15,7 @@ run = [
 [tasks.bench]
 description = "Run the CRB regression check (costs real money; read bench/README.md first)"
 run = "bench/run.sh"
+
+[tasks.release]
+description = "Fast-forward main to the release pull request after the release gate passes"
+run = "scripts/release.sh"

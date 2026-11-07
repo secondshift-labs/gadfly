@@ -107,6 +107,16 @@ The automated bench does not cover the PR skill or the repo skill. You MUST also
 
 These gate checkpoint 4 alongside `pass_rule.py`.
 
+## Recording a pass
+
+The release gate reads `bench/passes.txt`. After `pass_rule.py` prints PASS and both manual checks pass, add one line for the benched commit, and commit it with the subject `chore(bench): record regression pass for <short sha>`:
+
+```
+<40-char commit sha> <YYYY-MM-DD> <run label> PASS F1 <candidate> >= <threshold>
+```
+
+The sha is the commit in the candidate ID, in full. The run MUST use the configuration that the release ships: the default `BENCH_MODEL` and `BENCH_PROMPT`, plus a `BENCH_PROMPT=team` run when a lens changed. You MUST NOT add a line for a run that printed FAIL or INCOMPLETE. `docs/releasing.md` describes how the gate matches a line to a release.
+
 ## Failure causes
 
 **run.sh exits non-zero after the dry run.** See the named cause in the output.

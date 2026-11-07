@@ -1,0 +1,4 @@
+# Regression passes that the release gate reads. docs/releasing.md describes the gate.
+# One line per pass: <40-char commit sha> <YYYY-MM-DD> <run label> PASS [notes]
+# A line records a D5 = A pass from bench/README.md: pass_rule.py printed PASS for that commit,
+# and both manual checks passed. Add a line only after you saw both.

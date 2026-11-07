@@ -72,7 +72,7 @@ No other file needs an edit. You MUST NOT link to a slot file or name its path f
 
 ## Releases
 
-Gadfly uses semver tags. Each release has a `CHANGELOG.md` entry. A tag is cut only after the regression check in `bench/` passes. The versions in `package.json`, `.claude-plugin/plugin.json`, `.codex-plugin/plugin.json`, and every `SKILL.md` MUST match, and `mise run check` fails when they differ.
+Gadfly uses semver tags. release-please writes each `CHANGELOG.md` entry, bumps every version, and creates a GitHub Release for each tag. A tag is cut only after a regression pass in `bench/` covers the release. `docs/releasing.md` describes the flow.
 
 ## License
 

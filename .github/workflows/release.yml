@@ -1,0 +1,40 @@
+name: release
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+# One run at a time, so a later push cannot tag before an earlier run's gate has judged it.
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  # release-please tags the release commit when the release pull request has been merged. This job runs first and
+  # refuses to let it run when that release has no recorded regression pass. docs/releasing.md describes the rule.
+  gate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # The gate needs the tags and the history back to the benched commit.
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: jdx/mise-action@v5
+      - run: mise run check
+      - run: python3 scripts/release_gate.py
+
+  release-please:
+    needs: gate
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - uses: googleapis/release-please-action@v5
+        with:
+          config-file: release-please-config.json
+          manifest-file: .release-please-manifest.json
