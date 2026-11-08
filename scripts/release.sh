@@ -27,6 +27,13 @@ git rev-parse -q --verify "refs/tags/v$version" >/dev/null \
 
 python3 "$(dirname "$0")/release_gate.py" --ref "$head" || die "the release gate refused v$version."
 
+# The gate ignores version lines, so the package check confirms the release's versions and metadata. It runs the
+# local checker on the release's files as data, so no code from the release branch runs.
+tree="$(mktemp -d)"
+trap 'rm -rf "$tree"' EXIT
+git archive "$head" | tar -x -C "$tree"
+python3 "$(dirname "$0")/check_package.py" --root "$tree" || die "the package check failed on v$version at $head."
+
 if [ "$DRY_RUN" = 1 ]; then
   echo "release: dry run. Would fast-forward main to $head and release v$version."
   exit 0
