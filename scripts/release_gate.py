@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """Refuse a release whose review method has no recorded regression pass.
 
-A release is pending when the version in .release-please-manifest.json at REF has no
-v<version> tag. The release commit is the last commit at or before REF that changed the
-manifest, because release-please tags that commit. The gate passes when bench/passes.txt
-at REF records a PASS for a commit S such that S is an ancestor of the release commit and
-the method files differ between S and the release commit only in their version lines.
+REF is the release commit: the head of the release pull request's branch, which
+`mise run release` fast-forwards main to and release-please then tags. A release is pending
+when the version in .release-please-manifest.json at REF has no v<version> tag. The gate
+passes when bench/passes.txt at REF records a PASS for a commit S such that S is an ancestor
+of REF and the method files differ between S and REF only in their version lines.
 
 Exit codes: 0 when no release is pending or the gate passes, 1 when it refuses, 2 on a
 usage or git error.
@@ -95,9 +95,7 @@ def gate(repo, ref):
     if git(repo, "rev-parse", "-q", "--verify", f"refs/tags/{tag}", check=False).returncode == 0:
         return 0, f"no release pending: {tag} is already tagged"
 
-    release = git(repo, "log", "-1", "--format=%H", ref, "--", MANIFEST).stdout.strip()
-    if not release:
-        return 2, f"no commit at or before {ref} changed {MANIFEST}"
+    release = git(repo, "rev-parse", f"{ref}^{{commit}}").stdout.strip()
 
     passes = git(repo, "show", f"{ref}:{PASSES}", check=False)
     if passes.returncode != 0:
@@ -130,7 +128,7 @@ def gate(repo, ref):
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--repo", default=".", help="the repository (default: the current folder)")
-    ap.add_argument("--ref", default="HEAD", help="the commit to judge (default: HEAD)")
+    ap.add_argument("--ref", default="HEAD", help="the release commit to judge (default: HEAD)")
     args = ap.parse_args(argv)
     try:
         code, message = gate(args.repo, args.ref)

@@ -7,28 +7,11 @@ on:
 permissions:
   contents: read
 
-# One run at a time, so a later push cannot tag before an earlier run's gate has judged it.
-concurrency:
-  group: release
-  cancel-in-progress: false
-
 jobs:
-  # release-please tags the release commit when the release pull request has been merged. This job runs first and
-  # refuses to let it run when that release has no recorded regression pass. docs/releasing.md describes the rule.
-  gate:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          # The gate needs the tags and the history back to the benched commit.
-          fetch-depth: 0
-          persist-credentials: false
-      - uses: jdx/mise-action@8418fedb1110381a0d3ba51a7a415d7c1b884550 # v5.2.2
-      - run: mise run check
-      - run: python3 scripts/release_gate.py
-
+  # Opens or updates the release pull request. When `mise run release` has fast-forwarded main to it, tags the
+  # release and creates its GitHub Release. The regression gate runs in `mise run release`, before main moves, so a
+  # release pull request MUST NOT be merged any other way. docs/releasing.md describes the flow.
   release-please:
-    needs: gate
     runs-on: ubuntu-latest
     permissions:
       contents: write

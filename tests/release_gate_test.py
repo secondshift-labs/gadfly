@@ -92,12 +92,12 @@ class TestGate(unittest.TestCase):
 
     def test_record_added_after_release_commit_counts(self):
         r, benched = released_repo()
-        rel = release(r)
+        release(r)
         r.record(benched)
         r.commit("chore(bench): record regression pass")
         code, msg = r.gate()
         self.assertEqual(code, 0, msg)
-        self.assertIn(rel[:12], msg)
+        self.assertIn(benched[:12], msg)
 
     def test_method_change_after_benched_commit_refuses(self):
         r, benched = released_repo()
@@ -165,6 +165,17 @@ class TestGate(unittest.TestCase):
         release(r)
         code, msg = r.gate()
         self.assertEqual(code, 1, msg)
+
+    def test_method_change_after_manifest_bump_refuses(self):
+        r, benched = released_repo()
+        r.record(benched)
+        r.commit("chore(bench): record regression pass")
+        release(r)
+        r.write("skills/alpha/SKILL.md", SKILL.format(v="1.1.0", body="Unbenched."))
+        r.commit("feat: change the method on the release branch")
+        code, msg = r.gate()
+        self.assertEqual(code, 1, msg)
+        self.assertIn("Unbenched", msg)
 
     def test_ref_on_release_branch(self):
         r, benched = released_repo()

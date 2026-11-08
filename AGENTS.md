@@ -11,5 +11,5 @@ These rules hold for every change to this repository.
 - Skill descriptions MUST name only gadfly skills.
 - The versions in `package.json`, `.claude-plugin/plugin.json`, `.codex-plugin/plugin.json`, `.release-please-manifest.json`, and every `skills/*/SKILL.md` MUST match. release-please bumps them. A SKILL.md version line MUST end with `# x-release-please-version`, or release-please skips it.
 - A change to the review method MUST get its own bench run against the last release. Run `mise run bench` and read `bench/README.md` first, because it costs real money.
-- You MUST NOT cut a release tag before the regression check passes. A release MUST go through release-please and `mise run release`, as `docs/releasing.md` describes. You MUST NOT tag, create a GitHub Release, or edit `.release-please-manifest.json` by hand.
+- You MUST NOT cut a release tag before the regression check passes. A release MUST go through release-please and `mise run release`, as `docs/releasing.md` describes, because the release gate runs only there. You MUST NOT tag, create a GitHub Release, or edit `.release-please-manifest.json` by hand.
 - You MUST NOT add a line to `bench/passes.txt` unless `pass_rule.py` printed PASS for that commit and the engineer confirmed the manual checks. The release gate trusts that file.
