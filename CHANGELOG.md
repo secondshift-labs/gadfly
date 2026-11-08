@@ -1,5 +1,12 @@
 # Changelog
 
+## [3.1.1](https://github.com/eriksaulnier/gadfly/compare/v3.1.0...v3.1.1) (2026-11-08)
+
+
+### Bug Fixes
+
+* **plugin:** name the claude code marketplace gadfly ([2aa1d7d](https://github.com/eriksaulnier/gadfly/commit/2aa1d7de21dd3c275a9579fbdd62d943a1f2fc9a))
+
 ## 3.1.0 (2026-11-06)
 
 ### Changed
