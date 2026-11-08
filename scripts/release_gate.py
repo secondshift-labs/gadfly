@@ -28,9 +28,19 @@ METHOD_PATHS = [
     ".claude-plugin/plugin.json",
     ".codex-plugin/plugin.json",
 ]
-VERSION_LINE = re.compile(
-    r'^[+-](version: \S+( # x-release-please-version)?|\s*"version": "[^"]*",?)$'
-)
+# Only the lines that release-please bumps are exempt, and only in the files it bumps them in.
+SKILL_VERSION_LINE = re.compile(r"^[+-]version: \S+( # x-release-please-version)?$")
+JSON_VERSION_LINE = re.compile(r'^[+-]\s*"version": "[^"]*",?$')
+VERSIONED_JSON = {"package.json", ".claude-plugin/plugin.json", ".codex-plugin/plugin.json"}
+SKILL_MD = re.compile(r"^skills/[^/]+/SKILL\.md$")
+
+
+def is_version_line(path, line):
+    if SKILL_MD.match(path or ""):
+        return bool(SKILL_VERSION_LINE.match(line))
+    if path in VERSIONED_JSON:
+        return bool(JSON_VERSION_LINE.match(line))
+    return False
 RECORD = re.compile(r"^([0-9a-f]{40})\s+(\d{4}-\d{2}-\d{2})\s+(\S+)\s+PASS(\s.*)?$")
 
 
@@ -77,7 +87,7 @@ def non_version_changes(repo, base, release):
             # mode-changed, or binary file is a change to the method.
             if not line.startswith(("index ", "--- ", "+++ ")):
                 bad.append(f"{current}: {line}")
-        elif line.startswith(("+", "-")) and not VERSION_LINE.match(line):
+        elif line.startswith(("+", "-")) and not is_version_line(current, line):
             bad.append(f"{current}: {line}")
     return bad
 

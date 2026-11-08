@@ -108,6 +108,19 @@ class TestGate(unittest.TestCase):
         self.assertEqual(code, 1, msg)
         self.assertIn("three times", msg)
 
+    def test_version_line_outside_release_metadata_refuses(self):
+        r, benched = released_repo()
+        r.write("core/checklists/json.md", '---\napplies-to: ["*.json"]\n---\n\n```json\n{\n  "version": "1.0.0"\n}\n```\n')
+        benched = r.commit("feat: add a checklist")
+        r.record(benched)
+        r.commit("chore(bench): record regression pass")
+        r.write("core/checklists/json.md", '---\napplies-to: ["*.json"]\n---\n\n```json\n{\n  "version": "2.0.0"\n}\n```\n')
+        r.commit("feat: change the checklist example")
+        release(r)
+        code, msg = r.gate()
+        self.assertEqual(code, 1, msg)
+        self.assertIn("core/checklists/json.md", msg)
+
     def test_new_method_file_refuses(self):
         r, benched = released_repo()
         r.record(benched)
