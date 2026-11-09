@@ -99,26 +99,7 @@ The overlay controls review instructions, so trust it like an installed plugin. 
 
 ## Contributing
 
-Run `mise install`, then `mise exec -- lefthook install` once per clone. `mise run check` MUST pass before each commit, and the pre-commit hook runs it. Each commit subject MUST be a Conventional Commit, such as `fix(bench): leave empty runs out of the export`, because release-please reads the subjects to pick the next version and write the changelog. The commit-msg hook refuses any other subject. `AGENTS.md` holds the repository's rules, and `docs/releasing.md` describes how a release is cut.
-
-### Layout
-
-- `skills/` holds the four skills. A reference that one skill reads stays in that skill's `references/` folder.
-- `core/` holds the shared method: `references/` for the flow steps, and the slot folders `lenses/`, `checklists/`, and `recon/`.
-- `agents/` holds the agent contracts. Claude Code loads them as agents. Pi and Codex read them by path.
-- `harnesses/<name>/runtime.md` maps the skills' Claude Code mechanics onto one harness. Each skill reads it at its first step.
-- `scripts/check_package.py` checks the package. `bench/` runs the regression check.
-
-### Extending gadfly
-
-- **A stack checklist:** add `core/checklists/<stack>.md` with an `applies-to` list of path globs or short conditions. A checklist that loads with another one says so in its own `applies-to`.
-- **A lens:** add `core/lenses/<name>.md` with `name`, `when`, `required`, and `model-tier` (`default` or `second-opinion`). Each runtime file maps the tiers to models.
-- **A recon axis:** add `core/recon/<axis>.md` with `skills` (full skill names) and `when`.
-- **A grounding or after-review step:** add it to an overlay. The core has none.
-- **A reviewer agent:** add `agents/<agent>.md`, `harnesses/pi/agents/<agent>.md`, and an `[<agent>]` entry in `harnesses/codex/models.toml`. It runs only once a skill spawns it.
-- **A harness:** add `harnesses/<name>/runtime.md` with `agent-adapters` in its frontmatter (a path pattern with `<agent>`, or `none`), its adapters, and its manifest at the root.
-
-No other file needs an edit. You MUST NOT link to a slot file or name its path from another file. `mise run check` enforces that rule, the frontmatter, the links, the versions, and a deny list of setting-specific names.
+`AGENTS.md` is the maintainer guide: setup, layout, rules, how to extend gadfly, and how a change reaches `main`. `docs/releasing.md` describes how a release is cut.
 
 ## License
 
