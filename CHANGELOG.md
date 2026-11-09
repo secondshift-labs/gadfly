@@ -1,5 +1,13 @@
 # Changelog
 
+## [3.2.0](https://github.com/eriksaulnier/gadfly/compare/v3.1.1...v3.2.0) (2026-11-09)
+
+
+### Features
+
+* **batch:** close finished review tabs and retire merged reviews ([f4e9939](https://github.com/eriksaulnier/gadfly/commit/f4e99393e5442e8f75d9127f5e33ed89692caadf))
+* **batch:** port dotclaude's sweep tab close and loupe 0.12.0 floor ([5f9fc42](https://github.com/eriksaulnier/gadfly/commit/5f9fc428682b8985ffa2c87f59598a3d3e3e0553))
+
 ## [3.1.1](https://github.com/eriksaulnier/gadfly/compare/v3.1.0...v3.1.1) (2026-11-08)
 
 
