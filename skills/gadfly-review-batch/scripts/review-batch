@@ -41,10 +41,13 @@ const {
   renderLeft,
   renderNudges,
   renderCleanup,
+  renderTabCloses,
+  renderRetired,
 } = require('./lib/sweep.js');
 const { classifyStall, resetInstant, nudgeKey } = require('./lib/stall.js');
 const { parsePorcelain, subagentTrees, keepReason, cwdHolder } = require('./lib/cleanup.js');
 const { closeStep, closeArgs } = require('./lib/closer.js');
+const { prOfReviewName, loupeState, tabKeepReason, retireKeepReason, branchKeepReason } = require('./lib/retire.js');
 const { DEFAULT_REVIEW_CMD, LOUPE_REVIEW_CMDS } = require('./lib/commands.js');
 const { cloneRoots, prQueueBin } = require('./lib/env.js');
 
@@ -654,10 +657,17 @@ function sweep(opts) {
   if (ps.truncated) die(`orca worktree ps truncated at ${ps.worktrees?.length} of ${ps.totalCount} — raise its --limit here`);
   const worktrees = ps.worktrees ?? [];
   const nudges = nudgeStalled(worktrees, state, opts, Date.now());
+  // Before planning: a finished review's live tab would otherwise read as a review
+  // in progress and keep the planner from relaunching a PR that changed since.
+  const loupeRuns = housekeepingLoupeRuns();
+  const woken = nudges.nudged.filter((n) => !n.error);
+  const nudged = { terminals: new Set(woken.map((n) => n.terminal)), refs: new Set(woken.map((n) => n.ref.toLowerCase())) };
+  const tabCloses = closeFinishedTabs(worktrees, loupeRuns, nudged, opts);
+  const retired = retireClosedReviews(worktrees, loupeRuns, nudged, opts);
   // Saved before anything below can die: a nudge sent and not recorded is a
   // nudge the next sweep sends again.
   if (!opts.dryRun) writeSweepState(state);
-  const sections = [renderLeft(leftQueue(state.queue, reviews)), renderNudges(nudges, opts.dryRun)];
+  const sections = [renderLeft(leftQueue(state.queue, reviews)), renderNudges(nudges, opts.dryRun), renderTabCloses(tabCloses, opts.dryRun), renderRetired(retired, opts.dryRun)];
   const finish = (text) => {
     process.stdout.write(text);
     if (opts.dryRun) return;
@@ -986,6 +996,239 @@ function cleanupSubagentTrees(hosts, worktrees, opts) {
     }
   }
   return { removed, kept, failed };
+}
+
+// loupe's runs for the housekeeping below. Absent or failing, it keeps every
+// review, because a round might be unpublished, and a scheduled sweep with a
+// thin PATH would otherwise read every PR as having none.
+function housekeepingLoupeRuns() {
+  let out;
+  try {
+    out = run('loupe', ['list', '--json'], { stdio: ['ignore', 'pipe', 'pipe'] });
+  } catch (e) {
+    if (e.code === 'ENOENT') return { error: 'loupe is not on PATH, so unpublished rounds are unknown' };
+    return { error: `loupe list failed: ${(e.stderr || e.message).toString().trim()}` };
+  }
+  try {
+    const parsed = JSON.parse(out);
+    const runs = parsed.runs ?? parsed.result?.runs;
+    return Array.isArray(runs) ? { runs } : { error: 'loupe list printed no runs array' };
+  } catch (e) {
+    return { error: `loupe list returned unparseable JSON (${e.message})` };
+  }
+}
+
+// The PR state, read softly so one failed lookup keeps one review and stops nothing.
+function prStateOf(slug, number) {
+  try {
+    return { state: run('gh', ['pr', 'view', String(number), '--repo', slug, '--json', 'state', '--jq', '.state'], { stdio: ['ignore', 'pipe', 'pipe'] }) };
+  } catch (e) {
+    return { error: `gh pr view failed: ${(e.stderr || e.message).toString().trim()}` };
+  }
+}
+
+// Every `review-<abbrev>-<n>` worktree of every local Orca clone, with its Orca
+// row when Orca tracks it. Not only the queued repos: a merged PR has left the queue.
+function reviewTrees(worktrees) {
+  const out = [];
+  const failed = [];
+  for (const { dir, slug } of orcaClones()) {
+    if (!slug) continue;
+    let porcelain;
+    try {
+      porcelain = run('git', ['-C', dir, 'worktree', 'list', '--porcelain'], { stdio: ['ignore', 'pipe', 'pipe'] });
+    } catch (e) {
+      failed.push({ what: dir, error: `git worktree list failed: ${(e.stderr || e.message).toString().trim()}` });
+      continue;
+    }
+    const trees = parsePorcelain(porcelain).slice(1);
+    for (const t of trees) {
+      const number = prOfReviewName(basename(t.path));
+      if (number === null) continue;
+      const row = worktrees.find((w) => realpathOr(w.path ?? '') === realpathOr(t.path)) ?? null;
+      out.push({ root: dir, slug, number, tree: t, row });
+    }
+    out.push({ root: dir, slug, number: null, trees });
+  }
+  return { items: out, failed };
+}
+
+// Closes the tab of each review agent whose PR's rounds are all published and
+// that has rested an hour. The worktree stays for the next round.
+function closeFinishedTabs(worktrees, loupe, nudged, opts) {
+  const done = [];
+  const kept = [];
+  const failed = [];
+  const nowMs = Date.now();
+  for (const r of reviewTrees(worktrees).items) {
+    if (r.number === null || !r.row) continue;
+    const ref = `${r.slug}#${r.number}`;
+    const state = loupe.error ? null : loupeState(loupe.runs, r.slug, r.number);
+    let terminals;
+    for (const agent of r.row.agents ?? []) {
+      const what = `${ref} review tab (${basename(r.tree.path)})`;
+      const reason = loupe.error ?? tabKeepReason({ agent, loupe: state, nowMs, minIdleMs: CLEANUP_MIN_IDLE_MS });
+      if (reason) {
+        kept.push({ what, reason });
+        continue;
+      }
+      if (terminals === undefined) {
+        const listed = orcaCall(['terminal', 'list', '--worktree', `id:${r.row.worktreeId}`], { soft: true });
+        terminals = listed.result ? { list: listed.result.terminals ?? [], truncated: listed.result.truncated === true } : { error: listed.error ?? 'no result' };
+      }
+      if (terminals.error) {
+        failed.push({ what, error: `orca terminal list failed: ${terminals.error}` });
+        continue;
+      }
+      const [tabId, leafId] = (agent.paneKey ?? '').split(':');
+      const terminal = terminals.list.find((t) => t.tabId === tabId && t.leafId === leafId && !t.orphaned);
+      if (!terminal) continue;
+      // The snapshot predates the nudge, which woke this agent.
+      if (nudged.terminals.has(terminal.handle)) {
+        kept.push({ what, reason: 'nudged in this sweep' });
+        continue;
+      }
+      if (opts.dryRun) {
+        done.push({ what });
+        continue;
+      }
+      const args = closeArgs(terminals.list, terminal.handle, tabId, terminals.truncated);
+      const { error } = orcaCall(args, { soft: true });
+      if (error) failed.push({ what, error: `orca terminal close failed: ${error}` });
+      else done.push({ what });
+    }
+  }
+  return { done, kept, failed };
+}
+
+// Removes the worktree, folder, branch and private ref of each review whose PR
+// is merged or closed, and each private ref left without a worktree. Each guard
+// keeps the item and says why. A failure is reported and never stops the sweep.
+function retireClosedReviews(worktrees, loupe, nudged, opts) {
+  const done = [];
+  const kept = [];
+  const failed = [];
+  const nowMs = Date.now();
+  const lsof = cwdListing();
+  const quiet = { stdio: ['ignore', 'pipe', 'pipe'] };
+  const states = new Map();
+  const prState = (slug, number) => {
+    const key = `${slug}#${number}`.toLowerCase();
+    if (!states.has(key)) states.set(key, prStateOf(slug, number));
+    return states.get(key);
+  };
+  const deleteRef = (root, ref, what) => {
+    if (opts.dryRun) return done.push({ what });
+    try {
+      run('git', ['-C', root, 'update-ref', '-d', ref], quiet);
+      done.push({ what });
+    } catch (e) {
+      failed.push({ what, error: (e.stderr || e.message).toString().trim() });
+    }
+  };
+  const prRefSha = (root, number) => tryRun('git', ['-C', root, 'rev-parse', '-q', '--verify', `refs/review-batch/pr${number}^{commit}`]) || null;
+
+  const listed = reviewTrees(worktrees);
+  failed.push(...listed.failed);
+  for (const r of listed.items) {
+    if (r.number === null) {
+      // Private refs whose worktree is already gone.
+      const live = new Set(r.trees.map((t) => prOfReviewName(basename(t.path))).filter((n) => n !== null));
+      const refs = (tryRun('git', ['-C', r.root, 'for-each-ref', '--format=%(refname)', 'refs/review-batch/']) || '').split('\n').filter(Boolean);
+      for (const ref of refs) {
+        const m = /^refs\/review-batch\/pr(\d+)$/.exec(ref);
+        if (!m || live.has(Number(m[1]))) continue;
+        const what = `ref ${ref} in ${r.root}`;
+        const pr = prState(r.slug, Number(m[1]));
+        if (loupe.error) kept.push({ what, reason: loupe.error });
+        else if (loupeState(loupe.runs, r.slug, Number(m[1])) === 'unpublished') kept.push({ what, reason: 'an unpublished loupe round' });
+        else if (pr.error) failed.push({ what, error: pr.error });
+        else if (pr.state !== 'MERGED' && pr.state !== 'CLOSED') kept.push({ what, reason: pr.state === 'OPEN' ? 'the PR is open' : `the PR is in state '${pr.state}'` });
+        else deleteRef(r.root, ref, what);
+      }
+      continue;
+    }
+    const what = `${r.slug}#${r.number} worktree ${r.tree.path}`;
+    const pr = prState(r.slug, r.number);
+    if (pr.error) {
+      failed.push({ what, error: pr.error });
+      continue;
+    }
+    if (pr.state === 'OPEN') continue;
+    const reason = loupe.error ?? (nudged.refs.has(`${r.slug}#${r.number}`.toLowerCase()) ? 'its agent was nudged in this sweep' : null) ?? retireKeepReason({
+      prState: pr.state,
+      loupe: loupeState(loupe.runs, r.slug, r.number),
+      agents: r.row?.agents ?? [],
+      facts: treeFacts(r.tree, r.root, lsof),
+      nowMs,
+      minIdleMs: CLEANUP_MIN_IDLE_MS,
+    });
+    if (reason) {
+      kept.push({ what, reason });
+      continue;
+    }
+    // Judged before the worktree goes, while its branch and the PR ref both exist.
+    // A detached worktree has no branch to keep its commits, so a commit found
+    // nowhere else keeps the worktree itself.
+    const branch = r.tree.branch ? r.tree.branch.replace(/^refs\/heads\//, '') : null;
+    const prSha = prRefSha(r.root, r.number);
+    const tip = branch ? tryRun('git', ['-C', r.root, 'rev-parse', '-q', '--verify', `refs/heads/${branch}^{commit}`]) : r.tree.head;
+    let commitReason = 'its commit could not be read';
+    if (tip) {
+      const onPrRef = Boolean(prSha) && (() => {
+        try { run('git', ['-C', r.root, 'merge-base', '--is-ancestor', tip, prSha], quiet); return true; } catch { return false; }
+      })();
+      const containing = (tryRun('git', ['-C', r.root, 'for-each-ref', '--contains', tip, '--format=%(refname)']) || '').split('\n').filter(Boolean);
+      // The review-batch refs do not count: this sweep may delete any of them.
+      const onOtherRef = containing.some((ref) => ref !== `refs/heads/${branch}` && !ref.startsWith('refs/review-batch/'));
+      commitReason = branchKeepReason({ onPrRef, onOtherRef });
+    }
+    if (!branch && commitReason) {
+      kept.push({ what, reason: commitReason });
+      continue;
+    }
+    const branchReason = commitReason;
+    if (opts.dryRun) {
+      done.push({ what });
+    } else {
+      let error = null;
+      if (r.row) {
+        error = orcaCall(['worktree', 'rm', '--worktree', `id:${r.row.worktreeId}`, '--force'], { soft: true }).error ?? null;
+      } else {
+        try {
+          run('git', ['-C', r.root, 'worktree', 'remove', r.tree.path], quiet);
+        } catch (e) {
+          error = (e.stderr || e.message).toString().trim();
+        }
+      }
+      // An exit 0 is not a removal: the directory has been seen to survive one.
+      if (!error && existsSync(r.tree.path)) error = 'it survived the removal';
+      if (error) {
+        failed.push({ what, error });
+        continue;
+      }
+      done.push({ what });
+      try {
+        run('git', ['-C', r.root, 'worktree', 'prune'], quiet);
+      } catch (e) {
+        failed.push({ what: r.root, error: `git worktree prune failed: ${(e.stderr || e.message).toString().trim()}` });
+      }
+    }
+    if (branch) {
+      if (branchReason) kept.push({ what: `branch ${branch} in ${r.root}`, reason: branchReason });
+      else if (opts.dryRun) done.push({ what: `branch ${branch} in ${r.root}` });
+      else {
+        try {
+          run('git', ['-C', r.root, 'branch', '-D', branch], quiet);
+          done.push({ what: `branch ${branch} in ${r.root}` });
+        } catch (e) {
+          failed.push({ what: `branch ${branch} in ${r.root}`, error: (e.stderr || e.message).toString().trim() });
+        }
+      }
+    }
+    if (prSha) deleteRef(r.root, `refs/review-batch/pr${r.number}`, `ref refs/review-batch/pr${r.number} in ${r.root}`);
+  }
+  return { done, kept, failed };
 }
 
 // Every process's cwd, once per sweep. lsof exits non-zero over processes it

@@ -148,7 +148,7 @@ test('a plan entry missing from the queue fails loudly', () => {
   assert.throws(() => renderSweep(result, { reviews: [], launched: [entry('ap', 1)] }), /in the plan but not in the queue/);
 });
 
-const { queueSnapshot, leftQueue, renderLeft, renderNudges, renderCleanup } = require('./sweep.js');
+const { queueSnapshot, leftQueue, renderLeft, renderNudges, renderCleanup, renderTabCloses, renderRetired } = require('./sweep.js');
 
 test('a first sweep has no previous queue, so nothing left it', () => {
   assert.strictEqual(leftQueue(null, [review('ap', 1, 'never_reviewed')]), null);
@@ -206,4 +206,31 @@ test('renderCleanup reports removed, kept with reasons, and failures', () => {
     '- FAILED /w/c-agent-3 — survived removal',
   ].join('\n'));
   assert.strictEqual(renderCleanup({}), null);
+});
+
+test('renderTabCloses reports closed tabs, kept ones with reasons, and failures', () => {
+  const out = renderTabCloses({
+    done: [{ what: 'lp#93 review tab (term_1)' }],
+    kept: [{ what: 'lp#94 review tab (term_2)', reason: 'an unpublished loupe round' }],
+    failed: [{ what: 'lp#95 review tab (term_3)', error: 'orca terminal close failed' }],
+  });
+  assert.strictEqual(out, [
+    '## Closed finished review tabs — 1 closed, 1 kept, 1 failed',
+    '',
+    '- closed lp#93 review tab (term_1)',
+    '- kept lp#94 review tab (term_2) — an unpublished loupe round',
+    '- FAILED lp#95 review tab (term_3) — orca terminal close failed',
+  ].join('\n'));
+  assert.strictEqual(renderTabCloses({}), null);
+});
+
+test('renderRetired says what a dry run would remove', () => {
+  const out = renderRetired({ done: [{ what: 'branch erik/review-lp-93' }, { what: 'ref refs/review-batch/pr93' }], kept: [] }, true);
+  assert.strictEqual(out, [
+    '## Retired merged or closed reviews — 2 would be removed, 0 kept',
+    '',
+    '- would remove branch erik/review-lp-93',
+    '- would remove ref refs/review-batch/pr93',
+  ].join('\n'));
+  assert.strictEqual(renderRetired({ done: [], kept: [], failed: [] }), null);
 });

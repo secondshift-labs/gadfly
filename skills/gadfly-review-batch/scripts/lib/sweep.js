@@ -131,4 +131,27 @@ function renderCleanup({ removed = [], kept = [], failed = [] }, dryRun = false)
   return out.join('\n');
 }
 
-module.exports = { queueRefs, classifySweep, renderSweep, queueSnapshot, leftQueue, renderLeft, renderNudges, renderCleanup };
+// A housekeeping section in renderCleanup's shape: what was done, each kept item
+// with its reason, and each failure. `done` and `kept` items are `{what}` and
+// `{what, reason}`; `failed` items are `{what, error}`.
+function renderHousekeeping(title, verbs, { done = [], kept = [], failed = [] }, dryRun) {
+  if (!done.length && !kept.length && !failed.length) return null;
+  const verb = dryRun ? verbs.dry : verbs.past;
+  const out = [`## ${title} — ${done.length} ${verb}, ${kept.length} kept${failed.length ? `, ${failed.length} failed` : ''}`, ''];
+  for (const d of done) out.push(`- ${dryRun ? verbs.dryEach : verbs.pastEach} ${d.what}`);
+  for (const k of kept) out.push(`- kept ${k.what} — ${k.reason}`);
+  for (const f of failed) out.push(`- FAILED ${f.what} — ${f.error}`);
+  return out.join('\n');
+}
+
+function renderTabCloses(result, dryRun = false) {
+  return renderHousekeeping('Closed finished review tabs',
+    { past: 'closed', dry: 'would be closed', pastEach: 'closed', dryEach: 'would close' }, result, dryRun);
+}
+
+function renderRetired(result, dryRun = false) {
+  return renderHousekeeping('Retired merged or closed reviews',
+    { past: 'removed', dry: 'would be removed', pastEach: 'removed', dryEach: 'would remove' }, result, dryRun);
+}
+
+module.exports = { queueRefs, classifySweep, renderSweep, queueSnapshot, leftQueue, renderLeft, renderNudges, renderCleanup, renderTabCloses, renderRetired };
