@@ -10,6 +10,13 @@ function queueRefs(reviews) {
   return reviews.map(refOf);
 }
 
+// A re-review of a changed head is as clear a call as a first review, but only
+// when you were asked (pr-queue also lists PRs you merely commented on) and a
+// commit other than a base merge landed.
+const autoLaunches = (r) =>
+  r.bucket === 'never_reviewed'
+  || (r.bucket === 'changed_since_review' && r.assignment === 'direct' && r.non_merge_count > 0);
+
 // A finished draft nobody has read aborts the whole sweep: launching more
 // reviews while one sits unread only grows the pile. `openRun` rides on every
 // skipped entry, so a live `done` agent does not hide the draft behind it.
@@ -20,7 +27,7 @@ function classifySweep(reviews, plan, max) {
   // already ranks what most needs a read.
   const open = reviews.filter((r) => launchable.has(keyOf(refOf(r))));
   if (unread.length) return { unread, auto: [], rest: open, skipped: plan.skipped.filter((e) => !e.openRun) };
-  const auto = open.filter((r) => r.bucket === 'never_reviewed').slice(0, max);
+  const auto = open.filter(autoLaunches).slice(0, max);
   const picked = new Set(auto.map((r) => keyOf(refOf(r))));
   return { unread, auto, rest: open.filter((r) => !picked.has(keyOf(refOf(r)))), skipped: plan.skipped };
 }

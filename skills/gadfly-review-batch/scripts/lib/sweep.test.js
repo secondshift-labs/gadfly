@@ -43,10 +43,10 @@ test('a live agent with no finished draft does not abort', () => {
   assert.strictEqual(r.skipped.length, 1);
 });
 
-test('only never-reviewed launchable PRs auto-launch, capped at max, in queue order', () => {
+test('never-reviewed and changed PRs auto-launch, capped at max, in queue order', () => {
   const reviews = [
     review('ap', 5, 'never_reviewed'),
-    review('ap', 3, 'changed_since_review'),
+    review('ap', 3, 'changed_since_review', { assignment: 'direct', non_merge_count: 2 }),
     review('ap', 1, 'never_reviewed'),
     review('ap', 9, 'never_reviewed'),
     review('ap', 7, 'never_reviewed'),
@@ -56,9 +56,24 @@ test('only never-reviewed launchable PRs auto-launch, capped at max, in queue or
     launch: [entry('ap', 1), entry('ap', 3), entry('ap', 5), entry('ap', 9)],
     skipped: [entry('ap', 7, { skipReason: 'already reviewed at this head — loupe run x' })],
   };
-  const r = classifySweep(reviews, plan, 2);
-  assert.deepStrictEqual(r.auto.map((x) => x.number), [5, 1]);
-  assert.deepStrictEqual(r.rest.map((x) => x.number), [3, 9]);
+  const r = classifySweep(reviews, plan, 3);
+  assert.deepStrictEqual(r.auto.map((x) => x.number), [5, 3, 1]);
+  assert.deepStrictEqual(r.rest.map((x) => x.number), [9]);
+});
+
+test('team-only, blocked, clear, unrequested and merge-only changed PRs never auto-launch', () => {
+  const reviews = [
+    review('ap', 1, 'team_only', { assignment: 'team' }),
+    review('ap', 2, 'blocked_on_author', { assignment: 'direct' }),
+    review('ap', 3, 'changed_since_review', { assignment: 'direct', non_merge_count: 1 }),
+    review('ap', 4, 'changed_since_review', { assignment: 'none', non_merge_count: 1 }),
+    review('ap', 5, 'clear', { assignment: 'direct' }),
+    review('ap', 6, 'changed_since_review', { assignment: 'direct', non_merge_count: 0 }),
+  ];
+  const plan = { launch: reviews.map((x) => entry('ap', x.number)), skipped: [] };
+  const r = classifySweep(reviews, plan, 4);
+  assert.deepStrictEqual(r.auto.map((x) => x.number), [3]);
+  assert.deepStrictEqual(r.rest.map((x) => x.number), [1, 2, 4, 5, 6]);
 });
 
 test('refs match across case', () => {

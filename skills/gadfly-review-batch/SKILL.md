@@ -2,7 +2,7 @@
 name: gadfly-review-batch
 version: 3.1.1 # x-release-please-version
 description: >-
-  Launch PR reviews as background agents — one Orca worktree and agent terminal per PR — after working out how the PRs interact, so a review of one PR in a stack stops re-reporting the PR beneath it. Works for one PR or a dozen. Trigger on: "kick off this PR", "launch a review for 802", "review it in its own agent", "review these PRs", "kick off reviews for 795 796 800", "batch review", "fan out reviews in Orca", "review my whole review queue", "sweep my review queue", "review the never-reviewed PRs" — anything asking for a review to run somewhere else rather than here in this session. To review a PR inline in this conversation instead, use gadfly-review-pr, which this skill drives once per PR. Dispatch only: it launches the agents, reports which worktree each one is in, and stops. It does not supervise them, relay their questions, or report their findings — you follow those up in Orca yourself. Never publishes, never merges.
+  Launch PR reviews as background agents — one Orca worktree and agent terminal per PR — after working out how the PRs interact, so a review of one PR in a stack stops re-reporting the PR beneath it. Works for one PR or a dozen. Trigger on: "kick off this PR", "launch a review for 802", "review it in its own agent", "review these PRs", "kick off reviews for 795 796 800", "batch review", "fan out reviews in Orca", "review my whole review queue", "sweep my review queue", "review the never-reviewed PRs" — anything asking for a review to run somewhere else rather than here in this session. To review a PR inline in this conversation instead, use gadfly-review-pr, which this skill drives once per PR. Dispatch only: it launches the agents, reports which worktree each one is in, and stops. A sweep then closes its own idle tab. It does not supervise them, relay their questions, or report their findings. Never publishes, never merges.
 argument-hint: "sweep [--max N] [--dry-run] | <PR refs — numbers, owner/repo#N, or URLs> [--max N] [--neighbors repo,...] [--force] [--review-cmd <cmd>]"
 ---
 
@@ -27,9 +27,10 @@ The one judgment call is the **related-PRs paragraph** in each agent's prompt. E
 ## Prerequisites
 
 - `gh` authenticated, `node`, `jq`, and Orca running with its CLI on `PATH` (`orca status`). Orca is required: `preflight` dies naming the fix when it is not up. Every repo in the batch MUST be an Orca repo (`orca repo add --path <clone>`), because Orca creates each review's worktree from it.
-- loupe 0.3.0 or later on `PATH` is optional. Install it per gadfly-review-pr's Prerequisites. **Loupe mode** needs it and a review command that writes loupe runs (`LOUPE_REVIEW_CMDS` in the script), and `preflight` prints which mode is in force. `REVIEW_BATCH_LOUPE_CMDS` (comma-separated) replaces that list, so a copy whose default is empty MAY opt a loupe-writing command in. In loupe mode, loupe drives the open-round checks, each agent's capture and `wait`'s confirmation, and an older or crashing binary is still refused. Outside it, a PR skips when you already approved or requested changes on GitHub at its head, or when its review worktree already sits at that head, which proves a launch, not a finished review. The prompt then carries no hand-off section, and `wait` settles on the pane state alone.
+- loupe 0.12.0 or later on `PATH`, the floor gadfly-review-pr sets. Install it per gadfly-review-pr's Prerequisites. `preflight` and `plan` die without it whenever the review command writes loupe runs (`LOUPE_REVIEW_CMDS` in the script); it is optional only for a `--review-cmd` outside that list. `wait` reads the mode from the plan and, if loupe has left `PATH` since, says so once and settles on pane state alone instead of dying mid-poll. **Loupe mode** is that combination, and `preflight` prints which mode is in force. `REVIEW_BATCH_LOUPE_CMDS` (comma-separated) replaces that list, so a copy whose default is empty MAY opt a loupe-writing command in. In loupe mode, loupe drives the open-round checks, each agent's capture and `wait`'s confirmation, and an older or crashing binary is still refused. Outside it, a PR skips when you already approved or requested changes on GitHub at its head, or when its review worktree already sits at that head, which proves a launch, not a finished review. The prompt then carries no hand-off section, and `wait` settles on the pane state alone.
 - The review command itself. The default, gadfly-review-pr, has its own Prerequisites. `pr-queue`, which feeds a review list here, is found through `PR_QUEUE_BIN`.
 - A local clone of every repo in the batch. Found first in `orca repo list`, by each Orca repo's `origin`, so a clone at any depth (`<clone-root>/<group>/<repo>`) resolves. A repo Orca tracks twice is refused by `plan`, naming both clones, and skipped by `sweep` with the same reason. Then searched under `$GADFLY_CLONE_ROOT` (colon-separated; `$REVIEW_BATCH_CLONE_ROOT` is read in its place for one release when it is unset) and beside, or under, the directory you are standing in. Those same roots resolve a bare `repo#123` typed from a directory that merely holds the clones, by reading the owner off that clone's `origin`; two clones of one name under different owners are refused rather than guessed.
+- **Permission mode.** `launch-tab` runs `claude "<prompt>"` with no permission flag, so each agent runs in whatever mode your settings make the default. In `default` mode it stops at the first Bash call your rules do not allow and waits in its Orca terminal until you answer there; `wait` reports that pane as `blocked` with what it is asking. This skill MUST NOT add `--dangerously-skip-permissions` to `launch-tab`: the agent executes PR-head code only under gadfly-review-pr's trust gate, and bypassing permissions removes the one check you still hold. For an unattended batch, allow the specific read-only commands in your settings instead.
 
 - Every Orca call times out after 60 seconds and dies naming the call, because a hung `orca worktree ps` once wedged Orca for 17 minutes. `REVIEW_BATCH_ORCA_TIMEOUT_S` overrides the limit.
 
@@ -57,10 +58,10 @@ The sweep also does its own housekeeping and reports it in three sections, each 
 
 What the main report contains decides the rest:
 
-- **`Unread reviews`** — a finished loupe draft is waiting on the user. Nothing was planned for launch. Stop there.
-- **An `auto plan:` line** — the `Launching` PRs are never reviewed and have nothing running on them, capped at `--max`. The sweep invocation is the approval for them, so Step 3's gate does not apply. Run Steps 4, 5 and 7 against that plan path. It is always a single wave.
-- **`Your pick`** — the rest is the user's to choose. A pick runs as an ordinary batch from Step 2, gate included.
-- **`Nothing is waiting on your review.`** — the queue is empty. Stop there.
+- **`Unread reviews`** — a finished loupe draft is waiting on the user. Nothing was planned for launch. Go to Step 8.
+- **An `auto plan:` line** — the `Launching` PRs are never reviewed, or were requested from you directly and gained a commit other than a base merge since your review. Nothing is running on them, and they are capped at `--max`. The sweep invocation is the approval for them, so Step 3's gate does not apply. Run Steps 4, 5, 7 and 8 against that plan path. It is always a single wave. A `--dry-run` sweep is the exception: it stops at its report and launches nothing.
+- **`Your pick`** — what is left: team-only PRs, PRs blocked on their author or with nothing new, changed PRs nobody asked you to review, PRs whose only new commit merges the base, and launchable PRs past the `--max` cap. Print the report. MUST NOT prompt the user to choose among them. A user who wants one names it later, and that pick runs as an ordinary batch from Step 2, gate included. Where no auto plan is launching, go to Step 8 next.
+- **`Nothing is waiting on your review.`** — the queue is empty. Go to Step 8.
 
 ## Step 1 — Read the arguments
 
@@ -140,7 +141,7 @@ Every review is its own Orca card in the **In Review** column, titled `<tabLabel
 
 ## Step 6 — Gate the next wave
 
-**Single-wave batches skip this step entirely.** There is nothing to sequence, so go straight to Step 7 and stop. Calling `wait` on a lone wave buys nothing and turns a dispatch into a vigil.
+**Single-wave batches skip this step entirely.** There is nothing to sequence, so go straight to Step 7. Calling `wait` on a lone wave buys nothing and turns a dispatch into a vigil.
 
 For a multi-wave batch, `wait` exists for exactly one purpose: holding wave N+1 back until wave N frees its slots, so `--max` keeps meaning something.
 
@@ -158,7 +159,7 @@ The one exception is `never started`, which is this skill's own failure rather t
 
 Because this step is skipped for a single-wave batch, so is this check. `launch`'s own pickup check covers the gap: a single-wave batch learns from it which PRs never started.
 
-## Step 7 — Report where they are, and stop
+## Step 7 — Report where they are
 
 One line per PR: the label, the terminal handle and the worktree path. Then the skipped PRs with their reasons. That is the whole report.
 
@@ -168,4 +169,21 @@ MUST NOT report per-agent progress, findings, counts, verdicts or questions — 
 
 Where the plan's `loupe` is non-null, say once, not per PR, what a finished agent does: its `loupe review` opens in a pane beside the agent's in its Orca worktree and waits there for notes, re-arming up to three times at 28 minutes each before it stops, after which re-invoking the review command on that PR answers a send-back.
 
-**The skill dispatches and stops.** It posts nothing to GitHub, publishes no review, waits on no answer, and MUST NOT route into another skill to act on what the reviews found.
+**The skill dispatches and stops.** It posts nothing to GitHub, publishes no review, waits on no answer, and MUST NOT route into another skill to act on what the reviews found. A sweep then goes to Step 8. A batch of named PRs stops here.
+
+## Step 8 — Close the dispatching session
+
+A sweep left open after its report is a tab that waits on nothing, and an hourly sweep leaves one behind every hour. Close it when nothing in it waits on the user. A batch of named PRs MUST NOT run this step: the user just answered its gate and is likely still reading.
+
+```sh
+<root>/skills/gadfly-review-batch/scripts/review-batch close-session
+```
+
+Run it only when all of these hold:
+
+- This is a sweep, not a `--dry-run` one. A dry run is a preview the user is reading.
+- The sweep command was this session's first message. A session that held other work before it belongs to the user, and MUST NOT be closed.
+- Nothing failed. `launch` exited zero, and no `setup failed`, `not confirmed` or `never started` line was printed. In a sweep, no `nudge FAILED` or `FAILED` cleanup line was printed either. A failure is something the user has to see, so the tab stays open with it on screen.
+- Nothing is waiting on an answer. The session has asked the user nothing that is still open.
+
+Print the Step 7 report first, then make `close-session` the last tool call of the turn. It starts a detached closer and returns at once. The closer waits for the turn to end, then for 60 seconds more (`REVIEW_BATCH_CLOSE_GRACE_S`), and closes the tab. Where other panes share the tab, it closes only its own pane. It leaves the tab open if a new message arrives, if the session starts working again, if it stops to ask something, or if the turn does not end within 30 minutes (`REVIEW_BATCH_CLOSE_DEADLINE_S`). Each outcome is logged to `${XDG_STATE_HOME:-~/.local/state}/gadfly-review-batch/close-session.log`. Outside an Orca terminal it closes nothing and says so. The transcript survives the close, so `claude --resume` still reopens the report.

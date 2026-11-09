@@ -4,12 +4,13 @@
 // launches nothing — the launching lives in `launch-tab`, which is a separate
 // file so a plan can be read, and trimmed, before anything spends money.
 //
-// Verbs: preflight | plan <pr-refs...> [--force] [--review-cmd <cmd>] | sweep [--dry-run] | launch <plan.json> --wave N | wait <plan.json> --wave N
+// Verbs: preflight | plan <pr-refs...> [--force] [--review-cmd <cmd>] | sweep [--dry-run]
+//   | launch <plan.json> --wave N | wait <plan.json> --wave N | close-session
 
 'use strict';
 
-const { execFileSync } = require('node:child_process');
-const { readFileSync, writeFileSync, renameSync, existsSync, readdirSync, realpathSync, mkdirSync, statSync, lstatSync, unlinkSync, rmSync } = require('node:fs');
+const { execFileSync, spawn } = require('node:child_process');
+const { readFileSync, writeFileSync, renameSync, existsSync, readdirSync, realpathSync, mkdirSync, statSync, lstatSync, unlinkSync, rmSync, openSync } = require('node:fs');
 const { dirname, join, basename } = require('node:path');
 const { homedir } = require('node:os');
 const { randomBytes } = require('node:crypto');
@@ -43,6 +44,7 @@ const {
 } = require('./lib/sweep.js');
 const { classifyStall, resetInstant, nudgeKey } = require('./lib/stall.js');
 const { parsePorcelain, subagentTrees, keepReason, cwdHolder } = require('./lib/cleanup.js');
+const { closeStep, closeArgs } = require('./lib/closer.js');
 const { DEFAULT_REVIEW_CMD, LOUPE_REVIEW_CMDS } = require('./lib/commands.js');
 const { cloneRoots, prQueueBin } = require('./lib/env.js');
 
@@ -70,7 +72,17 @@ const CLEANUP_MIN_IDLE_MS = 3600_000;
 const STATE_DIR = join(process.env.XDG_STATE_HOME || join(homedir(), '.local', 'state'), 'gadfly-review-batch');
 const STATE_PATH = join(STATE_DIR, 'sweep-state.json');
 const LOCK_PATH = join(STATE_DIR, 'sweep.lock');
-const LOUPE_MIN_MINOR = 3;
+const CLOSE_LOG = join(STATE_DIR, 'close-session.log');
+// Long enough to read the report before the tab goes, short enough that an
+// hourly sweep does not leave a tab behind for the next one.
+const CLOSE_GRACE_S = envSeconds('REVIEW_BATCH_CLOSE_GRACE_S', 60);
+const CLOSE_DEADLINE_S = envSeconds('REVIEW_BATCH_CLOSE_DEADLINE_S', 1800);
+const CLOSE_POLL_S = 5;
+// gadfly-review-pr's floor, not this script's: its Step 3.6 reads the last
+// published round back with `show --previous`, which reaches GitHub from
+// 0.12.0. The `list` and `show` reads here need less.
+const LOUPE_MIN_MINOR = 12;
+const LOUPE_MIN = `0.${LOUPE_MIN_MINOR}.0`;
 const OPEN_PR_LIMIT = 1000;
 
 function die(msg) {
@@ -131,9 +143,10 @@ function loupeVersion() {
   try {
     out = run('loupe', ['--version', '--json'], { stdio: ['ignore', 'pipe', 'pipe'] });
   } catch (e) {
-    // loupe is optional: GitHub stands in for its skip checks. A loupe that is
-    // present but broken still dies below, because a half-read store would
-    // launch an agent onto a live review.
+    // Absent is an answer, not an error: loupeMode decides whether the review
+    // command can run without it. A loupe that is present but broken still
+    // dies below, because a half-read store would launch an agent onto a live
+    // review.
     if (e.code === 'ENOENT') {
       loupeProbed = null;
       return null;
@@ -149,7 +162,7 @@ function loupeVersion() {
   // A stale PATH entry ahead of the real one — a dead symlink to an old build —
   // crashes or prints nothing.
   if (!version) {
-    die('`loupe --version --json` crashed or printed no version — run `which -a loupe` and remove the stale entry ahead of loupe 0.3.0 or later on PATH');
+    die(`\`loupe --version --json\` crashed or printed no version — run \`which -a loupe\` and remove the stale entry ahead of loupe ${LOUPE_MIN} or later on PATH`);
   }
   loupeProbed = version;
   // `dev` is a source build, which carries no number to compare.
@@ -157,14 +170,22 @@ function loupeVersion() {
   const [major, minor] = (/^v?(\d+)\.(\d+)\.\d+/.exec(version) ?? []).slice(1).map(Number);
   if (major === undefined) die(`loupe reports version '${version}', which is not x.y.z — run \`which -a loupe\` to find which binary answered`);
   if (major === 0 && minor < LOUPE_MIN_MINOR) {
-    die(`loupe ${version} is older than 0.3.0 — run \`mise upgrade github:eriksaulnier/loupe\`, then \`which -a loupe\` to check nothing older shadows it`);
+    die(`loupe ${version} is older than ${LOUPE_MIN} — run \`mise upgrade github:eriksaulnier/loupe\`, then \`which -a loupe\` to check nothing older shadows it`);
   }
   return version;
 }
 
-// Loupe's version when loupe mode is in force, else null.
+// Loupe's version when loupe mode is in force, else null. A review command
+// that writes loupe runs captures into loupe before it reads a line of the
+// diff, so an agent launched without loupe stops at its own preflight after
+// the worktree and the tab were already spent.
 function loupeMode(reviewCmd) {
-  return usesLoupe(reviewCmd) ? loupeVersion() : null;
+  if (!usesLoupe(reviewCmd)) return null;
+  const version = loupeVersion();
+  if (!version) {
+    die(`${reviewCmd} needs loupe ${LOUPE_MIN} or later on PATH — install it with \`mise use -g github:eriksaulnier/loupe@latest\`, or pass --review-cmd <cmd> naming a review command that writes no loupe runs`);
+  }
+  return version;
 }
 
 function usesLoupe(reviewCmd) {
@@ -344,13 +365,11 @@ function preflight(opts) {
   if (!up) {
     die('Orca is NOT running or its CLI is not on PATH — install Orca, start it with `orca open`, and check `orca status`. Each repo in a batch also has to be an Orca repo: `orca repo add --path <clone>`');
   }
-  const loupeCmd = usesLoupe(opts.reviewCmd);
   const version = loupeMode(opts.reviewCmd);
   if (version) loupeJson(['list']);
-  const why = loupeCmd ? 'loupe is not on PATH' : `${opts.reviewCmd} writes no loupe runs`;
   process.stdout.write(
-    `ok: gh authed as ${me}, node ${process.version}, orca: running ${up}, loupe: ${loupeCmd ? version ?? 'absent (optional)' : 'not used'}\n`
-    + `mode: ${version ? `loupe (${opts.reviewCmd})` : `no loupe (${why}) — skips come from your GitHub reviews and review worktrees at the PR head`}\n`,
+    `ok: gh authed as ${me}, node ${process.version}, orca: running ${up}, loupe: ${version ?? 'not used'}\n`
+    + `mode: ${version ? `loupe (${opts.reviewCmd})` : `no loupe (${opts.reviewCmd} writes no loupe runs) — skips come from your GitHub reviews and review worktrees at the PR head`}\n`,
   );
 }
 
@@ -1161,6 +1180,14 @@ function confirmPickup(lines) {
 function wait(planPath, wave, opts) {
   const parsed = loadPlan(planPath);
   const launchByRef = new Map((parsed.launch ?? []).map((p) => [p.ref, p]));
+  // The plan recorded loupe mode when it was written. A loupe gone from PATH
+  // since then must not abandon the panes mid-poll, so wait says so once and
+  // settles on pane state alone, as a plan outside loupe mode does. A loupe
+  // that is present but older or broken still dies in loupeVersion.
+  const loupe = parsed.loupe ? loupeVersion() : null;
+  if (parsed.loupe && !loupe) {
+    process.stderr.write('review-batch: loupe is not on PATH, so wait settles on pane state alone; a monitoring pane stays pending until it stops or the deadline passes\n');
+  }
   // A re-plan carries `launched` forward, so an entry can name a ref trimmed
   // from this plan. An entry with no ref is kept so the check below names it.
   const targets = (parsed.launched ?? []).filter(
@@ -1198,7 +1225,7 @@ function wait(planPath, wave, opts) {
       // Only a finished loupe draft proves a monitoring pane is done. Without
       // loupe it stays pending until it stops or the deadline passes.
       if (out.monitoring) {
-        if (!loupeMode(parsed.review_cmd ?? DEFAULT_REVIEW_CMD)) continue;
+        if (!loupe) continue;
         const planned = launchByRef.get(s.ref);
         const hit = loupeEvidenceFor(s.ref, planned?.headSha, s.launchedAtMs, planned?.answerRun?.ref);
         if (hit?.done) settle(pane, `${s.ref}: done, loupe run ${hit.ref}, handed off and waiting on your notes (${pane})`);
@@ -1215,7 +1242,7 @@ function wait(planPath, wave, opts) {
       }
       // Without loupe there is no run to confirm, so the pane's stop is the
       // whole outcome.
-      if (!loupeMode(parsed.review_cmd ?? DEFAULT_REVIEW_CMD)) {
+      if (!loupe) {
         settle(pane, `${s.ref}: done (${pane})`);
         continue;
       }
@@ -1265,6 +1292,80 @@ function loupeEvidenceFor(ref, headSha, launchedAtMs, answerRef) {
     if (r.ref?.toLowerCase().startsWith(prefix)) factsByRef[r.ref] = roundFacts(loupeJson(['show', '--run', r.ref]));
   }
   return loupeEvidence(runs, factsByRef, ref, headSha, launchedAtMs, answerRef);
+}
+
+function closingPane() {
+  const terminal = process.env.ORCA_TERMINAL_HANDLE;
+  const paneKey = process.env.ORCA_PANE_KEY;
+  const worktreeId = process.env.ORCA_WORKTREE_ID;
+  const tabId = process.env.ORCA_TAB_ID;
+  return terminal && paneKey && worktreeId ? { terminal, paneKey, worktreeId, tabId } : null;
+}
+
+const paneAgent = (worktrees, { worktreeId, paneKey }) =>
+  (worktrees ?? []).find((w) => w.worktreeId === worktreeId)?.agents?.find((a) => a.paneKey === paneKey) ?? null;
+
+// The session cannot close its own tab mid-turn without cutting off the report
+// it is printing, so a detached child waits for the turn to end and closes it.
+function closeSession() {
+  const pane = closingPane();
+  if (!pane) {
+    process.stdout.write('not in an Orca terminal — nothing to close\n');
+    return;
+  }
+  const agent = paneAgent(orcaOrDie(['worktree', 'ps', '--limit', '10000']).worktrees, pane);
+  if (!agent) die(`Orca shows no agent in pane ${pane.paneKey} of ${pane.worktreeId} — refusing to close a tab it cannot watch`);
+  mkdirSync(STATE_DIR, { recursive: true });
+  const log = openSync(CLOSE_LOG, 'a');
+  const child = spawn(process.execPath, [__filename, 'close-session-worker'], {
+    detached: true,
+    stdio: ['ignore', log, log],
+    env: { ...process.env, REVIEW_BATCH_CLOSE_PROMPT: JSON.stringify(agent.prompt ?? null) },
+  });
+  child.unref();
+  process.stdout.write(`closing ${pane.terminal} ${CLOSE_GRACE_S}s after this turn ends, unless a new message arrives or it asks you something — log: ${CLOSE_LOG}\n`);
+}
+
+function closeSessionWorker() {
+  const pane = closingPane();
+  if (!pane) die('close-session-worker runs only under close-session');
+  const startPrompt = JSON.parse(process.env.REVIEW_BATCH_CLOSE_PROMPT ?? 'null');
+  const say = (msg) => process.stdout.write(`${new Date().toISOString()} ${pane.terminal}: ${msg}\n`);
+  const deadline = Date.now() + CLOSE_DEADLINE_S * 1000;
+  let settledAt = null;
+  let reads = 0;
+  let missing = null;
+  while (Date.now() < deadline) {
+    // A failed read is one missed poll, not a reason to close or to give up.
+    const { result: ps, error } = orcaCall(['worktree', 'ps', '--limit', '10000'], { soft: true });
+    if (!ps && missing === null) say(`orca worktree ps failed, still polling — ${error ?? 'no result'}`);
+    missing = ps ? null : (error ?? 'no result');
+    if (ps) {
+      reads++;
+      const step = closeStep({ agent: paneAgent(ps.worktrees, pane), startPrompt, settledAt, now: Date.now(), graceMs: CLOSE_GRACE_S * 1000 });
+      if (step.action === 'abort') return say(`left open — ${step.why}`);
+      if (step.action === 'close') {
+        // Closing with `--tab` on a guess could close a pane someone else is using.
+        const listed = orcaCall(['terminal', 'list', '--worktree', `id:${pane.worktreeId}`], { soft: true });
+        if (!listed.result) die(`${pane.terminal}: orca terminal list failed, so the other panes in this tab are unknown — left open (${listed.error ?? 'no result'})`);
+        const args = closeArgs(listed.result.terminals ?? [], pane.terminal, pane.tabId, listed.result.truncated === true);
+        // The list can take as long as an Orca call is allowed to, and a message sent meanwhile makes the session the
+        // user's again. Judge the pane once more right before the close. Orca has no close-if-unchanged, so this
+        // narrows the race to the close call itself.
+        const again = orcaCall(['worktree', 'ps', '--limit', '10000'], { soft: true });
+        if (!again.result) die(`${pane.terminal}: orca worktree ps failed before the close, so the session state is unknown — left open (${again.error ?? 'no result'})`);
+        const recheck = closeStep({ agent: paneAgent(again.result.worktrees, pane), startPrompt, settledAt, now: Date.now(), graceMs: CLOSE_GRACE_S * 1000 });
+        if (recheck.action !== 'close') return say(`left open — ${recheck.why ?? 'the session changed before the close'}`);
+        const { error } = orcaCall(args, { soft: true });
+        if (error) die(`${pane.terminal}: orca terminal close failed — ${error}`);
+        return say(args.includes('--tab') ? 'closed the tab' : 'closed the pane, other panes share its tab');
+      }
+      settledAt = step.settledAt;
+    }
+    execFileSync('sleep', [String(CLOSE_POLL_S)]);
+  }
+  if (!reads) return say(`left open — Orca never answered in ${CLOSE_DEADLINE_S}s (last error: ${missing})`);
+  say(`left open — the turn did not end within ${CLOSE_DEADLINE_S}s${missing ? ` (Orca was failing at the end: ${missing})` : ''}`);
 }
 
 const [verb, ...rest] = process.argv.slice(2);
@@ -1324,6 +1425,13 @@ switch (verb) {
     if (!positional.length || opts.wave === null) die('wait needs <plan.json> --wave N');
     wait(positional[0], opts.wave, opts);
     break;
+  case 'close-session':
+    if (rest.length) die('close-session takes no arguments or flags — it closes the Orca tab it runs in');
+    closeSession();
+    break;
+  case 'close-session-worker':
+    closeSessionWorker();
+    break;
   default:
-    die('verbs: preflight | plan <pr-refs...> [--max N] [--neighbors repo,...] [--force] [--review-cmd <cmd>] | sweep [--max N] [--review-cmd <cmd>] [--dry-run] | launch <plan.json> --wave N --prompt-dir <dir> [--dry-run] [--no-confirm] | wait <plan.json> --wave N [--start-grace S] [--deadline S]');
+    die('verbs: preflight | plan <pr-refs...> [--max N] [--neighbors repo,...] [--force] [--review-cmd <cmd>] | sweep [--max N] [--review-cmd <cmd>] [--dry-run] | launch <plan.json> --wave N --prompt-dir <dir> [--dry-run] [--no-confirm] | wait <plan.json> --wave N [--start-grace S] [--deadline S] | close-session');
 }
