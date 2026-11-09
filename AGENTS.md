@@ -20,7 +20,7 @@ Run these once per clone:
 - `bench/` runs the regression check, and `bench/passes.txt` records each pass.
 - `tests/` holds the tests that `mise run check` runs.
 
-The method is `skills/`, `core/`, `agents/`, `harnesses/`, `package.json`, `.claude-plugin/plugin.json`, and `.codex-plugin/plugin.json`. A change to any of them changes what a review does.
+The method is `skills/`, `core/`, `agents/`, `harnesses/`, `package.json`, `.claude-plugin/plugin.json`, and `.codex-plugin/plugin.json`, except `skills/gadfly-review-batch/`, which the bench never runs. A change to the method changes what a review does.
 
 ## Rules
 

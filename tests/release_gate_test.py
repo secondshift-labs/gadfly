@@ -121,6 +121,17 @@ class TestGate(unittest.TestCase):
         self.assertEqual(code, 1, msg)
         self.assertIn("core/checklists/json.md", msg)
 
+    def test_batch_skill_change_reuses_the_pass(self):
+        r, benched = released_repo()
+        r.record(benched)
+        r.commit("chore(bench): record regression pass")
+        r.write("skills/gadfly-review-batch/SKILL.md", SKILL.format(v="1.0.0", body="Close the tab."))
+        r.write("skills/gadfly-review-batch/scripts/lib/closer.js", "module.exports = {};\n")
+        r.commit("feat(batch): close the sweep's tab")
+        release(r)
+        code, msg = r.gate()
+        self.assertEqual(code, 0, msg)
+
     def test_new_method_file_refuses(self):
         r, benched = released_repo()
         r.record(benched)

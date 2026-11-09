@@ -27,6 +27,8 @@ METHOD_PATHS = [
     "package.json",
     ".claude-plugin/plugin.json",
     ".codex-plugin/plugin.json",
+    # The bench and its manual checks never run the batch skill, so a pass says nothing about it.
+    ":(exclude)skills/gadfly-review-batch",
 ]
 # Only the lines that release-please bumps are exempt, and only in the files it bumps them in.
 SKILL_VERSION_LINE = re.compile(r"^[+-]version: \S+( # x-release-please-version)?$")
