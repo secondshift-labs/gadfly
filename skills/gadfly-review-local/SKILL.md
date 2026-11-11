@@ -6,7 +6,7 @@ description: >-
 argument-hint: "[file path, 'staged', 'branch', or 'branch against <base>']"
 ---
 
-<!-- cap: 1373 -->
+<!-- cap: 1458 -->
 
 # Code Review
 
@@ -53,7 +53,7 @@ Route the change per `<root>/core/references/routing.md`.
 
 **Grounding.** List the `grounding` slot per `<root>/core/references/slots.md`, and follow each kept file's instructions before the spawn and at the merge. With no overlay set, the core has no grounding files, and this step does nothing.
 
-**What counts as reportable.** Every reviewer prompt MUST state that only `issue (blocking)`, `issue`, `issue (non-blocking)` and `suggestion` findings are wanted, and that `note` and `nitpick` findings MUST NOT be reported at all. This is a constraint on what the review looks for, not a filter on what it returns — measured across 50 human-reviewed pull requests, a `note` corresponds to something the reviewer wrote 8.0% of the time and a `nitpick` 11.4%, against 38.6% for a blocking issue. Stating it up front raised precision 22% at no measurable cost to recall; withholding the same findings at presentation time did not.
+**What counts as reportable.** Every reviewer prompt MUST state that only `issue (blocking)`, `issue`, `issue (non-blocking)` and `suggestion` findings are wanted, and that `note` and `nitpick` findings MUST NOT be reported at all. This is a constraint on what the review looks for, not a filter on what it returns — measured across 50 human-reviewed pull requests, a `note` corresponds to something the reviewer wrote 8.0% of the time and a `nitpick` 11.4%, against 38.6% for a blocking issue. Stating it up front raised precision 22% at no measurable cost to recall; withholding the same findings at presentation time did not. The prompt MUST also state that a missing test goes in Coverage, not in a finding, unless the finding names a defect the missing test hides. A defect in test code that the change adds or edits, such as a test that cannot fail, stays a finding. Measured: a code check of 30 unmatched findings found 6 wrong, and 5 of those 6 were missing-test findings. Also requiring each finding to name a path that reaches it today cut recall 0.09 on 11 bench cases.
 
 **Single reviewer (default).** Spawn one `@agent-gadfly:reviewer`, on the model the runtime file maps to Step 4's line count, in the foreground, and MUST NOT present anything before its report returns. Give it the diff for meaningful files, the stack + loaded checklist content, project conventions, commit messages (attribution stripped) for intent, Step 3's out-of-repo contract notes, and what the grounding files supply.
 
