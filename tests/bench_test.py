@@ -446,7 +446,7 @@ class TestCandidateId(unittest.TestCase):
 
 
 STUB_RUN_VARIANCE = """
-import json, os, sys
+import json, os, shutil, sys
 from pathlib import Path
 args = sys.argv[1:]
 def opt(name):
@@ -459,7 +459,9 @@ prompt = next(s["prompt"] for s in json.loads(Path(opt("--subjects")).read_text(
 with open(bench / "calls.jsonl", "a") as log:
     log.write(json.dumps({"subject": subject, "runs": opt("--runs"), "prompt": prompt,
                           "model": os.environ.get("BENCH_MODEL"),
-                          "config": os.environ.get("CLAUDE_CONFIG_DIR")}) + "\\n")
+                          "config": os.environ.get("CLAUDE_CONFIG_DIR"),
+                          "type40": shutil.which("type40"),
+                          "runs_store": os.environ.get("GADFLY_BENCH_RUNS")}) + "\\n")
 for case in cases:
     out = bench / "evals/.workspace/variance" / subject / case / "delegated"
     out.mkdir(parents=True, exist_ok=True)
@@ -530,6 +532,12 @@ class TestArmSelection(unittest.TestCase):
             self.assertEqual(call["model"], "anthropic/claude-sonnet-5-5")
             self.assertTrue(call["prompt"].endswith("Run an in-depth review with multiple agents."), call)
             self.assertTrue(call["config"].endswith("cand-cfg"), call)
+
+    def test_harness_launches_through_the_bench_shim(self):
+        _, calls = self._run(BENCH_ARMS="candidate")
+        for call in calls:
+            self.assertTrue(call["type40"].endswith("/gadfly/bench/bin/type40"), call)
+            self.assertTrue(call["runs_store"].endswith("/state/gadfly-bench/runs"), call)
 
 
 class TestJudgeErrors(unittest.TestCase):

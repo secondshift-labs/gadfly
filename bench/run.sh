@@ -8,7 +8,7 @@
 # the script resolves its own location.
 #
 # Prerequisites:
-#   - type40 installed and on PATH
+#   - claude (Claude Code) on PATH, logged in. bench/launch.py runs each review.
 #   - python3 3.12+ on PATH
 #   - Bench copy at ~/.local/share/type40-reference/bench/
 #   - One-time login per config folder (see README.md)
@@ -43,6 +43,10 @@ STATE_ROOT="${XDG_STATE_HOME:-${HOME}/.local/state}/gadfly-bench"
 BASELINE_CONFIG_DIR="${BASELINE_CONFIG_DIR:-${STATE_ROOT}/baseline}"
 CANDIDATE_CONFIG_DIR="${CANDIDATE_CONFIG_DIR:-${STATE_ROOT}/candidate}"
 BENCH_WORKERS="${BENCH_WORKERS:-2}"
+# The harness launches each review as `type40 run`. bench/bin/type40 answers that call
+# with bench/launch.py, which runs Claude Code and keeps its own run store.
+export PATH="${SCRIPT_DIR}/bin:${PATH}"
+export GADFLY_BENCH_RUNS="${GADFLY_BENCH_RUNS:-${STATE_ROOT}/runs}"
 if ! [[ "${BENCH_WORKERS}" =~ ^[1-9][0-9]*$ ]]; then
     echo "run.sh: BENCH_WORKERS must be a positive whole number, got '${BENCH_WORKERS}'" >&2
     exit 2
@@ -328,11 +332,11 @@ sys.exit(0 if sys.argv[3] in {c['id'] for c in mf.get('cases', [])} else 1)
             return 1
         fi
 
-        # Evidence no prompt contains: a Skill tool_use in this arm's type40 runs, or for a
+        # Evidence no prompt contains: a Skill tool_use in this arm's launcher runs, or for a
         # slash-command prompt, which makes no Skill call, a tool call under the plugin root.
         local root_args=()
         [ -n "${plugin_root}" ] && root_args=(--plugin-root "${plugin_root}")
-        if ! python3 "${SCRIPT_DIR}/skill_call.py" --since "${ARM_START[${subject_id}]}" \
+        if ! python3 "${SCRIPT_DIR}/skill_call.py" --runs-dir "${GADFLY_BENCH_RUNS}" --since "${ARM_START[${subject_id}]}" \
                 --until "$(( ${ARM_END[${subject_id}]} + 5 ))" --skill "${expected_skill_marker}" \
                 "${root_args[@]}" >/dev/null; then
             # Check whether the run used the default config dir
@@ -343,11 +347,10 @@ sys.exit(0 if sys.argv[3] in {c['id'] for c in mf.get('cases', [])} else 1)
             primary_real="$(realpath "${HOME}/.claude" 2>/dev/null || echo "${HOME}/.claude")"
             if [ "${run_config}" = "${primary_real}" ] || [ "${run_config}" = "${HOME}/.claude" ]; then
                 echo "run.sh: DRY RUN FAIL: ${subject_id} ran with the default config folder." >&2
-                echo "  type40 run dropped CLAUDE_CONFIG_DIR. This needs a type40 run option." >&2
-                echo "  (This is a type40 change that blocks migration step 2.)" >&2
+                echo "  bench/launch.py dropped CLAUDE_CONFIG_DIR. It MUST pass the environment through." >&2
             else
                 echo "run.sh: DRY RUN FAIL: ${subject_id} did not load the expected skill." >&2
-                echo "  No Skill call to '${expected_skill_marker}' in the type40 run events for this arm." >&2
+                echo "  No Skill call to '${expected_skill_marker}' in the launcher run events for this arm." >&2
                 echo "  Config dir was: ${run_config}" >&2
                 echo "  The plugin likely was not installed in that folder." >&2
                 echo "  Run an interactive Claude Code session with:" >&2

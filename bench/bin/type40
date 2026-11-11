@@ -1,0 +1,4 @@
+#!/bin/sh
+# The bench harness launches reviews as `type40 run ...`. This answers that call with
+# bench/launch.py, which runs Claude Code directly. bench/run.sh puts this folder first on PATH.
+exec python3 "$(dirname "$0")/../launch.py" "$@"

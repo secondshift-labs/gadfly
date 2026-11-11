@@ -1,0 +1,283 @@
+#!/usr/bin/env python3
+"""Run one headless Claude Code review for the bench harness.
+
+The bench harness launches each review as
+`type40 run --harness claude --model anthropic/<id> --cwd <dir> --prompt <text> --schema <file> --timeout <t> --json`
+and reads one JSON envelope from stdout. This launcher answers that call with `claude -p`,
+so the harness runs unchanged without type40. `bench/bin/type40` puts it on the harness's PATH.
+
+It keeps type40's launch: stream-json output, the schema as `--json-schema`, permission
+prompts denied rather than asked, and the metered-credential variables removed, so a review
+runs only on the logged-in Claude Code account. It also refuses to start when a settings file the
+run could load sets `apiKeyHelper` or a metered variable in `env`, which the scrub cannot reach. Each run leaves a record and its event stream
+in the run store (`GADFLY_BENCH_RUNS`, default `~/.local/state/gadfly-bench/runs`), which
+`bench/skill_call.py` reads to check that the skill loaded.
+"""
+import json
+import os
+import re
+import signal
+import subprocess
+import sys
+import threading
+import time
+import uuid
+from pathlib import Path
+
+# The variables that route Claude Code to metered billing or another provider: type40's list.
+# The env scrub also drops every ANTHROPIC_ and CLAUDE_CODE_USE_ name. A settings file is
+# checked against this list only, because it may set a harmless name such as ANTHROPIC_MODEL.
+METERED = {
+    "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL", "ANTHROPIC_CUSTOM_HEADERS",
+    "ANTHROPIC_PROFILE", "ANTHROPIC_FEDERATION_RULE_ID", "ANTHROPIC_ORGANIZATION_ID",
+    "ANTHROPIC_WORKSPACE_ID", "ANTHROPIC_AWS_API_KEY", "ANTHROPIC_AWS_BASE_URL",
+    "ANTHROPIC_AWS_WORKSPACE_ID", "AWS_BEARER_TOKEN_BEDROCK", "ANTHROPIC_BEDROCK_BASE_URL",
+    "ANTHROPIC_BEDROCK_MANTLE_BASE_URL", "ANTHROPIC_VERTEX_BASE_URL", "ANTHROPIC_FOUNDRY_API_KEY",
+    "ANTHROPIC_FOUNDRY_AUTH_TOKEN", "ANTHROPIC_FOUNDRY_BASE_URL", "ANTHROPIC_FOUNDRY_RESOURCE",
+    "CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CODE_OAUTH_REFRESH_TOKEN", "CLAUDE_CODE_CLIENT_CERT",
+    "CLAUDE_CODE_CLIENT_KEY", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX",
+    "CLAUDE_CODE_USE_FOUNDRY",
+}
+VALUE_OPTIONS = {"--harness", "--model", "--cwd", "--prompt", "--prompt-file", "--schema", "--timeout"}
+
+
+class Refused(Exception):
+    pass
+
+
+def parse(argv):
+    if not argv or argv[0] != "run":
+        raise Refused("only `run` is supported")
+    opts, json_flag, i = {}, False, 1
+    while i < len(argv):
+        arg = argv[i]
+        if arg == "--json":
+            json_flag = True
+            i += 1
+        elif arg in VALUE_OPTIONS and i + 1 < len(argv):
+            opts[arg] = argv[i + 1]
+            i += 2
+        else:
+            raise Refused(f"unsupported argument {arg!r}")
+    if not json_flag:
+        raise Refused("--json is required")
+    if opts.get("--harness", "claude") != "claude":
+        raise Refused("only --harness claude is supported")
+    m = re.fullmatch(r"anthropic/([A-Za-z0-9][A-Za-z0-9._-]*)", opts.get("--model", ""))
+    if not m:
+        raise Refused("--model must be anthropic/<model id>")
+    if ("--prompt" in opts) == ("--prompt-file" in opts):
+        raise Refused("give exactly one of --prompt and --prompt-file")
+    prompt = opts["--prompt"] if "--prompt" in opts else Path(opts["--prompt-file"]).read_text()
+    schema = json.loads(Path(opts["--schema"]).read_text()) if "--schema" in opts else None
+    return {"vendor_model": opts["--model"], "model": m.group(1),
+            "cwd": Path(opts.get("--cwd", ".")).resolve(), "prompt": prompt, "schema": schema,
+            "timeout": seconds(opts.get("--timeout", "90m"))}
+
+
+def seconds(text):
+    m = re.fullmatch(r"(\d+)([smh]?)", text)
+    if not m:
+        raise Refused(f"invalid --timeout {text!r}")
+    return int(m.group(1)) * {"": 1, "s": 1, "m": 60, "h": 3600}[m.group(2)]
+
+
+def scrubbed(env):
+    return {k: v for k, v in env.items() if not metered(k)}
+
+
+def metered_setting(name):
+    """A settings `env` name that can route a run to a key or a metered provider.
+
+    Every provider switch counts, including ones newer than METERED, such as
+    CLAUDE_CODE_USE_MANTLE. A harmless name such as ANTHROPIC_MODEL does not.
+    """
+    return (name in METERED or name.startswith("CLAUDE_CODE_USE_")
+            or (name.startswith("ANTHROPIC_")
+                and any(part in name for part in ("KEY", "TOKEN", "BASE_URL", "HEADERS"))))
+
+
+def metered(name):
+    return name.startswith("ANTHROPIC_") or name.startswith("CLAUDE_CODE_USE_") or name in METERED
+
+
+def main_checkout(cwd):
+    """The main checkout of the git repository at cwd, or None. A worktree's local settings live there."""
+    try:
+        out = subprocess.run(["git", "-C", str(cwd), "rev-parse", "--path-format=absolute",
+                              "--git-common-dir"], capture_output=True, text=True, timeout=30)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    return Path(out.stdout.strip()).parent if out.returncode == 0 and out.stdout.strip() else None
+
+
+def settings_refusal(env, cwd, managed=Path("/etc/claude-code")):
+    """Claude Code also loads a key from `apiKeyHelper` or `env` in a settings file, past the env scrub.
+
+    Check every settings file a run could load: the managed ones, the config folder's (which
+    is `~/.claude` only when CLAUDE_CONFIG_DIR is unset), each project folder from cwd up to
+    the root, and a worktree's main checkout. The home folder is not a project folder: its
+    `.claude` is the user config, which the config folder covers. A file that cannot be read
+    fails closed. Settings the account's server supplies cannot be read here, so `main` also
+    checks the key source that the run reports before its first model call.
+    """
+    home = Path(env.get("HOME") or Path.home())
+    config = Path(env.get("CLAUDE_CONFIG_DIR") or home / ".claude")
+    files = [managed / "managed-settings.json", *sorted(managed.glob("managed-settings.d/*.json")),
+             config / "settings.json", config / "settings.local.json"]
+    projects = [d for d in [cwd, *cwd.parents] if d != home]
+    root = main_checkout(cwd)
+    if root is not None:
+        projects.append(root)
+    for d in projects:
+        files += [d / ".claude" / "settings.json", d / ".claude" / "settings.local.json"]
+    for f in dict.fromkeys(files):
+        if not f.exists():
+            continue
+        try:
+            settings = json.loads(f.read_text())
+        except (OSError, json.JSONDecodeError):
+            return f"{f}: unreadable settings"
+        if not isinstance(settings, dict):
+            return f"{f}: settings is not an object"
+        if "apiKeyHelper" in settings:
+            return f"{f}: remove apiKeyHelper"
+        names = settings.get("env") or {}
+        if not isinstance(names, dict):
+            return f"{f}: invalid env object"
+        for name in names:
+            if metered_setting(name):
+                return f"{f}: remove env.{name}"
+    return None
+
+
+def kill(proc):
+    try:
+        os.killpg(proc.pid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
+
+
+def matches(structured, schema):
+    """The check the harness needs: an object that carries every required top-level field."""
+    if schema is None:
+        return True
+    return isinstance(structured, dict) and all(k in structured for k in schema.get("required", []))
+
+
+def main(argv):
+    try:
+        req = parse(argv)
+    except (Refused, OSError, json.JSONDecodeError) as e:
+        print(f"bench/launch.py: refused: {e}", file=sys.stderr)
+        return 2
+    refusal = settings_refusal(os.environ, req["cwd"])
+    if refusal:
+        print(f"bench/launch.py: refused, a metered credential could load: {refusal}", file=sys.stderr)
+        return 2
+
+    runs = Path(os.environ.get("GADFLY_BENCH_RUNS")
+                or Path.home() / ".local/state/gadfly-bench/runs")
+    runs.mkdir(parents=True, exist_ok=True)
+    run_id = time.strftime("%Y%m%dT%H%M%S") + "-" + uuid.uuid4().hex[:8]
+    record = {"id": run_id, "harness": "claude", "route": "claude-code",
+              "model": req["vendor_model"], "cwd": str(req["cwd"]), "prompt": req["prompt"],
+              "startedAt": int(time.time() * 1000)}
+
+    args = [os.environ.get("GADFLY_BENCH_CLAUDE", "claude"), "-p",
+            "--output-format", "stream-json", "--verbose", "--model", req["model"],
+            "--permission-prompts", "none"]
+    if req["schema"] is not None:
+        args += ["--json-schema", json.dumps(req["schema"])]
+    args.append(req["prompt"])
+
+    proc = subprocess.Popen(args, cwd=req["cwd"], env=scrubbed(os.environ),
+                            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                            stderr=subprocess.PIPE, text=True, start_new_session=True)
+    # The child runs in its own session, so a signal to the launcher does not reach it. Stopping
+    # the launcher stops the review too, or a canceled bench keeps spending quota.
+    def on_signal(signum, _frame):
+        kill(proc)
+        sys.exit(128 + signum)
+
+    signal.signal(signal.SIGTERM, on_signal)
+    signal.signal(signal.SIGINT, on_signal)
+    state = {"timed_out": False}
+    err = []
+    drain = threading.Thread(target=lambda: err.append(proc.stderr.read()), daemon=True)
+    drain.start()
+
+    def on_timeout():
+        state["timed_out"] = True
+        kill(proc)
+
+    timer = threading.Timer(req["timeout"], on_timeout)
+    timer.daemon = True  # A pending timer must not hold the launcher open after a signal.
+    timer.start()
+    # The init event names the run's key source before the first model call. A subscription
+    # run reports "none". Any other source would bill per token, so the run stops there.
+    key_source, lines = None, []
+    for line in proc.stdout:
+        lines.append(line)
+        if key_source is not None:
+            continue
+        try:
+            event = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if isinstance(event, dict) and event.get("type") == "system" and event.get("subtype") == "init":
+            key_source = str(event.get("apiKeySource"))
+            if key_source != "none":
+                kill(proc)
+                break
+    proc.wait()
+    timer.cancel()
+    drain.join(timeout=5)
+    timed_out, stdout, stderr = state["timed_out"], "".join(lines), "".join(err)
+    (runs / f"{run_id}.events.jsonl").write_text(stdout)
+
+    events = []
+    for line in (stdout or "").splitlines():
+        try:
+            events.append(json.loads(line))
+        except json.JSONDecodeError:
+            pass
+    results = [e for e in events if isinstance(e, dict) and e.get("type") == "result"]
+    # A background agent can make Claude Code emit one result per turn. The structured answer
+    # is the last result that carries one. The error state is the last result's, so a later
+    # error still fails the run.
+    last = results[-1] if results else None
+    answer = next((e for e in reversed(results) if "structured_output" in e), None)
+
+    envelope = {"id": run_id, "route": "claude-code"}
+    if timed_out:
+        code, envelope["error"] = 7, "timeout"
+    elif key_source != "none":
+        code, envelope["error"] = 2, ("no init event naming the key source" if key_source is None
+                                      else f"metered key source {key_source}, stopped before any model call")
+    elif proc.returncode != 0:
+        code, envelope["error"] = 1, f"claude exited {proc.returncode}"
+    elif last is None:
+        code, envelope["error"] = 1, "no result event"
+    elif last.get("is_error") or (answer is not None and answer.get("is_error")):
+        code, envelope["error"] = 1, "result is an error"
+        envelope["stopReason"] = str(last.get("result") or last.get("subtype") or "")[:400]
+    elif req["schema"] is not None and (answer is None or not matches(answer["structured_output"], req["schema"])):
+        code, envelope["error"] = 6, "no structured output matching the schema"
+    else:
+        code = 0
+        if req["schema"] is not None:
+            envelope["structured"] = answer["structured_output"]
+    envelope["exitCode"] = code
+    if code != 0 and stderr:
+        envelope["stderr"] = stderr[-400:]
+
+    record.update(exitCode=code, error=envelope.get("error"),
+                  finishedAt=int(time.time() * 1000))
+    (runs / f"{run_id}.json").write_text(json.dumps(record, indent=2) + "\n")
+    print(json.dumps(envelope))
+    return code
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

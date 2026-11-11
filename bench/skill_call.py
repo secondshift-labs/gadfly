@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Find a Skill tool call in the type40 run store.
+"""Find a Skill tool call in the bench launcher's run store.
 
 Exit 0 and print the run ids when a Claude run that started in the time
 window called the Skill tool with the expected skill name. Exit 1 when no
@@ -8,6 +8,7 @@ prompt can supply.
 """
 import argparse
 import json
+import os
 import re
 import sys
 from datetime import datetime
@@ -84,7 +85,8 @@ def find(runs_dir, since, until, skill, plugin_root=None):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--runs-dir", default=str(Path.home() / ".type40" / "runs"))
+    parser.add_argument("--runs-dir", default=os.environ.get("GADFLY_BENCH_RUNS") or str(
+        Path.home() / ".local" / "state" / "gadfly-bench" / "runs"))
     parser.add_argument("--since", type=float, required=True, help="window start, epoch seconds")
     parser.add_argument("--until", type=float, required=True, help="window end, epoch seconds")
     parser.add_argument("--skill", required=True, help="exact skill name, such as gadfly:gadfly-review-local")
