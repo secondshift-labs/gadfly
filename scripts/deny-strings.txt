@@ -7,6 +7,7 @@
 \bdotclaude\b
 \btype40\b
 application-platform
+\bcore-platform\b
 # Work ticket keys (project prefixes seen in the imported source)
 \b(ECO|PROM|PLAT)-[0-9]+
 

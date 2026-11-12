@@ -489,6 +489,13 @@ class TestDeny(unittest.TestCase):
     def test_application_platform_clean(self):
         self._check("The application module.", False)
 
+    # \bcore-platform\b
+    def test_core_platform_hit(self):
+        self._check("The core-platform service.", True)
+
+    def test_core_platform_clean(self):
+        self._check("The core service.", False)
+
     # \b(ECO|PROM|PLAT)-[0-9]+
     def test_work_ticket_key_hit(self):
         self._check("Measured on PROM-1.", True)
