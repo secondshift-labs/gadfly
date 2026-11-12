@@ -17,7 +17,7 @@ The invoking skill (gadfly-review-local, gadfly-review-pr) hands you:
 - **Diff content** — already triaged: lock files, generated files, and large renames have been filtered out; what you receive is what's worth reading.
 - **Stack tag** — framework, language version, test runner. Use it to choose which checklist sections apply and which ripple effects matter.
 - **Checklists** — stack-specific items the invoking skill loaded from its checklists directory and passed in.
-- **Project conventions** — the relevant slice of `CLAUDE.md`.
+- **Project conventions** — the parts of the repo's written standards that apply to the diff (`CLAUDE.md`, `AGENTS.md`, standards files, ADRs), each quoted with its path.
 - **Intent context** — commit messages, plus the PR description when reviewing a PR.
 - **Lens directive** *(parallel review only)* — the single lens you should primarily review through, as the lens directive in your prompt names it. Lean on the other lenses only for ripple effects; corroboration across lenses is the point of fanning out.
 

@@ -151,13 +151,13 @@ Per `<root>/core/references/stack-and-checklists.md`, which lists the `checklist
 
 ## Step 5 — Gather context
 
-Read repo-root `CLAUDE.md` (and subdirectory `CLAUDE.md` for scoped changes), plus the PR description and commit messages for intent. Note whether changed source files have matching test changes — context for the reviewer, not reassurance: tests written in the same change as the code they cover are not independent evidence. Then resolve the linked ticket (Step 5.5).
+Read the repo's written conventions per `<root>/core/references/repo-standards.md`, plus the PR description and commit messages for intent. Note whether changed source files have matching test changes — context for the reviewer, not reassurance: tests written in the same change as the code they cover are not independent evidence. Then resolve the linked ticket (Step 5.5).
 
-**The clone is not the review tree.** Step 3's `cd` lands the clone at whatever ref it was left on, so a `CLAUDE.md` or a workflow read from cwd may describe code this PR has rewritten. Every file read in this step MUST come from the PR head:
+**The clone is not the review tree.** Step 3's `cd` lands the clone at whatever ref it was left on, so a standards file or a workflow read from cwd may describe code this PR has rewritten. Every file read in this step MUST come from the PR head:
 
 ```bash
 git fetch origin "pull/$PR_NUM/head"      # updates FETCH_HEAD only; moves no ref in this checkout
-git show "${CUR}:CLAUDE.md"              # read by sha, never by FETCH_HEAD
+git show "${CUR}:<path>"                 # read by sha, never by FETCH_HEAD
 ```
 
 **Read the head by its sha, not through `FETCH_HEAD`.** `FETCH_HEAD` is one file that *every* fetch in the checkout rewrites, so a later `git fetch origin <base>` — Step 7's diff-scope rule prescribes one — silently repoints it at the base, and every `git show FETCH_HEAD:<path>` after that returns base content while still reading like a head read. Step 3.6 already bound the captured head to `$CUR`; use it. Same family as the fixed-path snapshot names in reviewer-worktrees.md: a shared mutable name that no reader can tell has been rewritten.

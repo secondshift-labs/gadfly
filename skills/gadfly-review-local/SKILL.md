@@ -37,7 +37,7 @@ Per `<root>/core/references/stack-and-checklists.md`, which lists the `checklist
 
 ## Step 3 — Gather context
 
-1. Read repo-root `CLAUDE.md` (and any subdirectory `CLAUDE.md` for scoped changes).
+1. Read the repo's written conventions per `<root>/core/references/repo-standards.md`.
 2. In branch mode, read commit messages for intent.
 3. Note whether changed source files have matching test changes — as context for the reviewer, not as reassurance. Tests written in the same change as the code they cover are not independent evidence that the code works.
 4. Scan `git status` for untracked files that should be committed or gitignored.
