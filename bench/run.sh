@@ -20,7 +20,8 @@
 #                         (default: ${XDG_STATE_HOME:-~/.local/state}/gadfly-bench/candidate)
 #   BENCH_DIR             path to bench copy
 #                         (default: ~/.local/share/type40-reference/bench)
-#   OPENROUTER_API_KEY    judge API key (required for the full run)
+#   JUDGE_ANTHROPIC_API_KEY  judge key for the Anthropic API (--judge only).
+#                         Set it in the shell, never in a file.
 #   BENCH_WORKERS         runs in parallel within an arm (default: 2). More
 #                         workers cost no more quota, only reach a usage cap sooner.
 #   BENCH_MODEL           model for every run, as vendor/model (read by
@@ -91,8 +92,8 @@ Run the gadfly regression check on the CRB bench.
   --dry-run   Run one case per arm, verify skill loading, then stop.
               The full run proceeds only after a passing dry run.
   --judge     After the runs and the export, also run the judge and the
-              pass rule. The judge calls Claude Opus 4.5 through OpenRouter,
-              which is billed per token. Without this flag, run.sh stops
+              pass rule. The judge calls Claude Opus 4.5 through the
+              Anthropic API, which is billed per token. Without this flag, run.sh stops
               after the export and prints the judge and score commands.
   --print-candidate-id
               Check the environment, print the candidate ID, and exit.
@@ -101,7 +102,7 @@ Run the gadfly regression check on the CRB bench.
 Reads cases from bench/cases.txt (16 cases).
 Writes run outputs to the bench variance workspace.
 Writes benchmark_data.json under the bench crb-run workspace.
-The judge step (--judge only) requires OPENROUTER_API_KEY.
+The judge step (--judge only) requires JUDGE_ANTHROPIC_API_KEY and uv.
 EOF
 }
 
@@ -409,21 +410,26 @@ python3 "${SCRIPT_DIR}/export.py" \
     --candidate-id "${CANDIDATE_ID}" \
     --cases "${CASES_FILE}"
 
-# Judge via OpenRouter (requires OPENROUTER_API_KEY). The judge model is
-# Claude, billed per token, so it runs only on an explicit --judge.
+# Judge through the Anthropic API (requires JUDGE_ANTHROPIC_API_KEY). The judge
+# model is Claude, billed per token, so it runs only on an explicit --judge.
 if [[ -z "${RUN_JUDGE:-}" ]]; then
     echo "=== STOPPED BEFORE THE JUDGE ===" >&2
-    echo "The judge calls Claude through OpenRouter, billed per token. Run it only on the engineer's decision:" >&2
-    echo "  python3 ${HARNESS}/crb_judge.py --label ${RUN_LABEL} --transport http" >&2
+    echo "The judge calls Claude through the Anthropic API, billed per token. Run it only on the engineer's decision," >&2
+    echo "with JUDGE_ANTHROPIC_API_KEY set in the shell (read -rs JUDGE_ANTHROPIC_API_KEY && export JUDGE_ANTHROPIC_API_KEY):" >&2
+    echo "  cd ${BENCH_DIR} && uv run --with openai python ${HARNESS}/crb_judge.py --label ${RUN_LABEL} --transport anthropic" >&2
     echo "Then rerun with --judge, or run bench/pass_rule.py on the judge's results." >&2
     exit 0
 fi
 # crb_judge.py --label reads from bench crb-run workspace.
 echo "=== JUDGE ===" >&2
-echo "Command: python3 ${HARNESS}/crb_judge.py --label ${RUN_LABEL} --transport http" >&2
-python3 "${HARNESS}/crb_judge.py" \
+if [[ -z "${JUDGE_ANTHROPIC_API_KEY:-}" ]]; then
+    echo "run.sh: --judge needs JUDGE_ANTHROPIC_API_KEY in the shell. Set it with: read -rs JUDGE_ANTHROPIC_API_KEY && export JUDGE_ANTHROPIC_API_KEY" >&2
+    exit 1
+fi
+echo "Command: uv run --with openai python ${HARNESS}/crb_judge.py --label ${RUN_LABEL} --transport anthropic" >&2
+(cd "${BENCH_DIR}" && uv run --with openai python "${HARNESS}/crb_judge.py" \
     --label "${RUN_LABEL}" \
-    --transport http
+    --transport anthropic)
 
 # Score by D5 rule.
 echo "=== SCORE ===" >&2
@@ -432,7 +438,7 @@ import sys
 sys.path.insert(0, '${HARNESS}')
 import crb_judge, crb_score
 model = crb_judge.MODEL
-slug = model.replace('/', '_') + '-batched-http'
+slug = model.replace('/', '_') + '-batched-anthropic'
 print(slug)
 ")"
 EVAL_DIR="${BENCH_DIR}/evals/.workspace/crb-run/${RUN_LABEL}/results/${JUDGE_SLUG}"

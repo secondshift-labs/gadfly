@@ -35,7 +35,7 @@ CLAUDE_CONFIG_DIR=~/.local/state/gadfly-bench/candidate claude
 
 Then exit. `run.sh` writes `settings.json` before each run, but the plugin MUST be installed interactively once first so Claude Code recognizes it in headless mode. A candidate folder set up before the marketplace was renamed holds `gadfly@gadfly-bench`. `run.sh` removes that entry, so install `gadfly@gadfly` once in that folder.
 
-**Judge.** The bench's judge, `crb_judge.py`, calls Claude Opus 4.5 through OpenRouter with `OPENROUTER_API_KEY`. That is a Claude call billed per token. So `run.sh` MUST NOT start the judge unless you pass `--judge`. Without it, `run.sh` stops after the export and prints the judge command. Decide how the judge runs before you pass the flag.
+**Judge.** The bench's judge, `crb_judge.py`, calls Claude Opus 4.5 through the Anthropic API with `JUDGE_ANTHROPIC_API_KEY`. You MUST set the key in the shell with `read -rs JUDGE_ANTHROPIC_API_KEY && export JUDGE_ANTHROPIC_API_KEY`, never in a file. That is a Claude call billed per token. So `run.sh` MUST NOT start the judge unless you pass `--judge`. Without it, `run.sh` stops after the export and prints the judge command. Decide how the judge runs before you pass the flag.
 
 ## Dry run
 
@@ -68,7 +68,7 @@ The full run:
 1. Repeats the dry run. It stops if the dry run fails.
 2. Runs both arms (3 runs each) across the 16 cases. Each arm runs against the pilot manifest (10 cases) and the large manifest (6 cases) in sequence.
 3. Runs `bench/export.py` to build the judge input. It also writes `routing.json` beside it, with the routing line that each run recorded in Coverage, or `null`.
-4. With `--judge` only: runs `crb_judge.py` with the OpenRouter HTTP transport.
+4. With `--judge` only: runs `crb_judge.py` with `--transport anthropic`, through `uv run --with openai`.
 5. With `--judge` only: runs `bench/pass_rule.py` to print PASS or FAIL.
 
 The run is resumable: `--skip-complete` is passed to run_variance, so a re-run picks up where it left off. The candidate subject is named `gadfly-candidate-<commit>`, so a run of a new gadfly commit never reuses the runs of an earlier one. `run.sh` refuses a checkout with uncommitted or untracked files for that reason, because the skills find slot files by listing folders.
@@ -91,7 +91,7 @@ BENCH_ARMS=candidate BENCH_MODEL=anthropic/claude-sonnet-5-5 bench/run.sh --dry-
 
 ## Cost
 
-The design puts the 16-case, 3-run-per-arm sweep at about **$580** as an upper bound, priced at the most expensive recorded local run. The arms run on the subscription, so that figure is quota, not a bill. The judge is billed per token through OpenRouter.
+The design puts the 16-case, 3-run-per-arm sweep at about **$580** as an upper bound, priced at the most expensive recorded local run. The arms run on the subscription, so that figure is quota, not a bill. The judge is billed per token through the Anthropic API.
 
 ## D5 = A pass rule
 
@@ -125,4 +125,4 @@ The sha is the commit in the candidate ID, in full. The run MUST use the configu
 
 **pass_rule.py prints FAIL.** Either the candidate's mean F1 fell more than one baseline SD below the baseline, or at least one case lost a finding all three baseline runs found. The report names which condition failed and which cases are affected.
 
-**crb_judge.py exits non-zero.** Check that `OPENROUTER_API_KEY` is set and not expired.
+**crb_judge.py exits non-zero.** Check that `JUDGE_ANTHROPIC_API_KEY` is set in that shell and not expired.
