@@ -10,7 +10,7 @@
 # Prerequisites:
 #   - claude (Claude Code) on PATH, logged in. bench/launch.py runs each review.
 #   - python3 3.12+ on PATH
-#   - Bench copy at ~/.local/share/type40-reference/bench/
+#   - Bench copy at ~/.local/share/gadfly-bench/bench/
 #   - One-time login per config folder (see README.md)
 #
 # Environment (all optional):
@@ -19,7 +19,7 @@
 #   CANDIDATE_CONFIG_DIR  config dir for the candidate arm
 #                         (default: ${XDG_STATE_HOME:-~/.local/state}/gadfly-bench/candidate)
 #   BENCH_DIR             path to bench copy
-#                         (default: ~/.local/share/type40-reference/bench)
+#                         (default: ~/.local/share/gadfly-bench/bench)
 #   JUDGE_ANTHROPIC_API_KEY  judge key for the Anthropic API (--judge only).
 #                         Set it in the shell, never in a file.
 #   BENCH_WORKERS         runs in parallel within an arm (default: 2). More
@@ -39,14 +39,14 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 GADFLY_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
 
-BENCH_DIR="${BENCH_DIR:-${HOME}/.local/share/type40-reference/bench}"
+BENCH_DIR="${BENCH_DIR:-${HOME}/.local/share/gadfly-bench/bench}"
 STATE_ROOT="${XDG_STATE_HOME:-${HOME}/.local/state}/gadfly-bench"
 BASELINE_CONFIG_DIR="${BASELINE_CONFIG_DIR:-${STATE_ROOT}/baseline}"
 CANDIDATE_CONFIG_DIR="${CANDIDATE_CONFIG_DIR:-${STATE_ROOT}/candidate}"
 BENCH_WORKERS="${BENCH_WORKERS:-2}"
-# The harness launches each review as `type40 run`. bench/bin/type40 answers that call
-# with bench/launch.py, which runs Claude Code and keeps its own run store.
-export PATH="${SCRIPT_DIR}/bin:${PATH}"
+# The harness launches each review through BENCH_LAUNCHER. bench/launch.py runs Claude Code
+# and keeps its own run store.
+export BENCH_LAUNCHER="${SCRIPT_DIR}/launch.py"
 export GADFLY_BENCH_RUNS="${GADFLY_BENCH_RUNS:-${STATE_ROOT}/runs}"
 if ! [[ "${BENCH_WORKERS}" =~ ^[1-9][0-9]*$ ]]; then
     echo "run.sh: BENCH_WORKERS must be a positive whole number, got '${BENCH_WORKERS}'" >&2

@@ -461,6 +461,27 @@ class TestDeny(unittest.TestCase):
     def test_type40_clean(self):
         self._check("Run the installer.", False)
 
+    # The retired harness name is refused in bench/ and tests/ too, where the other names are not.
+    def test_type40_in_bench_hit(self):
+        r = self._root_with_deny()
+        write(r, "bench/run.sh", "type40 run\n")
+        self.assertTrue(rule_fails(r, "deny"))
+
+    def test_type40_in_tests_hit(self):
+        r = self._root_with_deny()
+        write(r, "tests/bench_test.py", "type40 run\n")
+        self.assertTrue(rule_fails(r, "deny"))
+
+    def test_type40_in_the_deny_tests_clean(self):
+        r = self._root_with_deny()
+        write(r, "tests/check_package_test.py", "type40 run\n")
+        self.assertFalse(rule_fails(r, "deny"))
+
+    def test_other_names_in_bench_clean(self):
+        r = self._root_with_deny()
+        write(r, "bench/run.sh", "DOTCLAUDE_REVIEWED=1\n")
+        self.assertFalse(rule_fails(r, "deny"))
+
     # application-platform
     def test_application_platform_hit(self):
         self._check("The application-platform module.", True)
@@ -562,7 +583,7 @@ class TestDeny(unittest.TestCase):
         self._check("Gather around the round table.", False)
 
     def test_test_file_excluded(self):
-        """Test files are excluded from deny scanning."""
+        """Test files are excluded from the general deny scan."""
         r = self._root_with_deny()
         # Write a file inside a tests/ folder — should be excluded
         write(r, "tests/something_test.py", "# dotclaude traackr\n")

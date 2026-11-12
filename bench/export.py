@@ -7,7 +7,7 @@ judge treats runs independently and pass_rule.py can compute per-run F1.
 Output: {bench_crb_run_workspace}/{label}/results/benchmark_data.json
 
 Usage:
-    python3 bench/export.py --bench-dir ~/.local/share/type40-reference/bench \\
+    python3 bench/export.py --bench-dir ~/.local/share/gadfly-bench/bench \\
         --gadfly-dir /path/to/gadfly --label gadfly-bench-20260101-120000 \\
         --cases bench/cases.txt
 """

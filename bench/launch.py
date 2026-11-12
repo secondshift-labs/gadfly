@@ -2,14 +2,13 @@
 """Run one headless Claude Code review for the bench harness.
 
 The bench harness launches each review as
-`type40 run --harness claude --model anthropic/<id> --cwd <dir> --prompt <text> --schema <file> --timeout <t> --json`
-and reads one JSON envelope from stdout. This launcher answers that call with `claude -p`,
-so the harness runs unchanged without type40. `bench/bin/type40` puts it on the harness's PATH.
+`$BENCH_LAUNCHER run --harness claude --model anthropic/<id> --cwd <dir> --prompt <text> --schema <file> --timeout <t> --json`
+and reads one JSON envelope from stdout. `bench/run.sh` sets `BENCH_LAUNCHER` to this file,
+which answers that call with `claude -p`.
 
-It keeps type40's launch: stream-json output, the schema as `--json-schema`, permission
-prompts denied rather than asked, and the metered-credential variables removed, so a review
-runs only on the logged-in Claude Code account. It also refuses to start when a settings file the
-run could load sets `apiKeyHelper` or a metered variable in `env`, which the scrub cannot reach. Each run leaves a record and its event stream
+The metered-credential variables are removed, so a review runs only on the logged-in Claude Code
+account. The launcher refuses to start when a settings file the run could load sets `apiKeyHelper`
+or a metered variable in `env`, which the scrub cannot reach. Each run leaves a record and its event stream
 in the run store (`GADFLY_BENCH_RUNS`, default `~/.local/state/gadfly-bench/runs`), which
 `bench/skill_call.py` reads to check that the skill loaded.
 """
@@ -24,7 +23,7 @@ import time
 import uuid
 from pathlib import Path
 
-# The variables that route Claude Code to metered billing or another provider: type40's list.
+# The variables that route Claude Code to metered billing or another provider.
 # The env scrub also drops every ANTHROPIC_ and CLAUDE_CODE_USE_ name. A settings file is
 # checked against this list only, because it may set a harmless name such as ANTHROPIC_MODEL.
 METERED = {

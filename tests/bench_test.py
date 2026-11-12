@@ -446,7 +446,7 @@ class TestCandidateId(unittest.TestCase):
 
 
 STUB_RUN_VARIANCE = """
-import json, os, shutil, sys
+import json, os, sys
 from pathlib import Path
 args = sys.argv[1:]
 def opt(name):
@@ -460,7 +460,7 @@ with open(bench / "calls.jsonl", "a") as log:
     log.write(json.dumps({"subject": subject, "runs": opt("--runs"), "prompt": prompt,
                           "model": os.environ.get("BENCH_MODEL"),
                           "config": os.environ.get("CLAUDE_CONFIG_DIR"),
-                          "type40": shutil.which("type40"),
+                          "launcher": os.environ.get("BENCH_LAUNCHER"),
                           "runs_store": os.environ.get("GADFLY_BENCH_RUNS"),
                           "judge_key_seen": "JUDGE_ANTHROPIC_API_KEY" in os.environ}) + "\\n")
 for case in cases:
@@ -539,10 +539,11 @@ class TestArmSelection(unittest.TestCase):
         for call in calls:
             self.assertFalse(call["judge_key_seen"], call)
 
-    def test_harness_launches_through_the_bench_shim(self):
+    def test_run_sh_passes_the_launcher_to_the_harness(self):
         _, calls = self._run(BENCH_ARMS="candidate")
         for call in calls:
-            self.assertTrue(call["type40"].endswith("/gadfly/bench/bin/type40"), call)
+            self.assertTrue(call["launcher"].endswith("/bench/launch.py"), call)
+            self.assertTrue(os.access(call["launcher"], os.X_OK), call)
             self.assertTrue(call["runs_store"].endswith("/state/gadfly-bench/runs"), call)
 
 

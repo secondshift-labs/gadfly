@@ -15,7 +15,7 @@ Exits 0 on PASS, 1 on FAIL, and 2 when the input is incomplete.
 Usage:
     python3 bench/pass_rule.py \\
         --eval-dir ~/.local/share/.../crb-run/<label>/results/<slug>/ \\
-        --bench-dir ~/.local/share/type40-reference/bench \\
+        --bench-dir ~/.local/share/gadfly-bench/bench \\
         --cases bench/cases.txt
 """
 import argparse

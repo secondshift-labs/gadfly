@@ -31,7 +31,7 @@ The method is `skills/`, `core/`, `agents/`, `harnesses/`, `package.json`, `.cla
 - You MUST NOT link to a slot file or name its path from another file. Prose MAY name a lens or a checklist as a word.
 - The versions in `package.json`, `.claude-plugin/plugin.json`, `.codex-plugin/plugin.json`, `.release-please-manifest.json`, and every `skills/*/SKILL.md` MUST match. release-please bumps them. A SKILL.md version line MUST end with `# x-release-please-version`, or release-please skips it.
 - A test that runs git MUST run it in its own temporary repository with `git -C <dir>`. git exports `GIT_DIR` and `GIT_INDEX_FILE` to a hook, so the pre-commit hook unsets them before `mise run check`. A new hook that runs the tests MUST do the same, or the tests write into this repository.
-- You MUST NOT commit `REPORT.md`, `TODAY.md`, `overlay-extracts/`, or `.type40/`. They are local working files, excluded through `.git/info/exclude`.
+- You MUST NOT commit `REPORT.md`, `TODAY.md`, or `overlay-extracts/`. They are local working files, excluded through `.git/info/exclude`.
 
 ## Extending gadfly
 

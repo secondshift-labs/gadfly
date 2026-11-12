@@ -10,7 +10,6 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
 LAUNCH = REPO / "bench" / "launch.py"
-SHIM = REPO / "bench" / "bin" / "type40"
 
 # A stand-in for `claude`. It records its argv, its cwd and its environment names,
 # then prints the stream-json lines named by STUB_EVENTS and exits with STUB_EXIT.
@@ -359,10 +358,11 @@ class TestSettingsPaths(unittest.TestCase):
         self.assertIsNotNone(self.launch.settings_refusal(self.env, work, self.managed))
 
 
-class TestShim(unittest.TestCase):
-    def test_shim_runs_the_launcher(self):
-        self.assertTrue(os.access(SHIM, os.X_OK))
-        proc = subprocess.run([str(SHIM), "review"], capture_output=True, text=True, timeout=30)
+class TestDirectLaunch(unittest.TestCase):
+    # The harness runs BENCH_LAUNCHER as the program itself, with no interpreter in front.
+    def test_launcher_runs_as_a_program(self):
+        self.assertTrue(os.access(LAUNCH, os.X_OK))
+        proc = subprocess.run([str(LAUNCH), "review"], capture_output=True, text=True, timeout=30)
         self.assertNotEqual(proc.returncode, 0)
         self.assertIn("launch.py", proc.stderr)
 

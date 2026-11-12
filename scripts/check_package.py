@@ -637,6 +637,12 @@ def load_deny_patterns(root):
     return patterns
 
 
+WIDE_DENY = r"\btype40\b"
+WIDE_SCAN_DIRS = ("bench", "tests")
+# These tests exercise the pattern itself.
+WIDE_EXEMPT = {"tests/check_package_test.py"}
+
+
 def check_deny(root, failures):
     patterns = load_deny_patterns(root)
     if not patterns:
@@ -665,6 +671,30 @@ def check_deny(root, failures):
                             f"matched deny pattern {pat.pattern!r}: {line.strip()[:80]}",
                         ))
                         break  # one failure per line is enough
+
+    # The retired harness name stays out of the bench and the tests as well. The other
+    # names are legitimate there, so only this one pattern widens.
+    wide = [p for p in patterns if p.pattern == WIDE_DENY]
+    for d in WIDE_SCAN_DIRS:
+        scan_root = root / d
+        if not scan_root.is_dir():
+            continue
+        for f in sorted(scan_root.rglob("*")):
+            if not f.is_file() or f.relative_to(root).as_posix() in WIDE_EXEMPT:
+                continue
+            try:
+                text = f.read_text(encoding="utf-8")
+            except (UnicodeDecodeError, OSError):
+                continue
+            for lineno, line in enumerate(text.splitlines(), 1):
+                for pat in wide:
+                    if pat.search(line):
+                        failures.append((
+                            str(f.relative_to(root)),
+                            lineno,
+                            "deny",
+                            f"matched deny pattern {pat.pattern!r}: {line.strip()[:80]}",
+                        ))
 
 
 # ── rule 6: cap ───────────────────────────────────────────────────────────────
