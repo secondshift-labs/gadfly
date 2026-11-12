@@ -2,7 +2,10 @@
 
 const { test } = require('node:test');
 const assert = require('node:assert');
-const { cloneRoots, prQueueBin } = require('./env.js');
+const { mkdtempSync, mkdirSync, writeFileSync } = require('node:fs');
+const { join } = require('node:path');
+const { tmpdir } = require('node:os');
+const { cloneRoots, prQueueBin, abbrevOverrides } = require('./env.js');
 
 // A repoRootFrom that always returns null, so cwd is used directly.
 const noCwd = () => null;
@@ -51,4 +54,30 @@ test('prQueueBin throws with the expected message when PR_QUEUE_BIN is unset', (
     () => prQueueBin({}),
     (e) => e instanceof Error && e.message === 'pr-queue not found: set PR_QUEUE_BIN to the pr-queue script',
   );
+});
+
+function overlayWith(text) {
+  const dir = mkdtempSync(join(tmpdir(), 'overlay-'));
+  if (text !== undefined) {
+    mkdirSync(join(dir, 'batch'));
+    writeFileSync(join(dir, 'batch', 'abbrev.json'), text);
+  }
+  return dir;
+}
+
+test('no overlay, or an overlay without batch/abbrev.json, gives an empty label table', () => {
+  assert.deepEqual(abbrevOverrides({}), {});
+  assert.deepEqual(abbrevOverrides({ GADFLY_OVERLAY: overlayWith() }), {});
+});
+
+test('the overlay\'s batch/abbrev.json maps a repo name to its label', () => {
+  const overlay = overlayWith('{ "widget-api": "wap", "Web-App": "wbp" }\n');
+  assert.deepEqual(abbrevOverrides({ GADFLY_OVERLAY: overlay }), { 'widget-api': 'wap', 'web-app': 'wbp' });
+});
+
+test('a malformed batch/abbrev.json fails and names its path, never falling back to initials', () => {
+  for (const text of ['{ not json', '["wap"]', 'null', '{ "widget-api": 3 }', '{ "widget-api": "" }', '{ "widget-api": "w-a" }']) {
+    const overlay = overlayWith(text);
+    assert.throws(() => abbrevOverrides({ GADFLY_OVERLAY: overlay }), (e) => e.message.includes(join(overlay, 'batch', 'abbrev.json')), text);
+  }
 });

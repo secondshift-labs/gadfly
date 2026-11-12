@@ -7,6 +7,7 @@ const { join } = require('node:path');
 const { tmpdir } = require('node:os');
 const {
   repoAbbrev,
+  findReviewWorktree,
   tabLabelFor,
   worktreeNameFor,
   findWorktree,
@@ -20,6 +21,7 @@ const {
   planPathFor,
   planPathMismatch,
   launchedFor,
+  stackArgs,
 } = require('./placement.js');
 
 test('the tab label carries the repo, so two repos\' #37 stay apart on the board', () => {
@@ -54,6 +56,61 @@ test('the repo abbreviation is the segment initials, and does not depend on the 
   assert.equal(repoAbbrev('acme/loupe'), 'lou');
   // A dotted clone agrees with what the worktree path strips.
   assert.equal(repoAbbrev('/home/e/.dotfiles'), 'dot');
+});
+
+test('a repo in the overlay\'s label table takes that label, and the rest keep their initials', () => {
+  const overrides = { 'widget-api': 'wap' };
+  assert.equal(repoAbbrev('acme/widget-api', overrides), 'wap');
+  assert.equal(repoAbbrev('acme/Widget-API', overrides), 'wap', 'an origin URL can be mixed-case');
+  assert.equal(repoAbbrev('acme/web-app', overrides), 'wa');
+  assert.equal(tabLabelFor('acme/widget-api', 38, overrides), 'wap#38');
+  assert.equal(worktreeNameFor('acme/widget-api', 38, overrides), 'review-wap-38');
+});
+
+test('a PR finds the review worktree an earlier label left, whatever that label was', () => {
+  const wts = [
+    { repoId: 'r1', path: '/o/ws/widget-api/review-wa-38' },
+    { repoId: 'r1', path: '/o/ws/widget-api/review-wapi-39' },
+    { repoId: 'r2', path: '/o/ws/web-app/review-wa-38' },
+    { repoId: 'r1', path: '/o/ws/widget-api/review-wa-380' },
+  ];
+  assert.equal(findReviewWorktree(wts, 'r1', 38, 'review-wap-38').path, '/o/ws/widget-api/review-wa-38', 'initials before an override');
+  assert.equal(findReviewWorktree(wts, 'r1', 39, 'review-wap-39').path, '/o/ws/widget-api/review-wapi-39', 'an override that changed');
+  assert.equal(findReviewWorktree(wts, 'r1', 3, 'review-wap-3'), null, 'another PR number is not a match');
+  assert.equal(findReviewWorktree(wts, 'r3', 38, 'review-wap-38'), null, 'another repo is not a match');
+});
+
+test('the worktree under the current name wins over one an earlier label left', () => {
+  const wts = [
+    { repoId: 'r1', path: '/o/ws/widget-api/review-wa-38' },
+    { repoId: 'r1', path: '/o/ws/widget-api/review-wap-38' },
+  ];
+  assert.equal(findReviewWorktree(wts, 'r1', 38, 'review-wap-38').path, '/o/ws/widget-api/review-wap-38');
+});
+
+test('a live agent under an earlier label wins over an idle worktree under the current name', () => {
+  const wts = [
+    { repoId: 'r1', path: '/o/ws/widget-api/review-wap-38', liveTerminalCount: 0 },
+    { repoId: 'r1', path: '/o/ws/widget-api/review-wa-38', liveTerminalCount: 1, agents: [{ paneKey: 'p1', state: 'busy' }] },
+  ];
+  assert.equal(findReviewWorktree(wts, 'r1', 38, 'review-wap-38').path, '/o/ws/widget-api/review-wa-38');
+});
+
+test('a default label with an underscore or a period still finds its worktree', () => {
+  const wts = [
+    { repoId: 'r1', path: '/o/ws/ui_components/review-ui_-7' },
+    { repoId: 'r2', path: '/o/ws/foo.js/review-foo.-8' },
+  ];
+  assert.equal(findReviewWorktree(wts, 'r1', 7, worktreeNameFor('acme/ui_components', 7)).path, '/o/ws/ui_components/review-ui_-7');
+  assert.equal(findReviewWorktree(wts, 'r2', 8, 'review-fo-8').path, '/o/ws/foo.js/review-foo.-8', 'under an earlier label');
+});
+
+test('a live agent wins over a worktree whose only live terminal is a plain shell', () => {
+  const wts = [
+    { repoId: 'r1', path: '/o/ws/widget-api/review-wap-38', liveTerminalCount: 1, agents: [] },
+    { repoId: 'r1', path: '/o/ws/widget-api/review-wa-38', liveTerminalCount: 1, agents: [{ paneKey: 'p1', state: 'busy' }] },
+  ];
+  assert.equal(findReviewWorktree(wts, 'r1', 38, 'review-wap-38').path, '/o/ws/widget-api/review-wa-38');
 });
 
 test('the worktree name carries the repo, so two repos\' #37 get two worktrees', () => {
@@ -252,4 +309,14 @@ test('a launch record blocks a relaunch only at the same head and command', () =
   assert.ok(launchedFor([{ ref: 'o/r#7' }], pr, '/code-review'), 'legacy record without fields still blocks');
   assert.equal(launchedFor([{ ref: 'o/r#8', head_sha: 'new' }], pr, '/code-review'), null, 'other PR');
   assert.equal(launchedFor(undefined, pr, '/code-review'), null, 'no records');
+});
+
+test('a stacked PR fetches every PR above it and the stack\'s bottom base', () => {
+  const pr = {
+    lineage: [{ number: 10, head: 'a', base: 'main' }, { number: 11, head: 'b', base: 'a' }],
+    descendants: [{ number: 12, head: 'c', base: 'b' }, { number: 13, head: 'd', base: 'b' }],
+  };
+  assert.deepEqual(stackArgs(pr), ['--stack-pr', '12', '--stack-pr', '13', '--stack-base', 'main']);
+  assert.deepEqual(stackArgs({ lineage: pr.lineage, descendants: [] }), [], 'nothing above: no stack to read');
+  assert.deepEqual(stackArgs({}), [], 'a plan written before these fields');
 });

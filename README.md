@@ -93,6 +93,8 @@ The overlay MAY hold any slot folder. These are the slots, and the step that lis
 | `grounding/` | `skills`, `when` | the delegation step of the local and PR skills, before the spawn |
 | `after-review/` | `skills` | the last step of the local and PR skills |
 
+An overlay MAY also hold `batch/abbrev.json`, a JSON object such as `{ "widget-api": "wap" }`. Batch labels each review with the repo's initials, and this file gives a repo whose initials collide with another's its own label. A label MUST be lowercase letters and digits. Batch stops with an error that names the file when it is malformed.
+
 An overlay file MUST NOT have the same name as a core file in the same slot. `core/references/slots.md` gives the whole procedure.
 
 The overlay controls review instructions, so trust it like an installed plugin. Set `GADFLY_OVERLAY` only in user-level settings or through a plugin you installed yourself.

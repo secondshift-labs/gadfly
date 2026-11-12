@@ -9,31 +9,49 @@ const { basename, dirname, join, resolve } = require('node:path');
 // Every review is its own Orca card, and two repos' bare `#37` would be the
 // same card title to the person reading the board. Nothing looks a card up by
 // this label, so it is for the human. What IS a key is the prompt filename.
-function tabLabelFor(repo, number) {
-  return `${repoAbbrev(repo)}#${number}`;
+function tabLabelFor(repo, number, overrides = {}) {
+  return `${repoAbbrev(repo, overrides)}#${number}`;
 }
 
-// Initials of the hyphen-separated segments: `api-platform` is `ap`.
-// Two repos whose initials agree would share a label; none in the typical batch
-// do today. Lengthen this rule if one appears — never make it depend on which
-// PRs are in the batch, which would move a repo's label from run to run.
-function repoAbbrev(repo) {
-  const name = repo.split('/').filter(Boolean).pop().replace(/^\./, '');
+// Initials of the hyphen-separated segments: `api-platform` is `ap`. Two repos
+// whose initials agree would share a label, so one of them takes a label from
+// the overlay's `batch/abbrev.json`. The label MUST NOT depend on which PRs are
+// in the batch, or a repo's label moves from run to run.
+function repoAbbrev(repo, overrides = {}) {
+  const name = repoName(repo);
+  return Object.hasOwn(overrides, name) ? overrides[name] : initials(name);
+}
+
+function repoName(repo) {
+  return repo.split('/').filter(Boolean).pop().replace(/^\./, '').toLowerCase();
+}
+
+function initials(name) {
   const parts = name.split('-').filter(Boolean);
-  if (parts.length > 1) return parts.map((part) => part[0]).join('').toLowerCase();
-  return name.slice(0, 3).toLowerCase();
+  if (parts.length > 1) return parts.map((part) => part[0]).join('');
+  return name.slice(0, 3);
 }
 
 // Orca owns the checkout: its path is Orca's workspace directory plus this
 // name, and its branch is Orca's `<gitUsername>/<name>`. The name is the only
 // part we choose, so it is what finds a worktree left from an earlier round.
-function worktreeNameFor(repo, number) {
-  return `review-${repoAbbrev(repo)}-${number}`;
+function worktreeNameFor(repo, number, overrides = {}) {
+  return `review-${repoAbbrev(repo, overrides)}-${number}`;
 }
 
 // The Orca worktree from an earlier round of this PR, out of `worktree ps`.
 function findWorktree(worktrees, repoId, name) {
   return worktrees.find((w) => w.repoId === repoId && basename(w.path ?? '') === name) ?? null;
+}
+
+// A label in the overlay's table can be added or changed between rounds, and a
+// worktree under the old label may still hold a live agent. Matching any label
+// for this repo and PR keeps a plan from starting a second agent beside it.
+function findReviewWorktree(worktrees, repoId, number, name) {
+  const anyLabel = new RegExp(`^review-[^-/]+-${number}$`);
+  const matches = worktrees.filter((w) => w.repoId === repoId && anyLabel.test(basename(w.path ?? '')));
+  return matches.find((w) => findLiveTab(w))
+    ?? findWorktree(matches, repoId, name) ?? matches[0] ?? null;
 }
 
 // An agent in a live terminal of the planned worktree is a review someone
@@ -169,11 +187,25 @@ function launchedFor(launched, pr, reviewCmd) {
     && (l.review_cmd ?? reviewCmd) === reviewCmd) ?? null;
 }
 
+// The PRs stacked above this one, and the stack's bottom base, for launch-tab
+// to fetch: the agent judges this PR against the stack's top, and a fetch from
+// its own terminal would stop on a permission prompt.
+function stackArgs(pr) {
+  const above = pr.descendants ?? [];
+  if (!above.length) return [];
+  const bottom = pr.lineage?.[0]?.base;
+  return [
+    ...above.flatMap((d) => ['--stack-pr', String(d.number)]),
+    ...(bottom ? ['--stack-base', bottom] : []),
+  ];
+}
+
 module.exports = {
   repoAbbrev,
   tabLabelFor,
   worktreeNameFor,
   findWorktree,
+  findReviewWorktree,
   findLiveTab,
   roundFacts,
   isFinished,
@@ -185,4 +217,5 @@ module.exports = {
   planPathFor,
   planPathMismatch,
   launchedFor,
+  stackArgs,
 };

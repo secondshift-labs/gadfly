@@ -19,12 +19,27 @@ Your worktree branch carries the ancestor PRs' commits, so the honest scope is:
 
 The base is `<baseRefName>` — <"another PR's branch, NOT main" | "main">. Anything
 outside that range belongs to an ancestor PR and is another agent's problem.
+This range decides where a finding lands, not what you read.
 
 ## The stack
 
 <bottom-to-top, one line, from lineage + descendants>
 #<n> <title>  ← yours
 #<n> <title>  (not in the batch — nobody is reviewing it)
+
+<Only when descendants is non-empty:>
+A stack usually merges in one go, so judge this PR against the top of the
+stack, not against its own head alone. The PRs above you are already
+fetched. Read the stack to its top:
+
+    git diff origin/<lineage[0].base>...refs/review-batch/pr<top>   # one per top
+
+You MUST NOT drop a finding in this PR's lines unless a PR above fixes it
+fully, at every top, and every PR from yours up to that one is open and not
+a draft (`gh pr view <n> --json isDraft,state`). A partial fix, or a fix in a draft,
+keeps the finding, and the finding MUST name that PR. A defect in another
+PR's lines is not this PR's to fix: it MAY ship only as a `note` that names
+the owning PR.
 
 ## Related PRs
 
@@ -41,6 +56,7 @@ with the repo's setup run. Do not touch other worktrees or the main clone.
 If you need to run anything, `mise tasks` lists what the repo defines.
 
 Sibling PRs are being reviewed in parallel by other agents — stay in your lane.
+Your lane is where findings land. Reading the PRs around yours is part of it.
 
 ## Hand-off
 
@@ -58,7 +74,7 @@ The bullet is not "an edge exists"; it is what the edge would mean for this revi
 | kind | the line to write |
 |---|---|
 | `stack-parent` | an API this PR consumes — its behavior is a given here, not a finding |
-| `stack-child` | code already built on this head, so a signature this review asks to change costs every PR above it |
+| `stack-child` | code already built on this head, so a signature this review asks to change costs every PR above it. It is also where a defect here can already be fixed, so check it before you report |
 | `same-ticket` | the other half of one feature; behavior here that contradicts it is the finding worth having |
 | `shared-files` | two PRs editing one file — merge order decides who wins |
 | `ticket-family` | one push spread across adjacent tickets, where a cross-repo contract quietly disagrees with itself |
