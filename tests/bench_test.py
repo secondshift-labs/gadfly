@@ -443,37 +443,72 @@ class TestCandidateId(unittest.TestCase):
         self.assert_refused("BENCH_WORKERS must be", BENCH_WORKERS="0")
         for model in ("claude-sonnet-5-5", "Anthropic/claude", "anthropic/claude sonnet", "a/b/c"):
             self.assert_refused("BENCH_MODEL must be", BENCH_ARMS="candidate", BENCH_MODEL=model)
+        for limit in ("0", "1.5", "80", "0.8x", "-0.5"):
+            self.assert_refused("BENCH_QUOTA_STOP must be", BENCH_QUOTA_STOP=limit)
+
+    def test_case_subsets_are_checked(self):
+        tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(__import__("shutil").rmtree, tmp)
+        (tmp / "empty.txt").write_text("\n")
+        (tmp / "unknown.txt").write_text("cal-com-10600\nnot-a-case\n")
+        self.assert_refused("BENCH_CASES names no file", BENCH_CASES=str(tmp / "absent.txt"))
+        self.assert_refused("BENCH_CASES lists no case", BENCH_CASES=str(tmp / "empty.txt"))
+        self.assert_refused("not in bench/cases.txt: not-a-case", BENCH_CASES=str(tmp / "unknown.txt"))
 
 
 STUB_RUN_VARIANCE = """
-import json, os, sys
+import json, os, subprocess, sys, time
 from pathlib import Path
-args = sys.argv[1:]
-def opt(name):
-    return args[args.index(name) + 1]
-cases = [args[i + 1] for i, a in enumerate(args) if a == "--case"]
-subject = opt("--subject")
-bench = Path(__file__).resolve().parents[2]
-prompt = next(s["prompt"] for s in json.loads(Path(opt("--subjects")).read_text())["subjects"]
-              if s["id"] == subject)
-with open(bench / "calls.jsonl", "a") as log:
-    log.write(json.dumps({"subject": subject, "runs": opt("--runs"), "prompt": prompt,
-                          "model": os.environ.get("BENCH_MODEL"),
-                          "config": os.environ.get("CLAUDE_CONFIG_DIR"),
-                          "launcher": os.environ.get("BENCH_LAUNCHER"),
-                          "runs_store": os.environ.get("GADFLY_BENCH_RUNS"),
-                          "judge_key_seen": "JUDGE_ANTHROPIC_API_KEY" in os.environ}) + "\\n")
-for case in cases:
-    out = bench / "evals/.workspace/variance" / subject / case / "delegated"
-    out.mkdir(parents=True, exist_ok=True)
-    (out / "run-1.md").write_text("overlay: none\\n")
+
+
+def completed_run(subject_id, case_id, arm, run_no, root=None):
+    return (root / subject_id / case_id / arm / f"run-{run_no}.md").is_file() or None
+
+
+if __name__ == "__main__":
+    args = sys.argv[1:]
+    def opt(name):
+        return args[args.index(name) + 1]
+    cases = [args[i + 1] for i, a in enumerate(args) if a == "--case"]
+    subject = opt("--subject")
+    bench = Path(__file__).resolve().parents[2]
+    prompt = next(s["prompt"] for s in json.loads(Path(opt("--subjects")).read_text())["subjects"]
+                  if s["id"] == subject)
+    manifest = {c["id"] for c in json.loads((bench / opt("--manifest")).read_text())["cases"]}
+    cases = [c for c in cases if c in manifest]
+    with open(bench / "calls.jsonl", "a") as log:
+        log.write(json.dumps({"subject": subject, "runs": opt("--runs"), "prompt": prompt,
+                              "manifest": opt("--manifest"), "cases": cases,
+                              "model": os.environ.get("BENCH_MODEL"),
+                              "config": os.environ.get("CLAUDE_CONFIG_DIR"),
+                              "launcher": os.environ.get("BENCH_LAUNCHER"),
+                              "runs_store": os.environ.get("GADFLY_BENCH_RUNS"),
+                              "judge_key_seen": "JUDGE_ANTHROPIC_API_KEY" in os.environ}) + "\\n")
+    if os.environ.get("STUB_HANG") and opt("--runs") == "3":
+        # Stand in for a sweep that reaches the weekly limit. The launcher records the signal that stops it.
+        store = Path(os.environ["GADFLY_BENCH_RUNS"])
+        store.mkdir(parents=True, exist_ok=True)
+        window = {"utilization": 0.9, "resetsAt": time.time() + 86400}
+        (store / "live.events.jsonl").write_text(json.dumps(
+            {"type": "rate_limit_event", "rate_limit_info": {"unifiedWindows": {"seven_day": window}}}) + "\\n")
+        signals = bench / "launcher-signals"
+        launcher = subprocess.Popen([sys.executable, "-c",
+            "import signal, sys, time\\n"
+            "signal.signal(signal.SIGTERM, lambda *_: (open(sys.argv[1], 'a').write('TERM\\\\n'), sys.exit(143)))\\n"
+            "time.sleep(120)\\n", str(signals)])
+        launcher.wait()
+        sys.exit(1)
+    for case in cases:
+        out = bench / "evals/.workspace/variance" / subject / case / "delegated"
+        out.mkdir(parents=True, exist_ok=True)
+        (out / "run-1.md").write_text("overlay: none\\n")
 """
 
 
 class TestArmSelection(unittest.TestCase):
     """bench/run.sh end to end against a stub run_variance.py: which arms run, and with what."""
 
-    def _run(self, seed_settings=None, **env):
+    def _run(self, seed_settings=None, expect_ok=True, **env):
         tmp = Path(tempfile.mkdtemp())
         self.addCleanup(__import__("shutil").rmtree, tmp)
         self.tmp = tmp
@@ -483,8 +518,10 @@ class TestArmSelection(unittest.TestCase):
         repo = tmp / "gadfly"
         __import__("shutil").copytree(BENCH, repo / "bench", ignore=lambda *_: ["__pycache__"])
         (repo / "bench" / "empty-subject" / ".keep").write_text("")
-        for stub in ("skill_call.py", "export.py"):
-            (repo / "bench" / stub).write_text("raise SystemExit(0)\n")
+        (repo / "bench" / "skill_call.py").write_text("raise SystemExit(0)\n")
+        (repo / "bench" / "export.py").write_text(
+            "import json, os, sys\n"
+            "open(os.environ['STUB_EXPORT_LOG'], 'w').write(json.dumps(sys.argv[1:]))\n")
         git = ["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@t", "-c", "core.hooksPath=/dev/null"]
         subprocess.run(["git", "init", "-q", str(repo)], check=True)
         subprocess.run(git + ["add", "-A"], check=True)
@@ -494,16 +531,23 @@ class TestArmSelection(unittest.TestCase):
         (bench / "evals" / "corpus").mkdir()
         (bench / "evals" / "harness" / "run_variance.py").write_text(STUB_RUN_VARIANCE)
         cases = [c for c in (BENCH / "cases.txt").read_text().split() if c]
-        (bench / "evals" / "corpus" / "crb-pilot.json").write_text(json.dumps({"cases": [{"id": c} for c in cases]}))
-        (bench / "evals" / "corpus" / "crb-large.json").write_text(json.dumps({"cases": []}))
+        large = [c for c in cases if c.endswith("-pad") or "greptile" in c]
+        (bench / "evals" / "corpus" / "crb-pilot.json").write_text(
+            json.dumps({"cases": [{"id": c} for c in cases if c not in large]}))
+        (bench / "evals" / "corpus" / "crb-large.json").write_text(
+            json.dumps({"cases": [{"id": c} for c in large]}))
+        self.bench = bench
         clean = {k: v for k, v in os.environ.items() if not k.startswith("BENCH_")}
         clean.update({"BENCH_DIR": str(bench), "XDG_STATE_HOME": str(tmp / "state"),
                       "BASELINE_CONFIG_DIR": str(tmp / "base-cfg"),
-                      "CANDIDATE_CONFIG_DIR": str(tmp / "cand-cfg")}, **env)
+                      "CANDIDATE_CONFIG_DIR": str(tmp / "cand-cfg"),
+                      "STUB_EXPORT_LOG": str(tmp / "export.json")}, **env)
         result = subprocess.run([str(repo / "bench" / "run.sh")], env=clean,
-                                capture_output=True, text=True, check=False)
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("STOPPED BEFORE THE JUDGE", result.stderr)
+                                capture_output=True, text=True, check=False, timeout=120)
+        self.result = result
+        if expect_ok:
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("STOPPED BEFORE THE JUDGE", result.stderr)
         calls = [json.loads(line) for line in (bench / "calls.jsonl").read_text().splitlines()]
         return [(c["subject"].split("-")[1], c["runs"]) for c in calls], calls
 
@@ -545,6 +589,34 @@ class TestArmSelection(unittest.TestCase):
             self.assertTrue(call["launcher"].endswith("/bench/launch.py"), call)
             self.assertTrue(os.access(call["launcher"], os.X_OK), call)
             self.assertTrue(call["runs_store"].endswith("/state/gadfly-bench/runs"), call)
+
+
+    def test_a_case_subset_runs_only_its_cases(self):
+        subset = Path(tempfile.mkdtemp()) / "cases.txt"
+        self.addCleanup(__import__("shutil").rmtree, subset.parent)
+        subset.write_text("grafana-90045\ncal-com-11059\n")
+        arms, calls = self._run(BENCH_ARMS="candidate", BENCH_CASES=str(subset))
+        # The large manifest holds neither case, so the harness never sees it.
+        self.assertEqual(arms, [("candidate", "1"), ("candidate", "3")])
+        self.assertEqual(calls[0]["cases"], ["grafana-90045"])
+        self.assertEqual(sorted(calls[1]["cases"]), ["cal-com-11059", "grafana-90045"])
+        self.assertEqual({c["manifest"] for c in calls}, {"evals/corpus/crb-pilot.json"})
+        export_args = json.loads((self.tmp / "export.json").read_text())
+        self.assertEqual(export_args[export_args.index("--cases") + 1], str(subset.resolve()))
+
+    def test_quota_stop_stops_the_launchers_and_says_how_to_resume(self):
+        arms, _ = self._run(expect_ok=False, BENCH_ARMS="candidate", BENCH_QUOTA_STOP="0.85",
+                            BENCH_QUOTA_POLL="1", STUB_HANG="1")
+        err = self.result.stderr
+        self.assertEqual(self.result.returncode, 3, err)
+        self.assertEqual(arms, [("candidate", "1"), ("candidate", "3")])
+        self.assertIn("STOPPED AT THE QUOTA LIMIT", err)
+        self.assertIn("weekly: 0.90, limit 0.85", err)
+        self.assertIn("runs missing:", err)
+        self.assertIn("BENCH_ARMS=candidate", err)
+        self.assertIn("BENCH_QUOTA_STOP=0.85", err)
+        self.assertEqual((self.bench / "launcher-signals").read_text(), "TERM\n")
+        self.assertNotIn("EXPORT", err)
 
 
 class TestJudgeErrors(unittest.TestCase):

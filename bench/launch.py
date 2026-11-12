@@ -216,8 +216,13 @@ def main(argv):
     # The init event names the run's key source before the first model call. A subscription
     # run reports "none". Any other source would bill per token, so the run stops there.
     key_source, lines = None, []
+    # Each event reaches the run store as it arrives, so bench/quota.py can read the weekly
+    # quota while the review runs.
+    events_file = (runs / f"{run_id}.events.jsonl").open("w")
     for line in proc.stdout:
         lines.append(line)
+        events_file.write(line)
+        events_file.flush()
         if key_source is not None:
             continue
         try:
@@ -232,8 +237,8 @@ def main(argv):
     proc.wait()
     timer.cancel()
     drain.join(timeout=5)
+    events_file.close()
     timed_out, stdout, stderr = state["timed_out"], "".join(lines), "".join(err)
-    (runs / f"{run_id}.events.jsonl").write_text(stdout)
 
     events = []
     for line in (stdout or "").splitlines():

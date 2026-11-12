@@ -89,6 +89,23 @@ Three environment variables change what one run measures. `run.sh` checks each v
 BENCH_ARMS=candidate BENCH_MODEL=anthropic/claude-sonnet-5-5 bench/run.sh --dry-run
 ```
 
+## Case subsets and the quota stop
+
+Two more variables control what a run spends, and `run.sh` checks them the same way. Neither changes the candidate ID, so runs from several invocations add up to one arm.
+
+- `BENCH_CASES=<file>` names a cases file that replaces `bench/cases.txt` for the dry run, the full run and the export. Every case in it MUST be in `bench/cases.txt`, because a case outside it has no baseline runs to score against. `run.sh` skips a manifest that holds none of the listed cases. Pass the same file to `pass_rule.py --cases`.
+- `BENCH_QUOTA_STOP=<fraction>`, such as `0.85`, stops the runs when the weekly utilization reaches it. A watcher reads the newest `rate_limit_event` reading from the launcher's run store every minute. A reading counts only when its file changed in the last 10 minutes and its window has not reset. On a stop, `run.sh` sends SIGTERM to `run_variance.py` and to every launcher it started, and each launcher stops its review. Then `run.sh` lists the missing runs, prints the command that resumes them, and exits 3. The reading arrives only as reviews report it, so the runs in flight MAY take the utilization past the limit.
+
+Run a gate in two steps, so a regression shows up before the large cases spend their quota. The 10 small cases cost about 4% of weekly per arm. Each large case costs about 2% per arm.
+
+```bash
+printf '%s\n' cal-com-10600 cal-com-10967 cal-com-11059 cal-com-14740 grafana-79265 \
+    grafana-90045 keycloak-33832 keycloak-36880 sentry-77754 sentry-93824 > /tmp/cases-small.txt
+BENCH_ARMS=candidate BENCH_CASES=/tmp/cases-small.txt BENCH_QUOTA_STOP=0.85 bench/run.sh
+# Then the whole set. --skip-complete reuses the small cases' runs.
+BENCH_ARMS=candidate BENCH_QUOTA_STOP=0.85 bench/run.sh
+```
+
 ## Cost
 
 The design puts the 16-case, 3-run-per-arm sweep at about **$580** as an upper bound, priced at the most expensive recorded local run. The arms run on the subscription, so that figure is quota, not a bill. The judge is billed per token through the Anthropic API.

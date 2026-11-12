@@ -216,6 +216,31 @@ class TestCancel(LaunchCase):
         self.fail("the review kept running after the launcher was stopped")
 
 
+class TestLiveEvents(LaunchCase):
+    # bench/quota.py reads the weekly quota from a running review's events, so they MUST reach
+    # the run store before the review ends.
+    def test_events_reach_the_store_while_the_review_runs(self):
+        import time
+        text = events({"type": "rate_limit_event"})
+        env = {"PATH": os.environ["PATH"], "HOME": str(self.tmp),
+               "GADFLY_BENCH_CLAUDE": str(self.stub), "GADFLY_BENCH_RUNS": str(self.runs),
+               "STUB_LOG": str(self.log), "STUB_EVENTS": text, "STUB_SLEEP_AFTER": "60"}
+        proc = subprocess.Popen([sys.executable, str(LAUNCH), "run", "--harness", "claude",
+                                 "--model", "anthropic/claude-test-1", "--cwd", str(self.work),
+                                 "--prompt", "p", "--json"], env=env,
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        self.addCleanup(proc.wait, 20)
+        self.addCleanup(proc.terminate)
+        deadline = time.monotonic() + 20
+        seen = ""
+        while time.monotonic() < deadline and seen != text:
+            found = list(self.runs.glob("*.events.jsonl"))
+            seen = found[0].read_text() if found else ""
+            time.sleep(0.1)
+        self.assertEqual(seen, text)
+        self.assertIsNone(proc.poll())
+
+
 class TestLaunchRefusals(LaunchCase):
     def refused(self, argv):
         proc = self.launch(argv=argv)

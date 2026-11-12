@@ -33,10 +33,17 @@
 #                         export still reads the baseline's stored runs.
 #   BENCH_PROMPT          single (default) or team. team asks the candidate for
 #                         a multi-agent review and adds _team to its ID.
+#   BENCH_CASES           a cases file that replaces bench/cases.txt for the dry
+#                         run, the full run and the export. Every case in it MUST
+#                         be in bench/cases.txt.
+#   BENCH_QUOTA_STOP      a fraction in (0, 1]. Stop the runs when a fresh weekly
+#                         utilization reading reaches it, list the missing runs,
+#                         print the command that resumes them, and exit 3.
 
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+ORIG_ARGS=("$@")
 GADFLY_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
 
 BENCH_DIR="${BENCH_DIR:-${HOME}/.local/share/gadfly-bench/bench}"
@@ -62,6 +69,11 @@ case "${BENCH_PROMPT}" in
     single|team) ;;
     *) echo "run.sh: BENCH_PROMPT must be single or team, got '${BENCH_PROMPT}'" >&2; exit 2 ;;
 esac
+if [[ -n "${BENCH_QUOTA_STOP:-}" ]] && { ! [[ "${BENCH_QUOTA_STOP}" =~ ^(0?\.[0-9]+|1(\.0+)?)$ ]] \
+        || [[ "${BENCH_QUOTA_STOP}" =~ ^0?\.0+$ ]]; }; then
+    echo "run.sh: BENCH_QUOTA_STOP must be a fraction above 0 and at most 1, such as 0.85, got '${BENCH_QUOTA_STOP}'" >&2
+    exit 2
+fi
 MODEL_SLUG=""
 if [[ -n "${BENCH_MODEL:-}" ]]; then
     if ! [[ "${BENCH_MODEL}" =~ ^[a-z0-9][a-z0-9-]*/[a-z0-9][a-z0-9.-]*$ ]]; then
@@ -79,6 +91,23 @@ fi
 
 HARNESS="${BENCH_DIR}/evals/harness"
 CASES_FILE="${SCRIPT_DIR}/cases.txt"
+if [[ -n "${BENCH_CASES:-}" ]]; then
+    if [[ ! -f "${BENCH_CASES}" ]]; then
+        echo "run.sh: BENCH_CASES names no file: ${BENCH_CASES}" >&2
+        exit 2
+    fi
+    CASES_FILE="$(realpath "${BENCH_CASES}")"
+    if ! grep -q '[^[:space:]]' "${CASES_FILE}"; then
+        echo "run.sh: BENCH_CASES lists no case: ${CASES_FILE}" >&2
+        exit 2
+    fi
+    # A case outside bench/cases.txt has no stored baseline runs to score against.
+    unknown="$(grep -v '^[[:space:]]*$' "${CASES_FILE}" | grep -vxF -f "${SCRIPT_DIR}/cases.txt" | tr '\n' ' ' || true)"
+    if [[ -n "${unknown}" ]]; then
+        echo "run.sh: BENCH_CASES lists cases that are not in bench/cases.txt: ${unknown% }" >&2
+        exit 2
+    fi
+fi
 
 DRY_RUN=0
 PRINT_ID=0
@@ -99,7 +128,8 @@ Run the gadfly regression check on the CRB bench.
               Check the environment, print the candidate ID, and exit.
   --help      Print this message and exit.
 
-Reads cases from bench/cases.txt (16 cases).
+Reads cases from bench/cases.txt (16 cases), or from the file BENCH_CASES names.
+With BENCH_QUOTA_STOP set, stops at that weekly utilization and exits 3.
 Writes run outputs to the bench variance workspace.
 Writes benchmark_data.json under the bench crb-run workspace.
 The judge step (--judge only) requires JUDGE_ANTHROPIC_API_KEY and uv.
@@ -210,7 +240,17 @@ if [[ -n "$(git -C "${GADFLY_DIR}" status --porcelain --untracked-files=all)" ]]
 fi
 
 SUBJECTS_TMP="$(mktemp "${TMPDIR:-/tmp}/gadfly-bench-subjects.XXXXXX")"
-trap 'rm -f "${SUBJECTS_TMP}"' EXIT
+QUOTA_DIR=""
+WATCH_PID=""
+# Under set -e a failing command here would replace the exit status, such as the 3 of a quota stop.
+cleanup() {
+    stop_quota_watch
+    rm -f "${SUBJECTS_TMP}"
+    if [[ -n "${QUOTA_DIR}" ]]; then
+        rm -rf "${QUOTA_DIR}"
+    fi
+}
+trap cleanup EXIT
 
 python3 - "${SCRIPT_DIR}/subjects.json" "${GADFLY_DIR}" "${BENCH_DIR}" "${SUBJECTS_TMP}" "${CANDIDATE_ID}" "${BENCH_PROMPT}" <<'PYEOF'
 import json, sys
@@ -235,12 +275,13 @@ PYEOF
 # ---------------------------------------------------------------------------
 # Build --case flags from cases.txt
 # ---------------------------------------------------------------------------
-mapfile -t CASES < "${CASES_FILE}"
+CASES=()
 CASE_ARGS=()
-for c in "${CASES[@]}"; do
+while read -r c; do
     [[ -z "${c}" ]] && continue
+    CASES+=("${c}")
     CASE_ARGS+=(--case "${c}")
-done
+done < "${CASES_FILE}"
 
 # Pilot and large manifests each contain a subset of the 16 cases.
 # run_variance.py filters --case ids against the loaded manifest, so passing
@@ -255,15 +296,33 @@ export RUN_LABEL
 # ---------------------------------------------------------------------------
 # run_one_arm: run_variance.py for one subject across both manifests
 # ---------------------------------------------------------------------------
+# manifest_holds MANIFEST CASE...: whether the manifest holds any of the cases. run_variance.py
+# exits non-zero when none of its --case ids is in the manifest.
+manifest_holds() {
+    python3 -c '
+import json, sys
+from pathlib import Path
+ids = {c["id"] for c in json.loads(Path(sys.argv[1]).read_text()).get("cases", [])}
+sys.exit(0 if ids & set(sys.argv[2:]) else 1)
+' "${BENCH_DIR}/$1" "${@:2}"
+}
+
 run_one_arm() {
     local subject_id="$1"
     local config_dir="$2"
     local runs="$3"
+    local rc
 
     echo "=== arm: ${subject_id} (config: ${config_dir}) ===" >&2
 
     for manifest in "${MANIFESTS[@]}"; do
+        if ! manifest_holds "${manifest}" "${CASES[@]}"; then
+            echo "--- manifest: ${manifest}: none of the listed cases, skipped ---" >&2
+            continue
+        fi
+        quota_stopped && report_quota_stop "${runs}" "${CASES[@]}"
         echo "--- manifest: ${manifest} ---" >&2
+        rc=0
         CLAUDE_CONFIG_DIR="${config_dir}" python3 "${HARNESS}/run_variance.py" \
             --subjects "${SUBJECTS_TMP}" \
             --subject "${subject_id}" \
@@ -271,8 +330,94 @@ run_one_arm() {
             --workers "${BENCH_WORKERS}" \
             --manifest "${manifest}" \
             --skip-complete \
-            "${CASE_ARGS[@]}"
+            "${CASE_ARGS[@]}" || rc=$?
+        if (( rc != 0 )); then
+            quota_stopped && report_quota_stop "${runs}" "${CASES[@]}"
+            exit "${rc}"
+        fi
     done
+}
+
+# ---------------------------------------------------------------------------
+# Quota stop (BENCH_QUOTA_STOP)
+# ---------------------------------------------------------------------------
+ARM_SUBJECTS=("${CANDIDATE_ID}")
+[[ "${BENCH_ARMS}" == "both" ]] && ARM_SUBJECTS=("gadfly-baseline-68c6c35" "${ARM_SUBJECTS[@]}")
+
+# stop_runs PID: stop the harness that PID started, and the launchers it started. The harness is
+# frozen first, so it starts no new launcher while they are stopped. Each launcher stops its
+# review when it gets SIGTERM.
+stop_runs() {
+    local rv
+    for rv in $(pgrep -P "$1" -f run_variance.py || true); do
+        kill -STOP "${rv}" 2>/dev/null || continue
+        pkill -TERM -P "${rv}" 2>/dev/null || true
+        kill -TERM "${rv}" 2>/dev/null || true
+        kill -CONT "${rv}" 2>/dev/null || true
+    done
+}
+
+start_quota_watch() {
+    [[ -z "${BENCH_QUOTA_STOP:-}" ]] && return 0
+    QUOTA_DIR="$(mktemp -d "${TMPDIR:-/tmp}/gadfly-bench-quota.XXXXXX")"
+    local main_pid=$$
+    echo "Quota stop at weekly ${BENCH_QUOTA_STOP}, read from ${GADFLY_BENCH_RUNS}" >&2
+    (
+        trap - EXIT
+        while :; do
+            if reading="$(python3 "${SCRIPT_DIR}/quota.py" check --runs-dir "${GADFLY_BENCH_RUNS}" \
+                    --limit "${BENCH_QUOTA_STOP}")"; then
+                echo "${reading}" > "${QUOTA_DIR}/stopped"
+                stop_runs "${main_pid}"
+                exit 0
+            fi
+            sleep "${BENCH_QUOTA_POLL:-60}"
+        done
+    ) &
+    WATCH_PID=$!
+}
+
+stop_quota_watch() {
+    if [[ -n "${WATCH_PID}" ]]; then
+        kill "${WATCH_PID}" 2>/dev/null || true
+    fi
+    WATCH_PID=""
+}
+
+quota_stopped() {
+    [[ -n "${QUOTA_DIR}" && -f "${QUOTA_DIR}/stopped" ]]
+}
+
+resume_command() {
+    if [[ -n "${_BENCH_RESUME:-}" ]]; then
+        echo "${_BENCH_RESUME}"
+        return
+    fi
+    local parts=() v
+    for v in BENCH_DIR BENCH_ARMS BENCH_MODEL BENCH_PROMPT BENCH_WORKERS BENCH_QUOTA_STOP \
+             BASELINE_CONFIG_DIR CANDIDATE_CONFIG_DIR; do
+        [[ -n "${!v:-}" ]] && parts+=("${v}=$(printf '%q' "${!v}")")
+    done
+    [[ -n "${BENCH_CASES:-}" ]] && parts+=("BENCH_CASES=$(printf '%q' "${CASES_FILE}")")
+    parts+=("$(printf '%q' "${SCRIPT_DIR}/run.sh")")
+    (( ${#ORIG_ARGS[@]} )) && parts+=("${ORIG_ARGS[@]}")
+    echo "${parts[*]}"
+}
+
+# report_quota_stop RUNS CASE...: say what is missing and how to resume, then exit 3.
+report_quota_stop() {
+    local runs="$1"
+    shift
+    local case_args=() subject_args=() c s
+    for c in "$@"; do case_args+=(--case "${c}"); done
+    for s in "${ARM_SUBJECTS[@]}"; do subject_args+=(--subject "${s}"); done
+    echo "=== STOPPED AT THE QUOTA LIMIT ===" >&2
+    echo "run.sh: $(cat "${QUOTA_DIR}/stopped")" >&2
+    python3 "${SCRIPT_DIR}/quota.py" missing --bench-dir "${BENCH_DIR}" --runs "${runs}" \
+        "${subject_args[@]}" "${case_args[@]}" >&2 || true
+    echo "The runs are resumable. When the weekly window allows, run:" >&2
+    echo "  $(resume_command)" >&2
+    exit 3
 }
 
 # ---------------------------------------------------------------------------
@@ -290,12 +435,7 @@ if [ "${DRY_RUN}" = "1" ]; then
     # Find the manifest that holds the dry-run case.
     DRY_MANIFEST=""
     for manifest in "${MANIFESTS[@]}"; do
-        if python3 -c "
-import json, sys
-from pathlib import Path
-mf = json.load(open(Path(sys.argv[1]) / sys.argv[2]))
-sys.exit(0 if sys.argv[3] in {c['id'] for c in mf.get('cases', [])} else 1)
-" "${BENCH_DIR}" "${manifest}" "${DRY_CASE}"; then
+        if manifest_holds "${manifest}" "${DRY_CASE}"; then
             DRY_MANIFEST="${manifest}"
             break
         fi
@@ -305,6 +445,7 @@ sys.exit(0 if sys.argv[3] in {c['id'] for c in mf.get('cases', [])} else 1)
         exit 1
     fi
 
+    start_quota_watch
     declare -A ARM_START ARM_END
     DRY_ARMS=("${CANDIDATE_ID}:${CANDIDATE_CONFIG_DIR}")
     [[ "${BENCH_ARMS}" == "both" ]] && DRY_ARMS=("gadfly-baseline-68c6c35:${BASELINE_CONFIG_DIR}" "${DRY_ARMS[@]}")
@@ -319,6 +460,7 @@ sys.exit(0 if sys.argv[3] in {c['id'] for c in mf.get('cases', [])} else 1)
                 --runs 1 \
                 --manifest "${DRY_MANIFEST}" \
                 "${DRY_CASE_ARGS[@]}"; then
+            quota_stopped && report_quota_stop 1 "${DRY_CASE}"
             echo "run.sh: DRY RUN FAIL: run_variance.py failed for ${subj}" >&2
             exit 1
         fi
@@ -392,16 +534,23 @@ fi
 # Full run: dry run first, then all cases
 # ---------------------------------------------------------------------------
 echo "Running dry run before full sweep..." >&2
-"${BASH_SOURCE[0]}" --dry-run || {
+# A dry run stopped at the quota names this full run as the command to resume.
+dry_rc=0
+_BENCH_RESUME="$(resume_command)" "${BASH_SOURCE[0]}" --dry-run || dry_rc=$?
+if (( dry_rc == 3 )); then
+    exit 3
+elif (( dry_rc != 0 )); then
     echo "run.sh: dry run failed — aborting full run." >&2
     exit 1
-}
+fi
 
 echo "=== FULL RUN ===" >&2
+start_quota_watch
 if [[ "${BENCH_ARMS}" == "both" ]]; then
     run_one_arm "gadfly-baseline-68c6c35" "${BASELINE_CONFIG_DIR}" 3
 fi
 run_one_arm "${CANDIDATE_ID}" "${CANDIDATE_CONFIG_DIR}" 3
+stop_quota_watch
 
 # ---------------------------------------------------------------------------
 # Export, judge, and score
