@@ -461,7 +461,8 @@ with open(bench / "calls.jsonl", "a") as log:
                           "model": os.environ.get("BENCH_MODEL"),
                           "config": os.environ.get("CLAUDE_CONFIG_DIR"),
                           "type40": shutil.which("type40"),
-                          "runs_store": os.environ.get("GADFLY_BENCH_RUNS")}) + "\\n")
+                          "runs_store": os.environ.get("GADFLY_BENCH_RUNS"),
+                          "judge_key_seen": "JUDGE_ANTHROPIC_API_KEY" in os.environ}) + "\\n")
 for case in cases:
     out = bench / "evals/.workspace/variance" / subject / case / "delegated"
     out.mkdir(parents=True, exist_ok=True)
@@ -532,6 +533,11 @@ class TestArmSelection(unittest.TestCase):
             self.assertEqual(call["model"], "anthropic/claude-sonnet-5-5")
             self.assertTrue(call["prompt"].endswith("Run an in-depth review with multiple agents."), call)
             self.assertTrue(call["config"].endswith("cand-cfg"), call)
+
+    def test_reviews_never_see_the_judge_key(self):
+        _, calls = self._run(BENCH_ARMS="candidate", JUDGE_ANTHROPIC_API_KEY="not-a-real-key")
+        for call in calls:
+            self.assertFalse(call["judge_key_seen"], call)
 
     def test_harness_launches_through_the_bench_shim(self):
         _, calls = self._run(BENCH_ARMS="candidate")

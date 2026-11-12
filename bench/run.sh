@@ -129,6 +129,10 @@ fi
 
 # Never bill per token.
 unset EVAL_ANTHROPIC_API_KEY
+# The judge key goes to the judge alone. Every review this script starts would
+# otherwise inherit it, and a review agent can read its environment.
+_JUDGE_KEY="${JUDGE_ANTHROPIC_API_KEY:-}"
+unset JUDGE_ANTHROPIC_API_KEY
 unset GADFLY_OVERLAY
 
 # ---------------------------------------------------------------------------
@@ -422,12 +426,12 @@ if [[ -z "${RUN_JUDGE:-}" ]]; then
 fi
 # crb_judge.py --label reads from bench crb-run workspace.
 echo "=== JUDGE ===" >&2
-if [[ -z "${JUDGE_ANTHROPIC_API_KEY:-}" ]]; then
+if [[ -z "${_JUDGE_KEY}" ]]; then
     echo "run.sh: --judge needs JUDGE_ANTHROPIC_API_KEY in the shell. Set it with: read -rs JUDGE_ANTHROPIC_API_KEY && export JUDGE_ANTHROPIC_API_KEY" >&2
     exit 1
 fi
 echo "Command: uv run --with openai python ${HARNESS}/crb_judge.py --label ${RUN_LABEL} --transport anthropic" >&2
-(cd "${BENCH_DIR}" && uv run --with openai python "${HARNESS}/crb_judge.py" \
+(cd "${BENCH_DIR}" && JUDGE_ANTHROPIC_API_KEY="${_JUDGE_KEY}" uv run --with openai python "${HARNESS}/crb_judge.py" \
     --label "${RUN_LABEL}" \
     --transport anthropic)
 
