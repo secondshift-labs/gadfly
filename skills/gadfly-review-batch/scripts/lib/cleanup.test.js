@@ -18,11 +18,11 @@ const porcelain = [
   'detached',
   'locked claude agent agent-0b7e (pid 4242)',
   '',
-  'worktree /home/me/orca/workspaces/platform-v2/review-ap-1084',
+  'worktree /home/me/orca/workspaces/platform-v2/review-wa-1084',
   'HEAD 4444444444444444444444444444444444444444',
-  'branch refs/heads/review-ap-1084',
+  'branch refs/heads/review-wa-1084',
   '',
-  'worktree /home/me/orca/workspaces/platform-v2/review-ap-1090',
+  'worktree /home/me/orca/workspaces/platform-v2/review-wa-1090',
   'HEAD 5555555555555555555555555555555555555555',
   'detached',
   '',
@@ -82,7 +82,7 @@ test('each guard keeps the tree and says why', () => {
   assert.strictEqual(keepReason({ ...clean, dirty: true }, ctx), 'uncommitted changes');
   assert.match(keepReason({ ...clean, reachable: false }, ctx), /lose a commit/);
   assert.match(keepReason({ ...clean, inUse: '991' }, ctx), /pid 991/);
-  assert.match(keepReason(clean, { ...ctx, reviewWorking: 'ap#1084 review' }), /review agent is working/);
+  assert.match(keepReason(clean, { ...ctx, reviewWorking: 'wa#1084 review' }), /review agent is working/);
   assert.strictEqual(keepReason({ ...clean, mtimeMs: ctx.nowMs - 20 * 60000 }, ctx), 'modified 20m ago');
 });
 

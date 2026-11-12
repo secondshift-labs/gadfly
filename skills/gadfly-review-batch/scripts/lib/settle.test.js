@@ -258,19 +258,19 @@ test('a monitoring pane is neither failed nor stopped, and counts as having work
 
 test('pickupOutcome: an agent row past booting is a started agent', () => {
   for (const s of ['working', 'monitoring', 'blocked', 'interrupted']) assert.deepEqual(pickupOutcome(s, []), { started: true });
-  assert.equal(pickupOutcome('unknown', [' 󰉋 …/review-ap-1087   review-ap-1087 $', 'mise all tools are installed']), null);
+  assert.equal(pickupOutcome('unknown', [' 󰉋 …/review-wa-1087   review-wa-1087 $', 'mise all tools are installed']), null);
   assert.equal(pickupOutcome('idle', []), null);
 });
 
 test('pickupOutcome: a failed setup reports the last line it printed', () => {
   const tail = [
-    ' 󰉋 …/review-ip-1087   review-ip-1087 $',
+    ' 󰉋 …/review-ot-1087   review-ot-1087 $',
     'Installing dependencies…',
     'npm ERR! code ERESOLVE',
     'npm ERR! ERESOLVE could not resolve',
     '',
     'review-batch: setup failed (exit 1)',
-    ' 󰉋 …/review-ip-1087   review-ip-1087 $',
+    ' 󰉋 …/review-ot-1087   review-ot-1087 $',
   ];
   assert.deepEqual(pickupOutcome('unknown', tail), { setupFailed: 'npm ERR! ERESOLVE could not resolve' });
   assert.deepEqual(pickupOutcome('unknown', ['review-batch: setup failed (exit 2)']), { setupFailed: '(the setup printed nothing)' });

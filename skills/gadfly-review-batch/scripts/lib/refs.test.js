@@ -22,7 +22,7 @@ test('a path that looks like a URL but is not does not silently parse', () => {
 
 test('the qualified forms need their #', () => {
   assert.deepEqual(parseRef('o/r#12', CWD), { repo: 'o/r', number: 12 });
-  assert.deepEqual(parseRef('design-system#271', CWD), { repo: 'acme/design-system', number: 271 });
+  assert.deepEqual(parseRef('ui-kit#271', CWD), { repo: 'acme/ui-kit', number: 271 });
   assert.ok(parseRef('o/r12', CWD).error);
 });
 
@@ -32,7 +32,7 @@ test('bare numbers mean the repo you are standing in', () => {
   // Outside a clone there is nothing to resolve against, and guessing would
   // review a stranger's PR number in whatever repo sorted first.
   assert.ok(parseRef('803', null).error);
-  assert.ok(parseRef('design-system#271', null).error);
+  assert.ok(parseRef('ui-kit#271', null).error);
 });
 
 test('PR URLs parse, with or without scheme and trailing junk', () => {
@@ -75,9 +75,9 @@ test('a bare repo#N resolves from a clone when the cwd is not one', () => {
   // The batch is launched from the directory that HOLDS the clones, which is
   // not itself a clone — `gh repo view` answers nothing there, so without the
   // clone search every `repo#N` is refused.
-  const resolve = (name) => (name === 'api-platform' ? 'acme/api-platform' : null);
-  assert.deepEqual(parseRef('api-platform#865', null, resolve), {
-    repo: 'acme/api-platform',
+  const resolve = (name) => (name === 'web-app' ? 'acme/web-app' : null);
+  assert.deepEqual(parseRef('web-app#865', null, resolve), {
+    repo: 'acme/web-app',
     number: 865,
   });
   assert.ok(parseRef('no-such-repo#1', null, resolve).error);
@@ -87,9 +87,9 @@ test('the cwd still wins over the clone search', () => {
   // Inside a clone the owner is already known, and the search is filesystem
   // work for an answer that is in hand.
   let called = 0;
-  const resolve = () => { called += 1; return 'someone-else/design-system'; };
-  assert.deepEqual(parseRef('design-system#271', CWD, resolve), {
-    repo: 'acme/design-system',
+  const resolve = () => { called += 1; return 'someone-else/ui-kit'; };
+  assert.deepEqual(parseRef('ui-kit#271', CWD, resolve), {
+    repo: 'acme/ui-kit',
     number: 271,
   });
   assert.equal(called, 0);
@@ -106,14 +106,14 @@ const { clonesOf, clonesNamed } = require('./refs.js');
 
 test('clonesOf finds a clone two levels down by its origin, not its path', () => {
   const orca = [
-    { dir: '/home/me/projects/api-platform', slug: 'acme/api-platform' },
+    { dir: '/home/me/projects/web-app', slug: 'acme/web-app' },
     { dir: '/home/me/projects', slug: null },
-    { dir: '/home/me/forks/api-platform', slug: 'fork-acme/api-platform' },
+    { dir: '/home/me/forks/web-app', slug: 'fork-acme/web-app' },
   ];
-  assert.deepStrictEqual(clonesOf(orca, 'acme/api-platform'), ['/home/me/projects/api-platform']);
-  assert.deepStrictEqual(clonesOf(orca, 'acme/core-platform'), []);
-  assert.deepStrictEqual(clonesNamed(orca, 'api-platform').map((c) => c.slug), [
-    'acme/api-platform',
-    'fork-acme/api-platform',
+  assert.deepStrictEqual(clonesOf(orca, 'acme/web-app'), ['/home/me/projects/web-app']);
+  assert.deepStrictEqual(clonesOf(orca, 'acme/mobile-client'), []);
+  assert.deepStrictEqual(clonesNamed(orca, 'web-app').map((c) => c.slug), [
+    'acme/web-app',
+    'fork-acme/web-app',
   ]);
 });

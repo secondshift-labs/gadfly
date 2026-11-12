@@ -13,7 +13,7 @@ function tabLabelFor(repo, number, overrides = {}) {
   return `${repoAbbrev(repo, overrides)}#${number}`;
 }
 
-// Initials of the hyphen-separated segments: `api-platform` is `ap`. Two repos
+// Initials of the hyphen-separated segments: `web-app` is `wa`. Two repos
 // whose initials agree would share a label, so one of them takes a label from
 // the overlay's `batch/abbrev.json`. The label MUST NOT depend on which PRs are
 // in the batch, or a repo's label moves from run to run.

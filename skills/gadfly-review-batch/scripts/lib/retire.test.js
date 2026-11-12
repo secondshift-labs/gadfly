@@ -9,10 +9,10 @@ const nowMs = 10 * HOUR;
 const ctx = { nowMs, minIdleMs: HOUR };
 
 test('prOfReviewName reads the PR number of a review worktree name only', () => {
-  assert.strictEqual(prOfReviewName('review-ap-795'), 795);
+  assert.strictEqual(prOfReviewName('review-wa-795'), 795);
   assert.strictEqual(prOfReviewName('review-lw-12'), 12);
-  assert.strictEqual(prOfReviewName('review-ap-795-old'), null);
-  assert.strictEqual(prOfReviewName('feat-review-ap-795'), null);
+  assert.strictEqual(prOfReviewName('review-wa-795-old'), null);
+  assert.strictEqual(prOfReviewName('feat-review-wa-795'), null);
   assert.strictEqual(prOfReviewName('review-on-push'), null);
   assert.strictEqual(prOfReviewName('agent-a3f9c1'), null);
 });

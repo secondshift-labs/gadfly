@@ -25,33 +25,13 @@ const {
 } = require('./placement.js');
 
 test('the tab label carries the repo, so two repos\' #37 stay apart on the board', () => {
-  assert.equal(tabLabelFor('acme/design-system', 268), 'ds#268');
-  assert.equal(tabLabelFor('acme/api-platform', '795'), 'ap#795');
-});
-
-test('no two repos in a typical batch abbreviate alike', () => {
-  // The pooled workspace rests on this: one tab strip holds every repo's
-  // reviews, so two repos whose initials agree produce one label for two PRs
-  // and nothing detects it. The invariant is that the live set stays
-  // collision-free, which fails the day a colliding repo lands.
-  const repos = [
-    'api-platform', 'claude-review-benchmark', 'core-platform', 'data-platform',
-    'design-system', 'employee-platform', 'github-actions-library', 'infra-platform',
-    'loupe-probe', 'micro-backend-abigail-connect', 'micro-backend-creator-discovery',
-    'test-platform', 'acme-marketplace', 'knowledge-kit',
-    'open-design', 'shared-tools',
-  ];
-  const seen = new Map();
-  for (const name of repos) {
-    const abbrev = repoAbbrev(`acme/${name}`);
-    assert.ok(!seen.has(abbrev), `${name} and ${seen.get(abbrev)} both abbreviate to '${abbrev}'`);
-    seen.set(abbrev, name);
-  }
+  assert.equal(tabLabelFor('acme/ui-kit', 268), 'uk#268');
+  assert.equal(tabLabelFor('acme/web-app', '795'), 'wa#795');
 });
 
 test('the repo abbreviation is the segment initials, and does not depend on the batch', () => {
-  assert.equal(repoAbbrev('acme/core-platform'), 'cp');
-  assert.equal(repoAbbrev('acme/micro-backend-abigail-connect'), 'mbac');
+  assert.equal(repoAbbrev('acme/mobile-client'), 'mc');
+  assert.equal(repoAbbrev('acme/media-batch-asset-cache'), 'mbac');
   // A single-segment name has no initials to take, so it keeps a stable stem.
   assert.equal(repoAbbrev('acme/loupe'), 'lou');
   // A dotted clone agrees with what the worktree path strips.
@@ -114,17 +94,17 @@ test('a live agent wins over a worktree whose only live terminal is a plain shel
 });
 
 test('the worktree name carries the repo, so two repos\' #37 get two worktrees', () => {
-  assert.equal(worktreeNameFor('acme/design-system', 271), 'review-ds-271');
-  assert.equal(worktreeNameFor('acme/api-platform', 271), 'review-ap-271');
+  assert.equal(worktreeNameFor('acme/ui-kit', 271), 'review-uk-271');
+  assert.equal(worktreeNameFor('acme/web-app', 271), 'review-wa-271');
 });
 
 test('an earlier round\'s worktree is found by repo and name, not by name alone', () => {
   const wts = [
-    { repoId: 'r1', path: '/o/ws/ap/review-ap-9' },
-    { repoId: 'r2', path: '/o/ws/other/review-ap-9' },
+    { repoId: 'r1', path: '/o/ws/wa/review-wa-9' },
+    { repoId: 'r2', path: '/o/ws/other/review-wa-9' },
   ];
-  assert.equal(findWorktree(wts, 'r2', 'review-ap-9').path, '/o/ws/other/review-ap-9');
-  assert.equal(findWorktree(wts, 'r1', 'review-ap-10'), null);
+  assert.equal(findWorktree(wts, 'r2', 'review-wa-9').path, '/o/ws/other/review-wa-9');
+  assert.equal(findWorktree(wts, 'r1', 'review-wa-10'), null);
 });
 
 test('an agent in a live worktree is a collision whether or not it is busy', () => {

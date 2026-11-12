@@ -1,6 +1,6 @@
 # The per-PR prompt
 
-One file per PR in the wave, at `<prompt-dir>/<tabLabel>.md` with the `#` written as `-` (`ap#795` → `ap-795.md`). The skeleton below is the section order Step 4 prescribes; the skill's own prose says *why* each section is there, and that judgment is not in here.
+One file per PR in the wave, at `<prompt-dir>/<tabLabel>.md` with the `#` written as `-` (`wa#795` → `wa-795.md`). The skeleton below is the section order Step 4 prescribes; the skill's own prose says *why* each section is there, and that judgment is not in here.
 
 Fill every angle-bracketed slot from the plan's entry for that PR, and `<review_cmd>` from the plan's top-level `review_cmd`. Write the Hand-off section only in loupe mode, when the plan's top-level `loupe` is non-null: outside it there is no pane to hand off to, and the review command's own flow decides where the review lands. Otherwise drop a section only when its source field is empty — `overlaps`, `neighbors` and `descendants` can all be legitimately empty, and an empty heading spends a line saying nothing. Keep the result to what changes that agent's behavior: a prompt that recites the whole batch buries the two lines that set its scope.
 

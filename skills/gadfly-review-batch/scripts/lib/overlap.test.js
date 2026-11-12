@@ -18,7 +18,7 @@ const {
 
 // The shape that motivated the skill: two repos, one stack of four with two
 // unrequested PRs buried in the middle, and a cross-repo ticket family.
-const AP_OPEN = [
+const WA_OPEN = [
   { number: 795, headRefName: 'feat/DEF-518-toast-mfe', baseRefName: 'main', title: 'DEF-518 provide the toast helper' },
   { number: 796, headRefName: 'feat/DEF-518-toast-bi', baseRefName: 'feat/DEF-518-toast-mfe', title: 'DEF-518 cut every toast over' },
   { number: 800, headRefName: 'feat/GHI-846-post-scoping', baseRefName: 'feat/DEF-518-toast-bi', title: 'GHI-846 scope added posts' },
@@ -26,7 +26,7 @@ const AP_OPEN = [
   { number: 802, headRefName: 'feat/GHI-846-stale-indicator', baseRefName: 'feat/GHI-846-loadall-gate', title: 'GHI-846 flag stale reports' },
   { number: 803, headRefName: 'feat/GHI-846-in-segment-modal', baseRefName: 'feat/GHI-846-stale-indicator', title: 'GHI-846 rebuild the modal' },
 ];
-const DS_OPEN = [
+const UK_OPEN = [
   { number: 268, headRefName: 'feat/DEF-519-toast-link-actions', baseRefName: 'main', title: 'DEF-519 add link actions' },
   { number: 269, headRefName: 'feat/DEF-520-select-option-groups', baseRefName: 'feat/DEF-519-toast-link-actions', title: 'DEF-520 group options' },
   { number: 271, headRefName: 'feat/DEF-522-test-selector-contract', baseRefName: 'main', title: 'DEF-522 test selector contract' },
@@ -62,7 +62,7 @@ test('the project corpus is learned from branch names', () => {
 });
 
 test('a stack edge is base-ref-equals-head-ref, not a name match', () => {
-  const edges = stackEdges(AP_OPEN);
+  const edges = stackEdges(WA_OPEN);
   assert.deepEqual(edges.find((e) => e.child === 796), { parent: 795, child: 796 });
   assert.equal(edges.find((e) => e.child === 795), undefined, '#795 sits on main, so it has no parent');
 });
@@ -82,7 +82,7 @@ test('a default-branch or fork head is never a stack parent', () => {
 });
 
 test('lineage exposes the PRs between two batch members', () => {
-  const chain = lineage(803, AP_OPEN).map((l) => l.number);
+  const chain = lineage(803, WA_OPEN).map((l) => l.number);
   assert.deepEqual(chain, [795, 796, 800, 801, 802, 803]);
   // A queue shows #803 next to #800; diffing #803 against #800's head makes the
   // agent report #801's and #802's code as this PR's.
@@ -92,10 +92,10 @@ test('lineage exposes the PRs between two batch members', () => {
 test('descendants expose the children a batch never asked about', () => {
   // Reviewing #796 alone: `overlaps` is empty, `lineage` looks down at #795,
   // and nothing says four PRs are already stacked on this head.
-  assert.deepEqual(descendants(796, AP_OPEN).map((d) => d.number), [800, 801, 802, 803]);
-  assert.deepEqual(descendants(803, AP_OPEN), [], 'top of the stack has none');
-  assert.deepEqual(descendants(271, DS_OPEN), [], 'a PR off main with nothing on it');
-  assert.deepEqual(descendants(268, DS_OPEN).map((d) => d.number), [269]);
+  assert.deepEqual(descendants(796, WA_OPEN).map((d) => d.number), [800, 801, 802, 803]);
+  assert.deepEqual(descendants(803, WA_OPEN), [], 'top of the stack has none');
+  assert.deepEqual(descendants(271, UK_OPEN), [], 'a PR off main with nothing on it');
+  assert.deepEqual(descendants(268, UK_OPEN).map((d) => d.number), [269]);
 });
 
 test('descendants flatten a branching stack, breadth first', () => {
@@ -122,36 +122,36 @@ test('shared files are the intersection, sorted', () => {
 
 test('overlaps are symmetric and name the reason', () => {
   const batch = [
-    { ref: 'o/ap#795', repo: 'o/ap', number: 795, title: AP_OPEN[0].title, headRefName: AP_OPEN[0].headRefName, files: ['toast.js'] },
-    { ref: 'o/ap#796', repo: 'o/ap', number: 796, title: AP_OPEN[1].title, headRefName: AP_OPEN[1].headRefName, files: ['toast.js', 'bi.vue'] },
-    { ref: 'o/ds#268', repo: 'o/ds', number: 268, title: DS_OPEN[0].title, headRefName: DS_OPEN[0].headRefName, files: ['toast.vue'] },
+    { ref: 'o/wa#795', repo: 'o/wa', number: 795, title: WA_OPEN[0].title, headRefName: WA_OPEN[0].headRefName, files: ['toast.js'] },
+    { ref: 'o/wa#796', repo: 'o/wa', number: 796, title: WA_OPEN[1].title, headRefName: WA_OPEN[1].headRefName, files: ['toast.js', 'bi.vue'] },
+    { ref: 'o/uk#268', repo: 'o/uk', number: 268, title: UK_OPEN[0].title, headRefName: UK_OPEN[0].headRefName, files: ['toast.vue'] },
   ];
-  const { overlaps } = buildOverlaps(batch, { 'o/ap': AP_OPEN, 'o/ds': DS_OPEN });
+  const { overlaps } = buildOverlaps(batch, { 'o/wa': WA_OPEN, 'o/uk': UK_OPEN });
 
   const kinds = (ref) => overlaps.get(ref).map((o) => `${o.kind}:${o.other}`).sort();
-  assert.ok(kinds('o/ap#796').includes('stack-parent:o/ap#795'));
-  assert.ok(kinds('o/ap#795').includes('stack-child:o/ap#796'));
-  assert.ok(kinds('o/ap#795').includes('same-ticket:o/ap#796'), 'both carry DEF-518');
-  assert.ok(kinds('o/ap#795').includes('shared-files:o/ap#796'), 'both edit toast.js');
+  assert.ok(kinds('o/wa#796').includes('stack-parent:o/wa#795'));
+  assert.ok(kinds('o/wa#795').includes('stack-child:o/wa#796'));
+  assert.ok(kinds('o/wa#795').includes('same-ticket:o/wa#796'), 'both carry DEF-518');
+  assert.ok(kinds('o/wa#795').includes('shared-files:o/wa#796'), 'both edit toast.js');
   // The cross-repo edge no other signal finds: different repos, no shared key.
-  assert.ok(kinds('o/ds#268').includes('ticket-family:o/ap#795'));
-  assert.equal(overlaps.get('o/ds#268').filter((o) => o.kind === 'shared-files').length, 0, 'file overlap is same-repo only');
+  assert.ok(kinds('o/uk#268').includes('ticket-family:o/wa#795'));
+  assert.equal(overlaps.get('o/uk#268').filter((o) => o.kind === 'shared-files').length, 0, 'file overlap is same-repo only');
 });
 
-// The pair that got past every edge above it: ap#865 (ABC-439) calls cp#37
+// The pair that got past every edge above it: wa#865 (ABC-439) calls mc#37
 // (ABC-340), two halves of one feature 99 ticket numbers apart. Reading the
 // titles caught it; nothing in the graph did.
 test('same project in two repos is a candidate edge, however far apart the tickets', () => {
   const batch = [
-    { ref: 'o/ap#865', repo: 'o/ap', number: 865, title: 'ABC-439 call the channel endpoint', headRefName: 'feat/ABC-439-channels' },
-    { ref: 'o/cp#37', repo: 'o/cp', number: 37, title: 'ABC-340 serve brand channels', headRefName: 'feat/ABC-340-channels-api' },
+    { ref: 'o/wa#865', repo: 'o/wa', number: 865, title: 'ABC-439 call the channel endpoint', headRefName: 'feat/ABC-439-channels' },
+    { ref: 'o/mc#37', repo: 'o/mc', number: 37, title: 'ABC-340 serve brand channels', headRefName: 'feat/ABC-340-channels-api' },
   ];
-  const { overlaps } = buildOverlaps(batch, { 'o/ap': [], 'o/cp': [] }, new Set(['ABC']));
+  const { overlaps } = buildOverlaps(batch, { 'o/wa': [], 'o/mc': [] }, new Set(['ABC']));
 
   // Widening ticketFamily to a gap of 99 would make every ABC pair an edge.
   assert.deepEqual(ticketFamily(['ABC-439'], ['ABC-340']), [], 'still out of the family window');
-  assert.deepEqual(overlaps.get('o/ap#865'), [{ kind: 'cross-repo-project', other: 'o/cp#37', projects: ['ABC'] }]);
-  assert.deepEqual(overlaps.get('o/cp#37'), [{ kind: 'cross-repo-project', other: 'o/ap#865', projects: ['ABC'] }]);
+  assert.deepEqual(overlaps.get('o/wa#865'), [{ kind: 'cross-repo-project', other: 'o/mc#37', projects: ['ABC'] }]);
+  assert.deepEqual(overlaps.get('o/mc#37'), [{ kind: 'cross-repo-project', other: 'o/wa#865', projects: ['ABC'] }]);
 });
 
 test('the cross-repo candidate never competes with a stronger edge', () => {
@@ -159,47 +159,47 @@ test('the cross-repo candidate never competes with a stronger edge', () => {
 
   // Same repo: shared-files, stack and family already own the pair.
   const inRepo = buildOverlaps(
-    [same(1, 'ap', 'ABC-439 a', 'feat/ABC-439-a'), same(2, 'ap', 'ABC-340 b', 'feat/ABC-340-b')],
-    { 'o/ap': [] },
+    [same(1, 'wa', 'ABC-439 a', 'feat/ABC-439-a'), same(2, 'wa', 'ABC-340 b', 'feat/ABC-340-b')],
+    { 'o/wa': [] },
     new Set(['ABC']),
   ).overlaps;
-  assert.deepEqual(inRepo.get('o/ap#1'), [], 'cross-repo only — within one repo this is just two tickets');
+  assert.deepEqual(inRepo.get('o/wa#1'), [], 'cross-repo only — within one repo this is just two tickets');
 
   // Cross-repo but already linked by a shared key: one bullet, the stronger one.
   const keyed = buildOverlaps(
-    [same(1, 'ap', 'ABC-439 a', 'feat/ABC-439-a'), same(2, 'cp', 'ABC-439 b', 'feat/ABC-439-b')],
-    { 'o/ap': [], 'o/cp': [] },
+    [same(1, 'wa', 'ABC-439 a', 'feat/ABC-439-a'), same(2, 'mc', 'ABC-439 b', 'feat/ABC-439-b')],
+    { 'o/wa': [], 'o/mc': [] },
     new Set(['ABC']),
   ).overlaps;
-  assert.deepEqual(keyed.get('o/ap#1').map((e) => e.kind), ['same-ticket']);
+  assert.deepEqual(keyed.get('o/wa#1').map((e) => e.kind), ['same-ticket']);
 
   // Cross-repo, different projects: no candidate at all.
   const unrelated = buildOverlaps(
-    [same(1, 'ap', 'ABC-439 a', 'feat/ABC-439-a'), same(2, 'cp', 'DEF-12 b', 'feat/DEF-12-b')],
-    { 'o/ap': [], 'o/cp': [] },
+    [same(1, 'wa', 'ABC-439 a', 'feat/ABC-439-a'), same(2, 'mc', 'DEF-12 b', 'feat/DEF-12-b')],
+    { 'o/wa': [], 'o/mc': [] },
     new Set(['ABC', 'DEF']),
   ).overlaps;
-  assert.deepEqual(unrelated.get('o/ap#1'), []);
+  assert.deepEqual(unrelated.get('o/wa#1'), []);
 });
 
 test('the shared project prefixes are reported, and a PR with no ticket has none', () => {
-  const a = { repo: 'o/ap', tickets: ['ABC-439', 'DEF-12'] };
-  const b = { repo: 'o/cp', tickets: ['DEF-900', 'ABC-340'] };
+  const a = { repo: 'o/wa', tickets: ['ABC-439', 'DEF-12'] };
+  const b = { repo: 'o/mc', tickets: ['DEF-900', 'ABC-340'] };
   assert.deepEqual(crossRepoProject(a, b), ['ABC', 'DEF']);
-  assert.deepEqual(crossRepoProject(a, { ...b, repo: 'o/ap' }), [], 'same repo');
-  assert.deepEqual(crossRepoProject(a, { repo: 'o/cp', tickets: [] }), []);
+  assert.deepEqual(crossRepoProject(a, { ...b, repo: 'o/wa' }), [], 'same repo');
+  assert.deepEqual(crossRepoProject(a, { repo: 'o/mc', tickets: [] }), []);
 });
 
 test('waves go bottom-of-stack first and respect the cap', () => {
-  const batch = [795, 796, 800, 803].map((n) => ({ ref: `o/ap#${n}`, repo: 'o/ap', number: n }));
-  const waved = assignWaves(batch, { 'o/ap': AP_OPEN }, 2);
+  const batch = [795, 796, 800, 803].map((n) => ({ ref: `o/wa#${n}`, repo: 'o/wa', number: n }));
+  const waved = assignWaves(batch, { 'o/wa': WA_OPEN }, 2);
   assert.deepEqual(waved.map((p) => p.number), [795, 796, 800, 803]);
   assert.deepEqual(waved.map((p) => p.wave), [1, 1, 2, 2]);
 });
 
 test('a PR whose base is not an open PR still gets a wave', () => {
-  const batch = [{ ref: 'o/ds#271', repo: 'o/ds', number: 271 }];
-  assert.deepEqual(assignWaves(batch, { 'o/ds': DS_OPEN }, 4).map((p) => p.wave), [1]);
+  const batch = [{ ref: 'o/uk#271', repo: 'o/uk', number: 271 }];
+  assert.deepEqual(assignWaves(batch, { 'o/uk': UK_OPEN }, 4).map((p) => p.wave), [1]);
 });
 
 // The case that motivated neighbours: one PR launched alone, with its ticket
@@ -214,18 +214,18 @@ const ABC_OPEN = [
   { number: 700, headRefName: 'chore/bump-deps', baseRefName: 'main', title: 'bump deps', author: 'bot' },
 ];
 const ABC_PROJECTS = new Set(['ABC']);
-const ABC_BATCH = [{ ref: 'o/ap#759', repo: 'o/ap', number: 759, title: 'ABC-351 consent modal', headRefName: 'feat/ABC-351-consent-modal' }];
+const ABC_BATCH = [{ ref: 'o/wa#759', repo: 'o/wa', number: 759, title: 'ABC-351 consent modal', headRefName: 'feat/ABC-351-consent-modal' }];
 
 test('a batch of one still sees its ticket siblings outside the batch', () => {
   // `overlaps` pairs batch members against each other, so a one-PR batch has
   // none — and the PRs that decide this review's lane were invisible.
-  const { keyed, overlaps } = buildOverlaps(ABC_BATCH, { 'o/ap': ABC_OPEN }, ABC_PROJECTS);
-  assert.deepEqual(overlaps.get('o/ap#759'), []);
+  const { keyed, overlaps } = buildOverlaps(ABC_BATCH, { 'o/wa': ABC_OPEN }, ABC_PROJECTS);
+  assert.deepEqual(overlaps.get('o/wa#759'), []);
 
-  const got = buildNeighbors(keyed, { 'o/ap': ABC_OPEN }, ABC_PROJECTS);
-  assert.deepEqual(got.get('o/ap#759').map((n) => `${n.kind} ${n.ref}`).sort(), [
-    'same-ticket o/ap#758',
-    'ticket-family o/ap#755',
+  const got = buildNeighbors(keyed, { 'o/wa': ABC_OPEN }, ABC_PROJECTS);
+  assert.deepEqual(got.get('o/wa#759').map((n) => `${n.kind} ${n.ref}`).sort(), [
+    'same-ticket o/wa#758',
+    'ticket-family o/wa#755',
   ]);
 });
 
@@ -233,18 +233,18 @@ test('the family window is the same 4 out of batch as in it', () => {
   // ABC-334 is 17 tickets from ABC-351, which is not one push spread across
   // adjacent tickets — widening the window to reach it would loosen every
   // in-batch edge too.
-  const { keyed } = buildOverlaps(ABC_BATCH, { 'o/ap': ABC_OPEN }, ABC_PROJECTS);
-  const refs = buildNeighbors(keyed, { 'o/ap': ABC_OPEN }, ABC_PROJECTS).get('o/ap#759').map((n) => n.ref);
-  assert.ok(!refs.includes('o/ap#654'), 'ABC-334 is not in ABC-351\'s family');
-  assert.ok(!refs.includes('o/ap#656'), 'ABC-335 is not in ABC-351\'s family');
+  const { keyed } = buildOverlaps(ABC_BATCH, { 'o/wa': ABC_OPEN }, ABC_PROJECTS);
+  const refs = buildNeighbors(keyed, { 'o/wa': ABC_OPEN }, ABC_PROJECTS).get('o/wa#759').map((n) => n.ref);
+  assert.ok(!refs.includes('o/wa#654'), 'ABC-334 is not in ABC-351\'s family');
+  assert.ok(!refs.includes('o/wa#656'), 'ABC-335 is not in ABC-351\'s family');
 });
 
 test('a neighbour carries what the prompt needs to name it', () => {
-  const got = buildNeighbors(...[buildOverlaps(ABC_BATCH, { 'o/ap': ABC_OPEN }, ABC_PROJECTS).keyed, { 'o/ap': ABC_OPEN }, ABC_PROJECTS]);
-  const sibling = got.get('o/ap#759').find((n) => n.ref === 'o/ap#758');
+  const got = buildNeighbors(...[buildOverlaps(ABC_BATCH, { 'o/wa': ABC_OPEN }, ABC_PROJECTS).keyed, { 'o/wa': ABC_OPEN }, ABC_PROJECTS]);
+  const sibling = got.get('o/wa#759').find((n) => n.ref === 'o/wa#758');
   assert.deepEqual(sibling, {
     kind: 'same-ticket',
-    ref: 'o/ap#758',
+    ref: 'o/wa#758',
     title: 'ABC-351 drawer root route',
     author: 'sam',
     tickets: ['ABC-351'],
@@ -254,28 +254,28 @@ test('a neighbour carries what the prompt needs to name it', () => {
 test('a PR in the batch is never its own neighbour, and nor is a skipped one', () => {
   // A skipped PR already has an agent or a draft on it, so calling it
   // "nobody is reviewing this" would be a lie the prompt acts on.
-  const { keyed } = buildOverlaps(ABC_BATCH, { 'o/ap': ABC_OPEN }, ABC_PROJECTS);
-  const got = buildNeighbors(keyed, { 'o/ap': ABC_OPEN }, ABC_PROJECTS, new Set(['o/ap#759', 'o/ap#758']));
-  const refs = got.get('o/ap#759').map((n) => n.ref);
-  assert.ok(!refs.includes('o/ap#759'));
-  assert.ok(!refs.includes('o/ap#758'));
+  const { keyed } = buildOverlaps(ABC_BATCH, { 'o/wa': ABC_OPEN }, ABC_PROJECTS);
+  const got = buildNeighbors(keyed, { 'o/wa': ABC_OPEN }, ABC_PROJECTS, new Set(['o/wa#759', 'o/wa#758']));
+  const refs = got.get('o/wa#759').map((n) => n.ref);
+  assert.ok(!refs.includes('o/wa#759'));
+  assert.ok(!refs.includes('o/wa#758'));
 });
 
 test('a ticketless neighbour is not an edge', () => {
-  const { keyed } = buildOverlaps(ABC_BATCH, { 'o/ap': ABC_OPEN }, ABC_PROJECTS);
-  const refs = buildNeighbors(keyed, { 'o/ap': ABC_OPEN }, ABC_PROJECTS).get('o/ap#759').map((n) => n.ref);
-  assert.ok(!refs.includes('o/ap#700'), 'a dependency bump shares nothing');
+  const { keyed } = buildOverlaps(ABC_BATCH, { 'o/wa': ABC_OPEN }, ABC_PROJECTS);
+  const refs = buildNeighbors(keyed, { 'o/wa': ABC_OPEN }, ABC_PROJECTS).get('o/wa#759').map((n) => n.ref);
+  assert.ok(!refs.includes('o/wa#700'), 'a dependency bump shares nothing');
 });
 
 test('neighbours reach across repos the batch never touches', () => {
-  // The `--neighbors` case: an api-platform PR whose paired backend PR
+  // The `--neighbors` case: a web-app PR whose paired backend PR
   // lives in a repo with nothing in the batch.
-  const { keyed } = buildOverlaps(ABC_BATCH, { 'o/ap': ABC_OPEN }, ABC_PROJECTS);
+  const { keyed } = buildOverlaps(ABC_BATCH, { 'o/wa': ABC_OPEN }, ABC_PROJECTS);
   const got = buildNeighbors(keyed, {
-    'o/ap': ABC_OPEN,
-    'o/cp': [{ number: 87, headRefName: 'feat/ABC-351-consent-api', baseRefName: 'main', title: 'ABC-351 consent API', author: 'dana' }],
+    'o/wa': ABC_OPEN,
+    'o/mc': [{ number: 87, headRefName: 'feat/ABC-351-consent-api', baseRefName: 'main', title: 'ABC-351 consent API', author: 'dana' }],
   }, ABC_PROJECTS);
-  assert.ok(got.get('o/ap#759').some((n) => n.ref === 'o/cp#87' && n.kind === 'same-ticket'));
+  assert.ok(got.get('o/wa#759').some((n) => n.ref === 'o/mc#87' && n.kind === 'same-ticket'));
 });
 
 test('a neighbour that shares a key is not also reported as family', () => {
@@ -285,8 +285,8 @@ test('a neighbour that shares a key is not also reported as family', () => {
     { number: 759, headRefName: 'feat/ABC-334-a', baseRefName: 'main', title: 'ABC-334 a', author: 'alice' },
     { number: 760, headRefName: 'feat/ABC-334-b', baseRefName: 'main', title: 'ABC-334 ABC-336 b', author: 'sam' },
   ];
-  const batch = [{ ref: 'o/ap#759', repo: 'o/ap', number: 759, title: 'ABC-334 a', headRefName: 'feat/ABC-334-a' }];
-  const { keyed } = buildOverlaps(batch, { 'o/ap': open }, ABC_PROJECTS);
-  const got = buildNeighbors(keyed, { 'o/ap': open }, ABC_PROJECTS);
-  assert.deepEqual(got.get('o/ap#759').map((n) => `${n.kind} ${n.ref}`), ['same-ticket o/ap#760']);
+  const batch = [{ ref: 'o/wa#759', repo: 'o/wa', number: 759, title: 'ABC-334 a', headRefName: 'feat/ABC-334-a' }];
+  const { keyed } = buildOverlaps(batch, { 'o/wa': open }, ABC_PROJECTS);
+  const got = buildNeighbors(keyed, { 'o/wa': open }, ABC_PROJECTS);
+  assert.deepEqual(got.get('o/wa#759').map((n) => `${n.kind} ${n.ref}`), ['same-ticket o/wa#760']);
 });
