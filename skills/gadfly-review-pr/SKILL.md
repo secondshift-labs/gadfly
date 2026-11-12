@@ -153,7 +153,7 @@ Per `<root>/core/references/stack-and-checklists.md`, which lists the `checklist
 
 Read the repo's written conventions per `<root>/core/references/repo-standards.md`, plus the PR description and commit messages for intent. Note whether changed source files have matching test changes — context for the reviewer, not reassurance: tests written in the same change as the code they cover are not independent evidence. Then resolve the linked ticket (Step 5.5).
 
-**The clone is not the review tree.** Step 3's `cd` lands the clone at whatever ref it was left on, so a standards file or a workflow read from cwd may describe code this PR has rewritten. Every file read in this step MUST come from the PR head:
+**The clone is not the review tree.** Step 3's `cd` lands the clone at whatever ref it was left on, so a standards file or a workflow read from cwd may describe code this PR has rewritten. Every file read in this step MUST come from the PR head, except standards files, which `repo-standards.md` reads at the PR's base:
 
 ```bash
 git fetch origin "pull/$PR_NUM/head"      # updates FETCH_HEAD only; moves no ref in this checkout
