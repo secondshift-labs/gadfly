@@ -1,5 +1,12 @@
 # Changelog
 
+## [3.3.0](https://github.com/eriksaulnier/gadfly/compare/v3.2.0...v3.3.0) (2026-11-12)
+
+
+### Features
+
+* **batch:** port stack-aware reviews, dispatcher nesting and overlay labels ([cf4c867](https://github.com/eriksaulnier/gadfly/commit/cf4c867f3ce75948bd3e93468f5b403d1dcbcea0))
+
 ## [3.2.0](https://github.com/eriksaulnier/gadfly/compare/v3.1.1...v3.2.0) (2026-11-09)
 
 

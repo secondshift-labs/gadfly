@@ -1,6 +1,6 @@
 {
   "name": "gadfly",
-  "version": "3.2.0",
+  "version": "3.3.0",
   "description": "Code review for local changes, pull requests, whole repositories, and batches of PRs, with lens reviewers and a verifier panel.",
   "author": {
     "name": "Erik Saulnier"
