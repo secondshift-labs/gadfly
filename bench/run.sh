@@ -368,9 +368,13 @@ start_quota_watch() {
             if reading="$(python3 "${SCRIPT_DIR}/quota.py" check --runs-dir "${GADFLY_BENCH_RUNS}" \
                     --limit "${BENCH_QUOTA_STOP}")"; then
                 echo "${reading}" > "${QUOTA_DIR}/stopped"
-                stop_runs "${main_pid}"
-                exit 0
+                break
             fi
+            sleep "${BENCH_QUOTA_POLL:-60}"
+        done
+        # Keep stopping: a harness that started just as the limit was read is stopped on the next pass.
+        while :; do
+            stop_runs "${main_pid}"
             sleep "${BENCH_QUOTA_POLL:-60}"
         done
     ) &
@@ -452,6 +456,7 @@ if [ "${DRY_RUN}" = "1" ]; then
     for arm_info in "${DRY_ARMS[@]}"; do
         subj="${arm_info%%:*}"
         cfgdir="${arm_info##*:}"
+        quota_stopped && report_quota_stop 1 "${DRY_CASE}"
         echo "--- dry run: ${subj} ---" >&2
         ARM_START[${subj}]="$(date +%s)"
         if ! CLAUDE_CONFIG_DIR="${cfgdir}" python3 "${HARNESS}/run_variance.py" \

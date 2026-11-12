@@ -216,6 +216,18 @@ class TestCancel(LaunchCase):
         self.fail("the review kept running after the launcher was stopped")
 
 
+class TestEventStoreFailure(LaunchCase):
+    def test_an_unwritable_store_stops_the_run_before_the_review_starts(self):
+        self.runs.mkdir()
+        self.runs.chmod(0o500)
+        self.addCleanup(self.runs.chmod, 0o700)
+        proc = self.launch(events_text=events())
+        self.assertNotEqual(proc.returncode, 0)
+        # A review started before the failure would write its log a moment later.
+        __import__("time").sleep(2)
+        self.assertFalse(self.log.exists(), "the review started")
+
+
 class TestLiveEvents(LaunchCase):
     # bench/quota.py reads the weekly quota from a running review's events, so they MUST reach
     # the run store before the review ends.

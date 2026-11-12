@@ -190,6 +190,10 @@ def main(argv):
         args += ["--json-schema", json.dumps(req["schema"])]
     args.append(req["prompt"])
 
+    # Each event reaches the run store as it arrives, so bench/quota.py can read the weekly
+    # quota while the review runs. The file opens before the review starts, so a store that
+    # cannot take it stops the run before it spends anything.
+    events_file = (runs / f"{run_id}.events.jsonl").open("w")
     proc = subprocess.Popen(args, cwd=req["cwd"], env=scrubbed(os.environ),
                             stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                             stderr=subprocess.PIPE, text=True, start_new_session=True)
@@ -216,24 +220,26 @@ def main(argv):
     # The init event names the run's key source before the first model call. A subscription
     # run reports "none". Any other source would bill per token, so the run stops there.
     key_source, lines = None, []
-    # Each event reaches the run store as it arrives, so bench/quota.py can read the weekly
-    # quota while the review runs.
-    events_file = (runs / f"{run_id}.events.jsonl").open("w")
-    for line in proc.stdout:
-        lines.append(line)
-        events_file.write(line)
-        events_file.flush()
-        if key_source is not None:
-            continue
-        try:
-            event = json.loads(line)
-        except json.JSONDecodeError:
-            continue
-        if isinstance(event, dict) and event.get("type") == "system" and event.get("subtype") == "init":
-            key_source = str(event.get("apiKeySource"))
-            if key_source != "none":
-                kill(proc)
-                break
+    try:
+        for line in proc.stdout:
+            lines.append(line)
+            events_file.write(line)
+            events_file.flush()
+            if key_source is not None:
+                continue
+            try:
+                event = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            if isinstance(event, dict) and event.get("type") == "system" and event.get("subtype") == "init":
+                key_source = str(event.get("apiKeySource"))
+                if key_source != "none":
+                    kill(proc)
+                    break
+    except BaseException:
+        # The review runs in its own session, so a failed write here would otherwise leave it running.
+        kill(proc)
+        raise
     proc.wait()
     timer.cancel()
     drain.join(timeout=5)
