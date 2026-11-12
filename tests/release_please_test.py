@@ -42,7 +42,14 @@ class TestReleasePleaseBump(unittest.TestCase):
         self.pkg = release_please_dir()
         self.assertTrue((self.pkg / "build" / "src").is_dir(), f"no release-please build at {self.pkg}")
         self.root = Path(tempfile.mkdtemp()) / "tree"
-        shutil.copytree(REPO, self.root, ignore=shutil.ignore_patterns(".git", "node_modules", "__pycache__"))
+        # Only tracked files: an ignored local file, such as a binary drop, is not part of the release.
+        tracked = subprocess.run(["git", "-C", str(REPO), "ls-files", "-z"], capture_output=True,
+                                 text=True, check=True).stdout.split("\0")
+        for rel in filter(None, tracked):
+            src = REPO / rel
+            if src.is_file():
+                (self.root / rel).parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(src, self.root / rel)
         self.addCleanup(shutil.rmtree, self.root.parent)
 
     def bump(self):
