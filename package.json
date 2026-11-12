@@ -3,7 +3,7 @@
   "version": "3.3.0",
   "description": "Code review for local changes, pull requests, whole repositories, and batches of PRs, with lens reviewers and a verifier panel.",
   "license": "MIT",
-  "repository": "github:eriksaulnier/gadfly",
+  "repository": "github:secondshift-labs/gadfly",
   "keywords": [
     "pi-package",
     "skills",

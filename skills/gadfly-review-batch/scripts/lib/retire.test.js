@@ -19,19 +19,19 @@ test('prOfReviewName reads the PR number of a review worktree name only', () => 
 
 test('loupeState reads only this PR\'s runs, by round', () => {
   const runs = [
-    { ref: 'eriksaulnier/loupe#93@1', state: 'published' },
-    { ref: 'eriksaulnier/loupe#93@2', state: 'published' },
-    { ref: 'eriksaulnier/loupe#94@1', state: 'ready' },
-    { ref: 'eriksaulnier/loupe:local#93', state: 'returned' },
-    { ref: 'eriksaulnier/loupe#930@1', state: 'ready' },
+    { ref: 'secondshift-labs/loupe#93@1', state: 'published' },
+    { ref: 'secondshift-labs/loupe#93@2', state: 'published' },
+    { ref: 'secondshift-labs/loupe#94@1', state: 'ready' },
+    { ref: 'secondshift-labs/loupe:local#93', state: 'returned' },
+    { ref: 'secondshift-labs/loupe#930@1', state: 'ready' },
     { ref: 'other/loupe#93@1', state: 'ready' },
   ];
-  assert.strictEqual(loupeState(runs, 'eriksaulnier/loupe', 93), 'published');
-  assert.strictEqual(loupeState(runs, 'EriksAulnier/Loupe', 93), 'published');
-  assert.strictEqual(loupeState(runs, 'eriksaulnier/loupe', 94), 'unpublished');
-  assert.strictEqual(loupeState(runs, 'eriksaulnier/loupe', 95), 'none');
-  assert.strictEqual(loupeState([...runs, { ref: 'eriksaulnier/loupe#93@3', state: 'captured' }], 'eriksaulnier/loupe', 93), 'unpublished');
-  assert.strictEqual(loupeState(null, 'eriksaulnier/loupe', 93), 'none');
+  assert.strictEqual(loupeState(runs, 'secondshift-labs/loupe', 93), 'published');
+  assert.strictEqual(loupeState(runs, 'SecondShift-Labs/Loupe', 93), 'published');
+  assert.strictEqual(loupeState(runs, 'secondshift-labs/loupe', 94), 'unpublished');
+  assert.strictEqual(loupeState(runs, 'secondshift-labs/loupe', 95), 'none');
+  assert.strictEqual(loupeState([...runs, { ref: 'secondshift-labs/loupe#93@3', state: 'captured' }], 'secondshift-labs/loupe', 93), 'unpublished');
+  assert.strictEqual(loupeState(null, 'secondshift-labs/loupe', 93), 'none');
 });
 
 const rested = { state: 'done', interrupted: false, stateStartedAt: nowMs - 2 * HOUR };

@@ -24,7 +24,7 @@ The skill names differ by harness:
 ## Requirements
 
 - Every skill needs `git`.
-- `gadfly-review-pr` needs `gh`, authenticated with the `repo` and `read:org` scopes, plus `jq` and loupe 0.6.0 or later. Install loupe with `mise use -g github:eriksaulnier/loupe@latest`.
+- `gadfly-review-pr` needs `gh`, authenticated with the `repo` and `read:org` scopes, plus `jq` and loupe 0.6.0 or later. Install loupe with `mise use -g github:secondshift-labs/loupe@latest`.
 - `gadfly-review-batch` needs Claude Code, Orca with its CLI on `PATH`, `gh`, `node`, and `jq`. Each repository in the batch MUST be an Orca repo.
 - In Claude Code, reviewers run on Opus and verifiers on Sonnet. A team review's Correctness lens asks for Fable, and falls back to Opus where Fable is unavailable. Codex takes its models from `harnesses/codex/models.toml`.
 
@@ -32,14 +32,14 @@ Each skill checks its own prerequisites at its first step, and stops with the mi
 
 ## Install
 
-gadfly is a private repository. Each harness clones it with your git credentials, so you MUST have read access to `eriksaulnier/gadfly` over SSH or through `gh auth setup-git`.
+gadfly is a private repository. Each harness clones it with your git credentials, so you MUST have read access to `secondshift-labs/gadfly` over SSH or through `gh auth setup-git`.
 
-Pin a release tag. The [Releases page](https://github.com/eriksaulnier/gadfly/releases) lists each tag that release-please cut, with its notes. `CHANGELOG.md` covers every release, including 3.0.0 and 3.1.0, which have no Releases entry. The examples below use `vX.Y.Z` for the tag.
+Pin a release tag. The [Releases page](https://github.com/secondshift-labs/gadfly/releases) lists each tag that release-please cut, with its notes. `CHANGELOG.md` covers every release, including 3.0.0 and 3.1.0, which have no Releases entry. The examples below use `vX.Y.Z` for the tag.
 
 ### Claude Code
 
 ```
-/plugin marketplace add eriksaulnier/gadfly#vX.Y.Z
+/plugin marketplace add secondshift-labs/gadfly#vX.Y.Z
 /plugin install gadfly@gadfly
 ```
 
@@ -52,7 +52,7 @@ To try a local checkout, run `/plugin marketplace add /path/to/gadfly`, then `/p
 ### Codex
 
 ```
-codex plugin marketplace add eriksaulnier/gadfly --ref vX.Y.Z
+codex plugin marketplace add secondshift-labs/gadfly --ref vX.Y.Z
 codex plugin add gadfly@gadfly
 ```
 
@@ -62,7 +62,7 @@ Codex reads `.agents/plugins/marketplace.json`. `gadfly-review-batch` stops at i
 
 ```
 pi install npm:pi-subagents
-pi install git:github.com/eriksaulnier/gadfly@vX.Y.Z
+pi install git:github.com/secondshift-labs/gadfly@vX.Y.Z
 ```
 
 The skills spawn package agents, so `pi-subagents` MUST be installed. To move to a new tag, run `pi remove` with the old source, then `pi install` with the new one. `gadfly-review-batch` stops at its first step in Pi.
