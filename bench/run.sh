@@ -204,7 +204,7 @@ if [[ -n "$(git -C "${GADFLY_DIR}" status --porcelain --untracked-files=all)" ]]
     exit 1
 fi
 
-SUBJECTS_TMP="$(mktemp /tmp/gadfly-bench-subjects.XXXXXX.json)"
+SUBJECTS_TMP="$(mktemp "${TMPDIR:-/tmp}/gadfly-bench-subjects.XXXXXX")"
 trap 'rm -f "${SUBJECTS_TMP}"' EXIT
 
 python3 - "${SCRIPT_DIR}/subjects.json" "${GADFLY_DIR}" "${BENCH_DIR}" "${SUBJECTS_TMP}" "${CANDIDATE_ID}" "${BENCH_PROMPT}" <<'PYEOF'
