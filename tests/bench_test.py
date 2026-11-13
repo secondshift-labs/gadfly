@@ -546,7 +546,7 @@ if __name__ == "__main__":
                               "launcher": os.environ.get("BENCH_LAUNCHER"),
                               "runs_store": os.environ.get("GADFLY_BENCH_RUNS"),
                               "judge_key_seen": "JUDGE_ANTHROPIC_API_KEY" in os.environ}) + "\\n")
-    if os.environ.get("STUB_HANG") and opt("--runs") == "3":
+    if os.environ.get("STUB_HANG") and opt("--runs") in ("3", "6"):
         # Stand in for a sweep that reaches the weekly limit. The launcher records the signal that stops it.
         store = Path(os.environ["GADFLY_BENCH_RUNS"])
         store.mkdir(parents=True, exist_ok=True)
@@ -602,7 +602,11 @@ class TestArmSelection(unittest.TestCase):
             json.dumps({"cases": [{"id": c} for c in large]}))
         self.bench = bench
         if rerun_label:
-            (bench / "evals" / ".workspace" / "crb-run" / rerun_label / "results").mkdir(parents=True)
+            first = bench / "evals" / ".workspace" / "crb-run" / rerun_label / "results"
+            first.mkdir(parents=True)
+            # The first label covered two cases, so the rerun scores those two.
+            (first / "benchmark_data.json").write_text(json.dumps(
+                {"https://example.com/pr/1#cal-com-10600": {}, "https://example.com/pr/2#keycloak-33832-pad": {}}))
         clean = {k: v for k, v in os.environ.items() if not k.startswith("BENCH_")}
         clean.update({"BENCH_DIR": str(bench), "XDG_STATE_HOME": str(tmp / "state"),
                       "BASELINE_CONFIG_DIR": str(tmp / "base-cfg"),
@@ -684,6 +688,19 @@ class TestArmSelection(unittest.TestCase):
         self.assertIn("--rerun", export_args)
         self.assertIn(f"crb-run/{label}/results", self.result.stderr)
         self.assertIn("--rerun-eval-dir", self.result.stderr)
+        first_cases = next(self.bench.glob("evals/.workspace/crb-run/gadfly-bench-*/results/first-cases.txt"))
+        self.assertIn(str(first_cases), self.result.stderr)
+        self.assertEqual(first_cases.read_text().split(), ["cal-com-10600", "keycloak-33832-pad"])
+
+    def test_a_quota_stop_in_a_rerun_resumes_the_rerun(self):
+        subset = Path(tempfile.mkdtemp()) / "cases.txt"
+        self.addCleanup(__import__("shutil").rmtree, subset.parent)
+        subset.write_text("keycloak-33832-pad\n")
+        label = "gadfly-bench-20260101-000000"
+        self._run(expect_ok=False, rerun_label=label, BENCH_ARMS="candidate", BENCH_CASES=str(subset),
+                  BENCH_RERUN=label, BENCH_QUOTA_STOP="0.85", BENCH_QUOTA_POLL="1", STUB_HANG="1")
+        self.assertEqual(self.result.returncode, 3, self.result.stderr)
+        self.assertIn(f"BENCH_RERUN={label}", self.result.stderr)
 
     def test_a_rerun_needs_its_first_label(self):
         subset = Path(tempfile.mkdtemp()) / "cases.txt"

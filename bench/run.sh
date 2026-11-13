@@ -188,8 +188,8 @@ unset GADFLY_OVERLAY
 
 if [[ -n "${BENCH_RERUN:-}" ]]; then
     FIRST_RESULTS="${BENCH_DIR}/evals/.workspace/crb-run/${BENCH_RERUN}/results"
-    if [[ ! -d "${FIRST_RESULTS}" ]]; then
-        echo "run.sh: BENCH_RERUN names no judged label: there is no ${FIRST_RESULTS}" >&2
+    if [[ ! -f "${FIRST_RESULTS}/benchmark_data.json" ]]; then
+        echo "run.sh: BENCH_RERUN names no judged label: there is no ${FIRST_RESULTS}/benchmark_data.json" >&2
         exit 2
     fi
 fi
@@ -427,7 +427,7 @@ resume_command() {
         return
     fi
     local parts=() v
-    for v in BENCH_DIR BENCH_ARMS BENCH_MODEL BENCH_PROMPT BENCH_WORKERS BENCH_QUOTA_STOP \
+    for v in BENCH_DIR BENCH_ARMS BENCH_MODEL BENCH_PROMPT BENCH_WORKERS BENCH_QUOTA_STOP BENCH_RERUN \
              BASELINE_CONFIG_DIR CANDIDATE_CONFIG_DIR; do
         [[ -n "${!v:-}" ]] && parts+=("${v}=$(printf '%q' "${!v}")")
     done
@@ -604,16 +604,22 @@ python3 "${SCRIPT_DIR}/export.py" \
     ${BENCH_RERUN:+--rerun}
 
 # Score by the D5 rule. A rerun scores the first label's results with the rerun's
-# runs 4 to 6 of each lost case, over every case in bench/cases.txt.
-score_args() {
+# runs 4 to 6 of each lost case, over the cases the first label exported.
+set_score_args() {
     local eval_dir="$1"
     if [[ -n "${BENCH_RERUN:-}" ]]; then
-        printf '%s\n' --eval-dir "${FIRST_RESULTS}/${2}" --rerun-eval-dir "${eval_dir}" \
-            --cases "${SCRIPT_DIR}/cases.txt"
+        local first_cases="${BENCH_DIR}/evals/.workspace/crb-run/${RUN_LABEL}/results/first-cases.txt"
+        mkdir -p "$(dirname "${first_cases}")"
+        python3 -c '
+import json, sys
+keys = json.load(open(sys.argv[1]))
+print("\n".join(k.rsplit("#", 1)[1] for k in keys))
+' "${FIRST_RESULTS}/benchmark_data.json" > "${first_cases}"
+        SCORE_ARGS=(--eval-dir "${FIRST_RESULTS}/${2}" --rerun-eval-dir "${eval_dir}" --cases "${first_cases}")
     else
-        printf '%s\n' --eval-dir "${eval_dir}" --cases "${CASES_FILE}"
+        SCORE_ARGS=(--eval-dir "${eval_dir}" --cases "${CASES_FILE}")
     fi
-    printf '%s\n' --bench-dir "${BENCH_DIR}" --candidate-id "${CANDIDATE_ID}"
+    SCORE_ARGS+=(--bench-dir "${BENCH_DIR}" --candidate-id "${CANDIDATE_ID}")
 }
 JUDGE_SLUG="$(python3 -c "
 import sys
@@ -624,7 +630,7 @@ slug = model.replace('/', '_') + '-batched-anthropic'
 print(slug)
 ")"
 EVAL_DIR="${BENCH_DIR}/evals/.workspace/crb-run/${RUN_LABEL}/results/${JUDGE_SLUG}"
-mapfile -t SCORE_ARGS < <(score_args "${EVAL_DIR}" "${JUDGE_SLUG}")
+set_score_args "${EVAL_DIR}" "${JUDGE_SLUG}"
 
 # Judge through the Anthropic API (requires JUDGE_ANTHROPIC_API_KEY). The judge
 # model is Claude, billed per token, so it runs only on an explicit --judge.
