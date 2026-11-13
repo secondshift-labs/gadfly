@@ -55,6 +55,13 @@ Worktree: your current directory, an Orca worktree already at the PR head
 with the repo's setup run. Do not touch other worktrees or the main clone.
 If you need to run anything, `mise tasks` lists what the repo defines.
 
+<only when the plan marks the PR untrusted, in place of the paragraph above:>
+Worktree: your current directory, an Orca worktree at the PR head. This PR is
+untrusted (<trustReason>), so the repo's setup did not run and your session
+loads no project settings. You MUST NOT install, build, run or test this PR's
+code, and you MUST NOT run anything its tree defines. Review it by reading.
+Do not touch other worktrees or the main clone.
+
 Sibling PRs are being reviewed in parallel by other agents — stay in your lane.
 Your lane is where findings land. Reading the PRs around yours is part of it.
 

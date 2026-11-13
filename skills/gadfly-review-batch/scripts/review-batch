@@ -50,6 +50,7 @@ const { parsePorcelain, subagentTrees, keepReason, cwdHolder } = require('./lib/
 const { closeStep, closeArgs } = require('./lib/closer.js');
 const { prOfReviewName, loupeState, tabKeepReason, retireKeepReason, branchKeepReason } = require('./lib/retire.js');
 const { DEFAULT_REVIEW_CMD, LOUPE_REVIEW_CMDS } = require('./lib/commands.js');
+const { prTrust, trustArgs } = require('./lib/trust.js');
 const { cloneRoots, prQueueBin, abbrevOverrides } = require('./lib/env.js');
 
 const DEFAULT_MAX = 4;
@@ -466,6 +467,8 @@ function plan(refs, opts) {
       'pr', 'view', String(number), '--repo', repo,
       '--json', 'number,title,author,headRefName,baseRefName,headRefOid,additions,deletions,changedFiles,isDraft,url',
     ]);
+    // `gh pr view` has no author association, so trust reads the REST pull.
+    const trust = prTrust(ghJson(['api', `repos/${repo}/pulls/${number}`]));
     const files = gh(['api', `repos/${repo}/pulls/${number}/files`, '--paginate', '--jq', '.[].filename'])
       .split('\n')
       .filter(Boolean);
@@ -511,6 +514,8 @@ function plan(refs, opts) {
       url: view.url,
       title: view.title,
       author: view.author?.login ?? null,
+      trusted: trust.trusted,
+      trustReason: trust.reason,
       headRefName: view.headRefName,
       baseRefName: view.baseRefName,
       headSha: view.headRefOid,
@@ -1356,6 +1361,7 @@ function launch(planPath, wave, opts) {
       '--prompt-file', prompts.get(pr.ref),
       '--tab-label', pr.tabLabel,
       ...stackArgs(pr),
+      ...trustArgs(pr),
       ...(opts.dryRun ? ['--dry-run'] : []),
     ];
     let out;
@@ -1377,6 +1383,7 @@ function launch(planPath, wave, opts) {
     }
     line.head_sha = pr.headSha;
     line.review_cmd = plan.review_cmd;
+    line.untrusted = pr.trusted !== true;
     // The record it replaces is from an earlier head or command, and leaving it
     // would have `wait` watch a superseded terminal.
     plan.launched = [...(plan.launched ?? []).filter((l) => l.ref !== pr.ref), line];
@@ -1385,7 +1392,8 @@ function launch(planPath, wave, opts) {
     // rename, because a crash mid-write would truncate the plan and lose the
     // terminal handles of agents that are already spending.
     writePlanFile(planPath, `${JSON.stringify(plan, null, 2)}\n`);
-    process.stdout.write(`${pr.ref}: ${line.terminal_handle} (${line.tab_label}, ${line.worktree})\n`);
+    const untrusted = line.untrusted ? ` — untrusted (${pr.trustReason ?? 'unknown'}): no setup, no project settings` : '';
+    process.stdout.write(`${pr.ref}: ${line.terminal_handle} (${line.tab_label}, ${line.worktree})${untrusted}\n`);
     opened.push(line);
   }
   if (opened.length && !opts.noConfirm && confirmPickup(opened)) process.exit(1);

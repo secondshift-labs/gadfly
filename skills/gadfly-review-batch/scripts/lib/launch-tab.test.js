@@ -12,8 +12,9 @@ const { spawnSync } = require('node:child_process');
 
 const SCRIPT = join(__dirname, '..', 'launch-tab');
 
-// `current` is what `orca worktree current --json` prints.
-function dryRun(current, extra = []) {
+// `current` is what `orca worktree current --json` prints, and `setup` the repo's
+// setup script that `orca repo show --json` reports.
+function dryRun(current, extra = [], setup = 'pnpm install') {
   const root = mkdtempSync(join(tmpdir(), 'launch-tab-'));
   const bin = join(root, 'bin');
   const repo = join(root, 'widget');
@@ -21,7 +22,8 @@ function dryRun(current, extra = []) {
   mkdirSync(join(repo, '.git'), { recursive: true });
   const prompt = join(root, 'wi-7.md');
   writeFileSync(prompt, 'review\n');
-  writeFileSync(join(bin, 'orca'), `#!/bin/sh\ncat <<'EOF'\n${JSON.stringify(current)}\nEOF\n`);
+  const repoShow = { ok: true, result: { repo: { hookSettings: { scripts: { setup } } } } };
+  writeFileSync(join(bin, 'orca'), `#!/bin/sh\nif [ "$1 $2" = "repo show" ]; then\ncat <<'EOF'\n${JSON.stringify(repoShow)}\nEOF\nelse\ncat <<'EOF'\n${JSON.stringify(current)}\nEOF\nfi\n`);
   chmodSync(join(bin, 'orca'), 0o755);
   const r = spawnSync(SCRIPT, [
     '--repo-root', repo, '--repo-id', 'r1', '--worktree-name', 'review-wi-7', '--pr', '7',
@@ -62,4 +64,24 @@ test('any other Orca refusal stops the launch, so a wave cannot split across par
   const r = dryRun({ ok: false, error: { code: 'runtime_unavailable', message: 'Orca is not running' } });
   assert.notEqual(r.status, 0);
   assert.match(r.stderr, /orca worktree current failed: Orca is not running/);
+});
+
+test('an untrusted PR skips the repo setup and starts claude without project settings', () => {
+  const r = dryRun(outside, ['--untrusted']);
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stdout, /untrusted PR: would skip the repo setup/);
+  assert.match(r.stdout, /claude --setting-sources user /);
+});
+
+test('a trusted PR runs the repo setup and claude with its usual settings', () => {
+  const r = dryRun(outside);
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stdout, /running the repo setup, then: (env \S+ )*claude "/);
+  assert.doesNotMatch(r.stdout, /setting-sources/);
+});
+
+test('a repo with no setup script says so', () => {
+  const r = dryRun(outside, [], '');
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stdout, /with no repo setup, running: /);
 });

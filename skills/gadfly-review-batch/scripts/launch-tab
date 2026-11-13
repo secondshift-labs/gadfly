@@ -10,7 +10,11 @@
 #                   --ref <owner/repo#n>
 #                   --wave <n> --prompt-file <path> --tab-label <label>
 #                   [--stack-pr <number>]... [--stack-base <branch>]
-#                   [--dry-run]
+#                   [--untrusted] [--dry-run]
+#
+# --untrusted marks a PR from a fork or an outside author. It skips the repo
+# setup and starts claude with user settings only, so nothing from the PR's
+# tree runs while the review is unattended.
 
 # `emulate` resets every option, so nounset MUST come after it or it is off.
 emulate -L zsh
@@ -20,6 +24,7 @@ die() { print -u2 "launch-tab: $1"; exit 1 }
 
 typeset -A arg
 dry_run=0
+untrusted=0
 stack_prs=()
 while (( $# )); do
   case $1 in
@@ -30,6 +35,7 @@ while (( $# )); do
       (( $# >= 2 )) || die "$1 needs a value"
       [[ $2 == <-> ]] || die "--stack-pr must be a PR number, got: $2"
       stack_prs+=($2); shift 2 ;;
+    --untrusted) untrusted=1; shift ;;
     --dry-run) dry_run=1; shift ;;
     *) die "unknown argument '$1'" ;;
   esac
@@ -58,7 +64,9 @@ orca_json() {
   print -r -- "$out"
 }
 
-cmd="claude \"\$(cat ${(q)prompt_file})\""
+settings=()
+(( untrusted )) && settings=(--setting-sources user)
+cmd="claude${settings:+ $settings} \"\$(cat ${(q)prompt_file})\""
 # Orca starts the terminal from its app's environment, not this shell's, so a
 # loupe store override set here would miss the agent and its run would land in a
 # store `loupe review` never reads.
@@ -88,9 +96,22 @@ fi
 # other, and a later round run from the child would close the loop.
 [[ ${dispatcher:t} == review-* ]] && dispatcher=
 
+# The setup is the repo's own, read from Orca now rather than copied here, so it
+# cannot drift from what Orca runs for any other worktree.
+shown_repo=$(orca_json repo show --repo id:$repo_id) || exit 1
+setup=$(print -r -- "$shown_repo" | jq -r '.result.repo.hookSettings.scripts.setup // empty')
+run_setup=0
+[[ -n $setup ]] && (( ! untrusted )) && run_setup=1
+
 if (( dry_run )); then
   print -r -- "would fetch pull/$pr/head and origin/$base${stack_prs:+, stack PRs ${(j:,:)stack_prs}}${arg[--stack-base]:+ and origin/${arg[--stack-base]}}, then ensure Orca worktree '$wt_name' in repo $repo_id at pull/$pr/head, nested under ${${dispatcher:+id:$dispatcher}:-$parent}"
-  print -r -- "would open terminal '$tab_label' running the repo setup, then: $cmd"
+  if (( run_setup )); then
+    print -r -- "would open terminal '$tab_label' running the repo setup, then: $cmd"
+  elif (( untrusted )); then
+    print -r -- "untrusted PR: would skip the repo setup and open terminal '$tab_label' running: $cmd"
+  else
+    print -r -- "would open terminal '$tab_label' with no repo setup, running: $cmd"
+  fi
   exit 0
 fi
 
@@ -160,13 +181,10 @@ nest_under=$parent
 orca_json worktree set --worktree id:$wt_id --display-name "$tab_label review" \
   --workspace-status in-review --comment "$ref" --parent-worktree $nest_under >/dev/null || exit 1
 
-# The setup is the repo's own, read from Orca now rather than copied here, so it
-# cannot drift from what Orca runs for any other worktree. It runs in a child
-# bash so its `set -e` cannot kill the terminal's shell, and `&&` means a setup
-# that fails leaves its error on screen instead of an agent on a broken tree.
-shown_repo=$(orca_json repo show --repo id:$repo_id) || exit 1
-setup=$(print -r -- "$shown_repo" | jq -r '.result.repo.hookSettings.scripts.setup // empty')
-if [[ -n $setup ]]; then
+# The setup runs in a child bash so its `set -e` cannot kill the terminal's
+# shell, and `&&` means a setup that fails leaves its error on screen instead of
+# an agent on a broken tree.
+if (( run_setup )); then
   # mktemp, not a fixed name: where TMPDIR is unset this is shared /tmp, and a
   # planted symlink or file there would be what bash runs.
   setup_file=$(mktemp "${TMPDIR:-/tmp}/review-batch-setup-$wt_name.XXXXXX") || die "cannot create a setup script file for $wt_name"

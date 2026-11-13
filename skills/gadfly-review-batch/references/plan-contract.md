@@ -24,6 +24,8 @@ What `scripts/review-batch plan` emits, and what each field is for. Read this wh
 
 Identity and size come straight from `gh pr view`: `ref`, `repo`, `repoRoot`, `number`, `url`, `title`, `author`, `headRefName`, `baseRefName`, `headSha`, `additions`, `deletions`, `changedFiles`.
 
+`trusted` and `trustReason` come from GitHub's REST pull (`gh api repos/<repo>/pulls/<n>`). A PR is trusted only when its head is in the base repository and its author is an `OWNER`, `MEMBER` or `COLLABORATOR`. Otherwise `trusted` is `false`, and `trustReason` is `fork`, `outside author (<association>)` or `unknown`.
+
 | field | meaning |
 |---|---|
 | `tickets` | keys parsed from the title *and* the branch name, because either alone misses cases. |
