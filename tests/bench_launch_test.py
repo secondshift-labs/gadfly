@@ -200,9 +200,14 @@ class TestCancel(LaunchCase):
                                  "--prompt", "p", "--json"], env=env,
                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         deadline = time.monotonic() + 20
-        while not self.log.exists() and time.monotonic() < deadline:
-            time.sleep(0.1)
-        child = json.loads(self.log.read_text())["pid"]
+        # The stub creates the log before json.dump fills it, so wait for whole JSON.
+        child = None
+        while child is None and time.monotonic() < deadline:
+            try:
+                child = json.loads(self.log.read_text())["pid"]
+            except (FileNotFoundError, json.JSONDecodeError):
+                time.sleep(0.1)
+        self.assertIsNotNone(child, "the stub never wrote its pid")
         proc.send_signal(signal.SIGTERM)
         proc.wait(timeout=20)
         deadline = time.monotonic() + 10
