@@ -131,8 +131,9 @@ create_from=$fetched
 nohooks=()
 (( untrusted )) && nohooks=(-c core.hooksPath=/dev/null)
 # A path trusted in an earlier round would let a shell load the PR's mise
-# config, hooks included. Called before the tree moves to the PR head. Where
-# mise is not on PATH here, nothing can have trusted the path through it.
+# config, hooks included. Called before the tree moves to the PR head, and again
+# after, for a config file only the PR head has. Where mise is not on PATH here,
+# nothing can have trusted the path through it.
 untrust_mise() {
   (( untrusted )) && (( $+commands[mise] )) || return 0
   mise trust --untrust -q $1 || die "cannot mark $1's mise config untrusted"
@@ -176,6 +177,7 @@ if [[ -n $existing ]]; then
   untrust_mise $worktree
   git -C $worktree $nohooks reset --hard -q $head_sha ||
     die "cannot move $worktree to pull/$pr/head"
+  untrust_mise $worktree
 else
   # `--setup skip` because the setup runs in the agent's own terminal below,
   # chained to it: Orca's setup terminal gives nothing to wait on, so an agent
@@ -188,6 +190,7 @@ else
   if (( untrusted )); then
     untrust_mise $worktree
     git -C $worktree $nohooks reset --hard -q $head_sha || die "cannot move $worktree to pull/$pr/head"
+    untrust_mise $worktree
   fi
   got=$(git -C $worktree rev-parse HEAD 2>/dev/null)
   [[ $got == $head_sha ]] || die "$worktree is at '$got', not pull/$pr/head ($head_sha)"
