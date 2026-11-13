@@ -11,6 +11,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -404,8 +405,8 @@ class TestExtraction(unittest.TestCase):
         self.assertEqual(result["systems"], ["packages", "packages/api", "packages/bus"])
 
     def test_negated_class_does_not_cross_folders(self):
-        self.assertIsNone(R.glob_regex("packages/a[!x]b").match("packages/a/b"))
-        self.assertIsNotNone(R.glob_regex("packages/a[!x]b").match("packages/ayb"))
+        self.assertFalse(R.glob_matcher("packages/a[!x]b").match("packages/a/b"))
+        self.assertTrue(R.glob_matcher("packages/a[!x]b").match("packages/ayb"))
 
     def test_deleted_workspaces_keep_their_systems(self):
         manifest = json.dumps({"workspaces": ["packages/*"]})
@@ -658,6 +659,57 @@ class TestLensFrontmatter(unittest.TestCase):
         with self.assertRaises(R.RouteError) as ctx:
             R.load_lenses([d])
         self.assertIn("bad.md", str(ctx.exception))
+
+
+class TestGlobLimits(unittest.TestCase):
+    """The reviewed repository supplies the workspace globs, so a bad one must fail as a RouteError."""
+
+    def assert_rejected(self, glob):
+        with self.assertRaises(R.RouteError) as ctx:
+            R.glob_matcher(glob)
+        self.assertIn(repr(glob), str(ctx.exception))
+
+    def test_bad_class_range(self):
+        self.assert_rejected("packages/[z-a]")
+
+    def test_empty_negated_class(self):
+        self.assert_rejected("packages/[!]x]")
+
+    def test_glob_over_the_length_cap(self):
+        self.assert_rejected("p" * (R.MAX_GLOB_LENGTH + 1))
+
+    def test_glob_at_the_length_cap_compiles(self):
+        self.assertTrue(R.glob_matcher("p" * R.MAX_GLOB_LENGTH).match("p" * R.MAX_GLOB_LENGTH))
+
+    def test_many_wildcards_still_match(self):
+        m = R.glob_matcher("products/*/apps/*/packages/*/plugins/*")
+        self.assertTrue(m.match("products/p/apps/a/packages/k/plugins/z"))
+        self.assertFalse(m.match("products/p/apps/a/packages/k/plugins"))
+
+    def test_globstar_stops_at_a_newline(self):
+        self.assertFalse(R.glob_matcher("packages/a**b").match("packages/a\nb"))
+        self.assertTrue(R.glob_matcher("packages/a**b").match("packages/a/x/b"))
+
+    def test_hostile_globs_match_in_linear_time(self):
+        # A backtracking regex takes hours on each of these.
+        cases = [
+            ("**/" * 60 + "x", "/".join(["a"] * 2000)),
+            ("a" + "**a" * 60 + "b", "a" * 4000),
+            ("a" + "*a" * 60 + "b", "a" * 4000),
+        ]
+        for glob, path in cases:
+            with self.subTest(glob=glob[:12]):
+                start = time.perf_counter()
+                self.assertFalse(R.glob_matcher(glob).match(path))
+                self.assertLess(time.perf_counter() - start, 2)
+
+    def test_cli_names_the_bad_glob(self):
+        manifest = json.dumps({"workspaces": ["packages/[z-a]"]})
+        root = repo_with({"package.json": manifest}, {"a.ts": lines(1)})
+        proc = subprocess.run([sys.executable, str(SCRIPT), "--base", "main", "--line"],
+                              cwd=root, capture_output=True, text=True)
+        self.assertEqual(proc.returncode, 2, proc.stderr)
+        self.assertIn("packages/[z-a]", proc.stderr)
 
 
 if __name__ == "__main__":

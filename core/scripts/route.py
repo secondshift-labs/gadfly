@@ -235,40 +235,114 @@ def workspace_patterns(tree):
     return out
 
 
-def glob_regex(glob):
-    """Turn a workspace glob into a regex.
+# The reviewed repository supplies the globs and the folders, so a glob is matched by a state set,
+# not a backtracking regex: the cost stays at glob length times folder length.
+MAX_GLOB_LENGTH = 200
+
+_ANY, _NOT_SLASH = object(), object()
+
+
+class GlobMatcher:
+    def __init__(self, glob):
+        self.edges, self.eps = [], []
+        self.start = cur = self._state()
+        i, n = 0, len(glob)
+        while i < n:
+            if glob.startswith("**/", i):
+                # Zero or more whole folders, each followed by a slash.
+                a, b = self._state(), self._state()
+                self.eps[cur].append(a)
+                self.edges[a].append((_NOT_SLASH, b))
+                self.edges[b] += [(_NOT_SLASH, b), ("/", a)]
+                cur, i = a, i + 3
+            elif glob.startswith("/**", i) and i + 3 == n:
+                # Zero or more whole folders, each after a slash.
+                a, b, c = self._state(), self._state(), self._state()
+                self.eps[cur].append(a)
+                self.edges[a].append(("/", b))
+                self.edges[b].append((_NOT_SLASH, c))
+                self.edges[c].append((_NOT_SLASH, c))
+                self.eps[c].append(a)
+                cur, i = a, i + 3
+            elif glob.startswith("**", i):
+                cur, i = self._loop(cur, _ANY), i + 2
+            elif glob[i] == "*":
+                cur, i = self._loop(cur, _NOT_SLASH), i + 1
+            elif glob[i] == "?":
+                cur, i = self._step(cur, _NOT_SLASH), i + 1
+            elif glob[i] == "[" and "]" in glob[i + 2:]:
+                j = glob.index("]", i + 2)
+                body = glob[i + 1:j]
+                if body.startswith("!"):
+                    body = "^" + body[1:]
+                try:
+                    cls = re.compile("[" + body.replace("\\", "\\\\") + "]")
+                except re.error as e:
+                    raise RouteError(f"bad workspace glob {glob!r}: {e}") from e
+                cur, i = self._step(cur, cls), j + 1
+            else:
+                cur, i = self._step(cur, glob[i]), i + 1
+        self.accept = cur
+
+    def _state(self):
+        self.edges.append([])
+        self.eps.append([])
+        return len(self.edges) - 1
+
+    def _step(self, cur, test):
+        nxt = self._state()
+        self.edges[cur].append((test, nxt))
+        return nxt
+
+    def _loop(self, cur, test):
+        nxt = self._state()
+        self.eps[cur].append(nxt)
+        self.edges[nxt].append((test, nxt))
+        return nxt
+
+    def _close(self, states):
+        # One shared visited set, so each state is expanded once per character.
+        seen, todo = set(states), list(states)
+        while todo:
+            for nxt in self.eps[todo.pop()]:
+                if nxt not in seen:
+                    seen.add(nxt)
+                    todo.append(nxt)
+        return seen
+
+    def match(self, path):
+        """Return whether the glob matches the whole path."""
+        live = self._close([self.start])
+        for ch in path:
+            hits = []
+            for st in live:
+                for test, to in self.edges[st]:
+                    if test is _ANY:
+                        # `**` stops at a newline, like a regex `.*` without re.S.
+                        ok = ch != "\n"
+                    elif test is _NOT_SLASH:
+                        ok = ch != "/"
+                    elif isinstance(test, str):
+                        ok = ch == test
+                    else:
+                        # A class never matches the folder separator, negated or not.
+                        ok = ch != "/" and test.match(ch) is not None
+                    if ok:
+                        hits.append(to)
+            if not hits:
+                return False
+            live = self._close(hits)
+        return self.accept in live
+
+
+def glob_matcher(glob):
+    """Turn a workspace glob into a GlobMatcher.
 
     `**` spans zero or more folders. `*`, `?`, and `[...]` stay inside one folder.
     """
-    out, i, n = [], 0, len(glob)
-    while i < n:
-        if glob.startswith("**/", i):
-            out.append("(?:[^/]+/)*")
-            i += 3
-        elif glob.startswith("/**", i) and i + 3 == n:
-            out.append("(?:/[^/]+)*")
-            i += 3
-        elif glob.startswith("**", i):
-            out.append(".*")
-            i += 2
-        elif glob[i] == "*":
-            out.append("[^/]*")
-            i += 1
-        elif glob[i] == "?":
-            out.append("[^/]")
-            i += 1
-        elif glob[i] == "[" and "]" in glob[i + 2:]:
-            j = glob.index("]", i + 2)
-            body = glob[i + 1:j]
-            if body.startswith("!"):
-                body = "^" + body[1:]
-            # A class never matches the folder separator, negated or not.
-            out.append("(?:(?!/)[" + body.replace("\\", "\\\\") + "])")
-            i = j + 1
-        else:
-            out.append(re.escape(glob[i]))
-            i += 1
-    return re.compile("".join(out) + r"\Z")
+    if len(glob) > MAX_GLOB_LENGTH:
+        raise RouteError(f"workspace glob {glob!r} is longer than {MAX_GLOB_LENGTH} characters")
+    return GlobMatcher(glob)
 
 
 def workspace_roots(*trees):
@@ -281,10 +355,10 @@ def workspace_roots(*trees):
         pats = workspace_patterns(tree) if tree else []
         if not pats:
             continue
-        compiled = [(glob_regex(g), m) for g, m in pats]
+        matchers = [(glob_matcher(g), m) for g, m in pats]
         for path in tree.paths():
             folder, _, name = path.rpartition("/")
-            if folder and any(name == m and rx.match(folder) for rx, m in compiled):
+            if folder and any(name == m and glob.match(folder) for glob, m in matchers):
                 roots.add(folder)
     return sorted(roots)
 
