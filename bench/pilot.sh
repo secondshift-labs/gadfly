@@ -34,18 +34,46 @@ if ! grep -qxF "${CASE}" "${SCRIPT_DIR}/cases.txt"; then
     echo "pilot.sh: ${CASE} is not in bench/cases.txt" >&2
     exit 2
 fi
+primary="$(realpath "${HOME}/.claude" 2>/dev/null || echo "${HOME}/.claude")"
+if [[ "$(realpath "${CANDIDATE_CONFIG_DIR}" 2>/dev/null || echo "${CANDIDATE_CONFIG_DIR}")" == "${primary}" ]]; then
+    echo "pilot.sh: ${CANDIDATE_CONFIG_DIR} is the primary Claude config folder; set CANDIDATE_CONFIG_DIR to an isolated folder" >&2
+    exit 1
+fi
+CANDIDATE_ID="$(BENCH_ARMS=candidate "${SCRIPT_DIR}/run.sh" --print-candidate-id)"
+
+# run_variance.py --runs N runs every missing run from 1 to N, so run N needs the runs before it.
+RUN_DIR="${BENCH_DIR}/evals/.workspace/variance/${CANDIDATE_ID}/${CASE}/delegated"
+for (( k = 1; k < RUN; k++ )); do
+    if [[ ! -f "${RUN_DIR}/run-${k}.json" ]]; then
+        echo "pilot.sh: ${CANDIDATE_ID} ${CASE} has no run ${k}; run it first, or this call would review more than once" >&2
+        exit 2
+    fi
+done
+if [[ -f "${RUN_DIR}/run-${RUN}.json" ]]; then
+    echo "pilot.sh: ${CANDIDATE_ID} ${CASE} run ${RUN} is already stored; no review started" >&2
+    line="$(python3 "${SCRIPT_DIR}/usage.py" --runs-dir "${GADFLY_BENCH_RUNS}" --subject "${CANDIDATE_ID}" \
+        --case "${CASE}" 2>/dev/null | grep "sandbox-${RUN}\"" | tail -1 || true)"
+    if [[ -n "${line}" ]]; then
+        echo "${line}"
+    else
+        echo "pilot.sh: no usage record for that run in ${GADFLY_BENCH_RUNS}" >&2
+    fi
+    exit 0
+fi
 if [[ -n "$(git -C "${GADFLY_DIR}" status --porcelain --untracked-files=all)" ]]; then
     echo "pilot.sh: the gadfly checkout has uncommitted or untracked files; the run is keyed by its commit" >&2
     exit 1
 fi
-CANDIDATE_ID="$(BENCH_ARMS=candidate "${SCRIPT_DIR}/run.sh" --print-candidate-id)"
 
 # The same settings bench/run.sh writes for the candidate arm.
 python3 - "${CANDIDATE_CONFIG_DIR}/settings.json" "${GADFLY_DIR}" <<'PYEOF'
 import json, sys, pathlib
 p, gadfly_dir = pathlib.Path(sys.argv[1]), sys.argv[2]
 s = json.loads(p.read_text()) if p.is_file() else {}
-s.setdefault("extraKnownMarketplaces", {})["gadfly"] = {"source": {"source": "directory", "path": gadfly_dir}}
+# A stale registration under the old marketplace name would load a second copy of the plugin.
+s.setdefault("extraKnownMarketplaces", {}).pop("gadfly-bench", None)
+s.setdefault("enabledPlugins", {}).pop("gadfly@gadfly-bench", None)
+s["extraKnownMarketplaces"]["gadfly"] = {"source": {"source": "directory", "path": gadfly_dir}}
 s.setdefault("enabledPlugins", {})["gadfly@gadfly"] = True
 perms = s.setdefault("permissions", {})
 dirs = perms.setdefault("additionalDirectories", [])
@@ -61,13 +89,15 @@ PYEOF
 
 SUBJECTS_TMP="$(mktemp "${TMPDIR:-/tmp}/gadfly-pilot-subjects.XXXXXX")"
 trap 'rm -f "${SUBJECTS_TMP}"' EXIT
-python3 - "${SCRIPT_DIR}/subjects.json" "${GADFLY_DIR}" "${SUBJECTS_TMP}" "${CANDIDATE_ID}" <<'PYEOF'
+python3 - "${SCRIPT_DIR}/subjects.json" "${GADFLY_DIR}" "${SUBJECTS_TMP}" "${CANDIDATE_ID}" "${BENCH_PROMPT:-single}" <<'PYEOF'
 import json, sys
-src, gadfly_dir, out, candidate_id = sys.argv[1:]
+src, gadfly_dir, out, candidate_id, prompt_mode = sys.argv[1:]
 data = json.loads(open(src).read())
 data["subjects"] = [s for s in data["subjects"] if s["id"] == "gadfly-candidate"]
 s = data["subjects"][0]
 s["id"] = candidate_id
+if prompt_mode == "team":
+    s["prompt"] = s["prompt"].rstrip() + " Run an in-depth review with multiple agents."
 s["install"] = s["install"].replace("__GADFLY_DIR__", gadfly_dir)
 open(out, "w").write(json.dumps(data, indent=2) + "\n")
 PYEOF
@@ -91,7 +121,7 @@ END="$(date +%s)"
 
 if ! python3 "${SCRIPT_DIR}/skill_call.py" --runs-dir "${GADFLY_BENCH_RUNS}" --since "${START}" \
         --until "$(( END + 5 ))" --skill gadfly:gadfly-review-local --plugin-root "${GADFLY_DIR}" >/dev/null; then
-    echo "pilot.sh: no run in this window loaded the gadfly skill from ${GADFLY_DIR} (or the run was reused)" >&2
+    echo "pilot.sh: no run in this window loaded the gadfly skill from ${GADFLY_DIR}" >&2
     exit 1
 fi
 python3 "${SCRIPT_DIR}/usage.py" --runs-dir "${GADFLY_BENCH_RUNS}" --subject "${CANDIDATE_ID}" --case "${CASE}" \
