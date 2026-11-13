@@ -105,7 +105,7 @@ run_setup=0
 
 if (( dry_run )); then
   at="pull/$pr/head"
-  (( untrusted )) && at="origin/$base, then reset to pull/$pr/head, and mark its mise config untrusted"
+  (( untrusted )) && at="origin/$base, then reset to pull/$pr/head with git hooks off, and mark its mise config untrusted"
   print -r -- "would fetch pull/$pr/head and origin/$base${stack_prs:+, stack PRs ${(j:,:)stack_prs}}${arg[--stack-base]:+ and origin/${arg[--stack-base]}}, then ensure Orca worktree '$wt_name' in repo $repo_id at $at, nested under ${${dispatcher:+id:$dispatcher}:-$parent}"
   if (( run_setup )); then
     print -r -- "would open terminal '$tab_label' running the repo setup, then: $cmd"
@@ -125,6 +125,11 @@ fetched=refs/review-batch/pr$pr
 # tracked scripts runs the base's, not the PR's.
 create_from=$fetched
 (( untrusted )) && create_from=refs/remotes/origin/$base
+# A reset still runs `reference-transaction` hooks, which can call the PR's
+# tracked scripts once its files are in place, so an untrusted PR moves with
+# hooks off.
+nohooks=()
+(( untrusted )) && nohooks=(-c core.hooksPath=/dev/null)
 # The base is fetched too, because the prompt diffs `origin/<base>...HEAD`: a
 # stale base pulls merged commits into the diff, and an unfetched stacked base has no ref.
 refspecs=("+refs/pull/$pr/head:$fetched" "+refs/heads/${base}:refs/remotes/origin/${base}")
@@ -161,7 +166,7 @@ if [[ -n $existing ]]; then
   if [[ -n $(git -C $worktree status --porcelain) ]]; then
     die "$worktree has uncommitted changes — deal with them before re-reviewing pr$pr"
   fi
-  git -C $worktree reset --hard -q $head_sha ||
+  git -C $worktree $nohooks reset --hard -q $head_sha ||
     die "cannot move $worktree to pull/$pr/head"
 else
   # `--setup skip` because the setup runs in the agent's own terminal below,
@@ -173,8 +178,7 @@ else
   worktree=$(print -r -- "$out" | jq -r '.result.worktree.path // empty')
   [[ -n $wt_id && -n $worktree ]] || die "orca worktree create returned no worktree for '$wt_name'"
   if (( untrusted )); then
-    # `reset` runs no git hook, so the PR's tree arrives without running anything.
-    git -C $worktree reset --hard -q $head_sha || die "cannot move $worktree to pull/$pr/head"
+    git -C $worktree $nohooks reset --hard -q $head_sha || die "cannot move $worktree to pull/$pr/head"
   fi
   got=$(git -C $worktree rev-parse HEAD 2>/dev/null)
   [[ $got == $head_sha ]] || die "$worktree is at '$got', not pull/$pr/head ($head_sha)"
