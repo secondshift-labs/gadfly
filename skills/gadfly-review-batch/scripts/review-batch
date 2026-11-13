@@ -175,7 +175,7 @@ function loupeVersion() {
   const [major, minor] = (/^v?(\d+)\.(\d+)\.\d+/.exec(version) ?? []).slice(1).map(Number);
   if (major === undefined) die(`loupe reports version '${version}', which is not x.y.z — run \`which -a loupe\` to find which binary answered`);
   if (major === 0 && minor < LOUPE_MIN_MINOR) {
-    die(`loupe ${version} is older than ${LOUPE_MIN} — run \`mise upgrade github:secondshift-labs/loupe\`, then \`which -a loupe\` to check nothing older shadows it`);
+    die(`loupe ${version} is older than ${LOUPE_MIN} — reinstall it with \`curl -fsSL https://secondshift-labs.github.io/loupe/install.sh | sh\` (if mise installed it, run \`mise unuse -g github:eriksaulnier/loupe\` first), then \`which -a loupe\` to check nothing older shadows it`);
   }
   return version;
 }
@@ -188,7 +188,7 @@ function loupeMode(reviewCmd) {
   if (!usesLoupe(reviewCmd)) return null;
   const version = loupeVersion();
   if (!version) {
-    die(`${reviewCmd} needs loupe ${LOUPE_MIN} or later on PATH — install it with \`mise use -g github:secondshift-labs/loupe@latest\`, or pass --review-cmd <cmd> naming a review command that writes no loupe runs`);
+    die(`${reviewCmd} needs loupe ${LOUPE_MIN} or later on PATH — install it with \`curl -fsSL https://secondshift-labs.github.io/loupe/install.sh | sh\`, or pass --review-cmd <cmd> naming a review command that writes no loupe runs`);
   }
   return version;
 }
