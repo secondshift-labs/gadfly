@@ -47,6 +47,7 @@ The one reference load that looked deferrable was checklist and `footguns.md` bo
 - Two runs per arm per case is a pilot. It can confirm a mechanism. It cannot measure an effect smaller than the run-to-run spread.
 - The quality check is a blind manual match. A Sonnet sub-agent matched shuffled, unlabeled outputs to the golden comments, in one pass. It is not the bench's judge, which bills per token and was not run. Two pairs of golden comments describe one defect each (`cal-com-11059` G4/G5, `sentry-93824-pad` G2/G4).
 - Team reviews (`BENCH_PROMPT=team`) were not run. The PR and repo skills share the changed file and were not run.
+- The candidate is incomplete. The local and PR skills still tell the orchestrator to give the reviewer the loaded checklist content, and the repo skill and the Codex runtime ask for the same. The candidate changed only the shared reference. In the pilot, the candidate orchestrators followed the reference and passed paths. The baseline's mixed behavior, sometimes content and sometimes paths, likely comes from this same conflict.
 
 ## Reproduce
 
