@@ -19,6 +19,8 @@ from pathlib import Path
 
 SUBJECTS = ["gadfly-baseline-68c6c35", "gadfly-candidate"]
 RUNS = 3
+# A lost finding's rerun: the candidate's runs 4 to 6 of that case.
+RERUN_RUNS = (4, 5, 6)
 ARM = "delegated"
 FENCED = re.compile(r"```.*?```", re.DOTALL)
 PROSE_FLOOR = 500
@@ -95,7 +97,7 @@ def case_key(url: str, case_id: str) -> str:
 
 
 def build_export(cases: list[dict], golden: dict, variance_ws: Path,
-                 subjects: list[str] | None = None) -> dict:
+                 subjects: list[str] | None = None, run_numbers=None) -> dict:
     """Build benchmark_data.json content, one entry per case and one tool per (subject, run)."""
     subjects = subjects or SUBJECTS
     data: dict[str, dict] = {}
@@ -111,7 +113,7 @@ def build_export(cases: list[dict], golden: dict, variance_ws: Path,
             "reviews": [],
         }
         for subject in subjects:
-            for run_no in range(1, RUNS + 1):
+            for run_no in run_numbers or range(1, RUNS + 1):
                 tool = f"{subject}-run{run_no}"
                 run_json = variance_ws / subject / case["id"] / ARM / f"run-{run_no}.json"
                 run_md = run_json.with_suffix(".md")
@@ -155,7 +157,7 @@ ROUTING_LINE = re.compile(r"routing \(report only\):[^`\n]*|routing: failed[^`\n
 
 
 def collect_routing(cases: list[dict], variance_ws: Path,
-                    subjects: list[str] | None = None) -> dict:
+                    subjects: list[str] | None = None, run_numbers=None) -> dict:
     """The routing line each run recorded in its Coverage, or None, keyed like build_export.
 
     It goes to its own file, so that the judge's input stays as it was.
@@ -165,7 +167,7 @@ def collect_routing(cases: list[dict], variance_ws: Path,
     for case in cases:
         runs = {}
         for subject in subjects:
-            for run_no in range(1, RUNS + 1):
+            for run_no in run_numbers or range(1, RUNS + 1):
                 md = variance_ws / subject / case["id"] / ARM / f"run-{run_no}.md"
                 m = ROUTING_LINE.search(md.read_text()) if md.is_file() else None
                 runs[f"{subject}-run{run_no}"] = m.group(0).strip() if m else None
@@ -181,6 +183,8 @@ def main() -> int:
     ap.add_argument("--cases", required=True, type=Path)
     ap.add_argument("--candidate-id", default="gadfly-candidate",
                     help="the candidate subject id, which run.sh keys by commit")
+    ap.add_argument("--rerun", action="store_true",
+                    help="export only the candidate's runs 4 to 6, for a lost finding's rerun")
     args = ap.parse_args()
 
     bench_dir = args.bench_dir.expanduser().resolve()
@@ -189,14 +193,15 @@ def main() -> int:
 
     cases = load_cases(args.cases, bench_dir)
     golden = load_golden(cases, bench_dir)
-    subjects = [SUBJECTS[0], args.candidate_id]
-    data = build_export(cases, golden, variance_ws, subjects)
+    subjects = [args.candidate_id] if args.rerun else [SUBJECTS[0], args.candidate_id]
+    run_numbers = RERUN_RUNS if args.rerun else None
+    data = build_export(cases, golden, variance_ws, subjects, run_numbers)
 
     out_dir = crb_run_ws / args.label / "results"
     out_dir.mkdir(parents=True, exist_ok=True)
     out_path = out_dir / "benchmark_data.json"
     out_path.write_text(json.dumps(data, indent=2) + "\n")
-    routing = collect_routing(cases, variance_ws, subjects)
+    routing = collect_routing(cases, variance_ws, subjects, run_numbers)
     (out_dir / "routing.json").write_text(json.dumps(routing, indent=2) + "\n")
 
     tools = {r["tool"] for entry in data.values() for r in entry["reviews"]}

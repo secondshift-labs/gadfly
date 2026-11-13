@@ -168,6 +168,16 @@ class TestBuildExport(unittest.TestCase):
             self.assertIn("gadfly-baseline-68c6c35-run1", tools)
             self.assertIn("gadfly-candidate-run3", tools)
 
+    def test_a_rerun_exports_only_the_candidates_runs_4_to_6(self):
+        with tempfile.TemporaryDirectory() as tmp_str:
+            ws = Path(tmp_str)
+            self._all_runs(ws, "test-case")
+            for run_no in (4, 5, 6):
+                self._make_run_files(ws, "gadfly-candidate", "test-case", run_no)
+            data = export.build_export([CASE], {}, ws, ["gadfly-candidate"], export.RERUN_RUNS)
+            tools = sorted(r["tool"] for r in data[KEY]["reviews"])
+            self.assertEqual(tools, ["gadfly-candidate-run4", "gadfly-candidate-run5", "gadfly-candidate-run6"])
+
     def test_cases_sharing_a_url_stay_separate(self):
         with tempfile.TemporaryDirectory() as tmp_str:
             ws = Path(tmp_str)
@@ -306,7 +316,7 @@ class TestPerRunF1s(unittest.TestCase):
 
 
 class TestPassRule(unittest.TestCase):
-    def _main(self, evaluations, cases_lines=("test-case",), candidate_id=None):
+    def _main(self, evaluations, cases_lines=("test-case",), candidate_id=None, rerun=None):
         with tempfile.TemporaryDirectory() as tmp_str:
             tmp = Path(tmp_str)
             (tmp / "evaluations.json").write_text(json.dumps(evaluations))
@@ -316,6 +326,10 @@ class TestPassRule(unittest.TestCase):
                         "--cases", str(tmp / "cases.txt")]
             if candidate_id:
                 sys.argv += ["--candidate-id", candidate_id]
+            if rerun is not None:
+                (tmp / "rerun").mkdir()
+                (tmp / "rerun" / "evaluations.json").write_text(json.dumps(rerun))
+                sys.argv += ["--rerun-eval-dir", str(tmp / "rerun")]
             import io, contextlib
             out = io.StringIO()
             try:
@@ -334,15 +348,52 @@ class TestPassRule(unittest.TestCase):
         code, out = self._main(_make_evaluations(4, 0, 0, 1, 3, 3))
         self.assertEqual(code, 1, out)
 
-    def test_lost_finding_fail(self):
+    def _lost_finding_1(self):
         evaluations = _make_evaluations(2, 0, 0, 2, 0, 0)
-        entry = evaluations[KEY]
         for run_no in range(1, 4):
-            entry[f"{CAND}-run{run_no}"]["true_positives"] = [{"golden_comment": "finding-0"}]
+            evaluations[KEY][f"{CAND}-run{run_no}"]["true_positives"] = [{"golden_comment": "finding-0"}]
+        return evaluations
+
+    def _rerun(self, *found_per_run):
+        # The candidate's runs 4 to 6 of the lost case, judged in a separate label.
+        return {KEY: {f"{CAND}-run{4 + i}": {"skipped": False, "tp": len(found), "fp": 0, "fn": 0,
+                                               "true_positives": [{"golden_comment": g} for g in found]}
+                      for i, found in enumerate(found_per_run)}}
+
+    def test_lost_finding_asks_for_one_rerun(self):
+        evaluations = self._lost_finding_1()
         lost = pass_rule.find_lost_findings(pass_rule.by_case(evaluations), ["test-case"], BASE, CAND)
         self.assertEqual(lost, [{"case": "test-case", "missing_findings": ["finding-1"]}])
-        code, _ = self._main(evaluations)
-        self.assertEqual(code, 1)
+        code, out = self._main(evaluations)
+        self.assertEqual(code, 3, out)
+        self.assertIn("RERUN", out)
+        self.assertIn("BENCH_RERUN=", out)
+        self.assertNotIn("\nPASS", out)
+
+    def test_rerun_that_finds_it_passes(self):
+        code, out = self._main(self._lost_finding_1(),
+                               rerun=self._rerun(["finding-0"], ["finding-0", "finding-1"], ["finding-0"]))
+        self.assertEqual(code, 0, out)
+        self.assertIn("\nPASS", out)
+
+    def test_rerun_that_still_misses_it_fails(self):
+        code, out = self._main(self._lost_finding_1(),
+                               rerun=self._rerun(["finding-0"], ["finding-0"], []))
+        self.assertEqual(code, 1, out)
+        self.assertIn("finding-1", out)
+        self.assertIn("\nFAIL", out)
+
+    def test_an_incomplete_rerun_is_incomplete(self):
+        code, out = self._main(self._lost_finding_1(),
+                               rerun=self._rerun(["finding-0", "finding-1"], ["finding-0"]))
+        self.assertEqual(code, 2, out)
+        self.assertIn("run6", out)
+
+    def test_an_f1_fail_needs_no_rerun(self):
+        evaluations = _make_evaluations(4, 0, 0, 1, 3, 3)
+        code, out = self._main(evaluations)
+        self.assertEqual(code, 1, out)
+        self.assertNotIn("RERUN", out)
 
     def test_no_lost_findings_when_candidate_matches(self):
         evaluations = _make_evaluations(2, 0, 0, 2, 0, 0)
@@ -446,6 +497,17 @@ class TestCandidateId(unittest.TestCase):
         for limit in ("0", "1.5", "80", "0.8x", "-0.5"):
             self.assert_refused("BENCH_QUOTA_STOP must be", BENCH_QUOTA_STOP=limit)
 
+    def test_a_rerun_is_checked(self):
+        tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(__import__("shutil").rmtree, tmp)
+        (tmp / "one.txt").write_text("cal-com-10600\n")
+        self.assert_refused("BENCH_RERUN needs BENCH_ARMS=candidate",
+                            BENCH_RERUN="gadfly-bench-20260101-000000", BENCH_CASES=str(tmp / "one.txt"))
+        self.assert_refused("BENCH_RERUN needs BENCH_CASES",
+                            BENCH_RERUN="gadfly-bench-20260101-000000", BENCH_ARMS="candidate")
+        self.assert_refused("BENCH_RERUN must be",
+                            BENCH_RERUN="../x", BENCH_ARMS="candidate", BENCH_CASES=str(tmp / "one.txt"))
+
     def test_case_subsets_are_checked(self):
         tmp = Path(tempfile.mkdtemp())
         self.addCleanup(__import__("shutil").rmtree, tmp)
@@ -508,7 +570,7 @@ if __name__ == "__main__":
 class TestArmSelection(unittest.TestCase):
     """bench/run.sh end to end against a stub run_variance.py: which arms run, and with what."""
 
-    def _run(self, seed_settings=None, expect_ok=True, **env):
+    def _run(self, seed_settings=None, expect_ok=True, rerun_label=None, **env):
         tmp = Path(tempfile.mkdtemp())
         self.addCleanup(__import__("shutil").rmtree, tmp)
         self.tmp = tmp
@@ -530,6 +592,8 @@ class TestArmSelection(unittest.TestCase):
         (bench / "evals" / "harness").mkdir(parents=True)
         (bench / "evals" / "corpus").mkdir()
         (bench / "evals" / "harness" / "run_variance.py").write_text(STUB_RUN_VARIANCE)
+        (bench / "evals" / "harness" / "crb_judge.py").write_text('MODEL = "anthropic/claude-judge-test"\n')
+        (bench / "evals" / "harness" / "crb_score.py").write_text("")
         cases = [c for c in (BENCH / "cases.txt").read_text().split() if c]
         large = [c for c in cases if c.endswith("-pad") or "greptile" in c]
         (bench / "evals" / "corpus" / "crb-pilot.json").write_text(
@@ -537,6 +601,8 @@ class TestArmSelection(unittest.TestCase):
         (bench / "evals" / "corpus" / "crb-large.json").write_text(
             json.dumps({"cases": [{"id": c} for c in large]}))
         self.bench = bench
+        if rerun_label:
+            (bench / "evals" / ".workspace" / "crb-run" / rerun_label / "results").mkdir(parents=True)
         clean = {k: v for k, v in os.environ.items() if not k.startswith("BENCH_")}
         clean.update({"BENCH_DIR": str(bench), "XDG_STATE_HOME": str(tmp / "state"),
                       "BASELINE_CONFIG_DIR": str(tmp / "base-cfg"),
@@ -548,7 +614,8 @@ class TestArmSelection(unittest.TestCase):
         if expect_ok:
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertIn("STOPPED BEFORE THE JUDGE", result.stderr)
-        calls = [json.loads(line) for line in (bench / "calls.jsonl").read_text().splitlines()]
+        log = bench / "calls.jsonl"
+        calls = [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
         return [(c["subject"].split("-")[1], c["runs"]) for c in calls], calls
 
     def test_candidate_settings_name_the_gadfly_marketplace(self):
@@ -603,6 +670,29 @@ class TestArmSelection(unittest.TestCase):
         self.assertEqual({c["manifest"] for c in calls}, {"evals/corpus/crb-pilot.json"})
         export_args = json.loads((self.tmp / "export.json").read_text())
         self.assertEqual(export_args[export_args.index("--cases") + 1], str(subset.resolve()))
+
+    def test_a_rerun_runs_the_candidate_to_six_without_a_dry_run(self):
+        subset = Path(tempfile.mkdtemp()) / "cases.txt"
+        self.addCleanup(__import__("shutil").rmtree, subset.parent)
+        subset.write_text("keycloak-33832-pad\n")
+        label = "gadfly-bench-20260101-000000"
+        arms, calls = self._run(BENCH_ARMS="candidate", BENCH_CASES=str(subset), BENCH_RERUN=label,
+                                rerun_label=label)
+        self.assertEqual(arms, [("candidate", "6")])
+        self.assertEqual(calls[0]["cases"], ["keycloak-33832-pad"])
+        export_args = json.loads((self.tmp / "export.json").read_text())
+        self.assertIn("--rerun", export_args)
+        self.assertIn(f"crb-run/{label}/results", self.result.stderr)
+        self.assertIn("--rerun-eval-dir", self.result.stderr)
+
+    def test_a_rerun_needs_its_first_label(self):
+        subset = Path(tempfile.mkdtemp()) / "cases.txt"
+        self.addCleanup(__import__("shutil").rmtree, subset.parent)
+        subset.write_text("keycloak-33832-pad\n")
+        self._run(expect_ok=False, BENCH_ARMS="candidate", BENCH_CASES=str(subset),
+                  BENCH_RERUN="gadfly-bench-20260101-000000")
+        self.assertEqual(self.result.returncode, 2, self.result.stderr)
+        self.assertIn("no judged label", self.result.stderr)
 
     def test_quota_stop_stops_the_launchers_and_says_how_to_resume(self):
         arms, _ = self._run(expect_ok=False, BENCH_ARMS="candidate", BENCH_QUOTA_STOP="0.85",

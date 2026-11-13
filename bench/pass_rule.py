@@ -9,14 +9,20 @@ D5 = A rule:
        baseline's 3 runs (each run's mean F1 over the 16 cases), i.e. the
        run-to-run variability of the baseline's aggregate performance.
     2. No case loses a finding that all three baseline runs found.
+       A case that loses one gets one rerun: the candidate's runs 4 to 6 of
+       that case, judged in a second label and passed as --rerun-eval-dir.
+       It fails only if the rerun misses the finding too. An unchanged skill
+       fails the check without the rerun about 18% of the time.
 
-Exits 0 on PASS, 1 on FAIL, and 2 when the input is incomplete.
+Exits 0 on PASS, 1 on FAIL, 2 when the input is incomplete, and 3 when a
+lost finding needs its rerun.
 
 Usage:
     python3 bench/pass_rule.py \\
         --eval-dir ~/.local/share/.../crb-run/<label>/results/<slug>/ \\
         --bench-dir ~/.local/share/gadfly-bench/bench \\
-        --cases bench/cases.txt
+        --cases bench/cases.txt \\
+        [--rerun-eval-dir ~/.local/share/.../crb-run/<rerun label>/results/<slug>/]
 """
 import argparse
 import json
@@ -26,6 +32,7 @@ from pathlib import Path
 
 SUBJECTS = ["gadfly-baseline-68c6c35", "gadfly-candidate"]
 RUNS = 3
+RERUN_RUNS = (4, 5, 6)
 ARM = "delegated"
 
 
@@ -131,6 +138,31 @@ def find_lost_findings(cases: dict, case_ids: list[str], baseline: str,
     return lost
 
 
+def rerun_problems(rerun: dict, lost: list[dict], candidate: str) -> list[str]:
+    """Every lost case MUST have a scored result for each rerun run."""
+    problems = []
+    for item in lost:
+        entry = rerun.get(item["case"], {})
+        for run_no in RERUN_RUNS:
+            result = entry.get(f"{candidate}-run{run_no}")
+            if not result or result.get("skipped"):
+                problems.append(f"{item['case']}: no scored rerun result for {candidate}-run{run_no}")
+            elif result.get("errors_count") or result.get("errors"):
+                problems.append(f"{item['case']}: the judge reported errors for {candidate}-run{run_no}")
+    return problems
+
+
+def still_lost(rerun: dict, lost: list[dict], candidate: str) -> list[dict]:
+    """The lost findings that the rerun's three runs also miss."""
+    out = []
+    for item in lost:
+        found = set().union(*(matched(rerun[item["case"]][f"{candidate}-run{n}"]) for n in RERUN_RUNS))
+        missing = [f for f in item["missing_findings"] if f not in found]
+        if missing:
+            out.append({"case": item["case"], "missing_findings": missing})
+    return out
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--eval-dir", required=True, type=Path)
@@ -138,6 +170,8 @@ def main() -> int:
     ap.add_argument("--cases", required=True, type=Path)
     ap.add_argument("--candidate-id", default="gadfly-candidate",
                     help="the candidate subject id, which run.sh keys by commit")
+    ap.add_argument("--rerun-eval-dir", type=Path, default=None,
+                    help="the judge results of the candidate's runs 4 to 6 of each lost case")
     args = ap.parse_args()
     baseline, candidate = SUBJECTS[0], args.candidate_id
 
@@ -167,7 +201,19 @@ def main() -> int:
     baseline_sd = _stddev(baseline_run_f1s)
     threshold = baseline_mean - baseline_sd
 
-    lost = find_lost_findings(cases, case_ids, baseline, candidate)
+    first_lost = find_lost_findings(cases, case_ids, baseline, candidate)
+    lost, rerun_needed = first_lost, False
+    if first_lost and args.rerun_eval_dir is not None:
+        rerun = by_case(load_evaluations(args.rerun_eval_dir.expanduser().resolve()))
+        problems = rerun_problems(rerun, first_lost, candidate)
+        if problems:
+            print("INCOMPLETE: the rerun needs three scored runs of each lost case.")
+            for line in problems:
+                print(f"  {line}")
+            return 2
+        lost = still_lost(rerun, first_lost, candidate)
+    elif first_lost:
+        rerun_needed = True
 
     # Cost per arm from run records
     def arm_cost(subject: str) -> float:
@@ -203,8 +249,12 @@ def main() -> int:
     print(f"\nD5 = A rule:")
     print(f"  F1 check:   candidate mean {candidate_mean:.4f} >= threshold {threshold:.4f}"
           f"  -> {'PASS' if f1_pass else 'FAIL'}")
-    print(f"  Lost findings check: {len(lost)} case(s) lost a finding all 3 baseline runs found"
-          f"  -> {'PASS' if findings_pass else 'FAIL'}")
+    if first_lost and not rerun_needed:
+        print(f"  Lost findings check: {len(first_lost)} case(s) lost a finding all 3 baseline runs found;"
+              f" after one rerun, {len(lost)} still did  -> {'PASS' if findings_pass else 'FAIL'}")
+    else:
+        print(f"  Lost findings check: {len(lost)} case(s) lost a finding all 3 baseline runs found"
+              f"  -> {'RERUN' if rerun_needed and f1_pass else 'PASS' if findings_pass else 'FAIL'}")
 
     if lost:
         print("\n  Lost findings per case:")
@@ -212,6 +262,17 @@ def main() -> int:
             print(f"    {item['case']}")
             for fc in item["missing_findings"]:
                 print(f"      - {fc}")
+
+    if rerun_needed and f1_pass:
+        label = args.eval_dir.expanduser().resolve().parents[1].name
+        names = " ".join(item["case"] for item in lost)
+        print("\nRERUN: each case above gets one rerun of the candidate's runs 4 to 6.")
+        print("It fails only if those runs miss the finding too. From the gadfly checkout at the")
+        print("same commit, with the same BENCH_MODEL and BENCH_PROMPT as the first run:")
+        print(f"  printf '%s\\n' {names} > /tmp/rerun-cases.txt")
+        print(f"  BENCH_ARMS=candidate BENCH_CASES=/tmp/rerun-cases.txt BENCH_RERUN={label} bench/run.sh --judge")
+        print("=" * 60)
+        return 3
 
     overall = f1_pass and findings_pass
     print(f"\n{'PASS' if overall else 'FAIL'}")

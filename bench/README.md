@@ -115,7 +115,16 @@ The design puts the 16-case, 3-run-per-arm sweep at about **$580** as an upper b
 The candidate passes when both conditions hold:
 
 1. Candidate mean F1 ≥ baseline mean F1 − baseline SD. The SD is the standard deviation of the baseline's per-run mean F1 values across its three runs (run-to-run variability of the baseline arm).
-2. No case loses a finding that all three baseline runs found. A finding is "found" when the judge records it as a true positive. A case fails this check when at least one matched golden comment that all three baseline runs found does not appear in any candidate run.
+2. No case loses a finding that all three baseline runs found. A finding is "found" when the judge records it as a true positive. A case loses a finding when at least one matched golden comment that all three baseline runs found does not appear in any candidate run.
+
+**A lost finding gets one rerun.** An unchanged skill loses a finding on about 18% of gate runs by chance alone. The 3.2.x analysis measured this from the stored judged runs. So when the F1 check passes and a case loses a finding, `pass_rule.py` prints `RERUN` with the command and exits 3, instead of failing. The rerun runs the candidate's runs 4 to 6 of each such case, judges them in a second label, and scores both labels together:
+
+```bash
+printf '%s\n' <lost cases> > /tmp/rerun-cases.txt
+BENCH_ARMS=candidate BENCH_CASES=/tmp/rerun-cases.txt BENCH_RERUN=<first label> bench/run.sh --judge
+```
+
+Run it from the same commit, with the same `BENCH_MODEL` and `BENCH_PROMPT` as the first run. It skips the dry run, which would redo run 1. The case fails only if runs 4 to 6 miss the finding too, which brings the chance of a false fail down to about 3%. The cost is weaker detection of a partial drop: a finding the baseline always makes and the candidate now makes one time in three gets caught 9% of the time, against 30% without the rerun. A finding the skill can no longer make at all is still caught every time.
 
 ## Manual checks (also required by D5)
 
@@ -134,12 +143,16 @@ The release gate reads `bench/passes.txt`. After `pass_rule.py` prints PASS and 
 <40-char commit sha> <YYYY-MM-DD> <run label> PASS F1 <candidate> >= <threshold>
 ```
 
+After a rerun, the run label is the first label, and the notes name the rerun label.
+
 The sha is the commit in the candidate ID, in full. The run MUST use the configuration that the release ships: the default `BENCH_MODEL` and `BENCH_PROMPT`, plus a `BENCH_PROMPT=team` run when a lens changed. You MUST NOT add a line for a run that printed FAIL or INCOMPLETE. `docs/releasing.md` describes how the gate matches a line to a release.
 
 ## Failure causes
 
 **run.sh exits non-zero after the dry run.** See the named cause in the output.
 
-**pass_rule.py prints FAIL.** Either the candidate's mean F1 fell more than one baseline SD below the baseline, or at least one case lost a finding all three baseline runs found. The report names which condition failed and which cases are affected.
+**pass_rule.py prints FAIL.** Either the candidate's mean F1 fell more than one baseline SD below the baseline, or at least one case lost a finding all three baseline runs found and its rerun missed it too. The report names which condition failed and which cases are affected.
+
+**pass_rule.py prints RERUN and exits 3.** A case lost a finding while the F1 check passed. Run the command it prints, which reruns those cases' candidate runs 4 to 6 and scores both labels.
 
 **crb_judge.py exits non-zero.** Check that `JUDGE_ANTHROPIC_API_KEY` is set in that shell and not expired.

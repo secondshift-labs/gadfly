@@ -36,6 +36,10 @@
 #   BENCH_CASES           a cases file that replaces bench/cases.txt for the dry
 #                         run, the full run and the export. Every case in it MUST
 #                         be in bench/cases.txt.
+#   BENCH_RERUN           the label of a judged gate whose lost-findings check asked
+#                         for a rerun. Runs the candidate's runs 4 to 6 of the
+#                         BENCH_CASES cases, with no dry run, and scores them with
+#                         pass_rule.py --rerun-eval-dir. Needs BENCH_ARMS=candidate.
 #   BENCH_QUOTA_STOP      a fraction in (0, 1]. Stop the runs when a fresh weekly
 #                         utilization reading reaches it, list the missing runs,
 #                         print the command that resumes them, and exit 3.
@@ -108,6 +112,22 @@ if [[ -n "${BENCH_CASES:-}" ]]; then
         exit 2
     fi
 fi
+CAND_RUNS=3
+if [[ -n "${BENCH_RERUN:-}" ]]; then
+    if ! [[ "${BENCH_RERUN}" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]]; then
+        echo "run.sh: BENCH_RERUN must be a judged label, such as gadfly-bench-20261112-110414, got '${BENCH_RERUN}'" >&2
+        exit 2
+    fi
+    if [[ "${BENCH_ARMS}" != "candidate" ]]; then
+        echo "run.sh: BENCH_RERUN needs BENCH_ARMS=candidate, because only the candidate reruns" >&2
+        exit 2
+    fi
+    if [[ -z "${BENCH_CASES:-}" ]]; then
+        echo "run.sh: BENCH_RERUN needs BENCH_CASES, the cases that lost a finding" >&2
+        exit 2
+    fi
+    CAND_RUNS=6
+fi
 
 DRY_RUN=0
 PRINT_ID=0
@@ -129,6 +149,7 @@ Run the gadfly regression check on the CRB bench.
   --help      Print this message and exit.
 
 Reads cases from bench/cases.txt (16 cases), or from the file BENCH_CASES names.
+With BENCH_RERUN set, runs the candidate's runs 4 to 6 of a lost finding's case.
 With BENCH_QUOTA_STOP set, stops at that weekly utilization and exits 3.
 Writes run outputs to the bench variance workspace.
 Writes benchmark_data.json under the bench crb-run workspace.
@@ -164,6 +185,14 @@ unset EVAL_ANTHROPIC_API_KEY
 _JUDGE_KEY="${JUDGE_ANTHROPIC_API_KEY:-}"
 unset JUDGE_ANTHROPIC_API_KEY
 unset GADFLY_OVERLAY
+
+if [[ -n "${BENCH_RERUN:-}" ]]; then
+    FIRST_RESULTS="${BENCH_DIR}/evals/.workspace/crb-run/${BENCH_RERUN}/results"
+    if [[ ! -d "${FIRST_RESULTS}" ]]; then
+        echo "run.sh: BENCH_RERUN names no judged label: there is no ${FIRST_RESULTS}" >&2
+        exit 2
+    fi
+fi
 
 # ---------------------------------------------------------------------------
 # Guard: refuse the user's primary config dir
@@ -538,15 +567,20 @@ fi
 # ---------------------------------------------------------------------------
 # Full run: dry run first, then all cases
 # ---------------------------------------------------------------------------
-echo "Running dry run before full sweep..." >&2
-# A dry run stopped at the quota names this full run as the command to resume.
-dry_rc=0
-_BENCH_RESUME="$(resume_command)" "${BASH_SOURCE[0]}" --dry-run || dry_rc=$?
-if (( dry_rc == 3 )); then
-    exit 3
-elif (( dry_rc != 0 )); then
-    echo "run.sh: dry run failed — aborting full run." >&2
-    exit 1
+if [[ -n "${BENCH_RERUN:-}" ]]; then
+    # The first run of this commit already passed its dry run, and a dry run would redo run 1.
+    echo "Rerun of ${BENCH_RERUN}: no dry run." >&2
+else
+    echo "Running dry run before full sweep..." >&2
+    # A dry run stopped at the quota names this full run as the command to resume.
+    dry_rc=0
+    _BENCH_RESUME="$(resume_command)" "${BASH_SOURCE[0]}" --dry-run || dry_rc=$?
+    if (( dry_rc == 3 )); then
+        exit 3
+    elif (( dry_rc != 0 )); then
+        echo "run.sh: dry run failed — aborting full run." >&2
+        exit 1
+    fi
 fi
 
 echo "=== FULL RUN ===" >&2
@@ -554,7 +588,7 @@ start_quota_watch
 if [[ "${BENCH_ARMS}" == "both" ]]; then
     run_one_arm "gadfly-baseline-68c6c35" "${BASELINE_CONFIG_DIR}" 3
 fi
-run_one_arm "${CANDIDATE_ID}" "${CANDIDATE_CONFIG_DIR}" 3
+run_one_arm "${CANDIDATE_ID}" "${CANDIDATE_CONFIG_DIR}" "${CAND_RUNS}"
 stop_quota_watch
 
 # ---------------------------------------------------------------------------
@@ -566,7 +600,31 @@ python3 "${SCRIPT_DIR}/export.py" \
     --gadfly-dir "${GADFLY_DIR}" \
     --label "${RUN_LABEL}" \
     --candidate-id "${CANDIDATE_ID}" \
-    --cases "${CASES_FILE}"
+    --cases "${CASES_FILE}" \
+    ${BENCH_RERUN:+--rerun}
+
+# Score by the D5 rule. A rerun scores the first label's results with the rerun's
+# runs 4 to 6 of each lost case, over every case in bench/cases.txt.
+score_args() {
+    local eval_dir="$1"
+    if [[ -n "${BENCH_RERUN:-}" ]]; then
+        printf '%s\n' --eval-dir "${FIRST_RESULTS}/${2}" --rerun-eval-dir "${eval_dir}" \
+            --cases "${SCRIPT_DIR}/cases.txt"
+    else
+        printf '%s\n' --eval-dir "${eval_dir}" --cases "${CASES_FILE}"
+    fi
+    printf '%s\n' --bench-dir "${BENCH_DIR}" --candidate-id "${CANDIDATE_ID}"
+}
+JUDGE_SLUG="$(python3 -c "
+import sys
+sys.path.insert(0, '${HARNESS}')
+import crb_judge, crb_score
+model = crb_judge.MODEL
+slug = model.replace('/', '_') + '-batched-anthropic'
+print(slug)
+")"
+EVAL_DIR="${BENCH_DIR}/evals/.workspace/crb-run/${RUN_LABEL}/results/${JUDGE_SLUG}"
+mapfile -t SCORE_ARGS < <(score_args "${EVAL_DIR}" "${JUDGE_SLUG}")
 
 # Judge through the Anthropic API (requires JUDGE_ANTHROPIC_API_KEY). The judge
 # model is Claude, billed per token, so it runs only on an explicit --judge.
@@ -575,7 +633,8 @@ if [[ -z "${RUN_JUDGE:-}" ]]; then
     echo "The judge calls Claude through the Anthropic API, billed per token. Run it only on the engineer's decision," >&2
     echo "with JUDGE_ANTHROPIC_API_KEY set in the shell (read -rs JUDGE_ANTHROPIC_API_KEY && export JUDGE_ANTHROPIC_API_KEY):" >&2
     echo "  cd ${BENCH_DIR} && uv run --with openai python ${HARNESS}/crb_judge.py --label ${RUN_LABEL} --transport anthropic" >&2
-    echo "Then rerun with --judge, or run bench/pass_rule.py on the judge's results." >&2
+    echo "Then score it:" >&2
+    echo "  python3 ${SCRIPT_DIR}/pass_rule.py ${SCORE_ARGS[*]}" >&2
     exit 0
 fi
 # crb_judge.py --label reads from bench crb-run workspace.
@@ -589,20 +648,5 @@ echo "Command: uv run --with openai python ${HARNESS}/crb_judge.py --label ${RUN
     --label "${RUN_LABEL}" \
     --transport anthropic)
 
-# Score by D5 rule.
 echo "=== SCORE ===" >&2
-JUDGE_SLUG="$(python3 -c "
-import sys
-sys.path.insert(0, '${HARNESS}')
-import crb_judge, crb_score
-model = crb_judge.MODEL
-slug = model.replace('/', '_') + '-batched-anthropic'
-print(slug)
-")"
-EVAL_DIR="${BENCH_DIR}/evals/.workspace/crb-run/${RUN_LABEL}/results/${JUDGE_SLUG}"
-
-python3 "${SCRIPT_DIR}/pass_rule.py" \
-    --eval-dir "${EVAL_DIR}" \
-    --bench-dir "${BENCH_DIR}" \
-    --candidate-id "${CANDIDATE_ID}" \
-    --cases "${CASES_FILE}"
+python3 "${SCRIPT_DIR}/pass_rule.py" "${SCORE_ARGS[@]}"
