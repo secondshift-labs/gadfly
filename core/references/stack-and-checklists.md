@@ -1,6 +1,6 @@
 # Identify the stack & load checklists
 
-Shared by `gadfly-review-local` and `gadfly-review-pr`. The reviewer agent re-derives the stack itself, but the skill MUST still do this — it decides which checklist *content* to load and pass to the agent, which the agent can't discover on its own.
+Shared by `gadfly-review-local` and `gadfly-review-pr`. The reviewer agent re-derives the stack itself, but the skill MUST still do this — it decides which checklists the agent loads, which the agent can't discover on its own.
 
 ## Identify the stack
 
@@ -21,9 +21,11 @@ Three refinements that have each decided real findings, all of which go into the
 
 ## Load matching checklists
 
-The checklists are the `checklists` slot. List it per [slots.md](slots.md), and read every file whose `applies-to` matches the diff: a path glob matches a changed file, and a plain-English condition matches when it holds. A checklist that loads with another one says so in its own `applies-to`.
+The checklists are the `checklists` slot. List it per [slots.md](slots.md), and keep every file whose `applies-to` matches the diff: a path glob matches a changed file, and a plain-English condition matches when it holds. A checklist that loads with another one says so in its own `applies-to`.
 
-In addition to the stack matches above, ALWAYS load [footguns.md](footguns.md) — the cross-stack list of recurring class-bugs accumulated by the post-review retro. It applies to every stack. It is a *reference*, not a checklist: it sits beside this file in `<root>/core/references/`, not in the `checklists` slot listed above, and a run that looked for it there and gave up has lost the one list that applies to every review.
+Read only each checklist's frontmatter: use the Read tool with a `limit` that reaches the closing `---`. The skill MUST NOT read a checklist's body or [footguns.md](footguns.md) into its own context, because the reviewer reads them and the skill's copy is carried on every later turn. The brief MUST give the reviewer the absolute path of every kept checklist and of footguns.md, and MUST tell it to read each one in full before it reviews. In a parallel review, every lens gets the same paths.
+
+In addition to the stack matches above, ALWAYS pass [footguns.md](footguns.md) — the cross-stack list of recurring class-bugs accumulated by the post-review retro. It applies to every stack. It is a *reference*, not a checklist: it sits beside this file in `<root>/core/references/`, not in the `checklists` slot listed above, and a run that looked for it there and gave up has lost the one list that applies to every review.
 
 ## When a repo rule and a checklist line disagree
 
