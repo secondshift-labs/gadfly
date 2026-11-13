@@ -1,0 +1,98 @@
+#!/usr/bin/env bash
+# Run one review of one bench case with the gadfly checkout at HEAD, and print its usage.
+#
+#   bench/pilot.sh <case id> <run number>
+#
+# A pilot compares two gadfly commits on a few cases without the full bench. Check out a
+# commit, run this, check out the other commit, run this again. The run lands in the bench
+# variance workspace under the candidate ID bench/run.sh would use for the commit, as run
+# <run number>. A run that is already on disk is reused, not repeated. It never runs the judge.
+#
+# It uses the bench/run.sh launcher, run store, candidate config folder and subject prompt.
+# Environment: BENCH_DIR, CANDIDATE_CONFIG_DIR, GADFLY_BENCH_RUNS, as for bench/run.sh.
+
+set -euo pipefail
+
+if [[ $# -ne 2 ]] || ! [[ "$2" =~ ^[1-9][0-9]*$ ]]; then
+    echo "usage: bench/pilot.sh <case id> <run number>" >&2
+    exit 2
+fi
+CASE="$1"
+RUN="$2"
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+GADFLY_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
+BENCH_DIR="${BENCH_DIR:-${HOME}/.local/share/gadfly-bench/bench}"
+STATE_ROOT="${XDG_STATE_HOME:-${HOME}/.local/state}/gadfly-bench"
+CANDIDATE_CONFIG_DIR="${CANDIDATE_CONFIG_DIR:-${STATE_ROOT}/candidate}"
+HARNESS="${BENCH_DIR}/evals/harness"
+export BENCH_LAUNCHER="${SCRIPT_DIR}/launch.py"
+export GADFLY_BENCH_RUNS="${GADFLY_BENCH_RUNS:-${STATE_ROOT}/runs}"
+unset EVAL_ANTHROPIC_API_KEY JUDGE_ANTHROPIC_API_KEY GADFLY_OVERLAY
+
+if ! grep -qxF "${CASE}" "${SCRIPT_DIR}/cases.txt"; then
+    echo "pilot.sh: ${CASE} is not in bench/cases.txt" >&2
+    exit 2
+fi
+if [[ -n "$(git -C "${GADFLY_DIR}" status --porcelain --untracked-files=all)" ]]; then
+    echo "pilot.sh: the gadfly checkout has uncommitted or untracked files; the run is keyed by its commit" >&2
+    exit 1
+fi
+CANDIDATE_ID="$(BENCH_ARMS=candidate "${SCRIPT_DIR}/run.sh" --print-candidate-id)"
+
+# The same settings bench/run.sh writes for the candidate arm.
+python3 - "${CANDIDATE_CONFIG_DIR}/settings.json" "${GADFLY_DIR}" <<'PYEOF'
+import json, sys, pathlib
+p, gadfly_dir = pathlib.Path(sys.argv[1]), sys.argv[2]
+s = json.loads(p.read_text()) if p.is_file() else {}
+s.setdefault("extraKnownMarketplaces", {})["gadfly"] = {"source": {"source": "directory", "path": gadfly_dir}}
+s.setdefault("enabledPlugins", {})["gadfly@gadfly"] = True
+perms = s.setdefault("permissions", {})
+dirs = perms.setdefault("additionalDirectories", [])
+if gadfly_dir not in dirs:
+    dirs.append(gadfly_dir)
+allow = perms.setdefault("allow", [])
+route = f"Bash(python3 {gadfly_dir}/core/scripts/route.py:*)"
+if route not in allow:
+    allow.append(route)
+p.parent.mkdir(parents=True, exist_ok=True)
+p.write_text(json.dumps(s, indent=2) + "\n")
+PYEOF
+
+SUBJECTS_TMP="$(mktemp "${TMPDIR:-/tmp}/gadfly-pilot-subjects.XXXXXX")"
+trap 'rm -f "${SUBJECTS_TMP}"' EXIT
+python3 - "${SCRIPT_DIR}/subjects.json" "${GADFLY_DIR}" "${SUBJECTS_TMP}" "${CANDIDATE_ID}" <<'PYEOF'
+import json, sys
+src, gadfly_dir, out, candidate_id = sys.argv[1:]
+data = json.loads(open(src).read())
+data["subjects"] = [s for s in data["subjects"] if s["id"] == "gadfly-candidate"]
+s = data["subjects"][0]
+s["id"] = candidate_id
+s["install"] = s["install"].replace("__GADFLY_DIR__", gadfly_dir)
+open(out, "w").write(json.dumps(data, indent=2) + "\n")
+PYEOF
+
+MANIFEST=""
+for m in evals/corpus/crb-pilot.json evals/corpus/crb-large.json; do
+    if python3 -c 'import json,sys; sys.exit(0 if any(c["id"]==sys.argv[2] for c in json.load(open(sys.argv[1]))["cases"]) else 1)' \
+            "${BENCH_DIR}/${m}" "${CASE}"; then
+        MANIFEST="${m}"
+        break
+    fi
+done
+[[ -n "${MANIFEST}" ]] || { echo "pilot.sh: ${CASE} is in no manifest" >&2; exit 1; }
+
+echo "pilot: ${CANDIDATE_ID} ${CASE} run ${RUN} ($(git -C "${GADFLY_DIR}" rev-parse HEAD))" >&2
+START="$(date +%s)"
+CLAUDE_CONFIG_DIR="${CANDIDATE_CONFIG_DIR}" python3 "${HARNESS}/run_variance.py" \
+    --subjects "${SUBJECTS_TMP}" --subject "${CANDIDATE_ID}" --runs "${RUN}" --workers 1 \
+    --manifest "${MANIFEST}" --case "${CASE}" --skip-complete
+END="$(date +%s)"
+
+if ! python3 "${SCRIPT_DIR}/skill_call.py" --runs-dir "${GADFLY_BENCH_RUNS}" --since "${START}" \
+        --until "$(( END + 5 ))" --skill gadfly:gadfly-review-local --plugin-root "${GADFLY_DIR}" >/dev/null; then
+    echo "pilot.sh: no run in this window loaded the gadfly skill from ${GADFLY_DIR} (or the run was reused)" >&2
+    exit 1
+fi
+python3 "${SCRIPT_DIR}/usage.py" --runs-dir "${GADFLY_BENCH_RUNS}" --subject "${CANDIDATE_ID}" --case "${CASE}" \
+    | grep "sandbox-${RUN}\"" | tail -1
