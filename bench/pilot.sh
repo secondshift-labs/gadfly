@@ -41,15 +41,24 @@ if [[ "$(realpath "${CANDIDATE_CONFIG_DIR}" 2>/dev/null || echo "${CANDIDATE_CON
 fi
 CANDIDATE_ID="$(BENCH_ARMS=candidate "${SCRIPT_DIR}/run.sh" --print-candidate-id)"
 
+if [[ ! -f "${HARNESS}/run_variance.py" ]]; then
+    echo "pilot.sh: no bench harness at ${HARNESS}; set BENCH_DIR to the bench copy" >&2
+    exit 1
+fi
+# The harness's own rule for a finished run: a failed or cut-off run counts as missing.
+completed() {
+    python3 -I -c 'import sys; from pathlib import Path; sys.path.insert(0, sys.argv[1]); import run_variance
+sys.exit(0 if run_variance.completed_run(sys.argv[2], sys.argv[3], "delegated", int(sys.argv[4]), root=Path(sys.argv[5])) else 1)' \
+        "${HARNESS}" "${CANDIDATE_ID}" "${CASE}" "$1" "${BENCH_DIR}/evals/.workspace/variance"
+}
 # run_variance.py --runs N runs every missing run from 1 to N, so run N needs the runs before it.
-RUN_DIR="${BENCH_DIR}/evals/.workspace/variance/${CANDIDATE_ID}/${CASE}/delegated"
 for (( k = 1; k < RUN; k++ )); do
-    if [[ ! -f "${RUN_DIR}/run-${k}.json" ]]; then
+    if ! completed "${k}"; then
         echo "pilot.sh: ${CANDIDATE_ID} ${CASE} has no run ${k}; run it first, or this call would review more than once" >&2
         exit 2
     fi
 done
-if [[ -f "${RUN_DIR}/run-${RUN}.json" ]]; then
+if completed "${RUN}"; then
     echo "pilot.sh: ${CANDIDATE_ID} ${CASE} run ${RUN} is already stored; no review started" >&2
     line="$(python3 "${SCRIPT_DIR}/usage.py" --runs-dir "${GADFLY_BENCH_RUNS}" --subject "${CANDIDATE_ID}" \
         --case "${CASE}" 2>/dev/null | grep "sandbox-${RUN}\"" | tail -1 || true)"
