@@ -130,6 +130,13 @@ create_from=$fetched
 # hooks off.
 nohooks=()
 (( untrusted )) && nohooks=(-c core.hooksPath=/dev/null)
+# A path trusted in an earlier round would let a shell load the PR's mise
+# config, hooks included. Called before the tree moves to the PR head. Where
+# mise is not on PATH here, nothing can have trusted the path through it.
+untrust_mise() {
+  (( untrusted )) && (( $+commands[mise] )) || return 0
+  mise trust --untrust -q $1 || die "cannot mark $1's mise config untrusted"
+}
 # The base is fetched too, because the prompt diffs `origin/<base>...HEAD`: a
 # stale base pulls merged commits into the diff, and an unfetched stacked base has no ref.
 refspecs=("+refs/pull/$pr/head:$fetched" "+refs/heads/${base}:refs/remotes/origin/${base}")
@@ -166,6 +173,7 @@ if [[ -n $existing ]]; then
   if [[ -n $(git -C $worktree status --porcelain) ]]; then
     die "$worktree has uncommitted changes — deal with them before re-reviewing pr$pr"
   fi
+  untrust_mise $worktree
   git -C $worktree $nohooks reset --hard -q $head_sha ||
     die "cannot move $worktree to pull/$pr/head"
 else
@@ -178,6 +186,7 @@ else
   worktree=$(print -r -- "$out" | jq -r '.result.worktree.path // empty')
   [[ -n $wt_id && -n $worktree ]] || die "orca worktree create returned no worktree for '$wt_name'"
   if (( untrusted )); then
+    untrust_mise $worktree
     git -C $worktree $nohooks reset --hard -q $head_sha || die "cannot move $worktree to pull/$pr/head"
   fi
   got=$(git -C $worktree rev-parse HEAD 2>/dev/null)
@@ -212,12 +221,6 @@ if (( run_setup )); then
   # `review-batch launch` reads the marker off the screen to report a failed
   # setup. It spells `$?`, so the command echoed back never matches it.
   cmd="{ env $setup_env bash ${(q)setup_file} || { echo \"review-batch: setup failed (exit \$?)\"; false; }; } && $cmd"
-fi
-
-# A path trusted in an earlier round would let the shell load this PR's mise
-# config, hooks included, before the agent reads its prompt.
-if (( untrusted )) && (( $+commands[mise] )); then
-  mise trust --untrust -q $worktree || die "cannot mark $worktree's mise config untrusted"
 fi
 
 launched_at=$(date -u +%Y-%m-%dT%H:%M:%SZ)
