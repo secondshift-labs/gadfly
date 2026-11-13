@@ -61,3 +61,48 @@ python3 bench/usage.py --runs-dir ~/.local/state/gadfly-bench/runs --subject gad
 ## What would move cost
 
 Selective loading of instructions is not where the cost goes. The measured levers are the orchestrator's model tier and base prompt (half the cost on small runs), and the reviewer's code context. Each of those trades against quality and would need its own bench run.
+
+## Phase 2: caching opportunities in large reviews, 2026-11-13
+
+Question: how much work in a large review could caching or reuse remove?
+
+**Result: little.** The provider prompt cache already serves about 97% of input tokens. Facts that several agents fetch in one review are a median 3% of the API-equivalent cost. Evidence reuse between rounds has an upper bound near 7%, and no current path would measure it. No caching work is recommended.
+
+### Scope and data
+
+- Data: the 15 stored runs of `9df3b6e` in which `gadfly-review-local` escalated to a team of 3 to 5 reviewer agents. The cases were `grafana-79265-pad`, `sentry-77754-pad`, `cal-com-10600-pad`, `keycloak-33832-pad`, and `sentry-greptile-5`, with three runs each. The runs used the bench's default prompt on the Claude Code subscription, with an Opus 5.5 orchestrator. Every run also used Fable 5.2, which gadfly's routing assigns to second-opinion lenses. Their API-equivalent cost was a median $20.20 per run ($329 for all 15). Weekly quota for these runs was not recorded.
+- No new review ran in this phase. The stored runs cover team reviews of the local skill. The bench fixture cannot run a PR review or a PR follow-up round, so the verification panel and between-round reuse were not observed. The two allowed executions would have repeated a cold local review, which the stored runs already cover three times per case.
+- Weights: shares are of an input-token-equivalent total, with input at 1, cache read at 0.1, cache write at 1.25, and output at 5. The orchestrator writes its cache at 2, so its share is understated. A dollar figure is that share times the run's `total_cost_usd`, so it is an estimate.
+
+### Telemetry gaps
+
+- Streamed assistant events carry only a placeholder output count. In one team run the threads sum to 1.5k output tokens, while `modelUsage` reports 239k. So output is known per run and per model, but not per agent. `bench/usage.py` now reports a thread's output as null.
+- Input-side counts per agent cover 95–98% of `modelUsage`. Tool results were complete in all 15 runs.
+- Token counts for tool results are characters divided by 4.
+
+### The three opportunities
+
+| Opportunity | What was measured | Median share of run cost | Range |
+|---|---|---|---|
+| Provider prompt-cache reuse | Cache reads are 96.7% of input tokens. About 1 of 4 reviewers per run starts before a sibling has written the shared 14k-token prefix, so it writes the prefix again. | 0.3% (about $0.06) | 0–0.7% |
+| Shared repository facts in one review | Identical reads and commands that a second agent repeated: a median of 29k tokens written per run, plus their carry on later calls. 13 of a median 92 files were read by two or more agents. | 3.1% (about $0.62) | 0.5–5.0% |
+| Reused evidence between rounds | Between two runs on identical code, 76% of read tokens were for files that both runs read, and 13% of command-output tokens were repeated. All reads are 9.3% of run cost. | at most about 7% | not measured in a real follow-up round |
+
+- Within a review, nobody rereads the same file in one agent (0 copies). The duplication is across agents only.
+- The 3.1% is gross. Sharing those facts means putting them into every brief, so each agent that did not need one would then pay for it. The net saving is smaller.
+- The between-round bound assumes that a reviewer could skip reading code it already read. A reviewer still needs the code in context to judge a change, so the real saving would be well below the bound.
+
+### Where a team review's cost goes
+
+- Each reviewer agent is a median 24% of the run's input side. The orchestrator is 5%.
+- Cache reads are 70% of the weighted input side. That is the per-call carry of each agent's growing context. Output is 27% of the weighted total.
+- Command output is 19% of the weighted cost, and file reads are 9%. `git diff` is 48% of the command-output tokens, `git show` 17%, and `git grep` 15%.
+- Each added reviewer brings its own growing context, so the team size and the per-agent context drive the cost, not repeated fetching. No stored case has both a solo and a team run, so the cost ratio between the two was not measured.
+
+### Recommendation
+
+Do not build a caching layer. The provider cache is near saturation, and cross-agent sharing is capped near 5%. The larger levers are the number of reviewer agents a large diff gets and how much context each agent carries. Each of those trades against coverage, so it needs a bench run with the judge, and that needs your approval for the metered judge.
+
+### Reproduce
+
+The scripts, inputs and outputs are in `~/.local/state/gadfly-bench/experiments/context-cost-20261112/phase2/`. Run `python3 aggregate.py` in that folder to print every number above. `overlap.py` analyzes one launcher event file per argument.
