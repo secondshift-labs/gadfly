@@ -104,7 +104,9 @@ run_setup=0
 [[ -n $setup ]] && (( ! untrusted )) && run_setup=1
 
 if (( dry_run )); then
-  print -r -- "would fetch pull/$pr/head and origin/$base${stack_prs:+, stack PRs ${(j:,:)stack_prs}}${arg[--stack-base]:+ and origin/${arg[--stack-base]}}, then ensure Orca worktree '$wt_name' in repo $repo_id at pull/$pr/head, nested under ${${dispatcher:+id:$dispatcher}:-$parent}"
+  at="pull/$pr/head"
+  (( untrusted )) && at="origin/$base, then reset to pull/$pr/head, and mark its mise config untrusted"
+  print -r -- "would fetch pull/$pr/head and origin/$base${stack_prs:+, stack PRs ${(j:,:)stack_prs}}${arg[--stack-base]:+ and origin/${arg[--stack-base]}}, then ensure Orca worktree '$wt_name' in repo $repo_id at $at, nested under ${${dispatcher:+id:$dispatcher}:-$parent}"
   if (( run_setup )); then
     print -r -- "would open terminal '$tab_label' running the repo setup, then: $cmd"
   elif (( untrusted )); then
@@ -119,6 +121,10 @@ fi
 # worktree has checked out. Not FETCH_HEAD either: every fetch in the clone
 # rewrites it, so two launches in one repo can read each other's head.
 fetched=refs/review-batch/pr$pr
+# An untrusted PR's worktree starts at its base, so a checkout hook that runs
+# tracked scripts runs the base's, not the PR's.
+create_from=$fetched
+(( untrusted )) && create_from=refs/remotes/origin/$base
 # The base is fetched too, because the prompt diffs `origin/<base>...HEAD`: a
 # stale base pulls merged commits into the diff, and an unfetched stacked base has no ref.
 refspecs=("+refs/pull/$pr/head:$fetched" "+refs/heads/${base}:refs/remotes/origin/${base}")
@@ -162,10 +168,14 @@ else
   # chained to it: Orca's setup terminal gives nothing to wait on, so an agent
   # started beside it would race it. Orca applies its symlinks either way.
   out=$(orca_json worktree create --repo id:$repo_id --name $wt_name \
-    --base-branch $fetched --parent-worktree $parent --setup skip) || exit 1
+    --base-branch $create_from --parent-worktree $parent --setup skip) || exit 1
   wt_id=$(print -r -- "$out" | jq -r '.result.worktree.id // empty')
   worktree=$(print -r -- "$out" | jq -r '.result.worktree.path // empty')
   [[ -n $wt_id && -n $worktree ]] || die "orca worktree create returned no worktree for '$wt_name'"
+  if (( untrusted )); then
+    # `reset` runs no git hook, so the PR's tree arrives without running anything.
+    git -C $worktree reset --hard -q $head_sha || die "cannot move $worktree to pull/$pr/head"
+  fi
   got=$(git -C $worktree rev-parse HEAD 2>/dev/null)
   [[ $got == $head_sha ]] || die "$worktree is at '$got', not pull/$pr/head ($head_sha)"
   # A bare create opens one plain shell. Listed before the agent's terminal
@@ -198,6 +208,12 @@ if (( run_setup )); then
   # `review-batch launch` reads the marker off the screen to report a failed
   # setup. It spells `$?`, so the command echoed back never matches it.
   cmd="{ env $setup_env bash ${(q)setup_file} || { echo \"review-batch: setup failed (exit \$?)\"; false; }; } && $cmd"
+fi
+
+# A path trusted in an earlier round would let the shell load this PR's mise
+# config, hooks included, before the agent reads its prompt.
+if (( untrusted )) && (( $+commands[mise] )); then
+  mise trust --untrust -q $worktree || die "cannot mark $worktree's mise config untrusted"
 fi
 
 launched_at=$(date -u +%Y-%m-%dT%H:%M:%SZ)

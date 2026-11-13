@@ -85,3 +85,12 @@ test('a repo with no setup script says so', () => {
   assert.equal(r.status, 0, r.stderr);
   assert.match(r.stdout, /with no repo setup, running: /);
 });
+
+test('an untrusted PR\'s worktree is created at its base, so a checkout hook runs only base code', () => {
+  const untrusted = dryRun(outside, ['--untrusted']);
+  assert.equal(untrusted.status, 0, untrusted.stderr);
+  assert.match(untrusted.stdout, /ensure Orca worktree 'review-wi-7' in repo r1 at origin\/feat, then reset to pull\/7\/head/);
+  assert.match(untrusted.stdout, /mark its mise config untrusted/);
+  const trusted = dryRun(outside);
+  assert.match(trusted.stdout, /ensure Orca worktree 'review-wi-7' in repo r1 at pull\/7\/head,/);
+});
