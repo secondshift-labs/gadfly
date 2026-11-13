@@ -4,6 +4,8 @@ Question: can selective loading of gadfly's instructions make a review cheaper w
 
 **Result: no saving was measured, and no quality change was seen.** The candidate worked as designed, but the content that it defers is too small and appears too rarely to show up in an 8-run pilot. A larger bench would not change that conclusion much, because the upper bound is small (see "Where the tokens go").
 
+**The candidate was reverted.** `e787f5e` reverts `d2ed856`, so `core/references/stack-and-checklists.md` is back to its starting text. The bench tools and the cost-reporting fix stay.
+
 ## Setup
 
 - Starting revision: `af9a9a1`. Baseline: `15b0079`, which adds only bench tooling. Candidate: `d2ed856`, which changes one method file, `core/references/stack-and-checklists.md`.
