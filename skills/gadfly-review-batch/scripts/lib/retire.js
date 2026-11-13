@@ -8,9 +8,11 @@
 const { keepReason } = require('./cleanup.js');
 
 // The PR number in a `review-<abbrev>-<n>` worktree name, which `worktreeNameFor`
-// builds. Within one repo the number is the PR.
+// builds. Within one repo the number is the PR. A label from repo initials can
+// hold `.` or `_`, so this accepts any label the plan lookup in placement.js
+// accepts, or a review with such a label is never swept or retired.
 function prOfReviewName(name) {
-  const m = /^review-[a-z0-9]+-(\d+)$/.exec(name ?? '');
+  const m = /^review-[^-/]+-(\d+)$/.exec(name ?? '');
   return m ? Number(m[1]) : null;
 }
 

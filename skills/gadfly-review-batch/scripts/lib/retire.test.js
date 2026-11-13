@@ -3,6 +3,7 @@
 const { test } = require('node:test');
 const assert = require('node:assert');
 const { prOfReviewName, loupeState, tabKeepReason, retireKeepReason, branchKeepReason } = require('./retire.js');
+const { worktreeNameFor } = require('./placement.js');
 
 const HOUR = 3600_000;
 const nowMs = 10 * HOUR;
@@ -15,6 +16,17 @@ test('prOfReviewName reads the PR number of a review worktree name only', () => 
   assert.strictEqual(prOfReviewName('feat-review-wa-795'), null);
   assert.strictEqual(prOfReviewName('review-on-push'), null);
   assert.strictEqual(prOfReviewName('agent-a3f9c1'), null);
+});
+
+test('prOfReviewName reads every label the plan lookup accepts', () => {
+  assert.strictEqual(prOfReviewName('review-ui_-7'), 7);
+  assert.strictEqual(prOfReviewName('review-web.app-12'), 12);
+  assert.strictEqual(prOfReviewName('review-a/b-7'), null);
+  assert.strictEqual(prOfReviewName('review--7'), null);
+  assert.strictEqual(prOfReviewName('review-x-7a'), null);
+  for (const repo of ['acme/ui_kit', 'acme/a.b', 'acme/web-app', 'acme/.github']) {
+    assert.strictEqual(prOfReviewName(worktreeNameFor(repo, 41)), 41, repo);
+  }
 });
 
 test('loupeState reads only this PR\'s runs, by round', () => {
