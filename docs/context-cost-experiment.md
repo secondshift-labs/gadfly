@@ -15,7 +15,7 @@ Question: can selective loading of gadfly's instructions make a review cheaper w
 
 The launcher already stored everything that was needed. `bench/usage.py` reads it. Totals come from the result event's `modelUsage`, which covers the orchestrator and every child agent. The per-thread split that the script rebuilds from assistant events covers 95–98% of those totals. The cause of the gap is not known, so the split is a cross-check and is never added to the totals. Cost figures are Claude Code's API-equivalent estimate at list price. They are not a bill and not quota. Weekly subscription use went from 0.69 to 0.70 across the pilot, but that reading covers the whole account at a resolution of 0.01.
 
-`bench/pass_rule.py` reads `cost_usd` from `run-N.json`. That field is null for every launcher run, and `pass_rule.py` adds a null as 0.0, so its cost lines print `$0.00` for runs whose cost is unknown. This experiment did not fix that.
+`bench/pass_rule.py` reads `cost_usd` from `run-N.json`, and that field is null for every launcher run. It used to add a null as 0.0 and print `$0.00`. It now prints `unknown` or `incomplete` with the count of runs that reported a cost.
 
 ## Where the tokens go
 

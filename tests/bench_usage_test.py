@@ -80,6 +80,37 @@ class UsageTest(unittest.TestCase):
         for key in ("totals", "by_model", "num_turns", "duration_ms", "api_equiv_cost_usd", "exit_code"):
             self.assertIsNone(s[key], key)
 
+    def test_a_field_one_model_lacks_makes_that_total_unknown(self):
+        r = result()
+        del r["modelUsage"]["claude-sonnet-5-5"]["cacheReadInputTokens"]
+        s = usage.summarize(self.write("r", [init(), r]))
+        self.assertIsNone(s["totals"]["cache_read"])
+        self.assertEqual(s["totals"]["input"], 4)
+
+    def test_a_genuine_zero_stays_zero(self):
+        r = result()
+        r["modelUsage"]["claude-opus-5-5"]["cacheReadInputTokens"] = 0
+        r["permission_denials"] = []
+        s = usage.summarize(self.write("r", [init(), r]))
+        self.assertEqual(s["totals"]["cache_read"], 20)
+        self.assertEqual(s["permission_denials"], 0)
+
+    def test_absent_permission_denials_stay_unknown(self):
+        s = usage.summarize(self.write("r", [init(), result()]))
+        self.assertIsNone(s["permission_denials"])
+
+    def test_a_usage_field_a_call_lacks_makes_that_thread_sum_unknown(self):
+        partial = tokens()
+        del partial["cache_read_input_tokens"]
+        s = usage.summarize(self.write("r", [init(), assistant("m1", tokens()), assistant("m2", partial), result()]))
+        self.assertIsNone(s["threads"]["main"]["cache_read_input_tokens"])
+        self.assertEqual(s["threads"]["main"]["input_tokens"], 2)
+
+    def test_thread_output_is_unknown_because_the_stream_carries_a_placeholder(self):
+        s = usage.summarize(self.write("r", [init(), assistant("m1", tokens(o=1)), result()]))
+        self.assertIsNone(s["threads"]["main"]["output_tokens"])
+        self.assertEqual(s["totals"]["output"], 6)
+
     def test_select_matches_subject_and_case(self):
         self.write("a", [init(), result()])
         other = init() | {"cwd": CWD.replace("case-1", "case-2")}

@@ -65,6 +65,33 @@ def load_run_records(bench_dir: Path, case_ids: list[str], subjects: list[str]) 
     return records
 
 
+def arm_cost(run_records: dict, subject: str, case_ids: list[str]) -> tuple[float, int, int]:
+    """The known cost total for one arm, the runs that reported a cost, and the runs expected.
+
+    A missing record or a null cost_usd is unknown, not zero.
+    """
+    total, known = 0.0, 0
+    for case_id in case_ids:
+        for run_no in range(1, RUNS + 1):
+            cost = run_records.get((subject, case_id, run_no), {}).get("cost_usd")
+            if cost is None:
+                continue
+            if isinstance(cost, bool) or not isinstance(cost, (int, float)) or not math.isfinite(cost) or cost < 0:
+                raise SystemExit(f"pass_rule.py: cost_usd for {subject} {case_id} run {run_no} "
+                                 f"is {cost!r}; expected a finite number >= 0 or null")
+            total += cost
+            known += 1
+    return total, known, len(case_ids) * RUNS
+
+
+def format_cost(total: float, known: int, expected: int) -> str:
+    if known == expected:
+        return f"${total:.2f} ({known} of {expected} runs)"
+    if known == 0:
+        return f"unknown (0 of {expected} runs report a cost)"
+    return f"incomplete: ${total:.2f} known from {known} of {expected} runs"
+
+
 def by_case(evaluations: dict) -> dict:
     """Index the judge's entries by case id.
 
@@ -215,17 +242,8 @@ def main() -> int:
     elif first_lost:
         rerun_needed = True
 
-    # Cost per arm from run records
-    def arm_cost(subject: str) -> float:
-        total = 0.0
-        for case_id in case_ids:
-            for run_no in range(1, RUNS + 1):
-                r = run_records.get((subject, case_id, run_no), {})
-                total += r.get("cost_usd") or 0.0
-        return total
-
-    baseline_cost = arm_cost(baseline)
-    candidate_cost = arm_cost(candidate)
+    baseline_cost = format_cost(*arm_cost(run_records, baseline, case_ids))
+    candidate_cost = format_cost(*arm_cost(run_records, candidate, case_ids))
 
     # Report
     print("=" * 60)
@@ -236,12 +254,12 @@ def main() -> int:
     print(f"  Mean F1:         {baseline_mean:.4f}")
     print(f"  Run-to-run SD:   {baseline_sd:.4f}  (baseline's own SD, used as threshold)")
     print(f"  Threshold:       {threshold:.4f}  (mean - SD)")
-    print(f"  Cost:            ${baseline_cost:.2f}")
+    print(f"  Cost:            {baseline_cost}")
 
     print(f"\nCandidate ({candidate}):")
     print(f"  Per-run mean F1: {[f'{v:.4f}' for v in candidate_run_f1s]}")
     print(f"  Mean F1:         {candidate_mean:.4f}")
-    print(f"  Cost:            ${candidate_cost:.2f}")
+    print(f"  Cost:            {candidate_cost}")
 
     f1_pass = candidate_mean >= threshold
     findings_pass = len(lost) == 0

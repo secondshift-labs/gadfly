@@ -19,11 +19,15 @@ import sys
 from collections import defaultdict
 from pathlib import Path
 
-USAGE_KEYS = ("input_tokens", "output_tokens", "cache_read_input_tokens", "cache_creation_input_tokens")
+USAGE_KEYS = ("input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens")
 MODEL_KEYS = {"inputTokens": "input", "outputTokens": "output", "cacheReadInputTokens": "cache_read",
               "cacheCreationInputTokens": "cache_write", "cacheCreationEphemeral5mInputTokens": "cache_write_5m",
               "cacheCreationEphemeral1hInputTokens": "cache_write_1h", "thinkingTokens": "thinking",
               "costUSD": "api_equiv_cost_usd"}
+
+
+def add(a, b):
+    return None if a is None or b is None else a + b
 
 
 def load(path: Path) -> list[dict]:
@@ -65,13 +69,17 @@ def summarize(path: Path) -> dict:
     threads = {}
     for thread, model, usage in calls.values():
         t = threads.setdefault(thread, {"model": model, "api_calls": 0, "peak_context": 0,
-                                        **{k: 0 for k in USAGE_KEYS}})
+                                        **{k: 0 for k in USAGE_KEYS},
+                                        # A streamed event's output count is a placeholder. Only
+                                        # modelUsage holds the final count, per model, not per thread.
+                                        "output_tokens": None})
         t["api_calls"] += 1
+        # A field that one call lacks makes its sum unknown, not smaller.
         for k in USAGE_KEYS:
-            t[k] += usage.get(k) or 0
-        context = sum(usage.get(k) or 0 for k in ("input_tokens", "cache_read_input_tokens",
-                                                  "cache_creation_input_tokens"))
-        t["peak_context"] = max(t["peak_context"], context)
+            t[k] = add(t[k], usage.get(k))
+        context = add(add(usage.get("input_tokens"), usage.get("cache_read_input_tokens")),
+                      usage.get("cache_creation_input_tokens"))
+        t["peak_context"] = None if context is None or t["peak_context"] is None else max(t["peak_context"], context)
     for (thread, _), name in tools.items():
         t = threads.setdefault(thread, {})
         t.setdefault("tool_calls", defaultdict(int))[name] += 1
@@ -85,8 +93,11 @@ def summarize(path: Path) -> dict:
                     for m, u in last["modelUsage"].items()}
     totals = None
     if by_model:
-        totals = {k: sum(u.get(k) or 0 for u in by_model.values())
-                  for k in ("input", "output", "cache_read", "cache_write")}
+        totals = {}
+        for k in ("input", "output", "cache_read", "cache_write"):
+            totals[k] = 0
+            for u in by_model.values():
+                totals[k] = add(totals[k], u.get(k))
 
     cwd = init.get("cwd") or record.get("cwd") or ""
     parts = Path(cwd).parts
@@ -109,7 +120,8 @@ def summarize(path: Path) -> dict:
         "api_equiv_cost_usd": last and last.get("total_cost_usd"),
         "totals": totals, "by_model": by_model,
         "subagent_stats": last and last.get("subagent_stats"),
-        "permission_denials": len(last.get("permission_denials") or []) if last else None,
+        "permission_denials": (len(last["permission_denials"])
+                               if last and isinstance(last.get("permission_denials"), list) else None),
         "tool_calls_total": len(tools),
         "threads": threads,
     }
