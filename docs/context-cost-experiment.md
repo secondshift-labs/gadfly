@@ -109,3 +109,24 @@ Do not build a caching layer. The provider cache is near saturation, and cross-a
 ### Reproduce
 
 The scripts, inputs and outputs are in `~/.local/state/gadfly-bench/experiments/context-cost-20261112/phase2/`. Run `python3 aggregate.py` in that folder to print every number above. `overlap.py` analyzes one launcher event file per argument.
+
+## Next week (November 16–20, 2026): deferred plans
+
+Nothing below is scheduled or automated. Each track starts only on Erik's go, and nothing runs before then. The saved plan `sure-let-s-make-a-happy-popcorn.md` is background only. Its judge step uses the Anthropic API with a per-token key, which the project rules forbid for Claude. That step MUST be revised before any gate or judged run.
+
+### Track 1: finish bench hardening, then rerun the release gate
+
+1. Confirm what remains. On 2026-11-13 the repository showed four of the plan's tasks as done in code. The harness is versioned in its own git repository at `~/.local/share/gadfly-bench`. type40 is gone except for the deny pattern and its tests. `run.sh` has `BENCH_QUOTA_STOP` and `BENCH_CASES`. The false-fail rate is measured at about 18%, with the one-rerun rule in place. A live quota stop has not been verified.
+2. Choose a judge route that does not bill Claude per token, and update `run.sh` and `bench/README.md` to match. This is Erik's decision.
+3. Rerun the gate after the weekly reset. The last stored reading put the reset at 2026-11-17 18:00 EST. Run the 10 small cases first (about 4% of weekly quota per arm), then the 6 large ones (about 2% per arm each), with `BENCH_QUOTA_STOP` set.
+
+The last recorded pass is `d53295e` (2026-11-06). The gate on `9df3b6e` failed the lost-findings check.
+
+### Track 2: area ownership against overlapping lenses on large team reviews
+
+- **Question:** does giving each reviewer a disjoint area of the diff cost less than giving every lens the whole diff, without missing more defects or reporting more false ones?
+- **Arms:** the current overlapping lenses, and area ownership in which each reviewer applies every lens to its own area. Both arms keep the merge and an integration pass that looks across areas. Model choice stays as gadfly's routing sets it today. `parallel-review.md` already splits by area for very large diffs, so area ownership as the only mode is a method change. If it turns out to be a substantial feature, Erik picks Spec Kit or EGM first.
+- **Cases:** the five stored team cases (`grafana-79265-pad`, `sentry-77754-pad`, `cal-com-10600-pad`, `keycloak-33832-pad`, `sentry-greptile-5`). Before any run, label which golden comments cross areas, so that cross-area misses are scored on their own.
+- **Measures:** `modelUsage` totals per run, kept separate from the weekly-quota delta. Golden issues missed, unmatched findings, and cross-area misses. Scoring uses the Track 1 judge route, or the bounded blind match from phase 1 if that route is not ready.
+- **Budget:** one run per arm per case is 10 team reviews. Stored team runs took 14–28 minutes and $16–33 API-equivalent each, so 10 runs are about 2.3–4.7 hours in sequence. Quota per run is not measured. Anything beyond that pilot needs Erik's approval.
+- **Order:** Track 2 waits for Track 1's judge decision, because a scored comparison needs it.
