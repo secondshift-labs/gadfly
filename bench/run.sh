@@ -20,8 +20,6 @@
 #                         (default: ${XDG_STATE_HOME:-~/.local/state}/gadfly-bench/candidate)
 #   BENCH_DIR             path to bench copy
 #                         (default: ~/.local/share/gadfly-bench/bench)
-#   JUDGE_ANTHROPIC_API_KEY  judge key for the Anthropic API (--judge only).
-#                         Set it in the shell, never in a file.
 #   BENCH_WORKERS         runs in parallel within an arm (default: 2). More
 #                         workers cost no more quota, only reach a usage cap sooner.
 #   BENCH_MODEL           model for every run, as vendor/model (read by
@@ -58,6 +56,10 @@ BENCH_WORKERS="${BENCH_WORKERS:-2}"
 # The harness launches each review through BENCH_LAUNCHER. bench/launch.py runs Claude Code
 # and keeps its own run store.
 export BENCH_LAUNCHER="${SCRIPT_DIR}/launch.py"
+# The judge runs on the subscription through `launch.py ask`, in the baseline's config folder,
+# which holds a login and no plugin. The model is pinned: scores from another judge model are
+# a different series, so this MUST NOT be overridable from the environment.
+JUDGE_MODEL="claude-opus-4-5-20251101"
 export GADFLY_BENCH_RUNS="${GADFLY_BENCH_RUNS:-${STATE_ROOT}/runs}"
 if ! [[ "${BENCH_WORKERS}" =~ ^[1-9][0-9]*$ ]]; then
     echo "run.sh: BENCH_WORKERS must be a positive whole number, got '${BENCH_WORKERS}'" >&2
@@ -141,9 +143,10 @@ Run the gadfly regression check on the CRB bench.
   --dry-run   Run one case per arm, verify skill loading, then stop.
               The full run proceeds only after a passing dry run.
   --judge     After the runs and the export, also run the judge and the
-              pass rule. The judge calls Claude Opus 4.5 through the
-              Anthropic API, which is billed per token. Without this flag, run.sh stops
-              after the export and prints the judge and score commands.
+              pass rule. The judge runs Claude Opus 4.5 through claude -p
+              on the subscription, so it spends weekly quota. Without this
+              flag, run.sh stops after the export and prints the judge and
+              score commands.
   --print-candidate-id
               Check the environment, print the candidate ID, and exit.
   --help      Print this message and exit.
@@ -153,7 +156,7 @@ With BENCH_RERUN set, runs the candidate's runs 4 to 6 of a lost finding's case.
 With BENCH_QUOTA_STOP set, stops at that weekly utilization and exits 3.
 Writes run outputs to the bench variance workspace.
 Writes benchmark_data.json under the bench crb-run workspace.
-The judge step (--judge only) requires JUDGE_ANTHROPIC_API_KEY and uv.
+The judge step (--judge only) runs in the baseline config folder.
 EOF
 }
 
@@ -178,12 +181,8 @@ if [ "${PRINT_ID}" = "1" ]; then
     exit 0
 fi
 
-# Never bill per token.
-unset EVAL_ANTHROPIC_API_KEY
-# The judge key goes to the judge alone. Every review this script starts would
-# otherwise inherit it, and a review agent can read its environment.
-_JUDGE_KEY="${JUDGE_ANTHROPIC_API_KEY:-}"
-unset JUDGE_ANTHROPIC_API_KEY
+# Never bill per token. The judge runs on the subscription and takes no key.
+unset EVAL_ANTHROPIC_API_KEY JUDGE_ANTHROPIC_API_KEY
 unset GADFLY_OVERLAY
 
 if [[ -n "${BENCH_RERUN:-}" ]]; then
@@ -621,38 +620,26 @@ print("\n".join(k.rsplit("#", 1)[1] for k in keys))
     fi
     SCORE_ARGS+=(--bench-dir "${BENCH_DIR}" --candidate-id "${CANDIDATE_ID}")
 }
-JUDGE_SLUG="$(python3 -c "
-import sys
-sys.path.insert(0, '${HARNESS}')
-import crb_judge, crb_score
-model = crb_judge.MODEL
-slug = model.replace('/', '_') + '-batched-anthropic'
-print(slug)
-")"
+# crb_judge.py names its output folder <model>-batched-<transport>.
+JUDGE_SLUG="${JUDGE_MODEL}-batched-cli"
 EVAL_DIR="${BENCH_DIR}/evals/.workspace/crb-run/${RUN_LABEL}/results/${JUDGE_SLUG}"
 set_score_args "${EVAL_DIR}" "${JUDGE_SLUG}"
 
-# Judge through the Anthropic API (requires JUDGE_ANTHROPIC_API_KEY). The judge
-# model is Claude, billed per token, so it runs only on an explicit --judge.
+JUDGE_CMD=(python3 "${HARNESS}/crb_judge.py" --label "${RUN_LABEL}" --transport cli --model "${JUDGE_MODEL}")
+JUDGE_ENV=(CLAUDE_CONFIG_DIR="${BASELINE_CONFIG_DIR}" BENCH_LAUNCHER="${BENCH_LAUNCHER}"
+           GADFLY_BENCH_RUNS="${GADFLY_BENCH_RUNS}")
+# The judge spends weekly quota, so it runs only on an explicit --judge.
 if [[ -z "${RUN_JUDGE:-}" ]]; then
     echo "=== STOPPED BEFORE THE JUDGE ===" >&2
-    echo "The judge calls Claude through the Anthropic API, billed per token. Run it only on the engineer's decision," >&2
-    echo "with JUDGE_ANTHROPIC_API_KEY set in the shell (read -rs JUDGE_ANTHROPIC_API_KEY && export JUDGE_ANTHROPIC_API_KEY):" >&2
-    echo "  cd ${BENCH_DIR} && uv run --with openai python ${HARNESS}/crb_judge.py --label ${RUN_LABEL} --transport anthropic" >&2
+    echo "The judge runs ${JUDGE_MODEL} on the subscription and spends weekly quota. To judge this label:" >&2
+    echo "  cd ${BENCH_DIR} && $(printf '%q ' "${JUDGE_ENV[@]}" "${JUDGE_CMD[@]}")" >&2
     echo "Then score it:" >&2
     echo "  python3 ${SCRIPT_DIR}/pass_rule.py ${SCORE_ARGS[*]}" >&2
     exit 0
 fi
-# crb_judge.py --label reads from bench crb-run workspace.
 echo "=== JUDGE ===" >&2
-if [[ -z "${_JUDGE_KEY}" ]]; then
-    echo "run.sh: --judge needs JUDGE_ANTHROPIC_API_KEY in the shell. Set it with: read -rs JUDGE_ANTHROPIC_API_KEY && export JUDGE_ANTHROPIC_API_KEY" >&2
-    exit 1
-fi
-echo "Command: uv run --with openai python ${HARNESS}/crb_judge.py --label ${RUN_LABEL} --transport anthropic" >&2
-(cd "${BENCH_DIR}" && JUDGE_ANTHROPIC_API_KEY="${_JUDGE_KEY}" uv run --with openai python "${HARNESS}/crb_judge.py" \
-    --label "${RUN_LABEL}" \
-    --transport anthropic)
+echo "Command: $(printf '%q ' "${JUDGE_ENV[@]}" "${JUDGE_CMD[@]}")" >&2
+(cd "${BENCH_DIR}" && env "${JUDGE_ENV[@]}" "${JUDGE_CMD[@]}")
 
 echo "=== SCORE ===" >&2
 python3 "${SCRIPT_DIR}/pass_rule.py" "${SCORE_ARGS[@]}"

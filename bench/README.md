@@ -1,6 +1,6 @@
 # Gadfly bench regression check
 
-This directory holds the regression check that gates each gadfly release. It runs the gadfly-review-local skill in two configurations against the CRB bench's 16 stored cases, scores the result with the bench's existing Opus judge, and reports PASS or FAIL by the D5 = A rule.
+This directory holds the regression check that gates each gadfly release. It runs the gadfly-review-local skill in two configurations against the CRB bench's 16 stored cases, scores the result with the bench's Opus judge, and reports PASS or FAIL by the D5 = A rule.
 
 ## Prerequisites
 
@@ -35,7 +35,9 @@ CLAUDE_CONFIG_DIR=~/.local/state/gadfly-bench/candidate claude
 
 Then exit. `run.sh` writes `settings.json` before each run, but the plugin MUST be installed interactively once first so Claude Code recognizes it in headless mode. A candidate folder set up before the marketplace was renamed holds `gadfly@gadfly-bench`. `run.sh` removes that entry, so install `gadfly@gadfly` once in that folder.
 
-**Judge.** The bench's judge, `crb_judge.py`, calls Claude Opus 4.5 through the Anthropic API with `JUDGE_ANTHROPIC_API_KEY`. You MUST set the key in the shell with `read -rs JUDGE_ANTHROPIC_API_KEY && export JUDGE_ANTHROPIC_API_KEY`, never in a file. That is a Claude call billed per token. So `run.sh` MUST NOT start the judge unless you pass `--judge`. Without it, `run.sh` stops after the export and prints the judge command. Decide how the judge runs before you pass the flag.
+**Judge.** The bench's judge, `crb_judge.py`, runs Claude Opus 4.5 (`claude-opus-4-5-20251101`) on the subscription with `--transport cli`. Each judge call goes through `bench/launch.py ask`, so it gets the launcher's credential checks: the scrub, the settings refusal and the key-source stop. The call runs with no tools, no skills, no MCP servers and no settings files, from an empty folder, in the baseline config folder. The launcher fails a call that any other model answers, and a refusal stops the whole judge. The judge never falls back to another transport or model, and it takes no API key. `run.sh` pins the model. The judge spends weekly quota, so `run.sh` starts it only when you pass `--judge`. Without it, `run.sh` stops after the export and prints the judge command.
+
+The subscription judge is a new series. The API judge ran at temperature 0 with no thinking. `claude -p` sets neither, and its answers can vary from call to call. Scores from a `-batched-anthropic` folder MUST NOT be compared with scores from a `-batched-cli` folder. A gate re-judges the baseline's stored runs in the same label as the candidate, so both arms are scored by the same judge.
 
 ## Dry run
 
@@ -60,7 +62,7 @@ After a passing dry run:
 
 ```bash
 bench/run.sh            # runs and export, then stops before the judge
-bench/run.sh --judge    # also runs the per-token judge and the pass rule
+bench/run.sh --judge    # also runs the judge and the pass rule
 ```
 
 The full run:
@@ -68,7 +70,7 @@ The full run:
 1. Repeats the dry run. It stops if the dry run fails.
 2. Runs both arms (3 runs each) across the 16 cases. Each arm runs against the pilot manifest (10 cases) and the large manifest (6 cases) in sequence.
 3. Runs `bench/export.py` to build the judge input. It also writes `routing.json` beside it, with the routing line that each run recorded in Coverage, or `null`.
-4. With `--judge` only: runs `crb_judge.py` with `--transport anthropic`, through `uv run --with openai`.
+4. With `--judge` only: runs `crb_judge.py` with `--transport cli` and the pinned judge model. Its results go to `results/claude-opus-4-5-20251101-batched-cli/` under the label.
 5. With `--judge` only: runs `bench/pass_rule.py` to print PASS or FAIL.
 
 The run is resumable: `--skip-complete` is passed to run_variance, so a re-run picks up where it left off. The candidate subject is named `gadfly-candidate-<commit>`, so a run of a new gadfly commit never reuses the runs of an earlier one. `run.sh` refuses a checkout with uncommitted or untracked files for that reason, because the skills find slot files by listing folders.
@@ -108,7 +110,7 @@ BENCH_ARMS=candidate BENCH_QUOTA_STOP=0.85 bench/run.sh
 
 ## Cost
 
-The design puts the 16-case, 3-run-per-arm sweep at about **$580** as an upper bound, priced at the most expensive recorded local run. The arms run on the subscription, so that figure is quota, not a bill. The judge is billed per token through the Anthropic API.
+The design puts the 16-case, 3-run-per-arm sweep at about **$580** as an upper bound, priced at the most expensive recorded local run. The arms and the judge run on the subscription, so that figure is quota, not a bill.
 
 ## D5 = A pass rule
 
@@ -155,4 +157,4 @@ The sha is the commit in the candidate ID, in full. The run MUST use the configu
 
 **pass_rule.py prints RERUN and exits 3.** A case lost a finding while the F1 check passed. Run the command it prints, which reruns those cases' candidate runs 4 to 6 and scores both labels.
 
-**crb_judge.py exits non-zero.** Check that `JUDGE_ANTHROPIC_API_KEY` is set in that shell and not expired.
+**crb_judge.py exits non-zero.** `judge incomplete` names cells that failed. Rerun the printed judge command, which resumes and judges only the missing cells. `the launcher refused the judge call` means a metered credential could load, or another model answered. Fix the cause that it names. Do not change the transport or the model.

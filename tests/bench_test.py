@@ -637,10 +637,22 @@ if __name__ == "__main__":
 """
 
 
+# A stand-in for crb_judge.py that records how run.sh called it.
+STUB_JUDGE = """
+import json, os, sys
+from pathlib import Path
+bench = Path(__file__).resolve().parents[2]
+with open(bench / "judge.jsonl", "a") as log:
+    log.write(json.dumps({"argv": sys.argv[1:], "launcher": os.environ.get("BENCH_LAUNCHER"),
+                          "config": os.environ.get("CLAUDE_CONFIG_DIR"),
+                          "judge_key_seen": "JUDGE_ANTHROPIC_API_KEY" in os.environ}) + "\\n")
+"""
+
+
 class TestArmSelection(unittest.TestCase):
     """bench/run.sh end to end against a stub run_variance.py: which arms run, and with what."""
 
-    def _run(self, seed_settings=None, expect_ok=True, rerun_label=None, **env):
+    def _run(self, seed_settings=None, expect_ok=True, rerun_label=None, args=(), **env):
         tmp = Path(tempfile.mkdtemp())
         self.addCleanup(__import__("shutil").rmtree, tmp)
         self.tmp = tmp
@@ -662,7 +674,7 @@ class TestArmSelection(unittest.TestCase):
         (bench / "evals" / "harness").mkdir(parents=True)
         (bench / "evals" / "corpus").mkdir()
         (bench / "evals" / "harness" / "run_variance.py").write_text(STUB_RUN_VARIANCE)
-        (bench / "evals" / "harness" / "crb_judge.py").write_text('MODEL = "anthropic/claude-judge-test"\n')
+        (bench / "evals" / "harness" / "crb_judge.py").write_text(STUB_JUDGE)
         (bench / "evals" / "harness" / "crb_score.py").write_text("")
         cases = [c for c in (BENCH / "cases.txt").read_text().split() if c]
         large = [c for c in cases if c.endswith("-pad") or "greptile" in c]
@@ -682,7 +694,7 @@ class TestArmSelection(unittest.TestCase):
                       "BASELINE_CONFIG_DIR": str(tmp / "base-cfg"),
                       "CANDIDATE_CONFIG_DIR": str(tmp / "cand-cfg"),
                       "STUB_EXPORT_LOG": str(tmp / "export.json")}, **env)
-        result = subprocess.run([str(repo / "bench" / "run.sh")], env=clean,
+        result = subprocess.run([str(repo / "bench" / "run.sh"), *args], env=clean,
                                 capture_output=True, text=True, check=False, timeout=120)
         self.result = result
         if expect_ok:
@@ -723,6 +735,34 @@ class TestArmSelection(unittest.TestCase):
         _, calls = self._run(BENCH_ARMS="candidate", JUDGE_ANTHROPIC_API_KEY="not-a-real-key")
         for call in calls:
             self.assertFalse(call["judge_key_seen"], call)
+
+    def judge_calls(self):
+        log = self.bench / "judge.jsonl"
+        return [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
+
+    def test_judge_runs_on_the_subscription_with_the_pinned_model(self):
+        self._run(BENCH_ARMS="candidate", expect_ok=False, args=("--judge",),
+                  JUDGE_ANTHROPIC_API_KEY="not-a-real-key", ANTHROPIC_API_KEY="not-a-real-key")
+        (call,) = self.judge_calls()
+        argv = call["argv"]
+        self.assertEqual(argv[argv.index("--transport") + 1], "cli")
+        self.assertEqual(argv[argv.index("--model") + 1], "claude-opus-4-5-20251101")
+        self.assertTrue(call["launcher"].endswith("/bench/launch.py"), call)
+        self.assertTrue(call["config"].endswith("base-cfg"), call)
+        self.assertFalse(call["judge_key_seen"], call)
+        self.assertIn("claude-opus-4-5-20251101-batched-cli", self.result.stderr)
+        self.assertNotIn("anthropic", " ".join(argv))
+
+    def test_judge_needs_no_key(self):
+        self._run(BENCH_ARMS="candidate", expect_ok=False, args=("--judge",))
+        self.assertEqual(len(self.judge_calls()), 1)
+        self.assertNotIn("JUDGE_ANTHROPIC_API_KEY", self.result.stderr)
+
+    def test_without_judge_flag_prints_the_subscription_command(self):
+        self._run(BENCH_ARMS="candidate")
+        self.assertEqual(self.judge_calls(), [])
+        self.assertIn("--transport cli --model claude-opus-4-5-20251101", self.result.stderr)
+        self.assertNotIn("--transport anthropic", self.result.stderr)
 
     def test_run_sh_passes_the_launcher_to_the_harness(self):
         _, calls = self._run(BENCH_ARMS="candidate")

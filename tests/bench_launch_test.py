@@ -11,13 +11,13 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[1]
 LAUNCH = REPO / "bench" / "launch.py"
 
-# A stand-in for `claude`. It records its argv, its cwd and its environment names,
+# A stand-in for `claude`. It records its argv, cwd, environment names and stdin,
 # then prints the stream-json lines named by STUB_EVENTS and exits with STUB_EXIT.
 STUB = """#!/usr/bin/env python3
 import json, os, sys, time
 out = os.environ["STUB_LOG"]
 json.dump({"argv": sys.argv[1:], "cwd": os.getcwd(), "env": sorted(os.environ),
-           "pid": os.getpid()}, open(out, "w"))
+           "pid": os.getpid(), "stdin": sys.stdin.read()}, open(out, "w"))
 time.sleep(float(os.environ.get("STUB_SLEEP", "0")))
 sys.stdout.write(os.environ.get("STUB_EVENTS", ""))
 sys.stdout.flush()
@@ -187,6 +187,112 @@ class TestKeySource(LaunchCase):
         env = self.envelope(self.launch(events_text=events(ok, init=None)))
         self.assertEqual(env["exitCode"], 2)
         self.assertNotIn("structured", env)
+
+
+ASK_INIT = {**INIT, "model": "claude-test-1"}
+
+
+class TestAsk(LaunchCase):
+    """`ask` answers one judge prompt with the same credential checks as a review."""
+
+    def ask(self, events_text, *extra, prompt="judge this", env_extra=None):
+        pf = self.tmp / "ask.txt"
+        pf.write_text(prompt)
+        argv = ["ask", "--model", "anthropic/claude-test-1", "--prompt-file", str(pf),
+                "--system-prompt", "be precise", "--timeout", "60s", "--json", *extra]
+        return self.launch(events_text=events_text, argv=argv, env_extra=env_extra)
+
+    def ok(self, text="{\"matches\": []}", usage=None):
+        return {"type": "result", "is_error": False, "result": text,
+                "modelUsage": usage if usage is not None else {"claude-test-1": {}}}
+
+    def test_reply_text_in_the_envelope(self):
+        proc = self.ask(events(self.ok(), init=ASK_INIT))
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(self.envelope(proc)["result"], '{"matches": []}')
+
+    def test_isolated_tool_less_argv_with_the_prompt_on_stdin(self):
+        # Past the 128 KiB limit on one argument.
+        big = "x" * 200_000
+        self.ask(events(self.ok(), init=ASK_INIT), prompt=big)
+        seen = json.loads(self.log.read_text())
+        argv = seen["argv"]
+        self.assertEqual(argv[argv.index("--model") + 1], "claude-test-1")
+        self.assertEqual(argv[argv.index("--tools") + 1], "")
+        self.assertEqual(argv[argv.index("--setting-sources") + 1], "")
+        self.assertEqual(argv[argv.index("--system-prompt") + 1], "be precise")
+        for flag in ("--strict-mcp-config", "--disable-slash-commands", "--no-session-persistence"):
+            self.assertIn(flag, argv)
+        self.assertNotIn("--fallback-model", argv)
+        self.assertNotIn(big, argv)
+        self.assertEqual(seen["stdin"], big)
+
+    def test_runs_in_an_empty_folder_that_is_removed(self):
+        self.ask(events(self.ok(), init=ASK_INIT))
+        cwd = Path(json.loads(self.log.read_text())["cwd"])
+        self.assertNotEqual(cwd.resolve(), Path.cwd().resolve())
+        self.assertFalse(cwd.exists())
+
+    def test_scrubs_metered_credentials(self):
+        self.ask(events(self.ok(), init=ASK_INIT), env_extra={"ANTHROPIC_API_KEY": "x"})
+        self.assertNotIn("ANTHROPIC_API_KEY", json.loads(self.log.read_text())["env"])
+
+    def test_writes_a_run_record_marked_ask(self):
+        self.ask(events(self.ok(), init=ASK_INIT))
+        record = json.loads(next(self.runs.glob("*.json")).read_text())
+        self.assertEqual(record["command"], "ask")
+        self.assertEqual(record["exitCode"], 0)
+
+    def test_metered_key_source_stops_the_call(self):
+        init = {**ASK_INIT, "apiKeySource": "ANTHROPIC_API_KEY"}
+        env = self.envelope(self.ask(events(self.ok(), init=init)))
+        self.assertEqual(env["exitCode"], 2)
+        self.assertNotIn("result", env)
+
+    def test_settings_credential_refuses_before_the_call(self):
+        config = self.tmp / "config"
+        config.mkdir()
+        (config / "settings.json").write_text(json.dumps({"apiKeyHelper": "echo k"}))
+        proc = self.ask(events(self.ok(), init=ASK_INIT), env_extra={"CLAUDE_CONFIG_DIR": str(config)})
+        self.assertEqual(proc.returncode, 2)
+        self.assertIn("apiKeyHelper", proc.stderr)
+        self.assertFalse(self.log.exists(), "claude must not start")
+
+    def test_another_model_at_init_stops_the_call(self):
+        init = {**ASK_INIT, "model": "claude-other-2"}
+        start = __import__("time").monotonic()
+        proc = self.ask(events(self.ok(), init=init), env_extra={"STUB_SLEEP_AFTER": "30"})
+        self.assertLess(__import__("time").monotonic() - start, 20, "the call must stop at init")
+        env = self.envelope(proc)
+        self.assertEqual(env["exitCode"], 8)
+        self.assertIn("claude-other-2", env["error"])
+        self.assertNotIn("result", env)
+
+    def test_a_fallback_model_in_usage_fails_the_call(self):
+        usage = {"claude-test-1": {}, "claude-fallback-3": {}}
+        env = self.envelope(self.ask(events(self.ok(usage=usage), init=ASK_INIT)))
+        self.assertEqual(env["exitCode"], 8)
+        self.assertIn("claude-fallback-3", env["error"])
+        self.assertNotIn("result", env)
+
+    def test_error_result_fails_the_call(self):
+        bad = {"type": "result", "is_error": True, "result": "overloaded"}
+        env = self.envelope(self.ask(events(bad, init=ASK_INIT)))
+        self.assertEqual(env["exitCode"], 1)
+        self.assertNotIn("result", env)
+
+    def test_refusals(self):
+        pf = self.tmp / "ask.txt"
+        pf.write_text("p")
+        for argv in (["ask", "--model", "anthropic/claude-test-1", "--json"],
+                     ["ask", "--model", "anthropic/claude-test-1", "--prompt-file", str(pf),
+                      "--cwd", str(self.work), "--json"],
+                     ["ask", "--model", "anthropic/claude-test-1", "--prompt-file", str(pf),
+                      "--schema", str(self.schema), "--json"],
+                     ["ask", "--model", "claude-test-1", "--prompt-file", str(pf), "--json"]):
+            proc = self.launch(argv=argv)
+            self.assertEqual(proc.returncode, 2, argv)
+            self.assertIn("refused", proc.stderr)
 
 
 class TestCancel(LaunchCase):

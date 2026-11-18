@@ -11,6 +11,12 @@ account. The launcher refuses to start when a settings file the run could load s
 or a metered variable in `env`, which the scrub cannot reach. Each run leaves a record and its event stream
 in the run store (`GADFLY_BENCH_RUNS`, default `~/.local/state/gadfly-bench/runs`), which
 `bench/skill_call.py` reads to check that the skill loaded.
+
+`launch.py ask --model anthropic/<id> --prompt-file <file> [--system-prompt <text>] [--timeout <t>] --json`
+answers one prompt with no tools, no skills, no MCP servers and no settings files, from an empty
+working folder, and prints `{"result": <reply text>}`. The bench judge calls it, so a judge call
+gets the same credential checks as a review. It fails when any model other than the one asked
+for answers, so a fallback model can never score a run.
 """
 import json
 import os
@@ -18,6 +24,7 @@ import re
 import signal
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import uuid
@@ -38,38 +45,52 @@ METERED = {
     "CLAUDE_CODE_USE_FOUNDRY",
 }
 VALUE_OPTIONS = {"--harness", "--model", "--cwd", "--prompt", "--prompt-file", "--schema", "--timeout"}
+ASK_OPTIONS = {"--model", "--prompt-file", "--system-prompt", "--timeout"}
 
 
 class Refused(Exception):
     pass
 
 
-def parse(argv):
-    if not argv or argv[0] != "run":
-        raise Refused("only `run` is supported")
+def options(argv, allowed):
     opts, json_flag, i = {}, False, 1
     while i < len(argv):
         arg = argv[i]
         if arg == "--json":
             json_flag = True
             i += 1
-        elif arg in VALUE_OPTIONS and i + 1 < len(argv):
+        elif arg in allowed and i + 1 < len(argv):
             opts[arg] = argv[i + 1]
             i += 2
         else:
             raise Refused(f"unsupported argument {arg!r}")
     if not json_flag:
         raise Refused("--json is required")
-    if opts.get("--harness", "claude") != "claude":
-        raise Refused("only --harness claude is supported")
     m = re.fullmatch(r"anthropic/([A-Za-z0-9][A-Za-z0-9._-]*)", opts.get("--model", ""))
     if not m:
         raise Refused("--model must be anthropic/<model id>")
+    return opts, m.group(1)
+
+
+def parse(argv):
+    if not argv or argv[0] not in ("run", "ask"):
+        raise Refused("only `run` and `ask` are supported")
+    if argv[0] == "ask":
+        opts, model = options(argv, ASK_OPTIONS)
+        if "--prompt-file" not in opts:
+            raise Refused("ask needs --prompt-file")
+        return {"command": "ask", "vendor_model": opts["--model"], "model": model,
+                "prompt": Path(opts["--prompt-file"]).read_text(),
+                "system_prompt": opts.get("--system-prompt"),
+                "timeout": seconds(opts.get("--timeout", "20m"))}
+    opts, model = options(argv, VALUE_OPTIONS)
+    if opts.get("--harness", "claude") != "claude":
+        raise Refused("only --harness claude is supported")
     if ("--prompt" in opts) == ("--prompt-file" in opts):
         raise Refused("give exactly one of --prompt and --prompt-file")
     prompt = opts["--prompt"] if "--prompt" in opts else Path(opts["--prompt-file"]).read_text()
     schema = json.loads(Path(opts["--schema"]).read_text()) if "--schema" in opts else None
-    return {"vendor_model": opts["--model"], "model": m.group(1),
+    return {"command": "run", "vendor_model": opts["--model"], "model": model,
             "cwd": Path(opts.get("--cwd", ".")).resolve(), "prompt": prompt, "schema": schema,
             "timeout": seconds(opts.get("--timeout", "90m"))}
 
@@ -164,12 +185,54 @@ def matches(structured, schema):
     return isinstance(structured, dict) and all(k in structured for k in schema.get("required", []))
 
 
+def claude_args(req):
+    args = [os.environ.get("GADFLY_BENCH_CLAUDE", "claude"), "-p",
+            "--output-format", "stream-json", "--verbose", "--model", req["model"],
+            "--permission-prompts", "none"]
+    if req["command"] == "ask":
+        # Nothing the account or a folder adds may reach a judge, so the same prompt gets the
+        # same context on every machine.
+        args += ["--tools", "", "--strict-mcp-config", "--disable-slash-commands",
+                 "--setting-sources", "", "--no-session-persistence"]
+        if req["system_prompt"] is not None:
+            args += ["--system-prompt", req["system_prompt"]]
+        # The prompt goes in on stdin: a judge prompt can pass the 128 KiB limit on one argument.
+        return args
+    if req["schema"] is not None:
+        args += ["--json-schema", json.dumps(req["schema"])]
+    args.append(req["prompt"])
+    return args
+
+
+def served_models(events, init):
+    """Every model that answered, from the init event and each result's usage."""
+    seen = set()
+    if init and init.get("model"):
+        seen.add(str(init["model"]))
+    for e in events:
+        if isinstance(e, dict) and e.get("type") == "result":
+            seen.update((e.get("modelUsage") or {}).keys())
+    return seen
+
+
 def main(argv):
     try:
         req = parse(argv)
     except (Refused, OSError, json.JSONDecodeError) as e:
         print(f"bench/launch.py: refused: {e}", file=sys.stderr)
         return 2
+    scratch = None
+    if req["command"] == "ask":
+        scratch = tempfile.TemporaryDirectory(prefix="gadfly-bench-ask-")
+        req["cwd"] = Path(scratch.name).resolve()
+    try:
+        return launch(req)
+    finally:
+        if scratch is not None:
+            scratch.cleanup()
+
+
+def launch(req):
     refusal = settings_refusal(os.environ, req["cwd"])
     if refusal:
         print(f"bench/launch.py: refused, a metered credential could load: {refusal}", file=sys.stderr)
@@ -179,24 +242,21 @@ def main(argv):
                 or Path.home() / ".local/state/gadfly-bench/runs")
     runs.mkdir(parents=True, exist_ok=True)
     run_id = time.strftime("%Y%m%dT%H%M%S") + "-" + uuid.uuid4().hex[:8]
-    record = {"id": run_id, "harness": "claude", "route": "claude-code",
+    record = {"id": run_id, "harness": "claude", "route": "claude-code", "command": req["command"],
               "model": req["vendor_model"], "cwd": str(req["cwd"]), "prompt": req["prompt"],
               "startedAt": int(time.time() * 1000)}
 
-    args = [os.environ.get("GADFLY_BENCH_CLAUDE", "claude"), "-p",
-            "--output-format", "stream-json", "--verbose", "--model", req["model"],
-            "--permission-prompts", "none"]
-    if req["schema"] is not None:
-        args += ["--json-schema", json.dumps(req["schema"])]
-    args.append(req["prompt"])
+    args = claude_args(req)
+    ask = req["command"] == "ask"
 
     # Each event reaches the run store as it arrives, so bench/quota.py can read the weekly
     # quota while the review runs. The file opens before the review starts, so a store that
     # cannot take it stops the run before it spends anything.
     events_file = (runs / f"{run_id}.events.jsonl").open("w")
     proc = subprocess.Popen(args, cwd=req["cwd"], env=scrubbed(os.environ),
-                            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                            stderr=subprocess.PIPE, text=True, start_new_session=True)
+                            stdin=subprocess.PIPE if ask else subprocess.DEVNULL,
+                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                            start_new_session=True)
     # The child runs in its own session, so a signal to the launcher does not reach it. Stopping
     # the launcher stops the review too, or a canceled bench keeps spending quota.
     def on_signal(signum, _frame):
@@ -209,17 +269,27 @@ def main(argv):
     err = []
     drain = threading.Thread(target=lambda: err.append(proc.stderr.read()), daemon=True)
     drain.start()
+    if ask:
+        def feed():
+            try:
+                proc.stdin.write(req["prompt"])
+                proc.stdin.close()
+            except (BrokenPipeError, OSError):
+                # The child stopped early. Its exit and its events decide the outcome.
+                pass
+        threading.Thread(target=feed, daemon=True).start()
 
     def on_timeout():
         state["timed_out"] = True
         kill(proc)
 
     timer = threading.Timer(req["timeout"], on_timeout)
-    timer.daemon = True  # A pending timer must not hold the launcher open after a signal.
+    # A pending timer must not hold the launcher open after a signal.
+    timer.daemon = True
     timer.start()
     # The init event names the run's key source before the first model call. A subscription
     # run reports "none". Any other source would bill per token, so the run stops there.
-    key_source, lines = None, []
+    key_source, init, lines = None, None, []
     try:
         for line in proc.stdout:
             lines.append(line)
@@ -232,8 +302,13 @@ def main(argv):
             except json.JSONDecodeError:
                 continue
             if isinstance(event, dict) and event.get("type") == "system" and event.get("subtype") == "init":
+                init = event
                 key_source = str(event.get("apiKeySource"))
                 if key_source != "none":
+                    kill(proc)
+                    break
+                if ask and event.get("model") != req["model"]:
+                    # A judge that is not the pinned model scores a different series.
                     kill(proc)
                     break
     except BaseException:
@@ -258,6 +333,7 @@ def main(argv):
     # error still fails the run.
     last = results[-1] if results else None
     answer = next((e for e in reversed(results) if "structured_output" in e), None)
+    other_models = sorted(served_models(events, init) - {req["model"]}) if ask else []
 
     envelope = {"id": run_id, "route": "claude-code"}
     if timed_out:
@@ -265,6 +341,8 @@ def main(argv):
     elif key_source != "none":
         code, envelope["error"] = 2, ("no init event naming the key source" if key_source is None
                                       else f"metered key source {key_source}, stopped before any model call")
+    elif other_models:
+        code, envelope["error"] = 8, f"asked for {req['model']}, served by {', '.join(other_models)}"
     elif proc.returncode != 0:
         code, envelope["error"] = 1, f"claude exited {proc.returncode}"
     elif last is None:
@@ -272,6 +350,9 @@ def main(argv):
     elif last.get("is_error") or (answer is not None and answer.get("is_error")):
         code, envelope["error"] = 1, "result is an error"
         envelope["stopReason"] = str(last.get("result") or last.get("subtype") or "")[:400]
+    elif ask:
+        code = 0
+        envelope["result"] = str(last.get("result") or "")
     elif req["schema"] is not None and (answer is None or not matches(answer["structured_output"], req["schema"])):
         code, envelope["error"] = 6, "no structured output matching the schema"
     else:
