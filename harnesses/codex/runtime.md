@@ -43,7 +43,7 @@ In `gadfly-review-local`, the single reviewer keeps its configured model at ever
 
 ## Repository review
 
-For `gadfly-review-repo`, run one `codebase-reviewer` job per chunk, at most three at a time, through native agents or `--role codebase-reviewer`. A child job MUST NOT run a checkout. The parent merges the chunk findings, then runs the verifier panel once over the merged findings, as the skill says. The `codebase-reviewer` model MUST differ from the verifier's.
+For `gadfly-review-repo`, run one `codebase-reviewer` job per chunk, one at a time, through native agents or `--role codebase-reviewer`. A child job MUST NOT run a checkout. The parent merges the chunk findings, then runs the verifier panel once over the merged findings, as the skill says. The `codebase-reviewer` model MUST differ from the verifier's.
 
 ## Waiting and recovery
 
