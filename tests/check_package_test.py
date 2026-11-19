@@ -69,32 +69,6 @@ def skill_md(root, name, description="A short description.", body="Body.\n",
     write(root, f"skills/{name}/SKILL.md", content)
 
 
-def run(root):
-    """Run the checker against root; return (exit_code, stdout_lines)."""
-    import io, contextlib
-    out = io.StringIO()
-    with contextlib.redirect_stdout(out):
-        code = MOD.main.__wrapped__(root) if hasattr(MOD.main, "__wrapped__") else _run_main(root)
-    return code, out.getvalue().splitlines()
-
-
-def _run_main(root):
-    """Call main() with --root root by patching sys.argv."""
-    import sys as _sys
-    old = _sys.argv
-    _sys.argv = ["check_package.py", "--root", str(root)]
-    try:
-        import io, contextlib
-        code = None
-        try:
-            code = MOD.main()
-        except SystemExit as e:
-            code = e.code
-        return code if code is not None else 0
-    finally:
-        _sys.argv = old
-
-
 def failures_for(root):
     """Return list of failure tuples from running all checks."""
     fails = []
@@ -403,22 +377,6 @@ class TestAdapters(unittest.TestCase):
 # ── rule 5: deny ─────────────────────────────────────────────────────────────
 
 class TestDeny(unittest.TestCase):
-    def _deny_hit(self, text, expected_hit=True):
-        r = tmp()
-        # Need deny-strings.txt in the fixture
-        import shutil
-        shutil.copy(
-            str(Path(__file__).resolve().parent.parent / "scripts" / "deny-strings.txt"),
-            str(write(r, "scripts/deny-strings.txt", "")),
-        )
-        write(r, "skills/alpha/SKILL.md",
-              f"---\nname: alpha\nversion: 3.0.0\ndescription: >-\n  Fine.\n---\n\n{text}\n")
-        fails = rule_fails(r, "deny")
-        if expected_hit:
-            self.assertTrue(fails, f"expected deny hit for: {text!r}")
-        else:
-            self.assertFalse(fails, f"expected no deny hit for: {text!r}, got: {fails}")
-
     def setUp(self):
         # Copy the real deny-strings.txt into each test's fixture root
         self.deny_src = Path(__file__).resolve().parent.parent / "scripts" / "deny-strings.txt"
@@ -898,10 +856,6 @@ class TestSkillRules(unittest.TestCase):
         self.assertFalse(fails, fails)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 # ── regressions from the cross-vendor review ─────────────────────────────────
 
 LENS_OK = "---\nname: Style\nwhen: always\nrequired: false\nmodel-tier: default\n---\n\n"
@@ -995,3 +949,7 @@ class TestReReviewRegressions(unittest.TestCase):
         fails = rule_fails(r, "version")
         # package.json, both plugin manifests, and the release-please manifest
         self.assertEqual(sum("not semver" in f[3] for f in fails), 4, fails)
+
+
+if __name__ == "__main__":
+    unittest.main()
