@@ -25,7 +25,7 @@ Kubernetes and Helm items ride here rather than in a file of their own: the revi
 
 - **Identity derived from a mutable name** — an immutable field (a `ForceNew` attribute, a k8s object `metadata.name`, a bucket or database name) interpolated from a string a user can change. See the footgun of the same name; the check here is the diff-local one: for every resource in the diff that holds data, list which of its immutable fields reach a variable, a workspace name, or an owner.
 - **Missing `prevent_destroy` on stateful resources** — databases, volumes, buckets and their backups. A `lifecycle { prevent_destroy = true }` block turns a silent replacement into a failed plan, which is the outcome you want.
-- **`reclaimPolicy: Delete` on a StorageClass (or PV) backing user data** — the default on most storage classes, and the field lives there, not on the PVC. Deleting the claim then deletes the volume, and nothing about the delete says so.
+- **`reclaimPolicy: Delete` on a StorageClass, or `persistentVolumeReclaimPolicy: Delete` on a PV, backing user data** — the default on most storage classes, and neither field lives on the PVC. Deleting the claim then deletes the volume, and nothing about the delete says so.
 - **A rename read as a rename** — Terraform has no rename: changing a resource's address destroys and recreates unless a `moved` block (or a state mv) carries it. Check that every renamed address in the diff has one.
 - **Count/for_each index churn** — switching a `count` list's order, or `count` → `for_each`, re-keys every instance and replaces resources whose config did not change.
 
