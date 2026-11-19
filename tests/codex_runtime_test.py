@@ -93,7 +93,7 @@ class Runtime(unittest.TestCase):
         (self.base / '.ssh').mkdir()
         with patch.dict(os.environ, {'HOME': str(self.base)}):
             cmd, prompt = runner.prepare(self.args('codebase-reviewer'))
-        self.assertEqual(cmd[cmd.index('--model') + 1], 'gpt-6-astra')
+        self.assertEqual(cmd[cmd.index('--model') + 1], 'gpt-6.2-astra')
         self.assertIn('You are a codebase reviewer', prompt)
 
     def test_runner_codebase_reviewer_model_differs_from_verifier(self):
@@ -101,7 +101,7 @@ class Runtime(unittest.TestCase):
         (tmp_root / 'harnesses/codex').mkdir(parents=True)
         (tmp_root / 'agents').mkdir()
         (tmp_root / 'harnesses/codex/models.toml').write_text(
-            '[reviewer]\nmodel = "gpt-6-astra"\nmodel_reasoning_effort = "high"\n\n'
+            '[reviewer]\nmodel = "gpt-6.2-astra"\nmodel_reasoning_effort = "high"\n\n'
             '[verifier]\nmodel = "gpt-shared"\nmodel_reasoning_effort = "high"\n\n'
             '[codebase-reviewer]\nmodel = "gpt-shared"\nmodel_reasoning_effort = "high"\n'
         )

@@ -37,7 +37,7 @@ Tests needing build caches, temp writes, containers, or network may be unavailab
 
 ## Lens tiers
 
-Both lens tiers, `default` and `second-opinion`, map to `gpt-6-astra`, so Codex keeps a single reviewer model. Pass it as the spawn's `model`, with the `[reviewer]` entry's reasoning effort.
+Both lens tiers, `default` and `second-opinion`, map to `gpt-6.2-astra`, so Codex keeps a single reviewer model. Pass it as the spawn's `model`, with the `[reviewer]` entry's reasoning effort.
 
 In `gadfly-review-local`, the single reviewer keeps its configured model at every change size. No smaller reviewer has been measured on Codex.
 
