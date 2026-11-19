@@ -15,7 +15,7 @@ This checklist focuses on type system usage — runtime behavior issues are cove
 Check `tsconfig.json` for:
 - `"strict": true` — if false, many of these checks become more critical
 - `"noUncheckedIndexedAccess"` — affects array/object access safety
-- `"exactOptionalProperties"` — affects `undefined` vs missing distinction
+- `"exactOptionalPropertyTypes"` — affects `undefined` vs missing distinction
 - `"verbatimModuleSyntax"` — affects import/export style
 - `"noUncheckedSideEffectImports"` (TS 5.6) — validates side-effect-only imports resolve to real modules
 - `"isolatedDeclarations"` (TS 5.5) — affects `.d.ts` generation; requires explicit return types on exports
