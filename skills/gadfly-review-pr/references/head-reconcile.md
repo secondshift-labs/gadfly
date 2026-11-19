@@ -35,7 +35,7 @@ Measured on PR 134: the author replied on the exact line a finding anchored to, 
 
 ## If the head moved
 
-Fetch the PR ref and read the delta (`git diff $CUR..FETCH_HEAD`). Loupe MUST NOT remap a finding onto a new head, so a move is settled by choosing which capture the findings go into.
+Fetch the PR ref and read the delta (`git diff $CUR..$NEW`, with `$NEW` captured below). Loupe MUST NOT remap a finding onto a new head, so a move is settled by choosing which capture the findings go into.
 
 **Restack fast path — check for an identical twin before reading any delta.** A stack restack or rebase can move the head and the base without changing what the PR changes. Measured: a restack moved one PR's head mid-run to a byte-identical tree. Compare the trees and the patch series in one pass:
 
