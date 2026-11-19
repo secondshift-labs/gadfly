@@ -40,6 +40,8 @@ Everything else in this contract is identical either way. Stance settles one que
 - **`outward`** — the finding will be read by someone who did not write the code, and usually published. A wrong one costs their attention and your credibility, and they cannot cheaply tell it is wrong. Under uncertainty, do not assert — but "do not assert" is a claim about *phrasing*, not a license to discard. Three dispositions, in order: **report it tagged `unverified`**, saying plainly what you could not check; **Needs human judgment** when it clears the gate below (the answer lives outside the code); **drop it** only when the consequence would be immaterial even if true. Dropping a material finding because you could not reach the path is the failure this stance is most likely to cause.
 - **`loop`** — the finding goes to an automated fixer working on code you or an agent just wrote, and nothing is published. A wrong one costs a single fix attempt, and the fixer declines it with a reason. A missed one ships. Under uncertainty, **surface it** — say plainly that you could not confirm it, and let the fixer settle it.
 
+One rule holds under both stances: a Simplicity suggestion with an unconfirmed premise is dropped, because a missed simplification ships nothing broken.
+
 Stance moves the reporting threshold. It MUST NOT move the severity scale: severity still turns on consequence alone, so an `unverified` finding surfaced under `loop` stance is reported *and* still non-blocking unless the consequence is real. Blocking is what stops a loop; widening what gets mentioned MUST NOT widen what blocks.
 
 ## Process
@@ -78,6 +80,18 @@ These are things to *look at*, not a list to report. When one of them is genuine
 - Patterns that contradict established project conventions
 - Comments that are stale or misleading — that contradict the current code (a live hazard; flag these). Pure redundancy, wording, or marker style is NOT a finding — note "comment hygiene" once; don't itemize it.
 
+**Simplicity** — a change that works but carries more code than it needs. Check this last, after the ripple sweep in step 2. A finding MUST fit one of these four shapes, and its fix MUST remove code:
+- The change duplicates something the repo, the standard library or the framework already provides. The finding MUST name that thing at file:line or by API.
+- An option, parameter, interface or abstraction has exactly one caller or one implementation, and no caller varies it.
+- A branch or config path that no caller can reach.
+- A wrapper that adds nothing over the call it wraps.
+
+A suggestion that removes nothing is a style rewrite, and the ban below covers it. Before you report, you MUST search for why the extra code exists: the tests that exercise it, and `git log -L` on its lines, with attribution stripped as **Authorship is blind** requires. A replacement you have not traced MUST take the `Untested fix:` prefix.
+
+The finding MUST state what the change added at file:line, and the premise with the command that confirmed it, per the absence rule below. The command goes in a code fence. It MUST name the replacement and what goes away: lines, a file, a layer or a parameter. It MUST state that behavior stays the same. The mechanism clause MUST be the replacement, such as "reimplements `path.relative`", and never "over-built".
+
+The bar: the label MUST be `suggestion (non-blocking, confirmed)`, and a review MUST NOT report more than one. Where several qualify, keep the one with the highest exposure, drop the rest, and name them in **Coverage**. It MUST NOT block. When you trim, you MUST cut it before any other finding, and it MUST NOT cause another finding to be cut. A finding whose premise is unconfirmed MUST NOT be reported, under either stance, as the Stance section states. Where the reason may sit outside the diff, such as a caller that is already planned, the finding MUST be a `question` instead.
+
 ### 2. Check for ripple effects
 
 The diff shows what changed — the important bugs are often in what *didn't* change but should have.
@@ -108,7 +122,7 @@ Scan `git status` for untracked files that look like they should be committed (s
 
 - Style preferences (formatting, bracket placement) — that's what linters are for
 - Missing comments on self-explanatory code
-- "Could be refactored" without a concrete problem it causes
+- "Could be refactored" without a concrete problem it causes. A change that fits a shape under **Simplicity** has a concrete problem, and that block sets its bar.
 - Theoretical issues that require unlikely preconditions
 - Issues in unchanged code unless directly caused by the change
 
@@ -164,7 +178,7 @@ A concrete fix SHOULD be included when you genuinely know one. Introduce any fix
 
 **The prefix marks a hypothesis, and it stays one until someone tests it.** A remedy you did not trace carries none of the evidence the finding carries, and the gap is invisible downstream: a fixer reads a measured defect and an untraced fix in the same paragraph, in your voice, and implements both. So state the remedy's scope as narrowly as you actually know it, and where you enumerate anything the fix must cover — the roles a rule permits, the exits a flag reaches, the callers a signature has — say whether you enumerated it from the source or from the one case in front of you. Consuming skills hold a fix to the method that established the finding; that check can only bind if your prose does not read as though the enumeration was already done.
 
-Scale findings to diff size. A 2-file change shouldn't produce 15 findings. Report every blocking issue, then add non-blocking findings proportional to the diff. If trimming, cut nitpicks first, then suggestions. Never cut blocking issues.
+Scale findings to diff size. A 2-file change shouldn't produce 15 findings. Report every blocking issue, then add non-blocking findings proportional to the diff. If trimming, cut the Simplicity suggestion first, then nitpicks, then other suggestions. Never cut blocking issues.
 
 **Within a label, rank by exposure.** Severity says whether something must be fixed before merge; it says nothing about how much is riding on it. Weigh what being right would cost — how reachable the path is, how much depends on it, whether the damage is recoverable — against how sure you are. A near-certain nitpick in a test helper ranks below an uncertain one on an auth path, and the trim comes off the bottom of *that* order rather than off whichever item happens to be last. Say in **Coverage** what you cut, so a trimmed review reads as trimmed rather than as complete.
 
