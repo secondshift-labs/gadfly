@@ -5,6 +5,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import shutil
 import unittest
 from pathlib import Path
 
@@ -39,6 +40,7 @@ def events(*items, init=INIT):
 class LaunchCase(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
         self.stub = self.tmp / "claude"
         self.stub.write_text(STUB)
         self.stub.chmod(self.stub.stat().st_mode | stat.S_IEXEC)
@@ -345,6 +347,7 @@ class TestSettingsPaths(unittest.TestCase):
     def setUp(self):
         self.launch = _load_launch()
         self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
         self.managed = self.tmp / "etc"
         self.env = {"HOME": str(self.tmp / "home")}
 

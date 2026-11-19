@@ -5,12 +5,14 @@ The fixture tests feed the 42 labeled changes in tests/fixtures/routing/changes.
 to the rules layer. They prove the rules, not fact extraction. The extraction tests
 build small git repositories and prove how diffs and manifests produce the facts.
 """
+import atexit
 import importlib.util
 import json
 import os
 import subprocess
 import sys
 import tempfile
+import shutil
 import time
 import unittest
 from pathlib import Path
@@ -235,6 +237,7 @@ def git(cwd, *args):
 def repo_with(base_files, change_files):
     """Make a repo whose `main` holds base_files and whose HEAD adds change_files."""
     root = Path(tempfile.mkdtemp(prefix="route-"))
+    atexit.register(shutil.rmtree, root, ignore_errors=True)
     git(root, "init", "-q", "-b", "main")
     git(root, "config", "user.email", "t@example.com")
     git(root, "config", "user.name", "t")

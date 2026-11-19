@@ -4,6 +4,7 @@ import io
 import json
 import os
 import tempfile
+import shutil
 import time
 import unittest
 from contextlib import redirect_stdout
@@ -29,6 +30,7 @@ def rate_event(utilization, resets_at=FUTURE):
 class QuotaCase(unittest.TestCase):
     def setUp(self):
         self.runs = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.runs, ignore_errors=True)
 
     def events(self, name, *items, age=0):
         path = self.runs / f"{name}.events.jsonl"
@@ -92,6 +94,7 @@ class TestCheck(QuotaCase):
 class TestMissing(unittest.TestCase):
     def setUp(self):
         self.bench = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.bench, ignore_errors=True)
         harness = self.bench / "evals" / "harness"
         harness.mkdir(parents=True)
         # The real harness counts a run as done by its own rule. This stand-in counts a .json file.

@@ -5,8 +5,10 @@ Each rule gets a failing and a passing fixture (temp dir trees).
 Deny-list entries each get a true-hit line and a clean line.
 Skill-rules cases port the relevant cases from dotclaude's test-skill-rules.py.
 """
+import atexit
 import importlib.util
 import json
+import shutil
 import sys
 import tempfile
 import unittest
@@ -28,7 +30,9 @@ MOD = load_module()
 # ── fixture helpers ───────────────────────────────────────────────────────────
 
 def tmp():
-    return Path(tempfile.mkdtemp(prefix="chkpkg-"))
+    d = tempfile.mkdtemp(prefix="chkpkg-")
+    atexit.register(shutil.rmtree, d, ignore_errors=True)
+    return Path(d)
 
 
 def write(root, rel, content):

@@ -1,8 +1,10 @@
 """Tests for scripts/release_gate.py against throwaway git repositories."""
 
+import atexit
 import importlib.util
 import subprocess
 import tempfile
+import shutil
 import unittest
 from pathlib import Path
 
@@ -17,6 +19,7 @@ SKILL = "---\nname: alpha\nversion: {v} # x-release-please-version\n---\n\n# alp
 class Repo:
     def __init__(self):
         self.root = Path(tempfile.mkdtemp())
+        atexit.register(shutil.rmtree, self.root, ignore_errors=True)
         self.git("init", "-q", "-b", "main")
         self.git("config", "user.email", "test@example.com")
         self.git("config", "user.name", "test")
