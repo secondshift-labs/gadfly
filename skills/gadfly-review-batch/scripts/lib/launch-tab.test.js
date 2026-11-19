@@ -1,14 +1,15 @@
 'use strict';
 
-// Runs `launch-tab --dry-run` with a fake `orca` on PATH, so the fetch plan and
-// the parent a review nests under are tested without Orca or a network.
+// Runs `launch-tab` with a fake `orca` on PATH, so the fetch plan, the parent a
+// review nests under, and an untrusted agent's git hooks are tested without Orca
+// or a network.
 
 const test = require('node:test');
 const assert = require('node:assert');
-const { mkdtempSync, mkdirSync, writeFileSync, chmodSync, rmSync } = require('node:fs');
+const { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, chmodSync, rmSync } = require('node:fs');
 const { join } = require('node:path');
 const { tmpdir } = require('node:os');
-const { spawnSync } = require('node:child_process');
+const { spawnSync, execFileSync } = require('node:child_process');
 
 const SCRIPT = join(__dirname, '..', 'launch-tab');
 const made = [];
@@ -96,4 +97,91 @@ test('an untrusted PR\'s worktree is created at its base, so a checkout hook run
   assert.match(untrusted.stdout, /mark its mise config untrusted/);
   const trusted = dryRun(outside);
   assert.match(trusted.stdout, /ensure Orca worktree 'review-wi-7' in repo r1 at pull\/7\/head,/);
+});
+
+function git(dir, ...args) {
+  return execFileSync('git', ['-C', dir, '-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false', ...args], { encoding: 'utf8' }).trim();
+}
+
+// A real launch, not a dry run: an `origin` whose PR 7 head adds a
+// post-checkout hook under `.githooks`, a clone whose config points
+// `core.hooksPath` there, and a fake `orca` that makes the worktree with git
+// and records the terminal's command. `env` adds variables to the launch.
+function realLaunch(extra = [], env = {}) {
+  const root = mkdtempSync(join(tmpdir(), 'launch-tab-'));
+  made.push(root);
+  const bin = join(root, 'bin');
+  mkdirSync(bin);
+  const origin = join(root, 'origin');
+  execFileSync('git', ['init', '-q', '-b', 'feat', origin]);
+  writeFileSync(join(origin, 'f'), 'base\n');
+  git(origin, 'add', '-A');
+  git(origin, 'commit', '-q', '-m', 'base');
+  mkdirSync(join(origin, '.githooks'));
+  writeFileSync(join(origin, '.githooks', 'post-checkout'), `#!/bin/sh\ntouch ${JSON.stringify(join(root, 'hook-ran'))}\n`);
+  chmodSync(join(origin, '.githooks', 'post-checkout'), 0o755);
+  git(origin, 'add', '-A');
+  git(origin, 'commit', '-q', '-m', 'pr 7');
+  git(origin, 'update-ref', 'refs/pull/7/head', 'HEAD');
+  git(origin, 'reset', '-q', '--hard', 'HEAD~1');
+  const repo = join(root, 'widget');
+  execFileSync('git', ['clone', '-q', origin, repo]);
+  git(repo, 'config', 'core.hooksPath', '.githooks');
+  const prompt = join(root, 'wi-7.md');
+  writeFileSync(prompt, 'review\n');
+  writeFileSync(join(bin, 'orca'), `#!/usr/bin/env node
+const fs = require('fs');
+const { execFileSync } = require('child_process');
+const args = process.argv.slice(2);
+const opt = (k) => args[args.indexOf(k) + 1];
+const ok = (result) => process.stdout.write(JSON.stringify({ ok: true, result }));
+const verb = args[0] + ' ' + args[1];
+if (verb === 'worktree current') process.stdout.write(JSON.stringify({ ok: false, error: { code: 'selector_not_found', message: 'outside' } }));
+else if (verb === 'repo show') ok({ repo: { path: ${JSON.stringify(repo)}, hookSettings: { scripts: { setup: 'touch setup-ran' } } } });
+else if (verb === 'worktree list') ok({ worktrees: [] });
+else if (verb === 'worktree create') {
+  const path = ${JSON.stringify(join(root, 'ws'))} + '/' + opt('--name');
+  execFileSync('git', ['-C', ${JSON.stringify(repo)}, 'worktree', 'add', '-q', '-b', opt('--name'), path, opt('--base-branch')]);
+  ok({ worktree: { id: 'r1::' + path, path } });
+} else if (verb === 'terminal list') ok({ terminals: [] });
+else if (verb === 'worktree set') ok({});
+else if (verb === 'terminal create') { fs.writeFileSync(${JSON.stringify(join(root, 'command'))}, opt('--command')); ok({ terminal: { handle: 'h1' } }); }
+else if (verb === 'terminal show') ok({ terminal: { tabId: 't1', leafId: 'l1' } });
+else { process.stdout.write(JSON.stringify({ ok: false, error: { message: 'unexpected ' + args.join(' ') } })); }
+`);
+  chmodSync(join(bin, 'orca'), 0o755);
+  // The fake mise keeps the launch off the real trust list.
+  writeFileSync(join(bin, 'mise'), '#!/bin/sh\nexit 0\n');
+  chmodSync(join(bin, 'mise'), 0o755);
+  // The fake claude does what a reviewer does first: it checks out a commit.
+  writeFileSync(join(bin, 'claude'), '#!/bin/sh\ngit checkout -q --detach HEAD\n');
+  chmodSync(join(bin, 'claude'), 0o755);
+  const runEnv = { ...process.env, PATH: `${bin}:${process.env.PATH}`, ...env };
+  for (const k of ['GIT_DIR', 'GIT_INDEX_FILE', 'GIT_WORK_TREE', 'GIT_PREFIX', 'GIT_CONFIG_COUNT', 'LOUPE_HOME', 'XDG_DATA_HOME']) delete runEnv[k];
+  const r = spawnSync(SCRIPT, [
+    '--repo-root', repo, '--repo-id', 'r1', '--worktree-name', 'review-wi-7', '--pr', '7',
+    '--base', 'feat', '--ref', 'acme/widget#7', '--wave', '1', '--prompt-file', prompt,
+    '--tab-label', 'wi#7', ...extra,
+  ], { encoding: 'utf8', env: runEnv });
+  const line = r.status === 0 ? JSON.parse(r.stdout.trim().split('\n').pop()) : null;
+  const command = existsSync(join(root, 'command')) ? readFileSync(join(root, 'command'), 'utf8') : null;
+  // Runs the recorded command as the agent's terminal would, from its worktree.
+  const runAgent = () => spawnSync('zsh', ['-c', command], { cwd: line.worktree, encoding: 'utf8', env: runEnv });
+  return { ...r, root, line, command, runAgent, hookRan: () => existsSync(join(root, 'hook-ran')) };
+}
+
+test('an untrusted review\'s agent runs with git hooks off, so its own checkout runs no PR hook', () => {
+  const r = realLaunch(['--untrusted']);
+  assert.strictEqual(r.status, 0, r.stderr);
+  assert.ok(!r.hookRan(), 'launch-tab itself ran the PR hook');
+  assert.match(r.command, /GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0=\/dev\/null .*claude --setting-sources user /);
+  const agent = r.runAgent();
+  assert.strictEqual(agent.status, 0, agent.stderr);
+  assert.ok(!r.hookRan(), 'the agent\'s checkout ran the PR hook');
+});
+
+test('a trusted review\'s agent keeps the repo\'s hooks', () => {
+  const r = realLaunch();
+  assert.strictEqual(r.status, 0, r.stderr);
+  assert.doesNotMatch(r.command, /GIT_CONFIG/);
 });

@@ -73,7 +73,12 @@ cmd="claude${settings:+ $settings} \"\$(cat ${(q)prompt_file})\""
 loupe_env=()
 [[ -n ${LOUPE_HOME:-} ]] && loupe_env+=("LOUPE_HOME=${(q)LOUPE_HOME}")
 [[ -n ${XDG_DATA_HOME:-} ]] && loupe_env+=("XDG_DATA_HOME=${(q)XDG_DATA_HOME}")
-(( $#loupe_env )) && cmd="env $loupe_env $cmd"
+# The agent's reviewers check out the PR head themselves, and a hook path in the
+# clone's config would then run the PR's tracked scripts.
+nohook_env=()
+(( untrusted )) && nohook_env=(GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0=/dev/null)
+agent_env=($nohook_env $loupe_env)
+(( $#agent_env )) && cmd="env $agent_env $cmd"
 
 # The review is created under its repo's main worktree, whose id is the repo id
 # plus the clone path.
