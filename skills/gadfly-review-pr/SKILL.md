@@ -18,7 +18,7 @@ Review a pull request against project conventions and intent, then prepare the r
 
 **You own the whole flow, start to finish.** Spawning the reviewers is the middle of the job, not the end; carry on through Steps 8–10.9 in the same turn. MUST NOT end a run with findings gathered and none reported into loupe, and MUST confirm Step 10's count check succeeded before treating the review as done.
 
-**The shell snippets are templates, not a script.** Each Bash tool call runs in a fresh shell: the working directory carries over, **environment does not**. `$PR_REPO`, `$PR_NUM`, `$PR_REF`, `$PR_URL`, `$ME`, `$HEAD_FULL`, `$CUR`, `$RUN` and `$INVOKING_TOP` (this checkout's `git rev-parse --show-toplevel`) are set in one step and read in another — substitute the values you hold, or re-derive them. The dangerous case is a **check** that reads empty and so passes, so two defences MUST be kept: the `: "${VAR:?…}"` guards in Steps 3.5 and 3.6, and Step 10's `--expect-findings`, which takes its count as an argument.
+**The shell snippets are templates, not a script.** Each Bash tool call runs in a fresh shell: the working directory carries over, **environment does not**. `$PR_REPO`, `$PR_NUM`, `$PR_REF`, `$PR_URL`, `$ME`, `$HEAD_FULL`, `$CUR`, `$RUN`, `$FORCE` and `$INVOKING_TOP` (this checkout's `git rev-parse --show-toplevel`) are set in one step and read in another — substitute the values you hold, or re-derive them. The dangerous case is a **check** that reads empty and so passes, so two defences MUST be kept: the `: "${VAR:?…}"` guards in Steps 3.5 and 3.6, and Step 10's `--expect-findings`, which takes its count as an argument.
 
 **Publication belongs to the user.** This skill MUST NOT run `loupe review` or `loupe publish`, allocate a pseudo-terminal, pipe answers or confirmation, or call `gh pr review`, `gh pr comment` or any GitHub write API. Every `gh` call here is a read. The one exception is Step 10.9's pane hand-off, which runs `loupe handoff` to open `loupe review` for the user in a pane and then MUST NOT send to, read, resize, close or reuse that pane.
 
@@ -85,7 +85,7 @@ Only bail if no clone resolves (`$RESOLVED` empty or still mismatched):
 
 > This PR is in `<PR_REPO>`. cwd is in `<CWD_REPO>` (or "not a git repo" if empty), and no clone was found at `${GADFLY_CLONE_ROOT:-$HOME/projects}/<repo-name>`. Run /gadfly:gadfly-review-pr from inside a local clone of `<PR_REPO>`, or from the clone root with the clone present.
 
-This applies on every invocation, including when called from Loop B.
+This applies on every invocation.
 
 ## Step 3.5 — Skip if this head was already reviewed (idempotency)
 
@@ -109,7 +109,7 @@ PRIOR=$(gh api "repos/$PR_REPO/pulls/$PR_NUM/reviews" --paginate \
 # Footer shas are short, so match each as a prefix of the full head.
 MATCH=$(printf '%s\n' "$PRIOR" | awk -v h="$HEAD_FULL" '$1 != "" && index(h, $1) == 1 {print; exit}')
 
-if [ -z "$FORCE" ] && [ -n "$MATCH" ]; then
+if [ -z "${FORCE:-}" ] && [ -n "$MATCH" ]; then
   echo "Already reviewed #$PR_NUM at ${HEAD_FULL:0:7} through loupe — no new commits since. Re-run with --force to review anyway."
   # early-return: capture nothing, run no reviewer.
 fi
