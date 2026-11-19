@@ -5,16 +5,19 @@
 
 const test = require('node:test');
 const assert = require('node:assert');
-const { mkdtempSync, writeFileSync, readFileSync, existsSync, chmodSync } = require('node:fs');
+const { mkdtempSync, writeFileSync, readFileSync, existsSync, chmodSync, rmSync } = require('node:fs');
 const { join } = require('node:path');
 const { tmpdir } = require('node:os');
 const { spawnSync } = require('node:child_process');
 
 const SCRIPT = join(__dirname, '..', 'review-batch');
+const made = [];
+test.after(() => { for (const d of made) rmSync(d, { recursive: true, force: true }); });
 
 // `prompts` is what each successive `orca worktree ps` reports as the pane's prompt.
 function runWorker(prompts) {
   const dir = mkdtempSync(join(tmpdir(), 'close-worker-'));
+  made.push(dir);
   const fake = join(dir, 'orca');
   writeFileSync(join(dir, 'prompts.json'), JSON.stringify(prompts));
   writeFileSync(fake, `#!/usr/bin/env node

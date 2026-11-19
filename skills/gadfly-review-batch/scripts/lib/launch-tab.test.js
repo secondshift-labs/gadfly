@@ -5,17 +5,20 @@
 
 const test = require('node:test');
 const assert = require('node:assert');
-const { mkdtempSync, mkdirSync, writeFileSync, chmodSync } = require('node:fs');
+const { mkdtempSync, mkdirSync, writeFileSync, chmodSync, rmSync } = require('node:fs');
 const { join } = require('node:path');
 const { tmpdir } = require('node:os');
 const { spawnSync } = require('node:child_process');
 
 const SCRIPT = join(__dirname, '..', 'launch-tab');
+const made = [];
+test.after(() => { for (const d of made) rmSync(d, { recursive: true, force: true }); });
 
 // `current` is what `orca worktree current --json` prints, and `setup` the repo's
 // setup script that `orca repo show --json` reports.
 function dryRun(current, extra = [], setup = 'pnpm install') {
   const root = mkdtempSync(join(tmpdir(), 'launch-tab-'));
+  made.push(root);
   const bin = join(root, 'bin');
   const repo = join(root, 'widget');
   mkdirSync(bin);

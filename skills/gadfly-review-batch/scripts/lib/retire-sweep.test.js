@@ -6,13 +6,15 @@
 
 const test = require('node:test');
 const assert = require('node:assert');
-const { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, chmodSync, utimesSync } = require('node:fs');
+const { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, chmodSync, utimesSync, rmSync } = require('node:fs');
 const { join } = require('node:path');
 const { tmpdir } = require('node:os');
 const { spawnSync, execFileSync } = require('node:child_process');
 
 const SCRIPT = join(__dirname, '..', 'review-batch');
 const HOUR = 3600_000;
+const made = [];
+test.after(() => { for (const d of made) rmSync(d, { recursive: true, force: true }); });
 
 function git(dir, ...args) {
   return execFileSync('git', ['-C', dir, '-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false', ...args], { encoding: 'utf8' }).trim();
@@ -30,6 +32,7 @@ function fakeBin(dir, name, body) {
 // `extraCommit` on its branch, and `worktree: false` for a ref with no worktree.
 function scenario(prs) {
   const root = mkdtempSync(join(tmpdir(), 'retire-sweep-'));
+  made.push(root);
   const bin = join(root, 'bin');
   const repo = join(root, 'widget');
   const ws = join(root, 'ws');

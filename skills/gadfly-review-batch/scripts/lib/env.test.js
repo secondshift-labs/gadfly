@@ -1,8 +1,8 @@
 'use strict';
 
-const { test } = require('node:test');
+const { test, after } = require('node:test');
 const assert = require('node:assert');
-const { mkdtempSync, mkdirSync, writeFileSync } = require('node:fs');
+const { mkdtempSync, mkdirSync, writeFileSync, rmSync } = require('node:fs');
 const { join } = require('node:path');
 const { tmpdir } = require('node:os');
 const { cloneRoots, prQueueBin, abbrevOverrides } = require('./env.js');
@@ -56,8 +56,12 @@ test('prQueueBin throws with the expected message when PR_QUEUE_BIN is unset', (
   );
 });
 
+const made = [];
+after(() => { for (const d of made) rmSync(d, { recursive: true, force: true }); });
+
 function overlayWith(text) {
   const dir = mkdtempSync(join(tmpdir(), 'overlay-'));
+  made.push(dir);
   if (text !== undefined) {
     mkdirSync(join(dir, 'batch'));
     writeFileSync(join(dir, 'batch', 'abbrev.json'), text);
