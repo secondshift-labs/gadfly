@@ -57,6 +57,16 @@ class Runtime(unittest.TestCase):
         self.assertNotIn('model: sonnet', verification)
         self.assertTrue(any(str(self.base / '.ss') in a for a in reviewer))
 
+    def test_runner_linux_denies_parent_dirs_of_file_rules(self):
+        for d in ('.aws', '.kube', '.docker', '.config/gh'):
+            (self.base / d).mkdir(parents=True)
+        with patch.dict(os.environ, {'HOME': str(self.base)}), patch.object(runner.sys, 'platform', 'linux'):
+            cmd, _ = runner.prepare(self.args())
+        profile = next(a for a in cmd if a.startswith('permissions='))
+        for d in ('.aws', '.kube', '.docker', '.config/gh'):
+            self.assertIn(f'"{self.base / d}"="deny"', profile)
+        self.assertNotIn(f'"{self.base}"="deny"', profile)
+
     def test_runner_refuses_legacy_project_override(self):
         config = self.base / '.codex/config.toml'
         config.parent.mkdir()

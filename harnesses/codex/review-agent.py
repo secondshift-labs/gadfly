@@ -36,9 +36,14 @@ def prepare(args):
     denies = {}
     for rule in json.loads((root / 'harnesses/codex/permissions.json').read_text())['deny']:
         if rule.startswith('Read(') and rule.endswith(')'):
+            target = Path(rule[5:-1].removesuffix('/**')).expanduser()
             if sys.platform.startswith('linux') and not rule.endswith('/**)'):
-                continue
-            path = str(Path(rule[5:-1].removesuffix('/**')).expanduser())
+                # Codex issue 43929: Linux honors directory rules only, so deny the parent of a file rule.
+                # A file directly under the home directory has no safe parent to deny.
+                target = target.parent
+                if target == Path.home():
+                    continue
+            path = str(target)
             if sys.platform.startswith('linux') and not Path(path).is_dir():
                 continue
             denies[path] = 'deny'
