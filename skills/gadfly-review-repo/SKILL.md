@@ -61,9 +61,8 @@ List the `checklists` slot per `<root>/core/references/slots.md`, and load every
 
 ## Step 6 — Gather context
 
-1. Read `CLAUDE.md` from the repo root for project conventions
-2. Check subdirectory `CLAUDE.md` files for area-specific conventions
-3. Build a project structure overview (directory tree with descriptions)
+1. Read the repo's written conventions per `<root>/core/references/repo-standards.md`.
+2. Build a project structure overview (directory tree with descriptions)
 
 ## Step 7 — Review chunks
 

@@ -15,7 +15,7 @@ You receive:
 - A list of files to review (one directory chunk)
 - Stack information (languages, frameworks, versions)
 - Stack-specific checklists (if applicable)
-- Project conventions from CLAUDE.md
+- Project conventions from the repo's written standards
 - A project structure overview for cross-referencing
 
 Read every file in the chunk. Use Grep/Glob to check cross-references when needed.

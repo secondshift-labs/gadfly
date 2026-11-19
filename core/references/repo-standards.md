@@ -1,6 +1,6 @@
 # Reading the repo's written standards
 
-Shared by `gadfly-review-local` and `gadfly-review-pr`. It finds the rules the repository has written down, picks the ones that apply to the diff, and passes them to the reviewer as its project conventions. Selection already keeps a finding that breaks a written rule, so a rule the reviewer never reads is a finding nobody can make.
+Shared by `gadfly-review-local`, `gadfly-review-pr` and `gadfly-review-repo`. It finds the rules the repository has written down, picks the ones that apply to the diff, and passes them to the reviewer as its project conventions. Selection already keeps a finding that breaks a written rule, so a rule the reviewer never reads is a finding nobody can make.
 
 ## Sources
 
