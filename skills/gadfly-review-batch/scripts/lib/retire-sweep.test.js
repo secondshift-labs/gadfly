@@ -332,3 +332,16 @@ test('a sweep removes an idle subagent tree whose HEAD is on a ref, and keeps on
   assert.ok(existsSync(lost), r.stdout);
   assert.match(r.stdout, /agent-b2 — HEAD is on no other ref/);
 });
+
+test('a review agent waiting or blocked in the repo keeps an idle subagent tree, as a working one does', (t) => {
+  for (const agentState of ['working', 'waiting', 'blocked']) {
+    const owner = uniqueOwner();
+    removePlans(t, owner);
+    const s = scenario({ 7: { state: 'OPEN', runs: ['published'], agentState } }, { owner, queue: [7] });
+    const tree = subagentTree(s, 'agent-c3');
+    const r = sweep(s, '--review-cmd', '/code-review');
+    assert.strictEqual(r.status, 0, r.stderr);
+    assert.ok(existsSync(tree), `${agentState}: ${r.stdout}`);
+    assert.match(r.stdout, /agent-c3 — a review agent is working in this repo \(review-wi-7\)/, agentState);
+  }
+});

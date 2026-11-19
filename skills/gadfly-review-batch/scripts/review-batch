@@ -46,7 +46,7 @@ const {
   renderRetired,
 } = require('./lib/sweep.js');
 const { classifyStall, resetInstant, nudgeKey } = require('./lib/stall.js');
-const { parsePorcelain, subagentTrees, keepReason, cwdHolder } = require('./lib/cleanup.js');
+const { parsePorcelain, subagentTrees, keepReason, cwdHolder, agentBusy } = require('./lib/cleanup.js');
 const { closeStep, closeArgs } = require('./lib/closer.js');
 const { prOfReviewName, loupeState, tabKeepReason, retireKeepReason, branchKeepReason } = require('./lib/retire.js');
 const { DEFAULT_REVIEW_CMD, LOUPE_REVIEW_CMDS } = require('./lib/commands.js');
@@ -954,7 +954,7 @@ function cleanupSubagentTrees(hosts, worktrees, opts) {
     const candidates = subagentTrees(parsePorcelain(porcelain), repo.split('/')[1]);
     if (!candidates.length) continue;
     const busy = worktrees.find((w) => w.repoId === repoId && basename(w.path ?? '').startsWith('review-')
-      && (w.agents ?? []).some((x) => x.state === 'working'));
+      && (w.agents ?? []).some(agentBusy));
     const reviewWorking = busy ? basename(busy.path) : null;
     let orcaTrees;
     let removedHere = 0;

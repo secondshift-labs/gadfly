@@ -41,6 +41,10 @@ function subagentTrees(trees, repoName) {
     .filter((t) => t.detached && !t.branch && !t.prunable && !basename(t.path).startsWith('review-') && isSubagentTree(t.path, repoName));
 }
 
+// A review agent waiting on an answer or blocked on a prompt is still mid-review,
+// and its reviewers' trees are still in use, as a working agent's are.
+const agentBusy = (agent) => ['working', 'waiting', 'blocked'].includes(agent?.state);
+
 // Why a candidate tree stays, or null when every guard passed. Every fact is
 // gathered by the caller; one it could not gather arrives as an `error` and
 // keeps the tree, because a check that cannot run MUST refuse, not pass.
@@ -69,4 +73,4 @@ function cwdHolder(lsofOut, dir) {
   return null;
 }
 
-module.exports = { parsePorcelain, subagentTrees, keepReason, cwdHolder };
+module.exports = { parsePorcelain, subagentTrees, keepReason, cwdHolder, agentBusy };
