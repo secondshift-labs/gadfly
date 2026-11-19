@@ -10,7 +10,7 @@ Stack-specific review criteria for Go projects. The reviewer agent loads this wh
 ## Stack identification
 
 Check `go.mod` for:
-- Go version (1.21+ has `slog`, 1.22+ has range-over-func and iteration-scoped loop vars, 1.23+ has iterators)
+- Go version (1.21+ has `slog`, 1.22+ has iteration-scoped loop vars, 1.23+ has range-over-func (iterators))
 - Major dependencies: web framework (stdlib, Chi, Gin, Echo), ORM (GORM, sqlc, Ent)
 
 ## Error handling
