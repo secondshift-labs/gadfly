@@ -1,15 +1,17 @@
 'use strict';
 
-// Runs `review-batch sweep` with an empty queue against a real temporary git
-// repository and fake `orca`, `gh`, `loupe` and `pr-queue` on PATH, so the tab
-// and retire housekeeping is tested through the git and Orca calls it makes.
+// Runs `review-batch sweep` and `plan` against a real temporary git repository
+// and fake `orca`, `gh`, `loupe` and `pr-queue` on PATH, so the tab, retire and
+// subagent-tree housekeeping, and the plan's trust mark, are tested through the
+// git, GitHub and Orca calls they make.
 
 const test = require('node:test');
 const assert = require('node:assert');
-const { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, chmodSync, utimesSync, rmSync } = require('node:fs');
+const { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, chmodSync, utimesSync, rmSync, readdirSync } = require('node:fs');
 const { join } = require('node:path');
 const { tmpdir } = require('node:os');
 const { spawnSync, execFileSync } = require('node:child_process');
+const { randomBytes } = require('node:crypto');
 
 const SCRIPT = join(__dirname, '..', 'review-batch');
 const HOUR = 3600_000;
@@ -27,10 +29,14 @@ function fakeBin(dir, name, body) {
   return path;
 }
 
-// One repo, `acme/widget`, with a review worktree for each PR in `prs`. Each PR
+// One repo, `<owner>/widget`, with a review worktree for each PR in `prs`. Each PR
 // has `state` (GitHub), `runs` (loupe states of its rounds), an optional
-// `extraCommit` on its branch, and `worktree: false` for a ref with no worktree.
-function scenario(prs) {
+// `extraCommit` on its branch, `worktree: false` for a ref with no worktree, and
+// `fork: true` for a head in another repo. `queue` lists the PR numbers pr-queue
+// returns. A test that reaches `plan` MUST pass a unique `owner`, because the
+// plan file's path is a fixed name in /tmp.
+function scenario(prs, { owner = 'acme', queue = [] } = {}) {
+  const slug = `${owner}/widget`;
   const root = mkdtempSync(join(tmpdir(), 'retire-sweep-'));
   made.push(root);
   const bin = join(root, 'bin');
@@ -39,7 +45,7 @@ function scenario(prs) {
   mkdirSync(bin);
   mkdirSync(ws);
   execFileSync('git', ['init', '-q', '-b', 'main', repo]);
-  git(repo, 'remote', 'add', 'origin', 'git@github.com:acme/widget.git');
+  git(repo, 'remote', 'add', 'origin', `git@github.com:${slug}.git`);
   writeFileSync(join(repo, 'f'), 'base\n');
   git(repo, 'add', '-A');
   git(repo, 'commit', '-q', '-m', 'base');
@@ -50,7 +56,7 @@ function scenario(prs) {
   const states = {};
   for (const [n, pr] of Object.entries(prs)) {
     states[n] = pr.state;
-    for (const [i, st] of (pr.runs ?? []).entries()) runs.push({ ref: `acme/widget#${n}@${i + 1}`, state: st });
+    for (const [i, st] of (pr.runs ?? []).entries()) runs.push({ ref: `${slug}#${n}@${i + 1}`, state: st });
     git(repo, 'checkout', '-q', '-b', `pr${n}`, 'main');
     writeFileSync(join(repo, `pr${n}`), `${n}\n`);
     git(repo, 'add', '-A');
@@ -85,6 +91,7 @@ fs.appendFileSync(root + '/orca.log', args.join(' ') + '\\n');
 const rows = JSON.parse(fs.readFileSync(root + '/rows.json', 'utf8'));
 if (args[0] === 'repo' && args[1] === 'list') ok({ repos: [{ id: 'r1', path: ${JSON.stringify(repo)} }] });
 else if (args[0] === 'worktree' && args[1] === 'ps') ok({ worktrees: rows, truncated: false });
+else if (args[0] === 'worktree' && args[1] === 'list') ok({ worktrees: [] });
 else if (args[0] === 'worktree' && args[1] === 'rm') {
   const id = args[args.indexOf('--worktree') + 1].slice(3);
   const row = rows.find((r) => r.worktreeId === id);
@@ -97,9 +104,27 @@ else if (args[0] === 'worktree' && args[1] === 'rm') {
 } else if (args[0] === 'terminal' && args[1] === 'close') ok({});
 else process.stdout.write(JSON.stringify({ ok: false, error: { message: 'unexpected ' + args.join(' ') } }));
 `);
+  const prsJson = JSON.stringify(prs);
   fakeBin(bin, 'gh', `
 const states = JSON.parse(fs.readFileSync(${JSON.stringify(join(root, 'states.json'))}, 'utf8'));
-if (args[0] === 'pr' && args[1] === 'view') process.stdout.write(states[args[2]] + '\\n');
+const prs = ${prsJson};
+const slug = ${JSON.stringify(slug)};
+const out = (v) => process.stdout.write((typeof v === 'string' ? v : JSON.stringify(v)) + '\\n');
+const pull = /^repos\\/[^/]+\\/[^/]+\\/pulls\\/(\\d+)(\\/\\w+)?$/.exec(args[1] ?? '');
+if (args[0] === 'pr' && args[1] === 'view' && args.includes('--jq')) out(states[args[2]]);
+else if (args[0] === 'pr' && args[1] === 'view') {
+  out({ number: Number(args[2]), title: 'pr ' + args[2], author: { login: 'dev' }, headRefName: 'pr' + args[2], baseRefName: 'main',
+    headRefOid: '0'.repeat(40), additions: 1, deletions: 0, changedFiles: 1, isDraft: false, url: 'https://github.com/' + slug + '/pull/' + args[2] });
+} else if (args[0] === 'pr' && args[1] === 'list') {
+  out(Object.entries(prs).filter(([, p]) => p.state === 'OPEN').map(([n, p]) => ({ number: Number(n), headRefName: 'pr' + n, baseRefName: 'main',
+    title: 'pr ' + n, author: { login: 'dev' }, isDraft: false, isCrossRepository: Boolean(p.fork) })));
+} else if (args[0] === 'repo' && args[1] === 'view' && args[2] === slug) out('main');
+else if (args[0] === 'api' && args[1] === 'user') out('me');
+else if (args[0] === 'api' && pull && !pull[2]) {
+  const p = prs[pull[1]] ?? {};
+  out({ head: { repo: { full_name: p.fork ? 'outsider/widget' : slug } }, base: { repo: { full_name: slug } }, author_association: p.fork ? 'NONE' : 'MEMBER' });
+} else if (args[0] === 'api' && pull && pull[2] === '/files') out('f');
+else if (args[0] === 'api' && pull && pull[2] === '/reviews') out('');
 else { process.stderr.write('unexpected gh ' + args.join(' ')); process.exit(1); }
 `);
   fakeBin(bin, 'loupe', `
@@ -108,14 +133,19 @@ if (fs.existsSync(${JSON.stringify(join(root, 'loupe-fails'))})) { process.stdou
 if (args[0] === 'list') process.stdout.write(JSON.stringify({ runs }));
 else { process.stderr.write('unexpected loupe ' + args.join(' ')); process.exit(1); }
 `);
-  const queue = fakeBin(bin, 'pr-queue', `process.stdout.write(JSON.stringify({ reviews: [] }));`);
-  return { root, bin, repo, ws, queue };
+  const reviews = queue.map((n) => ({ repo: slug, number: n, bucket: 'never_reviewed', assignment: 'direct' }));
+  const queueBin = fakeBin(bin, 'pr-queue', `process.stdout.write(${JSON.stringify(JSON.stringify({ reviews }))});`);
+  return { root, bin, repo, ws, queue: queueBin, slug };
 }
 
 function sweep(s, ...flags) {
+  return batch(s, 'sweep', ...flags);
+}
+
+function batch(s, verb, ...args) {
   const env = { ...process.env, PATH: `${s.bin}:${process.env.PATH}`, XDG_STATE_HOME: join(s.root, 'state'), PR_QUEUE_BIN: s.queue };
-  for (const k of ['GIT_DIR', 'GIT_INDEX_FILE', 'GIT_WORK_TREE', 'GIT_PREFIX']) delete env[k];
-  const r = spawnSync(process.execPath, [SCRIPT, 'sweep', ...flags], { encoding: 'utf8', env });
+  for (const k of ['GIT_DIR', 'GIT_INDEX_FILE', 'GIT_WORK_TREE', 'GIT_PREFIX', 'GADFLY_OVERLAY']) delete env[k];
+  const r = spawnSync(process.execPath, [SCRIPT, verb, ...args], { encoding: 'utf8', env, cwd: s.root });
   const orcaLog = existsSync(join(s.root, 'orca.log')) ? readFileSync(join(s.root, 'orca.log'), 'utf8') : '';
   return { ...r, orcaLog };
 }
@@ -140,6 +170,7 @@ test('a dry run reports the retirement and removes nothing', () => {
   assert.match(r.stdout, /3 would be removed/);
   assert.ok(existsSync(join(s.ws, 'review-wi-7')));
   assert.ok(refExists(s, 'refs/heads/t/review-wi-7'));
+  assert.ok(refExists(s, 'refs/review-batch/pr7'));
   assert.doesNotMatch(r.orcaLog, /worktree rm|terminal close/);
 });
 
@@ -246,4 +277,58 @@ test('a leftover ref is kept while loupe fails or its PR has an unpublished roun
   r = sweep(s);
   assert.ok(refExists(s, 'refs/review-batch/pr11'));
   assert.match(r.stdout, /kept ref refs\/review-batch\/pr11 .* — loupe list failed/);
+});
+
+const uniqueOwner = () => `acme${randomBytes(4).toString('hex')}`;
+
+// `plan` writes to a fixed /tmp path, so each test removes the plans its owner made.
+function removePlans(t, owner) {
+  t.after(() => {
+    for (const f of readdirSync('/tmp').filter((n) => /^review-batch-plan-\w+\.json$/.test(n))) {
+      const path = join('/tmp', f);
+      try { if (readFileSync(path, 'utf8').includes(`${owner}/widget`)) rmSync(path, { force: true }); } catch {}
+    }
+  });
+}
+
+// A leftover subagent tree, `agent-<hex>`, detached and idle for two hours. With
+// `extraCommit` its HEAD holds a commit that no ref carries.
+function subagentTree(s, name, { extraCommit = false } = {}) {
+  const path = join(s.ws, name);
+  git(s.repo, 'worktree', 'add', '-q', '--detach', path, 'main');
+  if (extraCommit) {
+    writeFileSync(join(path, 'scratch'), 'lost\n');
+    git(path, 'add', '-A');
+    git(path, 'commit', '-q', '-m', 'only here');
+  }
+  const old = (Date.now() - 2 * HOUR) / 1000;
+  const gitDir = git(path, 'rev-parse', '--absolute-git-dir');
+  for (const p of [path, join(gitDir, 'index'), join(gitDir, 'HEAD')]) utimesSync(p, old, old);
+  return path;
+}
+
+test('the plan marks a same-repo member\'s PR trusted and a fork\'s PR untrusted', (t) => {
+  const owner = uniqueOwner();
+  removePlans(t, owner);
+  const s = scenario({ 7: { state: 'OPEN', worktree: false }, 8: { state: 'OPEN', worktree: false, fork: true } }, { owner });
+  const r = batch(s, 'plan', `${owner}/widget#7`, `${owner}/widget#8`, '--review-cmd', '/code-review');
+  assert.strictEqual(r.status, 0, r.stderr);
+  const planned = JSON.parse(readFileSync(r.stdout.trim(), 'utf8'));
+  const byNumber = Object.fromEntries(planned.launch.map((p) => [p.number, p]));
+  assert.strictEqual(byNumber[7].trusted, true);
+  assert.strictEqual(byNumber[8].trusted, false);
+  assert.strictEqual(byNumber[8].trustReason, 'fork');
+});
+
+test('a sweep removes an idle subagent tree whose HEAD is on a ref, and keeps one whose HEAD is not', (t) => {
+  const owner = uniqueOwner();
+  removePlans(t, owner);
+  const s = scenario({ 7: { state: 'OPEN', worktree: false } }, { owner, queue: [7] });
+  const reachable = subagentTree(s, 'agent-a1');
+  const lost = subagentTree(s, 'agent-b2', { extraCommit: true });
+  const r = sweep(s, '--review-cmd', '/code-review');
+  assert.strictEqual(r.status, 0, r.stderr);
+  assert.ok(!existsSync(reachable), r.stdout);
+  assert.ok(existsSync(lost), r.stdout);
+  assert.match(r.stdout, /agent-b2 — HEAD is on no other ref/);
 });
