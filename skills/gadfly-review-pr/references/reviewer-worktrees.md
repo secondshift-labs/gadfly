@@ -57,6 +57,8 @@ The worktree holds tracked files and nothing else — no `node_modules`, `vendor
 
 **Scope that claim to installed dependencies, and MUST NOT widen it to "you cannot run anything."** The worktree inherits the session's environment — interpreters and CLIs on `PATH`, an authenticated `gh` — so a repo whose code has no install step is *fully* runnable in a bare worktree. Say what is missing (the repo's dependency tree), not what cannot be done.
 
+**A review marked untrusted executes nothing from the PR tree.** No test, script, build step or hook runs there, with or without dependencies. Every reviewer and verifier prompt MUST carry this ban, and it overrides any instruction to run a check. Each claim that needs execution takes the second route below.
+
 Installing is **not** the default: most reviews never need to execute, and it costs minutes and disk per worktree times every reviewer. Every reviewer prompt MUST state which dependencies are absent, and any claim resting on running something whose dependencies are missing MUST take one of two routes:
 
 - **Provision, then prove it.** Never on a review marked untrusted: that review MUST NOT run the repo's setup task, install from the PR tree, or run the toolchain probe below, so it takes the second route. Install with the repo's own setup task (`mise run setup`, `pnpm install`, whatever its manifest defines), then run one real command whose output shows the environment works. An install that exits 0 and a suite that collects zero tests is not a working environment.
