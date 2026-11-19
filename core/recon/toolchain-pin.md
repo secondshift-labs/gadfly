@@ -1,11 +1,11 @@
 ---
 skills: [gadfly-review-local, gadfly-review-pr]
-when: "a toolchain probe reports a tool absent, or the diff changes build or lint tooling"
+when: "the diff changes build or lint tooling"
 ---
 
-# A toolchain the probe calls absent → the repo's own pin and installer
+# A toolchain a later probe calls absent → the repo's own pin and installer
 
-`which <tool>` coming back empty is not evidence the toolchain is unavailable. Before recording it as a gap, read the changed sub-tree's version pin (`.tool-versions`, `versions.tf`, `mise.toml`, the manifest's `engines`) and try the repo's own installer. Measured: `which terraform` was empty, three claims were capped at `likely` and a gap recorded — while the stack pinned terraform 1.5.0 matching its own `required_version`, `mise install` took seconds, and `fmt -check` and `validate` then both passed.
+If a later probe reports a tool absent (`which <tool>` came back empty), that is not evidence the toolchain is unavailable. Before recording it as a gap, read the changed sub-tree's version pin (`.tool-versions`, `versions.tf`, `mise.toml`, the manifest's `engines`) and try the repo's own installer. Measured: `which terraform` was empty, three claims were capped at `likely` and a gap recorded — while the stack pinned terraform 1.5.0 matching its own `required_version`, `mise install` took seconds, and `fmt -check` and `validate` then both passed.
 
 **Probe once, in the orchestrator, and pass the working invocation into every prompt.** Measured: all seven agents on one run independently rediscovered the same stale `GOROOT` — a 1.25.8 root against a 1.26.5 tool — which fails every build until overridden.
 
