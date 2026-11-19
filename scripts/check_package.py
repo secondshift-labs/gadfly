@@ -167,6 +167,7 @@ def skill_dirs_in(skills_root):
 
 
 def is_test_file(path):
+    """Test a path relative to the package root, never an absolute one."""
     n = path.name
     return (
         n.endswith(".test.js")
@@ -655,7 +656,7 @@ def check_deny(root, failures):
         for f in sorted(scan_root.rglob("*")):
             if not f.is_file():
                 continue
-            if is_test_file(f):
+            if is_test_file(f.relative_to(root)):
                 continue
             try:
                 text = f.read_text(encoding="utf-8")

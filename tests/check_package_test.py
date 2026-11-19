@@ -590,12 +590,22 @@ class TestDeny(unittest.TestCase):
         self._check("Gather around the round table.", False)
 
     def test_test_file_excluded(self):
-        """Test files are excluded from the general deny scan."""
+        """Test files under a scanned dir are excluded from the deny scan."""
         r = self._root_with_deny()
-        # Write a file inside a tests/ folder — should be excluded
-        write(r, "tests/something_test.py", "# dotclaude traackr\n")
+        write(r, "skills/alpha/foo_test.py", "# dotclaude traackr\n")
         fails = rule_fails(r, "deny")
         self.assertFalse(fails, fails)
+
+    def test_root_under_tests_folder_still_scanned(self):
+        """A clone under a folder named tests MUST NOT skip the deny scan."""
+        r = self._root_with_deny()
+        nested = r / "tests" / "clone"
+        nested.mkdir(parents=True)
+        import shutil
+        shutil.copytree(str(r / "scripts"), str(nested / "scripts"))
+        write(nested, "skills/alpha/check.md", "# dotclaude traackr\n")
+        fails = rule_fails(nested, "deny")
+        self.assertTrue(fails, "deny scan skipped under tests/ root")
 
 
 # ── rule 6: cap ───────────────────────────────────────────────────────────────
