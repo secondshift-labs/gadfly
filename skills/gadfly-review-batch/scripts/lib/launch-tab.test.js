@@ -16,8 +16,9 @@ const made = [];
 test.after(() => { for (const d of made) rmSync(d, { recursive: true, force: true }); });
 
 // `current` is what `orca worktree current --json` prints, and `setup` the repo's
-// setup script that `orca repo show --json` reports.
-function dryRun(current, extra = [], setup = 'pnpm install') {
+// setup script that `orca repo show --json` reports. The `hang` call, as
+// `<verb> <noun>`, never answers.
+function dryRun(current, extra = [], setup = 'pnpm install', { hang = null, env = {} } = {}) {
   const root = mkdtempSync(join(tmpdir(), 'launch-tab-'));
   made.push(root);
   const bin = join(root, 'bin');
@@ -27,13 +28,13 @@ function dryRun(current, extra = [], setup = 'pnpm install') {
   const prompt = join(root, 'wi-7.md');
   writeFileSync(prompt, 'review\n');
   const repoShow = { ok: true, result: { repo: { hookSettings: { scripts: { setup } } } } };
-  writeFileSync(join(bin, 'orca'), `#!/bin/sh\nif [ "$1 $2" = "repo show" ]; then\ncat <<'EOF'\n${JSON.stringify(repoShow)}\nEOF\nelse\ncat <<'EOF'\n${JSON.stringify(current)}\nEOF\nfi\n`);
+  writeFileSync(join(bin, 'orca'), `#!/bin/sh\n[ "$1 $2" = "${hang}" ] && sleep 30\nif [ "$1 $2" = "repo show" ]; then\ncat <<'EOF'\n${JSON.stringify(repoShow)}\nEOF\nelse\ncat <<'EOF'\n${JSON.stringify(current)}\nEOF\nfi\n`);
   chmodSync(join(bin, 'orca'), 0o755);
   const r = spawnSync(SCRIPT, [
     '--repo-root', repo, '--repo-id', 'r1', '--worktree-name', 'review-wi-7', '--pr', '7',
     '--base', 'feat', '--ref', 'acme/widget#7', '--wave', '1', '--prompt-file', prompt,
     '--tab-label', 'wi#7', ...extra, '--dry-run',
-  ], { encoding: 'utf8', env: { ...process.env, PATH: `${bin}:${process.env.PATH}` } });
+  ], { encoding: 'utf8', timeout: 20_000, env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, ...env } });
   return { ...r, repo };
 }
 
@@ -184,4 +185,20 @@ test('a trusted review\'s agent keeps the repo\'s hooks', () => {
   const r = realLaunch();
   assert.strictEqual(r.status, 0, r.stderr);
   assert.doesNotMatch(r.command, /GIT_CONFIG/);
+});
+
+test('a hung Orca call dies within the Orca timeout and names the call', () => {
+  for (const hang of ['worktree current', 'repo show']) {
+    const started = Date.now();
+    const r = dryRun(outside, [], 'pnpm install', { hang, env: { REVIEW_BATCH_ORCA_TIMEOUT_S: '0.5' } });
+    assert.notEqual(r.status, 0, hang);
+    assert.match(r.stderr, new RegExp(`orca ${hang} did not answer within 0.5s`), hang);
+    assert.ok(Date.now() - started < 10_000, `${hang} took ${Date.now() - started}ms`);
+  }
+});
+
+test('a timeout that is not a positive number is refused', () => {
+  const r = dryRun(outside, [], 'pnpm install', { env: { REVIEW_BATCH_ORCA_TIMEOUT_S: 'soon' } });
+  assert.notEqual(r.status, 0);
+  assert.match(r.stderr, /REVIEW_BATCH_ORCA_TIMEOUT_S=soon is not a positive number of seconds/);
 });

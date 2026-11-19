@@ -53,12 +53,41 @@ prompt_file=${arg[--prompt-file]} tab_label=${arg[--tab-label]}
 (( $+commands[jq] )) || die "jq is required to read Orca's JSON"
 (( $+commands[orca] )) || die "the orca CLI is not on PATH"
 
+orca_timeout_s=${REVIEW_BATCH_ORCA_TIMEOUT_S:-60}
+[[ $orca_timeout_s == <->(|.<->) ]] && (( orca_timeout_s > 0 )) ||
+  die "REVIEW_BATCH_ORCA_TIMEOUT_S=$orca_timeout_s is not a positive number of seconds"
+
+# Runs one Orca call with its stdout and stderr merged, and returns 124 once it
+# outlives the limit, because a hung Orca call would otherwise stall the wave
+# with no message. The output goes through a file, not a pipe, so a child the
+# kill misses cannot hold `$(...)` open.
+orca_bounded() {
+  local out_file pid rc ticks=0
+  out_file=$(mktemp "${TMPDIR:-/tmp}/launch-tab-orca.XXXXXX") || die "cannot create a temp file for orca $1 $2"
+  orca "$@" >$out_file 2>&1 &
+  pid=$!
+  while kill -0 $pid 2>/dev/null; do
+    if (( ticks++ >= orca_timeout_s * 10 )); then
+      kill $pid 2>/dev/null
+      rm -f $out_file
+      print -u2 "launch-tab: orca $1 $2 did not answer within ${orca_timeout_s}s — check \`orca status\`, restart Orca if it is wedged, or raise REVIEW_BATCH_ORCA_TIMEOUT_S"
+      return 124
+    fi
+    sleep 0.1
+  done
+  wait $pid
+  rc=$?
+  cat $out_file
+  rm -f $out_file
+  return $rc
+}
+
 # Every Orca call goes through here so a refusal names the call and Orca's own
 # message instead of surfacing later as an empty jq read. Callers MUST add
 # `|| exit 1`: `die` inside `$(...)` ends only the subshell.
 orca_json() {
   local out
-  out=$(orca "$@" --json 2>&1) || die "orca $1 $2 failed: $out"
+  out=$(orca_bounded "$@" --json) || { (( $? == 124 )) && exit 1; die "orca $1 $2 failed: $out" }
   [[ $(print -r -- "$out" | jq -r '.ok // empty' 2>/dev/null) == true ]] ||
     die "orca $1 $2 refused: $(print -r -- "$out" | jq -r '.error.message // tostring' 2>/dev/null)"
   print -r -- "$out"
@@ -87,8 +116,9 @@ parent="id:${repo_id}::${repo_root}"
 # reviews sit together whatever repo each is in. Outside a worktree this answers
 # `selector_not_found`. Any other refusal stops the launch, so one PR of a wave
 # cannot land under a different parent.
-current=$(orca worktree current --json 2>&1)
+current=$(orca_bounded worktree current --json)
 probe_status=$?
+(( probe_status == 124 )) && exit 1
 dispatcher=$(print -r -- "$current" | jq -r 'select(.ok == true) | .result.worktree.id // empty' 2>/dev/null)
 if [[ -z $dispatcher ]]; then
   code=$(print -r -- "$current" | jq -r '.error.code // empty' 2>/dev/null)
@@ -250,7 +280,8 @@ fi
 
 for sh in $stale_shells; do
   [[ $sh == $handle ]] && continue
-  orca_json terminal close --terminal $sh >/dev/null ||
+  # A subshell, so a refusal or a timeout warns here instead of ending the script.
+  (orca_json terminal close --terminal $sh >/dev/null) ||
     print -u2 "launch-tab: warning: could not close the initial shell $sh in $worktree"
 done
 

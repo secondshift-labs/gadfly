@@ -71,6 +71,9 @@ const LIMIT_FALLBACK_MS = 5 * 3600 * 1000;
 // An Orca call can hang (`worktree ps --limit 10000` has taken 17 minutes), and
 // every later step waits behind it.
 const ORCA_TIMEOUT_S = envSeconds('REVIEW_BATCH_ORCA_TIMEOUT_S', 60);
+// launch-tab bounds each of its ten or so Orca calls by ORCA_TIMEOUT_S. This
+// bounds the rest, such as a fetch that never answers.
+const LAUNCH_TAB_TIMEOUT_S = 15 * ORCA_TIMEOUT_S;
 // A subagent tree touched this recently may belong to a session that is not a
 // review, which no Orca pane state would show.
 const CLEANUP_MIN_IDLE_MS = 3600_000;
@@ -1366,8 +1369,11 @@ function launch(planPath, wave, opts) {
     ];
     let out;
     try {
-      out = run(tab, args, { stdio: ['ignore', 'pipe', 'inherit'] });
+      out = run(tab, args, { stdio: ['ignore', 'pipe', 'inherit'], timeout: LAUNCH_TAB_TIMEOUT_S * 1000 });
     } catch (e) {
+      if (e.code === 'ETIMEDOUT') {
+        die(`launch-tab for ${pr.ref} did not finish within ${LAUNCH_TAB_TIMEOUT_S}s — its terminal may already be open in Orca worktree ${pr.worktreeName}, so check it before re-running the wave, or raise REVIEW_BATCH_ORCA_TIMEOUT_S`);
+      }
       process.stderr.write(`review-batch: launch-tab failed for ${pr.ref} — ${(e.stderr || e.message).toString().trim()}\n`);
       process.exit(1);
     }

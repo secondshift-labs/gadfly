@@ -57,3 +57,28 @@ test('a dry-run launch passes --untrusted for every PR the plan does not mark tr
   assert.match(blocks.find((b) => b.includes('pull/1/head')), /running the repo setup/);
   for (const n of [2, 3]) assert.match(blocks.find((b) => b.includes(`pull/${n}/head`)), /untrusted PR: would skip the repo setup/, `pr ${n}`);
 });
+
+test('a launch-tab that hangs outside Orca stops the wave once its time is up', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'launch-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const bin = fakeOrca(dir);
+  // The fetch is the one call in launch-tab that no Orca timeout bounds.
+  // Its sleep lets go of stdout and stderr, so only launch-tab holds this test's pipes.
+  writeFileSync(join(bin, 'git'), '#!/bin/sh\nexec sleep 30 >/dev/null 2>&1\n');
+  chmodSync(join(bin, 'git'), 0o755);
+  const repo = join(dir, 'widget');
+  mkdirSync(join(repo, '.git'), { recursive: true });
+  const planPath = join(dir, 'plan.json');
+  writeFileSync(planPath, JSON.stringify({ plan_path: planPath, launch: [{
+    ref: 'acme/widget#1', repo: 'acme/widget', number: 1, wave: 1, tabLabel: 'wi#1', repoRoot: repo, repoId: 'r1',
+    worktreeName: 'review-wi-1', baseRefName: 'main', trusted: true,
+  }] }));
+  writeFileSync(join(dir, 'wi-1.md'), 'review\n');
+  const started = Date.now();
+  const r = spawnSync(SCRIPT, ['launch', planPath, '--wave', '1', '--prompt-dir', dir, '--no-confirm'], {
+    encoding: 'utf8', timeout: 25_000, env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, REVIEW_BATCH_ORCA_TIMEOUT_S: '0.1' },
+  });
+  assert.notEqual(r.status, 0);
+  assert.match(r.stderr, /launch-tab for acme\/widget#1 did not finish within 1\.5s/);
+  assert.ok(Date.now() - started < 15_000, `took ${Date.now() - started}ms`);
+});
