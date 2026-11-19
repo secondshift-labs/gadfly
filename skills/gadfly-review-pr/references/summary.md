@@ -22,7 +22,7 @@ Derived, not composed, so two runs holding the same findings produce the same ve
 | 2 | Needs human judgment is non-empty | `No blockers found, Y calls are yours`, `Y` being Step 10.9's still-open count |
 | 3 | otherwise | `Nothing blocking found` |
 
-There is deliberately no "checks are red" row: this skill never reads CI state, so such a row would be a condition the reviewer must invent an answer for.
+There is deliberately no "checks are red" row: this skill reads CI state only to detect a moved head, never to judge the change, so such a row would be a condition the reviewer must invent an answer for.
 
 **It MUST NOT imply completeness.** "Nothing blocking found" is a claim about what was reviewed; "looks good", "LGTM" and "approved" are claims about the change, which the review cannot support. Add a parenthetical only where a gap changes how the verdict reads — `Nothing blocking found (browser paths not exercised)` — naming the gap, never its consequence, in four words at most. MUST NOT attach one to `Changes needed`. Row 2's count MUST NOT be zero.
 

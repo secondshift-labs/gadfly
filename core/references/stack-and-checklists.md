@@ -1,6 +1,6 @@
 # Identify the stack & load checklists
 
-Shared by `gadfly-review-local` and `gadfly-review-pr`. The reviewer agent re-derives the stack itself, but the skill MUST still do this — it decides which checklist *content* to load and pass to the agent, which the agent can't discover on its own.
+Shared by `gadfly-review-local` and `gadfly-review-pr`. The skill MUST do this — it decides which checklist *content* to load and pass to the agent.
 
 ## Identify the stack
 
