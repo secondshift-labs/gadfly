@@ -84,5 +84,5 @@ List the `after-review` slot per `<root>/core/references/slots.md`, and follow e
 ## Prerequisites
 
 - `git`.
-- The `reviewer` agent, which ships beside this skill and runs on Opus. A team review's Correctness lens asks for Fable. Where Fable is unavailable, run that lens on Opus and say so in Coverage.
+- The `reviewer` agent, which ships beside this skill and runs on Opus, or on Sonnet for a change under 700 meaningful lines. A team review's Correctness lens asks for Fable. Where Fable is unavailable, run that lens on Opus and say so in Coverage.
 - Optional: tools that the overlay's grounding and after-review files name.

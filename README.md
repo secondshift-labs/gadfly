@@ -1,6 +1,6 @@
 # gadfly
 
-Gadfly is a code-review package for Claude Code, Pi, and Codex. It reviews local changes, pull requests, whole repositories, and batches of PRs. A read-only reviewer agent finds the problems, and a panel of verifier agents on a different model tries to refute each defect before it is reported.
+Gadfly is a code-review package for Claude Code, Pi, and Codex. It reviews local changes, pull requests, whole repositories, and batches of PRs. A read-only reviewer agent finds the problems. In PR review, a panel of verifier agents on a different model tries to refute each defect before it is reported.
 
 ## Skills
 
@@ -26,7 +26,7 @@ The skill names differ by harness:
 - Every skill needs `git`.
 - `gadfly-review-pr` needs `gh`, authenticated with the `repo` and `read:org` scopes, plus `jq` and loupe 0.6.0 or later. Install loupe with `curl -fsSL https://secondshift-labs.github.io/loupe/install.sh | sh`.
 - `gadfly-review-batch` needs Claude Code, Orca with its CLI on `PATH`, `gh`, `node`, and `jq`. Each repository in the batch MUST be an Orca repo.
-- In Claude Code, reviewers run on Opus and verifiers on Sonnet. A team review's Correctness lens asks for Fable, and falls back to Opus where Fable is unavailable. Codex takes its models from `harnesses/codex/models.toml`.
+- In Claude Code, reviewers run on Opus and verifiers on Sonnet. A local review of under 700 meaningful lines runs its reviewer on Sonnet and runs no panel. A team review's Correctness lens asks for Fable, and falls back to Opus where Fable is unavailable. Codex takes its models from `harnesses/codex/models.toml`.
 
 Each skill checks its own prerequisites at its first step, and stops with the missing tool's name.
 
