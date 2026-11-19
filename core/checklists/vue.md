@@ -9,10 +9,10 @@ Stack-specific review criteria for Vue projects. The reviewer agent loads this w
 
 ## Stack identification
 
-Check `package.json` for the Vue version to determine which section applies:
+Read the installed Vue version from the lockfile, not the `package.json` range, to determine which section applies. A range such as `"vue": "^2.6.14"` installs 2.7, and an exact pin matches no range pattern. Match on the resolved version:
 
-- `"vue": "^2.7"` or `"vue": "~2.7"` → Vue 2.7 (Composition API backport)
-- `"vue": "^3"` → Vue 3
+- 2.7.x → Vue 2.7 (Composition API backport)
+- 3.x → Vue 3
 
 Both versions use Composition API with `<script setup>`, but there are important differences noted below.
 
