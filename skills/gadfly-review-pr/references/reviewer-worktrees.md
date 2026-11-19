@@ -19,6 +19,8 @@ git checkout --detach "${HEAD_FULL:?}"        # the captured sha from the prompt
 
 **`--detach`, and MUST NOT use `gh pr checkout`.** That creates or switches to a *local branch*, and git refuses one branch in two worktrees — so it fails whenever the PR's branch is already checked out somewhere, the normal state on your own PR and for every reviewer after the first in a fan-out (measured: 8 of 8 spawns failed). Every reviewer prompt carries the full head SHA (`$HEAD_FULL`) for that checkout, so a reviewer that still cannot get a tree reads files through the API (`gh api repos/<owner>/<repo>/contents/<path>?ref=<head-sha> --jq '.content' | base64 -d`) rather than off the base tree. A shell read by sha MUST brace the variable, `git show "${HEAD_FULL}:<path>"`: zsh reads `$HEAD_FULL:s…` as a history modifier and mangles the path.
 
+**An untrusted review checks out with hooks off.** A review is *marked untrusted* when the prompt that started the session says the PR is untrusted, as a gadfly-review-batch prompt does for a fork or an outside author. A hook path in the clone's config can run the PR's tracked scripts at checkout. So on such a review, every checkout and `git worktree add` in this file MUST run as `git -c core.hooksPath=/dev/null …`, and every reviewer and verifier prompt MUST carry the mark.
+
 ## The tree survives the run, so snapshot before spawning
 
 `isolation: worktree` reclaims a worktree only when *unchanged*, and the checkout above moves `HEAD`. Nothing else collects them — measured on two real clones: **60 leaked trees holding 41 GB**. Removal is Step 10.5, after reporting, but its precondition MUST run before the spawns:
@@ -57,7 +59,7 @@ The worktree holds tracked files and nothing else — no `node_modules`, `vendor
 
 Installing is **not** the default: most reviews never need to execute, and it costs minutes and disk per worktree times every reviewer. Every reviewer prompt MUST state which dependencies are absent, and any claim resting on running something whose dependencies are missing MUST take one of two routes:
 
-- **Provision, then prove it.** Install with the repo's own setup task (`mise run setup`, `pnpm install`, whatever its manifest defines), then run one real command whose output shows the environment works. An install that exits 0 and a suite that collects zero tests is not a working environment.
+- **Provision, then prove it.** Never on a review marked untrusted: that review MUST NOT run the repo's setup task, install from the PR tree, or run the toolchain probe below, so it takes the second route. Install with the repo's own setup task (`mise run setup`, `pnpm install`, whatever its manifest defines), then run one real command whose output shows the environment works. An install that exits 0 and a suite that collects zero tests is not a working environment.
 - **Or don't run it, and say so.** Cap the finding at `likely` or `unverified`, name the command you would have run, and record the gap in Coverage. MUST NOT report `confirmed` on a claim resting on a command that never ran.
 
 A loop that verifies its own work provisions once, up front, rather than paying per reviewer.

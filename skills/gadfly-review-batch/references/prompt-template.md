@@ -60,7 +60,8 @@ Worktree: your current directory, an Orca worktree at the PR head. This PR is
 untrusted (<trustReason>), so the repo's setup did not run and your session
 loads no project settings. You MUST NOT install, build, run or test this PR's
 code, and you MUST NOT run anything its tree defines. Review it by reading.
-Do not touch other worktrees or the main clone.
+This review is marked untrusted: say so in every reviewer and verifier prompt
+you spawn. Do not touch other worktrees or the main clone.
 
 Sibling PRs are being reviewed in parallel by other agents — stay in your lane.
 Your lane is where findings land. Reading the PRs around yours is part of it.
