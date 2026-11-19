@@ -61,7 +61,7 @@ List the `checklists` slot per `<root>/core/references/slots.md`, and load every
 
 ## Step 6 — Gather context
 
-1. Read the repo's written conventions per `<root>/core/references/repo-standards.md`.
+1. Read the repo's written conventions per `<root>/core/references/repo-standards.md`. A whole-repo review has no base and no diff: read every standards file from the reviewed tree at `HEAD`, and treat each chunk's files as its changed files wherever that reference filters by changed paths.
 2. Build a project structure overview (directory tree with descriptions)
 
 ## Step 7 — Review chunks
