@@ -85,13 +85,13 @@ Tally the three verdicts per checkable issue:
 
 - Where the row carries a dissent, it is **structural annotation, not hedging.** Every consumer's presentation, humanizing and trimming steps MUST preserve it on the presented or posted finding, the same way gadfly-review-pr protects its `Untested fix:` prefix.
 
-<!-- /cap -->
-
 **Every tier move here is the label's.** A consumer that files findings into loupe judges its `severity` field from the consequence the finding states; the panel moves the label and leaves that field alone.
+
+<!-- /cap -->
 
 <!-- cap: 200 -->
 
-**Step 3 above is capped at 600 words**, enforced by `scripts/check_package.py`. A fifth C-refute shape earns its place by displacing a weaker row or folding into one, never by being appended; a shape needing materially more than a row belongs in the consumer's own step, not here.
+**Step 3's tables and rules above are capped at 600 words**, enforced by `scripts/check_package.py`. A fifth C-refute shape earns its place by displacing a weaker row or folding into one, never by being appended; a shape needing materially more than a row belongs in the consumer's own step, not here.
 
 **Unanimous confirm carrying new evidence MAY raise the label.** The table routes downward or sideways; one upward path exists. When a 3/3 confirm comes back and a verifier has surfaced **new corroborating evidence** the reviewer never saw — a precedent, a second instance, a constraint stated elsewhere — the orchestrator MAY raise the finding's label (e.g. non-blocking/likely → blocking), but only after re-verifying that evidence itself: read what the verifier cited, at head, before acting on it.
 
