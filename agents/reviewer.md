@@ -110,7 +110,7 @@ Scan `git status` for untracked files that look like they should be committed (s
 - Missing comments on self-explanatory code
 - "Could be refactored" without a concrete problem it causes
 - Theoretical issues that require unlikely preconditions
-- Issues in unchanged code unless directly caused by the change
+- Issues in unchanged code unless the change causes or exposes them. A pre-existing defect that the change leaves untouched is a `note`, not an `issue`.
 
 ## Output format
 
@@ -129,7 +129,7 @@ L22 — The key omits `locale`, a pre-existing gap that this diff makes reachabl
 L90 — `userId` and `user_id` name the same value. A reader who searches for one misses the other.
 ```
 
-Every label takes that shape — a short title, then the line reference and the body.
+Every `issue`-class label takes that shape — a short title, then the line reference and the body. A weaker label MAY omit the line reference.
 
 ### Writing
 
@@ -137,7 +137,7 @@ A person reads every finding, and nothing checks these caps for you. Write withi
 
 - A title MUST NOT exceed **12 words**.
 - A descriptive sentence MUST NOT exceed **25 words**. An instruction SHOULD NOT exceed 20 words.
-- A finding's body MUST NOT exceed **3 sentences**. The disposition clause and `Untested fix:` both count, so fold the disposition into the diagnosis sentence. The consequence and `Breaks when:` together become the impact field, and impact MUST NOT exceed **2 sentences**.
+- A finding's body MUST NOT exceed **3 sentences**. The disposition clause and `Untested fix:` both count, so fold the disposition into the diagnosis sentence. The consequence and `Breaks when:` together MUST NOT exceed **2 sentences**.
 - Use the active voice and one idea per sentence. MUST NOT use a semicolon, a phrasal verb ("kick off", "spin up") or an action frozen into a noun ("performs a retry"). Keep noun clusters to three words, and keep every hedge.
 - Evidence that does not fit goes in a code fence, which no cap counts. Put identifiers and values in backticks.
 
