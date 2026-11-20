@@ -243,6 +243,12 @@ class TestAsk(LaunchCase):
         self.assertEqual(record["command"], "ask")
         self.assertEqual(record["exitCode"], 0)
 
+    def test_run_record_lists_the_loaded_plugins(self):
+        init = {**ASK_INIT, "plugins": [{"name": "orca-agent-view", "path": "/x"}, {"name": "builtin-a"}]}
+        self.ask(events(self.ok(), init=init))
+        record = json.loads(next(self.runs.glob("*.json")).read_text())
+        self.assertEqual(record["plugins"], ["orca-agent-view", "builtin-a"])
+
     def test_metered_key_source_stops_the_call(self):
         init = {**ASK_INIT, "apiKeySource": "ANTHROPIC_API_KEY"}
         env = self.envelope(self.ask(events(self.ok(), init=init)))

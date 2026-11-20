@@ -16,7 +16,8 @@ in the run store (`GADFLY_BENCH_RUNS`, default `~/.local/state/gadfly-bench/runs
 answers one prompt with no tools, no skills, no MCP servers and no settings files, from an empty
 working folder, and prints `{"result": <reply text>}`. The bench judge calls it, so a judge call
 gets the same credential checks as a review. It fails when any model other than the one asked
-for answers, so a fallback model can never score a run.
+for answers, so a fallback model can never score a run. A plugin that the environment injects
+still loads, and each run record lists the plugins that its init event names.
 """
 import json
 import os
@@ -134,11 +135,8 @@ def main_checkout(cwd):
 def settings_refusal(env, cwd, managed=Path("/etc/claude-code")):
     """Claude Code also loads a key from `apiKeyHelper` or `env` in a settings file, past the env scrub.
 
-    Check every settings file a run could load: the managed ones, the config folder's (which
-    is `~/.claude` only when CLAUDE_CONFIG_DIR is unset), each project folder from cwd up to
-    the root, and a worktree's main checkout. The home folder is not a project folder: its
-    `.claude` is the user config, which the config folder covers. A file that cannot be read
-    fails closed. Settings the account's server supplies cannot be read here, so `main` also
+    The home folder is not a project folder: its `.claude` is the user config, which the config
+    folder covers. Settings the account's server supplies cannot be read here, so `launch` also
     checks the key source that the run reports before its first model call.
     """
     home = Path(env.get("HOME") or Path.home())
@@ -191,7 +189,8 @@ def claude_args(req):
             "--permission-prompts", "none"]
     if req["command"] == "ask":
         # Nothing the account or a folder adds may reach a judge, so the same prompt gets the
-        # same context on every machine.
+        # same context on every machine. A plugin the environment injects, such as Orca's agent
+        # view, still loads, so the run record lists it.
         args += ["--tools", "", "--strict-mcp-config", "--disable-slash-commands",
                  "--setting-sources", "", "--no-session-persistence"]
         if req["system_prompt"] is not None:
@@ -363,6 +362,8 @@ def launch(req):
     if code != 0 and stderr:
         envelope["stderr"] = stderr[-400:]
 
+    if init is not None:
+        record["plugins"] = [str(p.get("name")) for p in init.get("plugins") or [] if isinstance(p, dict)]
     record.update(exitCode=code, error=envelope.get("error"),
                   finishedAt=int(time.time() * 1000))
     (runs / f"{run_id}.json").write_text(json.dumps(record, indent=2) + "\n")
