@@ -1,12 +1,27 @@
-<p align="center"><img src="assets/gadfly.png" width="160" alt="gadfly logo: a grumpy cartoon fly"></p>
+<p align="center"><img src="assets/gadfly-outlined.png" width="160" alt="gadfly logo: a grumpy cartoon fly"></p>
 
-# gadfly
+<h1 align="center">gadfly</h1>
 
-Gadfly is a code-review package for Claude Code, Pi, and Codex. It reviews local changes, pull requests, whole repositories, and batches of PRs. A read-only reviewer agent finds the problems, and a panel of verifier agents on a different model tries to refute each defect before it is reported.
+<p align="center"><em>Code review that tries to refute itself.</em></p>
+
+Gadfly is a code-review package for Claude Code, Pi, and Codex. It reviews local changes, pull requests, whole repositories, and batches of PRs.
+
+## Why gadfly
+
+- **Bug claims are challenged before you see them.** For a pull request or a repository, a panel of verifier agents on a different model tries to refute each checkable defect. A refuted claim is dropped, and a judgment call goes to you as the reviewer's opinion.
+- **It never posts or edits for you.** Reviewer agents are read-only. A PR review ends as a local loupe draft, which you read and publish yourself.
+- **One package, three harnesses.** The same method runs in Claude Code, Codex, and Pi.
+- **Your team's rules without a fork.** An overlay adds your own lenses, checklists, and context steps from a folder outside this repository.
+
+## How it works
+
+1. The skill reads the change and its context, and picks the checklists for its stack.
+2. A read-only reviewer agent finds the problems. For local changes or a PR, ask for an in-depth review to get a team of lens reviewers instead of one.
+3. For a PR or a repository, verifiers on a different model try to refute each checkable defect. You get the result in the session, as a loupe draft, or as a report.
 
 ## Skills
 
-Each skill reviews one kind of target. Ask in plain words, such as "review my changes", or name the skill.
+Ask in plain words, such as "review my changes", or name the skill.
 
 | Skill | Use it to | It ends with |
 |---|---|---|
@@ -15,96 +30,38 @@ Each skill reviews one kind of target. Ask in plain words, such as "review my ch
 | `gadfly-review-repo` | review a whole repository, one directory chunk at a time. | a report grouped by concern |
 | `gadfly-review-batch` | start one PR review per pull request, each in its own Orca worktree and agent. Claude Code only. | the list of launched agents. You follow up in Orca. |
 
-The skill names differ by harness:
-
-| Harness | Skill | Agents |
-|---|---|---|
-| Claude Code | `/gadfly:gadfly-review-local` | `gadfly:reviewer`, `gadfly:verifier`, `gadfly:codebase-reviewer` |
-| Pi | `/skill:gadfly-review-local` | `gadfly.reviewer`, `gadfly.verifier`, `gadfly.codebase-reviewer` |
-| Codex | `gadfly-review-local` | native Codex agents that read `agents/*.md`, or `harnesses/codex/review-agent.py` where those are unavailable |
-
-## Requirements
-
-- Every skill needs `git`.
-- `gadfly-review-pr` needs `gh`, authenticated with the `repo` and `read:org` scopes, plus `jq` and loupe 0.6.0 or later. Install loupe with `curl -fsSL https://secondshift-labs.github.io/loupe/install.sh | sh`.
-- `gadfly-review-batch` needs Claude Code, Orca with its CLI on `PATH`, `gh`, `node`, and `jq`. Each repository in the batch MUST be an Orca repo.
-- In Claude Code, reviewers run on Opus and verifiers on Sonnet. A team review's Correctness lens asks for Fable, and falls back to Opus where Fable is unavailable. Codex takes its models from `harnesses/codex/models.toml`.
-
-Each skill checks its own prerequisites at its first step, and stops with the missing tool's name.
+Claude Code names a skill `/gadfly:gadfly-review-local`, Pi names it `/skill:gadfly-review-local`, and Codex uses the bare name.
 
 ## Install
 
-gadfly is a private repository. Each harness clones it with your git credentials, so you MUST have read access to `secondshift-labs/gadfly` over SSH or through `gh auth setup-git`.
+gadfly is a private repository, so you MUST have read access to `secondshift-labs/gadfly`. Pin a [release tag](https://github.com/secondshift-labs/gadfly/releases) in place of `vX.Y.Z`.
 
-Pin a release tag. The [Releases page](https://github.com/secondshift-labs/gadfly/releases) lists each tag that release-please cut, with its notes. `CHANGELOG.md` covers every release, including 3.0.0 and 3.1.0, which have no Releases entry. The examples below use `vX.Y.Z` for the tag.
-
-### Claude Code
-
-```
+```sh
+# Claude Code
 /plugin marketplace add secondshift-labs/gadfly#vX.Y.Z
 /plugin install gadfly@gadfly
-```
 
-The `#vX.Y.Z` suffix pins the marketplace to that tag. Without it, the marketplace follows `main`. Tags up to `v3.1.0` name the marketplace `gadfly-bench`, so install those as `gadfly@gadfly-bench`.
-
-To move to a new tag, run `/plugin marketplace remove gadfly`, then add and install again with the new tag.
-
-To try a local checkout, run `/plugin marketplace add /path/to/gadfly`, then `/plugin install gadfly@gadfly`.
-
-### Codex
-
-```
+# Codex
 codex plugin marketplace add secondshift-labs/gadfly --ref vX.Y.Z
 codex plugin add gadfly@gadfly
-```
 
-Codex reads `.agents/plugins/marketplace.json`. `gadfly-review-batch` stops at its first step in Codex.
-
-### Pi
-
-```
+# Pi
 pi install npm:pi-subagents
 pi install git:github.com/secondshift-labs/gadfly@vX.Y.Z
 ```
 
-The skills spawn package agents, so `pi-subagents` MUST be installed. To move to a new tag, run `pi remove` with the old source, then `pi install` with the new one. `gadfly-review-batch` stops at its first step in Pi.
+[Install](docs/install.md) covers each skill's requirements, upgrading to a new tag, local checkouts, and settings.
 
-## Settings
+## Documentation
 
-Settings are environment variables. Set them at user level.
-
-| Variable | Read by | Default |
-|---|---|---|
-| `GADFLY_OVERLAY` | every skill | none: the review uses the core alone |
-| `GADFLY_CLONE_ROOT` | `gadfly-review-pr`, and batch as a colon-separated list | `~/projects` for the PR skill, none for batch |
-| `PR_QUEUE_BIN` | batch's `sweep` | none: `sweep` stops and asks for it |
-
-## Overlays
-
-An overlay is a folder outside this repository that adds review material for one setting, such as a team's design-system step. `GADFLY_OVERLAY` holds its path. The core never names an overlay's content.
-
-An overlay MUST have `gadfly-overlay.md` at its top, with two frontmatter fields: `name`, and `supports`, the gadfly major version it supports, such as `3`. A review stops with an error that names the path when the folder or that file is missing, or when `supports` differs from the gadfly major version. Every Coverage section names the overlay in use, or `overlay: none`.
-
-The overlay MAY hold any slot folder. These are the slots, and the step that lists each one:
-
-| Slot | Frontmatter | Listed at |
-|---|---|---|
-| `lenses/` | `name`, `when`, `required`, `model-tier` | the fan-out step of a team review |
-| `checklists/` | `applies-to` | the stack step |
-| `recon/` | `skills`, `when` | the context step of the local and PR skills |
-| `grounding/` | `skills`, `when` | the delegation step of the local and PR skills, before the spawn |
-| `after-review/` | `skills` | the last step of the local and PR skills |
-
-An overlay MAY also hold `batch/abbrev.json`, a JSON object such as `{ "widget-api": "wap" }`. Batch labels each review with the repo's initials, and this file gives a repo whose initials collide with another's its own label. A label MUST be lowercase letters and digits. Batch stops with an error that names the file when it is malformed.
-
-An overlay file MUST NOT have the same name as a core file in the same slot. `core/references/slots.md` gives the whole procedure.
-
-The overlay controls review instructions, so trust it like an installed plugin. Set `GADFLY_OVERLAY` only in user-level settings or through a plugin you installed yourself.
-
-## Contributing
-
-`AGENTS.md` is the maintainer guide: setup, layout, rules, how to extend gadfly, and how a change reaches `main`. `docs/releasing.md` describes how a release is cut.
+- [Install](docs/install.md): requirements, each harness, skill and agent names, and settings.
+- [Overlays](docs/overlays.md): adding a team's own review material through `GADFLY_OVERLAY`.
+- [Slots](core/references/slots.md): the full overlay procedure.
+- [Contributing](AGENTS.md): setup, layout, rules, how to extend gadfly, and how a change reaches `main`.
+- [Releasing](docs/releasing.md): how a release is cut.
+- [Regression bench](bench/README.md): the check a method change must pass before release.
+- [Changelog](CHANGELOG.md): every release.
 
 ## License
 
-MIT. See `LICENSE`.
+MIT. See [LICENSE](LICENSE).
