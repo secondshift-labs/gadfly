@@ -29,15 +29,15 @@ def route(base, change, deletes=()):
 class TestControlPairs(unittest.TestCase):
     def test_auth(self):
         self.assertEqual(route({}, {"src/auth/session.ts": lines(6)}),
-                         ("standard", {"correctness", "security"}, {"auth"}))
+                         ("standard", {"correctness", "security", "simplicity"}, {"auth"}))
         for path in ("src/author.ts", "src/tokenizer.ts"):
-            self.assertEqual(route({}, {path: lines(6)}), ("quick", {"correctness"}, set()), path)
+            self.assertEqual(route({}, {path: lines(6)}), ("quick", {"correctness", "simplicity"}, set()), path)
 
     def test_public_contract(self):
         depth, lenses, signals = route({}, {"api/openapi.yaml": lines(4)})
         self.assertEqual((depth, signals), ("standard", {"public-contract"}))
         self.assertLessEqual({"security", "architecture"}, lenses)
-        self.assertEqual(route({}, {"src/internal/types.ts": lines(4)}), ("quick", {"correctness"}, set()))
+        self.assertEqual(route({}, {"src/internal/types.ts": lines(4)}), ("quick", {"correctness", "simplicity"}, set()))
 
     def test_shared_type_is_model_only(self):
         ws = {"package.json": json.dumps({"workspaces": ["packages/*"]}),
@@ -49,7 +49,7 @@ class TestControlPairs(unittest.TestCase):
     def test_migration(self):
         depth, _, signals = route({}, {"db/migrations/0042_add_col.sql": lines(3)})
         self.assertEqual((depth, signals), ("standard", {"data-migrations"}))
-        self.assertEqual(route({}, {"src/migrate-copy.ts": lines(5)}), ("quick", {"correctness"}, set()))
+        self.assertEqual(route({}, {"src/migrate-copy.ts": lines(5)}), ("quick", {"correctness", "simplicity"}, set()))
 
     def test_doc_about_a_risk_area_still_fires(self):
         # A known false positive, kept on purpose: a docs exemption would also silence real
@@ -65,19 +65,19 @@ class TestControlPairs(unittest.TestCase):
         used = route({"src/api.ts": lines(20), "src/caller.ts": "import {f} from './api'\n"}, {},
                      deletes=["src/api.ts"])
         dead = route({"src/unused.ts": lines(18)}, {}, deletes=["src/unused.ts"])
-        self.assertEqual(used, ("quick", {"correctness"}, set()))
-        self.assertEqual(dead, ("quick", {"correctness"}, set()))
+        self.assertEqual(used, ("quick", {"correctness", "simplicity"}, set()))
+        self.assertEqual(dead, ("quick", {"correctness", "simplicity"}, set()))
 
     def test_generated(self):
         depth, _, signals = route({}, {"api/generated/messages.proto": lines(30)})
         self.assertEqual((depth, signals), ("standard", {"public-contract"}))
         self.assertEqual(route({}, {"src/generated/table.ts": lines(900), "src/labels.json": lines(10)}),
-                         ("quick", {"correctness"}, set()))
+                         ("quick", {"correctness", "simplicity"}, set()))
 
     def test_user_interface(self):
         self.assertEqual(route({}, {"src/components/Dialog.tsx": lines(8)}),
-                         ("standard", {"correctness", "accessibility"}, set()))
-        self.assertEqual(route({}, {"src/util/format.ts": lines(8)}), ("quick", {"correctness"}, set()))
+                         ("standard", {"correctness", "accessibility", "simplicity"}, set()))
+        self.assertEqual(route({}, {"src/util/format.ts": lines(8)}), ("quick", {"correctness", "simplicity"}, set()))
 
 
 if __name__ == "__main__":

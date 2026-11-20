@@ -175,9 +175,9 @@ class TestRules(unittest.TestCase):
     def test_unknown_wide_reach_never_deepens(self):
         self.assertEqual(self.depth(5, signals=["auth"], wide="unknown"), "standard")
 
-    def test_correctness_always_selected(self):
+    def test_required_lenses_always_selected(self):
         result = R.route(self.facts(5), LENSES, CFG)
-        self.assertEqual([lens["id"] for lens in result["lenses"]], ["correctness"])
+        self.assertEqual([lens["id"] for lens in result["lenses"]], ["correctness", "simplicity"])
 
     def test_path_lens_raises_quick(self):
         result = R.route(self.facts(5, path="src/view.tsx"), LENSES, CFG)
@@ -220,7 +220,7 @@ class TestLine(unittest.TestCase):
                  "signals": [], "wideReach": "unknown"}
         line = R.format_line(R.route(facts, LENSES, CFG))
         self.assertTrue(line.startswith("routing (report only): depth=standard; "), line)
-        self.assertIn("lenses=correctness (required), security (path, signal auth)", line)
+        self.assertIn("lenses=correctness (required), simplicity (required), security (path, signal auth)", line)
         self.assertIn("signals=auth;", line)
         self.assertIn("212 meaningful lines in 2 systems", line)
         self.assertIn("wide reach=unknown", line)
@@ -594,7 +594,7 @@ class TestExtraction(unittest.TestCase):
                              cwd=root, check=True, capture_output=True, text=True).stdout
         self.assertEqual(out.strip(),
                          "routing (report only): depth=standard; "
-                         "lenses=correctness (required), security (path, signal auth); "
+                         "lenses=correctness (required), simplicity (required), security (path, signal auth); "
                          "signals=auth; 6 meaningful lines in 1 system; "
                          "wide reach=unknown")
 
