@@ -80,13 +80,14 @@ class TestReleasePleaseBump(unittest.TestCase):
         self.assertEqual(failures, [])
 
     def test_bump_touches_only_version_lines(self):
-        before = {p: p.read_text() for p in self.root.rglob("*") if p.is_file()}
+        # Bytes, not text: the tree holds binary files such as the logo PNGs.
+        before = {p: p.read_bytes() for p in self.root.rglob("*") if p.is_file()}
         self.bump()
-        for path, text in before.items():
-            after = path.read_text()
-            if after == text:
+        for path, data in before.items():
+            after = path.read_bytes()
+            if after == data:
                 continue
-            old, new = text.splitlines(), after.splitlines()
+            old, new = data.decode().splitlines(), after.decode().splitlines()
             self.assertEqual(len(old), len(new), path)
             for a, b in zip(old, new):
                 if a != b:
