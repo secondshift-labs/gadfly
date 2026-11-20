@@ -82,7 +82,7 @@ These are things to *look at*, not a list to report. When one of them is genuine
 
 **Simplicity** — a change that works but carries more code than it needs. Check this last, after the ripple sweep in step 2. A finding MUST fit one of these four shapes, and its fix MUST remove code:
 - The change duplicates something the repo, the standard library or the framework already provides. The finding MUST name that thing at file:line or by API.
-- An option, parameter, interface or abstraction has exactly one caller or one implementation, and no caller varies it.
+- An option, parameter, interface or abstraction has one caller or one implementation, and no caller varies it. An export or option with no caller outside its own tests also fits.
 - A branch or config path that no caller can reach.
 - A wrapper that adds nothing over the call it wraps.
 
