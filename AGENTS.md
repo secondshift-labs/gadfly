@@ -19,6 +19,8 @@ Run these once per clone:
 - `scripts/check_package.py` checks the package. `scripts/release_gate.py` and `scripts/release.sh` run the release. `scripts/check_commit_msg.py` is the commit-msg hook.
 - `bench/` runs the regression check, and `bench/passes.txt` records each pass.
 - `tests/` holds the tests that `mise run check` runs.
+- `docs/` holds the user guides that the README links to, plus `releasing.md`. `assets/` holds the logo and the Slack emoji.
+- `bench/experiments/` records one-off measurements of the method, with their result.
 
 The method is `skills/`, `core/`, `agents/`, `harnesses/`, `package.json`, `.claude-plugin/plugin.json`, and `.codex-plugin/plugin.json`, except `skills/gadfly-review-batch/`, which the bench never runs. A change to the method changes what a review does.
 
