@@ -1,3 +1,5 @@
+<p align="center"><img src="assets/gadfly.png" width="160" alt="gadfly logo: a grumpy cartoon fly"></p>
+
 # gadfly
 
 Gadfly is a code-review package for Claude Code, Pi, and Codex. It reviews local changes, pull requests, whole repositories, and batches of PRs. A read-only reviewer agent finds the problems, and a panel of verifier agents on a different model tries to refute each defect before it is reported.
