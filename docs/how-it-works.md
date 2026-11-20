@@ -14,15 +14,15 @@ flowchart LR
 |---|---|---|
 | Target | Finds the diff and the intent behind it, and loads the checklists for the languages in play. | every skill |
 | Route | Flags risky areas, such as auth or payments, and gathers context that the diff cannot show. | local, PR |
-| Review | One reviewer agent with no edit tools. A large or cross-cutting change, or a request, gets a team with one lens each. | every skill |
+| Review | Reviewer agents with no edit tools. A local or PR review uses one reviewer, or a team with one lens each for a large or cross-cutting change or on request. A repository review uses one reviewer per directory chunk. | every skill |
 | Verify | Three blind verifiers on a different model vote on each checkable issue. | PR, repository |
 | Report | Merges duplicates and says what went unchecked. The local and PR skills also withdraw comments with no runtime effect. | every skill |
 
 ## Lenses
 
-A lens is one focus area. In a team review, Correctness always runs, and each other lens joins when the change touches its area.
+A lens is one focus area. In a team review, Correctness always runs. Each other lens is a candidate when the change touches its area, and the review picks from the candidates up to the team size. That size is the count you ask for, or three to five lenses.
 
-| Lens | Joins when |
+| Lens | Candidate when |
 |---|---|
 | Correctness | always |
 | Security | endpoints, queries, auth, or config change |
@@ -48,7 +48,7 @@ The votes decide what happens to the issue.
 
 | Vote | Result |
 |---|---|
-| 2–3 confirm | Kept and marked verified. |
+| 2–3 confirm | Kept and marked verified. On a 2–1 vote, the reason that verifier C gives can lower the severity or add a dissent to the finding. |
 | 2–3 refute | Dropped, and counted in Coverage with the main reason. |
 | Split, or can't tell | Goes to Needs human judgment with the panel's doubt noted, and loses any blocking severity. |
 
