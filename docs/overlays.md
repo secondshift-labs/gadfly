@@ -1,5 +1,17 @@
 # Overlays
 
+An overlay teaches gadfly how your team works, without a fork. Start from what the review gets wrong.
+
+| When the review | Add | In |
+|---|---|---|
+| does not know a house rule for one stack | a checklist, loaded when the change touches matching files | `checklists/` |
+| should check a source of truth before the reviewers run | a grounding step | `grounding/` |
+| needs context that the diff cannot show | a recon step | `recon/` |
+| needs its own reviewer for an area | a lens, with a rule for when it joins a team review | `lenses/` |
+| should do something after the report | an after-review step | `after-review/` |
+
+## Spec
+
 An overlay is a folder outside this repository that adds review material for one setting, such as a team's design-system step. `GADFLY_OVERLAY` holds its path. The core never names an overlay's content.
 
 An overlay MUST have `gadfly-overlay.md` at its top, with two frontmatter fields: `name`, and `supports`, the gadfly major version it supports, such as `3`. A review stops with an error that names the path when the folder or that file is missing, or when `supports` differs from the gadfly major version. Every Coverage section names the overlay in use, or `overlay: none`.
