@@ -40,7 +40,7 @@ The method is `skills/`, `core/`, `agents/`, `harnesses/`, `package.json`, `.cla
 Each extension MUST add exactly what its line below lists, with that frontmatter. No other file needs an edit. `mise run check` enforces the frontmatter, the links, and the rules above.
 
 - **A stack checklist:** add `core/checklists/<stack>.md` with an `applies-to` list of path globs or short conditions. A checklist that loads with another one says so in its own `applies-to`.
-- **A lens:** add `core/lenses/<name>.md` with `name`, `when`, `required`, and `model-tier` (`default` or `second-opinion`). Each runtime file maps the tiers to models.
+- **A lens:** add `core/lenses/<name>.md` with `name`, `when`, `required`, and `model-tier` (`default` or `second-opinion`). Each runtime file maps the tiers to models. An optional `beside-solo: true` also runs the lens beside a single reviewer.
 - **A recon axis:** add `core/recon/<axis>.md` with `skills` (full skill names) and `when`.
 - **A grounding or after-review step:** add it to an overlay. The core has none.
 - **A reviewer agent:** add `agents/<agent>.md`, `harnesses/pi/agents/<agent>.md`, and an `[<agent>]` entry in `harnesses/codex/models.toml`. It runs only once a skill spawns it.

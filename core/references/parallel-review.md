@@ -2,7 +2,7 @@
 
 <!-- cap: 1200 -->
 
-Shared by `gadfly-review-local` and `gadfly-review-pr`: run a review as a **team of role-lensed reviewers** rather than one pass, then merge their findings into one deduped, verified list. For a small diff with no request for a team, one `@agent-gadfly:reviewer` is correct — MUST NOT fan out.
+Shared by `gadfly-review-local` and `gadfly-review-pr`: run a review as a **team of role-lensed reviewers** rather than one pass, then merge their findings into one deduped, verified list. For a small diff with no request for a team, one `@agent-gadfly:reviewer` is correct — MUST NOT fan out beyond the `beside-solo` lenses.
 
 ## When to fan out
 
@@ -21,6 +21,7 @@ The lenses are the `lenses` slot. List it per [slots.md](slots.md): every lens w
 - Spawn the reviewers **in one batch** so they run concurrently, with each lens on the model that the runtime file maps to the lens's `model-tier`, so a `second-opinion` lens gives a second model's view. Pass **`run_in_background: false`**, but treat every fan-out as asynchronous: all nine measured unnamed spawns returned async, and a `name` is not the cause. In `gadfly-review-pr` give each `isolation: worktree`; in `gadfly-review-local`, plain `@agent-gadfly:reviewer` is fine.
 - **Bound the wait, and check liveness before nudging.** A fan-out silent for roughly **15 minutes** has failed, not slowed — *unless it is still working*: [agent-recovery.md](agent-recovery.md) carries that signal (mtime and entry count still growing), and a nudge to a live lens costs it a turn, measured at 25 minutes. Only where it is not growing, nudge once by name with `SendMessage`; if that comes back empty, **recover the lens from disk** before treating it as lost. Review the diff yourself only after the transcript read comes up empty, and MUST NOT respawn the team. Name in Coverage the lenses that never reported and those recovered.
 - Prepend each prompt with its lens: *"Review primarily through the Security lens; others cover correctness/performance/API, so only flag a non-security issue if clearly blocking, apart from the contract's one Simplicity suggestion."* The merge keeps the Simplicity suggestion with the highest exposure, and moves the rest into one deduped **Also qualifies** list under it.
+- **Beside a single reviewer.** A lens whose frontmatter sets `beside-solo: true` also runs when the review spawns one reviewer. List the slot per [slots.md](slots.md), spawn each such lens beside that reviewer with the directive above, then run the dedupe and cap steps below. The verification panel still belongs to `gadfly-review-pr` alone.
 - Default to returning findings inline.
 
 ## Merge: dedupe → corroborate → verify → route

@@ -3,6 +3,7 @@ name: Simplicity
 when: always
 required: true
 model-tier: default
+beside-solo: true
 ---
 
 **Simplicity** — code the change adds that it does not need, judged by the contract's Simplicity criterion. List every addition: each new function, class, parameter, option, config or setup call, dependency pin, view, wrapper and branch. Also list each existing branch the diff edits, and each new test written for existing code. For each one, work through four steps:

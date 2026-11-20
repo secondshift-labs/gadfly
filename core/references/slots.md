@@ -11,7 +11,7 @@ Every step that lists a slot follows this procedure. `<root>` is the gadfly root
 
 | Slot | Frontmatter | Listed at |
 |---|---|---|
-| `lenses` | `name`, `when`, `required`, `model-tier`; optional `path-patterns`, `risk-signals`, `min-depth` for [routing.md](routing.md) | the fan-out step in [parallel-review.md](parallel-review.md) |
+| `lenses` | `name`, `when`, `required`, `model-tier`; optional `path-patterns`, `risk-signals`, `min-depth` for [routing.md](routing.md), and `beside-solo` | the fan-out step in [parallel-review.md](parallel-review.md) |
 | `checklists` | `applies-to` | the stack step in [stack-and-checklists.md](stack-and-checklists.md) |
 | `recon` | `skills`, `when` | the context step of the local and PR skills |
 | `grounding` | `skills`, `when` | the delegation step of the local and PR skills, before the spawn |
