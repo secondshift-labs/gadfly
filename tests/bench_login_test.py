@@ -72,6 +72,32 @@ class LoginTest(unittest.TestCase):
                                             f"type=bind,src={self.repo},dst={self.repo},readonly"])
         self.assertIn(f"CLAUDE_CONFIG_DIR={cfg}", login)
 
+    def point_at_the_skill_folder(self):
+        registry = json.loads((self.repo / "bench" / "subjects.json").read_text())
+        registry["baseline"] = "gadfly-baseline-68c6c35"
+        (self.repo / "bench" / "subjects.json").write_text(json.dumps(registry))
+
+    def test_the_baseline_installs_the_entry_that_bench_baseline_id_names(self):
+        self.point_at_the_skill_folder()
+        p = self.login("baseline", BENCH_BASELINE_ID="gadfly-candidate-d53295ef1d4d")
+        self.assertEqual(p.returncode, 0, p.stderr)
+        rev_root = self.tmp / "state" / "gadfly-bench" / "rev-src" / self.sha[:12]
+        _, add, _ = self.runs()
+        self.assertEqual(self.command(add), ["claude", "plugin", "marketplace", "add", str(rev_root)])
+
+    def test_an_unknown_baseline_id_is_refused_before_the_login(self):
+        p = self.login("baseline", BENCH_BASELINE_ID="gadfly-baseline-missing")
+        self.assertEqual(p.returncode, 2, p.stderr)
+        self.assertIn("gadfly-baseline-missing", p.stderr)
+        self.assertEqual(self.runs(), [])
+
+    def test_the_candidate_installs_from_bench_candidate_rev(self):
+        p = self.login("candidate", BENCH_CANDIDATE_REV="HEAD")
+        self.assertEqual(p.returncode, 0, p.stderr)
+        rev_root = self.tmp / "state" / "gadfly-bench" / "rev-src" / self.sha[:12]
+        _, add, _ = self.runs()
+        self.assertEqual(self.command(add), ["claude", "plugin", "marketplace", "add", str(rev_root)])
+
     def test_the_judge_gets_a_login_and_no_plugin(self):
         p = self.login("judge")
         self.assertEqual(p.returncode, 0, p.stderr)

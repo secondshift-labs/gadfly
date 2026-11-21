@@ -8,10 +8,10 @@
 # the script resolves its own location.
 #
 # Prerequisites:
-#   - claude (Claude Code) on PATH, logged in. bench/launch.py runs each review.
+#   - the agent image from `mise run bench:image`, and one login per config folder from
+#     `mise run bench:login <role>` (see README.md). bench/launch.py runs each review in it.
 #   - python3 3.12+ on PATH
-#   - Bench copy at ~/.local/share/gadfly-bench/bench/
-#   - One-time login per config folder (see README.md)
+#   - the bench copy from `mise run bench:fetch`, prepared once with `mise run bench:prepare`
 #
 # Environment (all optional):
 #   BASELINE_CONFIG_DIR   config dir for the baseline arm
@@ -21,7 +21,7 @@
 #   JUDGE_CONFIG_DIR      config dir for the judge, which holds a login and no plugin
 #                         (default: ${XDG_STATE_HOME:-~/.local/state}/gadfly-bench/judge)
 #   BENCH_DIR             path to bench copy
-#                         (default: ~/.local/share/gadfly-bench/bench)
+#                         (default: the bench folder of the copy bench/source.json pins)
 #   BENCH_WORKERS         runs in parallel within an arm (default: 2). More
 #                         workers cost no more quota, only reach a usage cap sooner.
 #   BENCH_MODEL           model for every run, as vendor/model (read by
@@ -33,8 +33,11 @@
 #                         export still reads the baseline's stored runs. baseline
 #                         builds or extends one baseline subject and does not judge.
 #   BENCH_BASELINE_ID     the subject that BENCH_ARMS=baseline builds (default: the
-#                         pointer in bench/subjects.json). Its dry run goes to
-#                         <id>-dryrun, so it never rewrites a stored run.
+#                         pointer in bench/subjects.json). A baseline's dry run goes
+#                         to <id>-dryrun, so it never rewrites a stored run.
+#   BENCH_CANDIDATE_REV   a commit of this checkout for the candidate arm, loaded from
+#                         a git archive of it. The candidate ID and the ledger row's
+#                         commit name it. Default: the checkout's HEAD.
 #   BENCH_PROMPT          single (default) or team. team asks the candidate for
 #                         a multi-agent review and adds _team to its ID.
 #   BENCH_CASES           a cases file that replaces bench/cases.txt for the dry
@@ -47,7 +50,11 @@
 #   BENCH_IMAGE           an agent image, such as gadfly-bench:<commit> from
 #                         `mise run bench:image`. When set, bench/launch.py runs each
 #                         review and judge call in its own container of that image,
-#                         and the ledger row records the image ID.
+#                         and the ledger row records the image ID. `mise run bench`
+#                         sets it.
+#   BENCH_HOST            1 runs the reviews on the host without BENCH_IMAGE. A host
+#                         run sees the whole machine, and its runs share subject IDs
+#                         with container runs.
 #   BENCH_QUOTA_STOP      a fraction in (0, 1]. Stop the runs when a fresh weekly
 #                         utilization reading reaches it, list the missing runs,
 #                         print the command that resumes them, and exit 3.
@@ -58,7 +65,13 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ORIG_ARGS=("$@")
 GADFLY_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
 
-BENCH_DIR="${BENCH_DIR:-${HOME}/.local/share/gadfly-bench/bench}"
+if [[ -z "${BENCH_DIR:-}" ]]; then
+    BENCH_DIR="$(python3 "${SCRIPT_DIR}/fetch.py" --print-dir)/bench"
+    if [[ ! -d "${BENCH_DIR}" ]]; then
+        echo "run.sh: no bench copy at ${BENCH_DIR}. Fetch it with: mise run bench:fetch" >&2
+        exit 2
+    fi
+fi
 STATE_ROOT="${XDG_STATE_HOME:-${HOME}/.local/state}/gadfly-bench"
 BASELINE_CONFIG_DIR="${BASELINE_CONFIG_DIR:-${STATE_ROOT}/baseline}"
 CANDIDATE_CONFIG_DIR="${CANDIDATE_CONFIG_DIR:-${STATE_ROOT}/candidate}"
@@ -244,15 +257,33 @@ if [[ -n "${RUN_JUDGE:-}" && "${BENCH_ARMS}" == "baseline" ]]; then
     exit 2
 fi
 
+CANDIDATE_REV=""
+if [[ -n "${BENCH_CANDIDATE_REV:-}" ]]; then
+    if [[ "${BENCH_ARMS}" == "baseline" ]]; then
+        echo "run.sh: BENCH_CANDIDATE_REV needs BENCH_ARMS=both or candidate, because it changes only the candidate" >&2
+        exit 2
+    fi
+    if ! CANDIDATE_REV="$(git -C "${GADFLY_DIR}" rev-parse --verify --quiet "${BENCH_CANDIDATE_REV}^{commit}")"; then
+        echo "run.sh: BENCH_CANDIDATE_REV names no commit of ${GADFLY_DIR}: ${BENCH_CANDIDATE_REV}" >&2
+        exit 2
+    fi
+fi
 # The candidate subject is keyed by its commit, model, and prompt, so
 # --skip-complete never reuses a run of another configuration. Neither part of
 # a model name can hold _, so _ separates the fields and no two IDs collide.
-CANDIDATE_ID="gadfly-candidate-$(git -C "${GADFLY_DIR}" rev-parse --short=12 HEAD)"
+CANDIDATE_ID="gadfly-candidate-$(git -C "${GADFLY_DIR}" rev-parse --short=12 "${CANDIDATE_REV:-HEAD}")"
 [[ -n "${MODEL_SLUG}" ]] && CANDIDATE_ID="${CANDIDATE_ID}_${MODEL_SLUG}"
 [[ "${BENCH_PROMPT}" == "team" ]] && CANDIDATE_ID="${CANDIDATE_ID}_team"
 if [ "${PRINT_ID}" = "1" ]; then
     echo "${CANDIDATE_ID}"
     exit 0
+fi
+
+if [[ -z "${BENCH_IMAGE:-}" && "${BENCH_HOST:-}" != "1" ]]; then
+    echo "run.sh: set BENCH_IMAGE to run each review in a container, as mise run bench does." >&2
+    echo "  A host run sees the whole machine and shares subject IDs with container runs." >&2
+    echo "  To run on the host anyway, set BENCH_HOST=1." >&2
+    exit 2
 fi
 
 IMAGE_ID=""
@@ -329,8 +360,15 @@ if [[ "${BENCH_ARMS}" != "candidate" ]]; then
             ;;
     esac
 fi
+CANDIDATE_PLUGIN_ROOT="${GADFLY_DIR}"
 if [[ "${BENCH_ARMS}" != "baseline" ]]; then
-    config_build --dir "${CANDIDATE_CONFIG_DIR}" --kind plugin-from-checkout --plugin-root "${GADFLY_DIR}"
+    if [[ -n "${CANDIDATE_REV}" ]]; then
+        CANDIDATE_PLUGIN_ROOT="$(python3 "${SCRIPT_DIR}/config.py" export-rev --rev "${CANDIDATE_REV}" \
+            --gadfly-dir "${GADFLY_DIR}" --out-root "${STATE_ROOT}/rev-src")"
+        config_build --dir "${CANDIDATE_CONFIG_DIR}" --kind plugin-at-rev --plugin-root "${CANDIDATE_PLUGIN_ROOT}"
+    else
+        config_build --dir "${CANDIDATE_CONFIG_DIR}" --kind plugin-from-checkout --plugin-root "${GADFLY_DIR}"
+    fi
 fi
 config_build --dir "${JUDGE_CONFIG_DIR}" --kind judge
 
@@ -338,7 +376,7 @@ config_build --dir "${JUDGE_CONFIG_DIR}" --kind judge
 # mounts only this folder of the host's plugins, so the arm's settings cannot widen what it sees.
 plugin_root() {
     if [[ "$1" == "${CANDIDATE_ID}" ]]; then
-        echo "${GADFLY_DIR}"
+        echo "${CANDIDATE_PLUGIN_ROOT}"
     else
         echo "${BASELINE_PLUGIN_ROOT}"
     fi
@@ -357,7 +395,10 @@ QUOTA_DIR=""
 WATCH_PID=""
 # Under set -e a failing command here would replace the exit status, such as the 3 of a quota stop.
 cleanup() {
-    stop_quota_watch
+    # A failure before the quota watch is defined has no watch to stop.
+    if declare -F stop_quota_watch >/dev/null; then
+        stop_quota_watch
+    fi
     rm -f "${SUBJECTS_TMP}"
     if [[ -n "${QUOTA_DIR}" ]]; then
         rm -rf "${QUOTA_DIR}"
@@ -398,11 +439,24 @@ PYEOF
 # ---------------------------------------------------------------------------
 CASES=()
 CASE_ARGS=()
-while read -r c; do
+# A last line without a newline still names a case.
+while read -r c || [[ -n "${c}" ]]; do
     [[ -z "${c}" ]] && continue
     CASES+=("${c}")
     CASE_ARGS+=(--case "${c}")
 done < "${CASES_FILE}"
+
+# The export reads the CRB clone after the whole sweep, so a missing clone or checkout stops here.
+UNPREPARED=()
+[[ -d "${BENCH_DIR}/evals/.workspace/crb/.git" ]] || UNPREPARED+=("the CRB clone")
+for c in "${CASES[@]}"; do
+    [[ -e "${BENCH_DIR}/evals/corpus/checkouts/${c}/.git" ]] || UNPREPARED+=("${c}")
+done
+if (( ${#UNPREPARED[@]} )); then
+    echo "run.sh: ${BENCH_DIR} lacks ${UNPREPARED[*]}. Build them with:" >&2
+    echo "  mise run bench:prepare --cases ${CASES_FILE}" >&2
+    exit 2
+fi
 
 # Pilot and large manifests each contain a subset of the 16 cases.
 # run_variance.py filters --case ids against the loaded manifest, so passing
@@ -521,7 +575,8 @@ resume_command() {
         return
     fi
     local parts=() v
-    for v in BENCH_DIR BENCH_IMAGE BENCH_ARMS BENCH_BASELINE_ID BENCH_MODEL BENCH_PROMPT BENCH_WORKERS BENCH_QUOTA_STOP BENCH_RERUN \
+    for v in BENCH_DIR BENCH_IMAGE BENCH_HOST BENCH_ARMS BENCH_BASELINE_ID BENCH_CANDIDATE_REV BENCH_MODEL BENCH_PROMPT \
+             BENCH_WORKERS BENCH_QUOTA_STOP BENCH_RERUN \
              BASELINE_CONFIG_DIR CANDIDATE_CONFIG_DIR JUDGE_CONFIG_DIR; do
         [[ -n "${!v:-}" ]] && parts+=("${v}=$(printf '%q' "${!v}")")
     done
@@ -578,7 +633,7 @@ if [ "${DRY_RUN}" = "1" ]; then
     DRY_STARTS=()
     DRY_ENDS=()
     DRY_ARMS=("${CANDIDATE_ID}:${CANDIDATE_CONFIG_DIR}")
-    [[ "${BENCH_ARMS}" == "both" ]] && DRY_ARMS=("${BASELINE_ID}:${BASELINE_CONFIG_DIR}" "${DRY_ARMS[@]}")
+    [[ "${BENCH_ARMS}" == "both" ]] && DRY_ARMS=("${BASELINE_ID}-dryrun:${BASELINE_CONFIG_DIR}" "${DRY_ARMS[@]}")
     [[ "${BENCH_ARMS}" == "baseline" ]] && DRY_ARMS=("${BASELINE_ID}-dryrun:${BASELINE_CONFIG_DIR}")
     for arm_info in "${DRY_ARMS[@]}"; do
         subj="${arm_info%%:*}"
@@ -672,8 +727,9 @@ if [ "${DRY_RUN}" = "1" ]; then
         fi
 
         if [ "${overlay_check}" = "1" ]; then
-            if ! grep -qiE "overlay:" "${run_md}"; then
-                echo "run.sh: DRY RUN FAIL: candidate output names no overlay ('overlay:')." >&2
+            # The skill usually writes "overlay:", but one stored run of 48 wrote "The overlay is not resolved".
+            if ! grep -qiwE "overlay" "${run_md}"; then
+                echo "run.sh: DRY RUN FAIL: candidate output names no overlay." >&2
                 echo "  Only the new gadfly skill writes this. Check the plugin loaded correctly." >&2
                 return 1
             fi
@@ -684,7 +740,7 @@ if [ "${DRY_RUN}" = "1" ]; then
     }
 
     if [[ "${BENCH_ARMS}" == "both" ]]; then
-        verify_dry_run "${BASELINE_ID}" "${BASELINE_SKILL}" "${BASELINE_OVERLAY}" "${BASELINE_CONFIG_DIR}" \
+        verify_dry_run "${BASELINE_ID}-dryrun" "${BASELINE_SKILL}" "${BASELINE_OVERLAY}" "${BASELINE_CONFIG_DIR}" \
             "${BASELINE_PLUGIN_ROOT}" || exit 1
     fi
     if [[ "${BENCH_ARMS}" == "baseline" ]]; then
@@ -692,7 +748,7 @@ if [ "${DRY_RUN}" = "1" ]; then
             "${BASELINE_PLUGIN_ROOT}" || exit 1
     else
         verify_dry_run "${CANDIDATE_ID}" "${CANDIDATE_SKILL}" "${CANDIDATE_OVERLAY}" "${CANDIDATE_CONFIG_DIR}" \
-            "${GADFLY_DIR}" || exit 1
+            "${CANDIDATE_PLUGIN_ROOT}" || exit 1
     fi
 
     echo "=== DRY RUN PASSED ===" >&2
@@ -773,7 +829,7 @@ print("\n".join(k.rsplit("#", 1)[1] for k in keys))
         SCORE_ARGS=(--eval-dir "${eval_dir}" --cases "${CASES_FILE}")
     fi
     SCORE_ARGS+=(--bench-dir "${BENCH_DIR}" --baseline-id "${BASELINE_ID}" --candidate-id "${CANDIDATE_ID}"
-                 --runs-dir "${GADFLY_BENCH_RUNS}" --gadfly-commit "$(git -C "${GADFLY_DIR}" rev-parse HEAD)"
+                 --runs-dir "${GADFLY_BENCH_RUNS}" --gadfly-commit "$(git -C "${GADFLY_DIR}" rev-parse "${CANDIDATE_REV:-HEAD}")"
                  --json-out "${LABEL_DIR}/results-row.json")
     [[ -n "${IMAGE_ID}" ]] && SCORE_ARGS+=(--image-id "${IMAGE_ID}")
     return 0
