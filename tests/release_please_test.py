@@ -27,6 +27,11 @@ def release_please_dir():
     except (OSError, subprocess.CalledProcessError) as e:
         raise RuntimeError("release-please is not installed: run `mise install`, "
                            "or set RELEASE_PLEASE_DIR to the release-please package folder") from e
+    # mise has kept an npm tool's package in either of two places, depending on its version.
+    for parts in (("lib", "node_modules"), ("node_modules",)):
+        found = Path(out).joinpath(*parts, "release-please")
+        if found.is_dir():
+            return found
     return Path(out) / "lib" / "node_modules" / "release-please"
 
 
