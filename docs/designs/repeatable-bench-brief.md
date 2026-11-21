@@ -3,6 +3,8 @@
 * **Author:** Erik Saulnier
 * **Date:** 2026-11-20
 
+> This brief is the EGM brainstorm record. Where it differs from `repeatable-bench.md`, the plan wins. Its "Decisions Made" section lists each departure.
+
 ## At a glance
 
 - **Subject:** make the release bench repeatable. A results ledger in the repo, a comparable baseline that can be built for named cases, a clean config per arm, cost beside a quality-only verdict, and planted simplicity cases.
