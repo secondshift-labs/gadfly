@@ -585,7 +585,8 @@ if __name__ == "__main__":
                               "runs_store": os.environ.get("GADFLY_BENCH_RUNS"),
                               "judge_key_seen": "JUDGE_ANTHROPIC_API_KEY" in os.environ,
                               "registry_keys": sorted(registry), "entry_keys": sorted(entry),
-                              "image": os.environ.get("BENCH_IMAGE")}) + "\\n")
+                              "image": os.environ.get("BENCH_IMAGE"),
+                              "plugin_root": os.environ.get("BENCH_PLUGIN_ROOT")}) + "\\n")
     if os.environ.get("STUB_HANG") and opt("--runs") in ("3", "6"):
         # Stand in for a sweep that reaches the weekly limit. The launcher records the signal that stops it.
         store = Path(os.environ["GADFLY_BENCH_RUNS"])
@@ -752,6 +753,15 @@ class TestArmSelection(unittest.TestCase):
         self.assertEqual(settings["permissions"]["additionalDirectories"], [str(root)])
         log = [json.loads(line) for line in (self.tmp / "skill.jsonl").read_text().splitlines()]
         self.assertEqual(log[0][log[0].index("--plugin-root") + 1], str(root))
+
+    def test_each_arm_names_its_plugin_folder_to_the_launcher(self):
+        _, calls = self._run()
+        sha = subprocess.run(["git", "-C", str(self.tmp / "gadfly"), "rev-parse", "HEAD"],
+                             capture_output=True, text=True, check=True).stdout.strip()
+        expected_base = ("" if BASE_KIND == "skill-folder"
+                         else str(self.tmp / "state" / "gadfly-bench" / "rev-src" / sha[:12]))
+        roots = {("baseline" if c["subject"].startswith(BASE) else "candidate", c["plugin_root"]) for c in calls}
+        self.assertEqual(roots, {("baseline", expected_base), ("candidate", str(self.tmp / "gadfly"))})
 
     def test_a_folder_with_no_login_stops_the_run(self):
         for cfg in ("cand-cfg", "judge-cfg"):

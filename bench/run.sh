@@ -343,6 +343,16 @@ if [[ "${BENCH_ARMS}" != "baseline" ]]; then
 fi
 config_build --dir "${JUDGE_CONFIG_DIR}" --kind judge
 
+# plugin_root SUBJECT: the folder that subject's arm loads gadfly from, or nothing. A container
+# mounts only this folder of the host's plugins, so the arm's settings cannot widen what it sees.
+plugin_root() {
+    if [[ "$1" == "${CANDIDATE_ID}" ]]; then
+        echo "${GADFLY_DIR}"
+    else
+        echo "${BASELINE_PLUGIN_ROOT}"
+    fi
+}
+
 # ---------------------------------------------------------------------------
 # Build temp subjects.json with absolute paths
 # ---------------------------------------------------------------------------
@@ -443,7 +453,8 @@ run_one_arm() {
         quota_stopped && report_quota_stop "${runs}" "${CASES[@]}"
         echo "--- manifest: ${manifest} ---" >&2
         rc=0
-        CLAUDE_CONFIG_DIR="${config_dir}" python3 "${HARNESS}/run_variance.py" \
+        CLAUDE_CONFIG_DIR="${config_dir}" BENCH_PLUGIN_ROOT="$(plugin_root "${subject_id}")" \
+            python3 "${HARNESS}/run_variance.py" \
             --subjects "${SUBJECTS_TMP}" \
             --subject "${subject_id}" \
             --runs "${runs}" \
@@ -584,7 +595,8 @@ if [ "${DRY_RUN}" = "1" ]; then
         quota_stopped && report_quota_stop 1 "${DRY_CASE}"
         echo "--- dry run: ${subj} ---" >&2
         arm_start="$(date +%s)"
-        if ! CLAUDE_CONFIG_DIR="${cfgdir}" python3 "${HARNESS}/run_variance.py" \
+        if ! CLAUDE_CONFIG_DIR="${cfgdir}" BENCH_PLUGIN_ROOT="$(plugin_root "${subj}")" \
+                python3 "${HARNESS}/run_variance.py" \
                 --subjects "${SUBJECTS_TMP}" \
                 --subject "${subj}" \
                 --runs 1 \
