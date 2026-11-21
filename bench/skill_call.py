@@ -37,6 +37,20 @@ def skill_calls(events_path):
                 yield str((block.get("input") or {}).get("skill", ""))
 
 
+def plugin_path(events_path):
+    """The folder the init event says the gadfly plugin loaded from, or None."""
+    for line in events_path.read_text(encoding="utf-8", errors="replace").splitlines():
+        try:
+            event = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if isinstance(event, dict) and event.get("type") == "system" and event.get("subtype") == "init":
+            plugins = event.get("plugins") if isinstance(event.get("plugins"), list) else []
+            return next((str(p.get("path")) for p in plugins if isinstance(p, dict) and p.get("name") == "gadfly"),
+                        None)
+    return None
+
+
 def tool_inputs(events_path):
     for line in events_path.read_text(encoding="utf-8", errors="replace").splitlines():
         try:
@@ -55,15 +69,8 @@ def root_pattern(plugin_root):
     return re.compile(re.escape(plugin_root.rstrip("/")) + r"(?![\w.-])")
 
 
-def find(runs_dir, since, until, skill, plugin_root=None):
-    """Return the runs in the window that show the skill loaded.
-
-    A Skill call to the exact name is evidence. With plugin_root, so is a tool call on a
-    path under the plugin root. A slash-command prompt expands the skill inline and makes
-    no Skill call, but only the skill text names the root, unless the prompt names it too.
-    """
-    root_rx = root_pattern(plugin_root) if plugin_root else None
-    hits = []
+def window_runs(runs_dir, since, until):
+    """The claude runs that started in the window, as (record, events path) pairs."""
     for record_path in sorted(Path(runs_dir).glob("*.json")):
         try:
             record = json.loads(record_path.read_text(encoding="utf-8"))
@@ -73,13 +80,34 @@ def find(runs_dir, since, until, skill, plugin_root=None):
         if record.get("harness") != "claude" or t is None or not since <= t <= until:
             continue
         events = record_path.with_suffix(".events.jsonl")
-        if not events.exists():
+        if events.exists():
+            yield record, events
+
+
+def plugin_paths(runs_dir, since, until):
+    """Each window run's id, with the folder its gadfly plugin loaded from."""
+    return {record.get("id", events.name): plugin_path(events) for record, events in window_runs(runs_dir, since, until)}
+
+
+def find(runs_dir, since, until, skill, plugin_root=None):
+    """Return the runs in the window that show the skill loaded.
+
+    A Skill call to the exact name is evidence. With plugin_root, so is a tool call on a
+    path under the plugin root. A slash-command prompt expands the skill inline and makes
+    no Skill call, but only the skill text names the root, unless the prompt names it too.
+    With plugin_root, the init event MUST also name it as the gadfly plugin's folder.
+    """
+    root_rx = root_pattern(plugin_root) if plugin_root else None
+    hits = []
+    for record, events in window_runs(runs_dir, since, until):
+        # Two revs can carry one plugin version, so a copy installed at login could hold the other rev.
+        if plugin_root and (plugin_path(events) or "").rstrip("/") != plugin_root.rstrip("/"):
             continue
         loaded = skill in skill_calls(events)
         if not loaded and root_rx and not root_rx.search(str(record.get("prompt") or "")):
             loaded = any(root_rx.search(inp) for inp in tool_inputs(events))
         if loaded:
-            hits.append(record.get("id", record_path.stem))
+            hits.append(record.get("id", events.name))
     return hits
 
 
@@ -95,6 +123,10 @@ def main(argv=None):
     hits = find(args.runs_dir, args.since, args.until, args.skill, args.plugin_root)
     for hit in hits:
         print(hit)
+    if not hits and args.plugin_root:
+        for run_id, path in plugin_paths(args.runs_dir, args.since, args.until).items():
+            print(f"skill_call.py: {run_id} loaded gadfly from {path or 'no folder'}, "
+                  f"not {args.plugin_root}", file=sys.stderr)
     return 0 if hits else 1
 
 

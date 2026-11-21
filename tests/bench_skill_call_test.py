@@ -16,6 +16,10 @@ def write_run(runs, run_id, started, events, harness="claude", prompt=""):
     (runs / f"{run_id}.events.jsonl").write_text("\n".join(json.dumps(e) for e in events) + "\n")
 
 
+def init(plugin_path):
+    return {"type": "system", "subtype": "init", "plugins": [{"name": "gadfly", "path": plugin_path}]}
+
+
 def tool_use(name, **inp):
     return {"type": "assistant", "message": {"content": [{"type": "tool_use", "name": name, "input": inp}]}}
 
@@ -52,24 +56,37 @@ class SkillCallTest(unittest.TestCase):
         self.assertEqual(skill_call.find(self.runs, 0, 2_000, "gadfly-review-local"), [])
 
     def test_a_plugin_root_path_counts_when_given(self):
-        write_run(self.runs, "A", 1_000, [tool_use("Read", file_path="/w/gadfly/harnesses/claude/runtime.md")],
+        write_run(self.runs, "A", 1_000, [init("/w/gadfly"),
+                                          tool_use("Read", file_path="/w/gadfly/harnesses/claude/runtime.md")],
                   prompt="/gadfly:gadfly-review-local review my branch")
         self.assertEqual(skill_call.find(self.runs, 0, 2_000, "gadfly:gadfly-review-local"), [])
         self.assertEqual(skill_call.find(self.runs, 0, 2_000, "gadfly:gadfly-review-local",
                                          plugin_root="/w/gadfly"), ["A"])
 
     def test_a_plugin_root_in_bash_counts(self):
-        write_run(self.runs, "A", 1_000, [tool_use("Bash", command="R=/w/gadfly; cat $R/x; ls /w/gadfly/core")])
+        write_run(self.runs, "A", 1_000, [init("/w/gadfly/"),
+                                          tool_use("Bash", command="R=/w/gadfly; cat $R/x; ls /w/gadfly/core")])
         self.assertEqual(skill_call.find(self.runs, 0, 2_000, "s", plugin_root="/w/gadfly/"), ["A"])
 
     def test_a_sibling_folder_is_not_the_plugin_root(self):
-        write_run(self.runs, "A", 1_000, [tool_use("Read", file_path="/w/gadfly-old/SKILL.md")])
+        write_run(self.runs, "A", 1_000, [init("/w/gadfly"), tool_use("Read", file_path="/w/gadfly-old/SKILL.md")])
         self.assertEqual(skill_call.find(self.runs, 0, 2_000, "s", plugin_root="/w/gadfly"), [])
 
     def test_a_plugin_root_in_the_prompt_is_not_evidence(self):
-        write_run(self.runs, "A", 1_000, [tool_use("Read", file_path="/w/gadfly/core/x.md")],
+        write_run(self.runs, "A", 1_000, [init("/w/gadfly"), tool_use("Read", file_path="/w/gadfly/core/x.md")],
                   prompt="read /w/gadfly/core/x.md")
         self.assertEqual(skill_call.find(self.runs, 0, 2_000, "s", plugin_root="/w/gadfly"), [])
+
+    def test_with_a_plugin_root_the_plugin_must_load_from_it(self):
+        # Two revs can carry one plugin version, so a copy kept by version could be the other rev.
+        skill = tool_use("Skill", skill="gadfly:gadfly-review-local")
+        write_run(self.runs, "A", 1_000, [init("/cfg/plugins/cache/gadfly/gadfly/3.3.0"), skill])
+        write_run(self.runs, "B", 1_100, [skill])
+        self.assertEqual(skill_call.find(self.runs, 0, 2_000, "gadfly:gadfly-review-local", plugin_root="/w/gadfly"), [])
+        self.assertEqual(skill_call.plugin_paths(self.runs, 0, 2_000),
+                         {"A": "/cfg/plugins/cache/gadfly/gadfly/3.3.0", "B": None})
+        write_run(self.runs, "C", 1_200, [init("/w/gadfly"), skill])
+        self.assertEqual(skill_call.find(self.runs, 0, 2_000, "gadfly:gadfly-review-local", plugin_root="/w/gadfly"), ["C"])
 
     def test_millisecond_timestamps(self):
         write_run(self.runs, "A", 1_762_250_000_000, [tool_use("Skill", skill="gadfly-review-local")])
