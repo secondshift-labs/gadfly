@@ -16,6 +16,10 @@ run = [
 description = "Run the CRB regression check, each agent in a container (costs real quota; read bench/README.md first)"
 run = 'BENCH_IMAGE="gadfly-bench:$(git rev-parse --short=12 HEAD)" bench/run.sh'
 
+[tasks."bench:fetch"]
+description = "Clone the bench data repository at the commit bench/source.json pins"
+run = "python3 bench/fetch.py"
+
 [tasks."bench:login"]
 description = "Log in one bench config folder in the agent image: baseline, candidate or judge"
 run = "bench/login.sh"
