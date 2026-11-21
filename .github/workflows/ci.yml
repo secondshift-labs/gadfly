@@ -4,6 +4,8 @@ on:
   pull_request:
   push:
     branches: [main]
+  # release.yml calls this workflow before it builds a release, so the two never run different checks.
+  workflow_call:
 
 permissions:
   contents: read
