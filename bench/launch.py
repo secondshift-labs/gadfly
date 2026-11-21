@@ -190,13 +190,17 @@ def docker():
 def kill(proc, container=None):
     """Stop the review. A container outlives its docker client, so it is killed by name first."""
     if container is not None:
-        out = subprocess.run([docker(), "kill", container], capture_output=True, text=True, timeout=60)
-        if out.returncode != 0:
-            alive = subprocess.run([docker(), "ps", "-q", "--filter", f"name=^/{container}$"],
-                                   capture_output=True, text=True, timeout=60)
-            if alive.returncode != 0 or alive.stdout.strip():
-                print(f"bench/launch.py: could not stop container {container}: {out.stderr.strip()}",
-                      file=sys.stderr)
+        # A hung docker call MUST NOT leave the review running, so its failure falls through to the group kill below.
+        try:
+            out = subprocess.run([docker(), "kill", container], capture_output=True, text=True, timeout=60)
+            if out.returncode != 0:
+                alive = subprocess.run([docker(), "ps", "-q", "--filter", f"name=^/{container}$"],
+                                       capture_output=True, text=True, timeout=60)
+                if alive.returncode != 0 or alive.stdout.strip():
+                    print(f"bench/launch.py: could not stop container {container}: {out.stderr.strip()}",
+                          file=sys.stderr)
+        except (OSError, subprocess.TimeoutExpired) as e:
+            print(f"bench/launch.py: could not stop container {container}: {e}", file=sys.stderr)
         # The client exits with its container. Signaling its unreaped group fails with EPERM on macOS.
         if proc.poll() is not None:
             return
@@ -204,6 +208,22 @@ def kill(proc, container=None):
         os.killpg(proc.pid, signal.SIGKILL)
     except ProcessLookupError:
         pass
+
+
+IMAGE_UID = 1000
+
+
+def uid_problem(platform, uid):
+    """Why this host user cannot share mounts with the image's user, or None.
+
+    Docker Desktop on macOS maps file ownership for bind mounts. A Linux host does not, so the
+    container user can write the config folder and read the judge's private scratch folder only
+    when the host user has the same uid.
+    """
+    if platform.startswith("linux") and uid != IMAGE_UID:
+        return (f"the host user is uid {uid}, but the image runs as uid {IMAGE_UID}, so the "
+                "container cannot write the config folder; run the bench as a uid-1000 user")
+    return None
 
 
 def container_mounts(req, env):
@@ -344,6 +364,9 @@ def launch(req):
         refusal = settings_refusal(os.environ, req["cwd"])
     else:
         try:
+            problem = uid_problem(sys.platform, os.getuid())
+            if problem:
+                raise Refused(problem)
             mounts = container_mounts(req, os.environ)
             with tempfile.TemporaryDirectory(prefix="gadfly-bench-image-") as tmp:
                 refusal = settings_refusal(os.environ, req["cwd"], managed=image_managed_settings(image, Path(tmp)))
