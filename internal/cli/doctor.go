@@ -43,7 +43,9 @@ fails in a way that its check does not expect.`,
 					return err
 				}
 			}
-			gaps, err := doctor.Run(cmd.Context(), deps.Stdout, env, target)
+			out, flush := painted(deps.Stdout, deps.styleFor(deps.StdoutIsTerminal), paintDoctor)
+			gaps, err := doctor.Run(cmd.Context(), out, env, target)
+			flush()
 			if err != nil {
 				var f *doctor.Fault
 				if errors.As(err, &f) {

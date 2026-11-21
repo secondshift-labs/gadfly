@@ -41,6 +41,11 @@ type Key struct {
 	// Path is the key's name: names joined by dots.
 	Path string
 	Kind Kind
+	// Help says in one sentence what the key is for.
+	Help string
+	// Choices lists every value that the key takes, for a key that takes only named ones. A list key takes
+	// any of them, and a text key takes one.
+	Choices []string
 	// Vars lists the variables that give the value, in the order that they are tried.
 	Vars []Var
 	// Default is the built-in value. Nil means that the key has none.
@@ -61,11 +66,12 @@ type world struct {
 
 // The values that a list or a text key takes, where the table names them.
 var (
-	Harnesses    = []string{"claude", "codex", "pi"}
-	lensHarness  = []string{"claude", "pi"}
-	lensTiers    = []string{"default", "second-opinion"}
-	syncOn       = []string{"precheck", "sweep", "review"}
-	attestations = []string{"when-present", "required"}
+	Harnesses = []string{"claude", "codex", "pi"}
+	// LensHarnesses and LensTiers are the two names of a model's path, lensModels.<harness>.<tier>.
+	LensHarnesses = []string{"claude", "pi"}
+	LensTiers     = []string{"default", "second-opinion"}
+	syncOn        = []string{"precheck", "sweep", "review"}
+	attestations  = []string{"when-present", "required"}
 )
 
 var (
@@ -125,17 +131,72 @@ var Keys = []Key{
 	{Path: "update.noticeSeconds", Kind: Whole, Default: 2, check: atLeast(1)},
 	{Path: "update.lockWaitSeconds", Kind: Whole, Default: 60, check: atLeast(0)},
 	{Path: "update.checkSeconds", Kind: Whole, Default: 45, check: atLeast(1)},
-	{Path: "update.harnesses", Kind: List, check: each(oneOf(Harnesses...))},
-	{Path: "update.attestation", Kind: Text, Default: "when-present", check: oneOf(attestations...)},
+	{Path: "update.harnesses", Kind: List, Choices: Harnesses, check: each(oneOf(Harnesses...))},
+	{Path: "update.attestation", Kind: Text, Default: "when-present", Choices: attestations, check: oneOf(attestations...)},
 
 	{Path: "flavors.keepDays", Kind: Whole, Default: 7, check: atLeast(1)},
 
-	{Path: "extensions.syncOn", Kind: List, Default: []string{"precheck"}, check: each(oneOf(syncOn...))},
+	{Path: "extensions.syncOn", Kind: List, Default: []string{"precheck"}, Choices: syncOn, check: each(oneOf(syncOn...))},
 	{Path: "extensions.reviewMaxAgeHours", Kind: Whole, Default: 24, check: atLeast(1)},
 	{Path: "extensions.syncWarnDays", Kind: Whole, Default: 7, check: atLeast(1)},
 	{Path: "extensions.describeSeconds", Kind: Whole, Default: 5, check: atLeast(1)},
 	{Path: "extensions.checksSeconds", Kind: Whole, Default: 30, check: atLeast(1)},
 	{Path: "extensions.flavorSeconds", Kind: Whole, Default: 120, check: atLeast(1)},
+}
+
+// help says in one sentence what each key is for. `gadfly settings edit` shows it.
+var help = map[string]string{
+	"flavor":                       "The flavor that reviews use on top of the default one: a folder, or extension:<name>.",
+	"cloneRoots":                   "The folders that hold local clones of the repositories under review.",
+	"orgs":                         "The organizations whose pull requests the queue searches.",
+	"lensModels":                   "The model that a lens tier runs on, for each harness.",
+	"batch.max":                    "How many reviews a batch runs at once.",
+	"batch.reviewCommand":          "The command that each review agent is started with.",
+	"batch.loupeCommands":          "The review commands that write loupe runs.",
+	"batch.ticketProjects":         "Ticket prefixes, such as ABC, that count as real tickets when pull requests are grouped.",
+	"batch.confirmSeconds":         "How long a launch waits for each agent to take up its prompt.",
+	"batch.orcaSeconds":            "How long one call to Orca may take.",
+	"batch.closeGraceSeconds":      "How long a finished review's tab stays open before it is closed.",
+	"batch.closeDeadlineSeconds":   "How long the closer waits for an agent's turn to end before it gives up.",
+	"batch.startGraceSeconds":      "How long an agent may take to start work before its launch counts as failed.",
+	"batch.deadlineSeconds":        "How long a wave of reviews may run before the batch stops waiting for it.",
+	"batch.cleanupIdleSeconds":     "How long a subagent's leftover tree must sit untouched before the sweep removes it.",
+	"batch.limitHoldSeconds":       "How long the sweep holds off after a usage limit that names no reset time.",
+	"sweep.checkSeconds":           "When the hourly precheck gives up and lets the sweep run.",
+	"sweep.checkParallel":          "How many pull requests the precheck looks up at once.",
+	"sweep.checkChangedOnly":       "Whether the precheck first asks GitHub if anything changed since the last sweep.",
+	"sweep.checkLightQuery":        "Whether the precheck reads the queue with a smaller query.",
+	"bot.name":                     "The name of the Orca bot that runs the sweep.",
+	"bot.project":                  "The Orca project that the reviews' worktrees nest under.",
+	"bot.projectFolder":            "The folder in which that Orca project is created.",
+	"bot.sweepName":                "The name of the automation that runs the sweep.",
+	"bot.dailyName":                "The name of the automation that runs the daily update.",
+	"bot.sweepSchedule":            "When the sweep runs, as five cron fields.",
+	"bot.dailySchedule":            "When the daily update runs, as five cron fields.",
+	"bot.precheckSeconds":          "The time that Orca gives a precheck before it stops it.",
+	"bot.precheckPath":             "The folders where a precheck looks for programs, after its own PATH.",
+	"bot.statusRuns":               "How many past runs the bot's status counts.",
+	"update.version":               "A release to hold this machine at.",
+	"update.notice":                "Whether a command says that a newer release exists.",
+	"update.noticeHours":           "How often gadfly looks for a newer release.",
+	"update.noticeSeconds":         "How long that look may take.",
+	"update.lockWaitSeconds":       "How long an update waits for a running sweep to finish.",
+	"update.checkSeconds":          "When the daily precheck gives up and lets the update run.",
+	"update.harnesses":             "The harnesses whose gadfly plugin an update installs.",
+	"update.attestation":           "Whether an update needs the release to carry an attestation.",
+	"flavors.keepDays":             "How long a resolved flavor folder is kept after its last use.",
+	"extensions.syncOn":            "When an extension's flavor is refreshed.",
+	"extensions.reviewMaxAgeHours": "How old an extension's flavor may be before a review refreshes it.",
+	"extensions.syncWarnDays":      "How old an extension's flavor may be before doctor says so.",
+	"extensions.describeSeconds":   "How long an extension's describe call may take.",
+	"extensions.checksSeconds":     "How long an extension's checks call may take.",
+	"extensions.flavorSeconds":     "How long an extension's flavor call may take.",
+}
+
+func init() {
+	for i := range Keys {
+		Keys[i].Help = help[Keys[i].Path]
+	}
 }
 
 // below lists the pairs of keys whose values are held in order: the first MUST be below the second. A precheck
@@ -312,12 +373,12 @@ func flavorCheck(w world, v any) error {
 
 func modelsCheck(_ world, v any) error {
 	for harness, tiers := range v.(map[string]map[string]string) {
-		if !slices.Contains(lensHarness, harness) {
-			return fmt.Errorf("the harness %q is not one of %s", harness, strings.Join(lensHarness, ", "))
+		if !slices.Contains(LensHarnesses, harness) {
+			return fmt.Errorf("the harness %q is not one of %s", harness, strings.Join(LensHarnesses, ", "))
 		}
 		for tier, model := range tiers {
-			if !slices.Contains(lensTiers, tier) {
-				return fmt.Errorf("the tier %q is not one of %s", tier, strings.Join(lensTiers, ", "))
+			if !slices.Contains(LensTiers, tier) {
+				return fmt.Errorf("the tier %q is not one of %s", tier, strings.Join(LensTiers, ", "))
 			}
 			if model == "" {
 				return fmt.Errorf("the model for %s.%s is empty", harness, tier)

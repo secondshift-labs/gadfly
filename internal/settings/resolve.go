@@ -2,10 +2,12 @@ package settings
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math"
 	"os"
 	"strconv"
+	"strings"
 )
 
 // The sources of a value, in the order that they are tried.
@@ -316,4 +318,54 @@ func number(raw any) (float64, bool) {
 		return float64(n), true
 	}
 	return 0, false
+}
+
+// Variable returns the name of the variable that gives a key its value, when one does. While it stays set, the
+// file's value for that key has no effect.
+func (s *Settings) Variable(path string) (name string, ok bool) {
+	key, found := Find(path)
+	if !found {
+		return "", false
+	}
+	_, name, ok, err := s.fromVariable(key)
+	if err != nil {
+		var invalid *Invalid
+		if errors.As(err, &invalid) {
+			return strings.TrimPrefix(invalid.From, "the variable "), true
+		}
+		return "", false
+	}
+	return name, ok
+}
+
+// Format prints a value for a person: text as it is, a list or an object as JSON, and - for no value.
+func Format(v any) string {
+	switch t := v.(type) {
+	case nil:
+		return "-"
+	case []string:
+		if t == nil {
+			return "-"
+		}
+	case map[string]map[string]string:
+		if t == nil {
+			return "-"
+		}
+	case string:
+		if t == "" {
+			return `""`
+		}
+		return t
+	case bool:
+		return strconv.FormatBool(t)
+	case int:
+		return strconv.Itoa(t)
+	case float64:
+		return strconv.FormatFloat(t, 'f', -1, 64)
+	}
+	b, err := json.Marshal(v)
+	if err != nil {
+		return fmt.Sprint(v)
+	}
+	return string(b)
 }

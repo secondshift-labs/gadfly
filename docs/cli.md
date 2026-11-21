@@ -15,6 +15,12 @@ Every command exits with one of these:
 
 A command that fails prints an `error:` line on stderr. When there is a command that mends it, a `fix:` line follows.
 
+## Color
+
+A command colors its lines when its output is a terminal that has color. The text is the same with and without color, so a pipe, a script and an agent get plain text. Set `NO_COLOR` to turn color off on a terminal too.
+
+The colors are loupe's: the Catppuccin palette, in its dark half unless `COLORFGBG` says that the background is light.
+
 ## `gadfly --version`
 
 Prints `gadfly` and the version. A release prints three numbers, such as `gadfly 3.4.0`. A build from a clone prints what `git describe` gave, such as `gadfly v3.3.0-12-gabc1234`. A build that set no version prints `gadfly dev`.
@@ -77,6 +83,7 @@ gadfly settings [--json]
 gadfly settings init [--force]
 gadfly settings set <key> [value...]
 gadfly settings unset <key>
+gadfly settings edit
 ```
 
 The Settings section of [Install](install.md#settings) lists each key, its type, its variable and its default, and says where the file is.
@@ -100,14 +107,37 @@ batch.max                     2                                                 
 | `set <key> <value>` | Replace the key's whole value, and create the file when it is missing. A list key takes one argument for each item, and no argument gives an empty list. |
 | `set lensModels.<harness>.<tier> <model>` | Set one model of the `lensModels` object. |
 | `unset <key>` | Remove the key from the file. It also removes a key that this `gadfly` does not know. |
+| `edit` | Open an interactive editor that fills the terminal. |
 
 `set` prints the key and the value that it wrote. When a variable is set and gives the key its value, `set` also prints a `warning:` line, because the file's value has no effect while the variable stays.
 
 A file can hold a key that this `gadfly` does not know, such as one that a newer `gadfly` wrote. `gadfly settings` ignores it and prints a `warning:` line on stderr, and `gadfly doctor` reports it. `set` leaves such a key in the file, and `unset` removes it.
 
+### The editor
+
+`gadfly settings edit` fills the terminal. It opens on a menu of eight groups, such as Batch and Update, with how many keys each has and how many are set. A group shows its keys with each value and its source. Under the list is what the selected line is for, what it takes, its default and its variable. Each change is written to the file at once.
+
+| Key | Effect |
+|---|---|
+| `↑` `↓`, or `k` `j` | Move. `PgUp`, `PgDn`, `Home` and `End` move further. |
+| `Enter` on a group | Open the group. |
+| `Enter` on a key | Change the key. A key that is true or false flips. A key that takes named values shows them to pick from, and a list of named values is marked with `Space`. Any other key opens an input, where a list takes its items with commas between them. |
+| `Enter`, while a value is typed or picked | Save the value. A value that fails its check is not saved, and the reason is shown. |
+| `Esc`, while a value is typed or picked | Leave the value as it was. |
+| `x` | Remove the selected key from the file. |
+| `/` | Search every key, by its name and by what it is for. `Enter` changes the key that was found. `Esc` clears the text, and then leaves the search. |
+| `Esc` | Go back to the menu of groups, or quit from it. |
+| `q` | Quit. `Ctrl+C` quits from anywhere. |
+
+The editor opens when a value in the file fails its check, so that the value can be mended there. Each model of `lensModels` has a line of its own, in the group Lens models.
+
+It needs a terminal on its input and output. A script or an agent uses `set` and `unset`, and the plain `gadfly settings` never waits for a key.
+
+### Exit statuses
+
 The commands exit:
 
 - `0` when the command did what was asked. `unset` exits 0 when the key was not set.
-- `1` when `set` refused a key that is not a setting or a value that fails its check, or `init` refused a file that exists.
+- `1` when `set` refused a key that is not a setting or a value that fails its check, `init` refused a file that exists, or `edit` has no terminal.
 - `2` for wrong arguments, such as two values for a key that takes one.
 - `3` when the file cannot be read, or a value from a variable or the file fails its check. The error names the key and where the value came from.

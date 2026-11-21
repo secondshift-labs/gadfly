@@ -2,7 +2,7 @@
 
 ## Overview
 
-This folder holds the Go packages of the `gadfly` binary. The module is `github.com/secondshift-labs/gadfly`, and it needs cobra and `golang.org/x/term` outside the standard library. Nothing outside this module can import these packages, because they are under `internal`.
+This folder holds the Go packages of the `gadfly` binary. The module is `github.com/secondshift-labs/gadfly`. Outside the standard library it needs cobra, `golang.org/x/term`, `golang.org/x/sys`, and bubbletea with bubbles, lipgloss, colorprofile and `x/ansi`. Nothing outside this module can import these packages, because they are under `internal`.
 
 A Go file that holds logic has a test file beside it. The tests run the real commands against stand-in programs, and against the real `git` where a test needs git.
 
@@ -11,6 +11,8 @@ A Go file that holds logic has a test file beside it. The tests run the real com
 - cli: [cli/EGM.md](./cli/EGM.md) - The commands, one file for each, the wiring of a command to the process, and the one place that turns an error into an exit status.
 - doctor: [doctor/EGM.md](./doctor/EGM.md) - The checks table of `gadfly doctor`, the runner that prints one line for each check, and the step that installs loupe.
 - settings: [settings/EGM.md](./settings/EGM.md) - The table of settings keys, the settings file, and the order in which a value is taken from a variable, the file, a flavor or the built-in default.
+- settingsui: [settingsui/EGM.md](./settingsui/EGM.md) - The interactive editor that `gadfly settings edit` opens, built with bubbletea.
+- style: [style/EGM.md](./style/EGM.md) - The one place that decides appearance on a terminal: the palette, a role for each use, and when color is on.
 - proc: [proc/EGM.md](./proc/EGM.md) - The one package that starts a child process, always from a list of arguments.
 - ghcli: [ghcli/EGM.md](./ghcli/EGM.md) - The calls to GitHub, each through the `gh` command.
 - orca: [orca/EGM.md](./orca/EGM.md) - The calls to Orca's command-line program, and the table of the commands and flags that those calls use.
@@ -20,7 +22,7 @@ A Go file that holds logic has a test file beside it. The tests run the real com
 ## Invariants
 
 - Only `proc` starts a process. Every other package goes through a `proc.Runner`. `standin` is the one exception in spirit: it writes programs for a test and starts none. [proc/proc.go:Runner]
-- The packages depend in one direction: `cli` on `doctor` and `settings`; `doctor` on `settings`, `ghcli`, `orca`, `loupe` and `proc`; the three wrappers on `proc`. `settings` imports none of the others, and no package imports `cli`. [cli/doctor.go:newDoctor] [cli/settings.go:newSettings] [doctor/checks.go:Checks]
+- The packages depend in one direction: `cli` on `doctor`, `settings`, `settingsui` and `style`; `settingsui` on `settings` and `style`; `style` on none of the others; `doctor` on `settings`, `ghcli`, `orca`, `loupe` and `proc`; the three wrappers on `proc`. `settings` imports none of the others, and no package imports `cli`. [cli/doctor.go:newDoctor] [cli/settings.go:newSettings] [doctor/checks.go:Checks]
 - A wrapper returns an ordinary error. `cli` decides the exit status. [cli/errors.go:report]
 
 ## Verification

@@ -13,6 +13,7 @@ import (
 
 	"github.com/secondshift-labs/gadfly/internal/proc"
 	"github.com/secondshift-labs/gadfly/internal/settings"
+	"github.com/secondshift-labs/gadfly/internal/style"
 )
 
 // version is the binary's version. The build sets it from the tag, and a build that does not set it reports dev.
@@ -32,10 +33,17 @@ type Deps struct {
 	Run proc.Runner
 	// IsTerminal reports whether a person is at both the input and the output.
 	IsTerminal func() bool
+	// StdoutIsTerminal and StderrIsTerminal report whether each output is a terminal, which is when its lines
+	// get color. Nil means that it is not.
+	StdoutIsTerminal func() bool
+	StderrIsTerminal func() bool
 	// LookupEnv returns an environment variable's value and whether it is set. Nil means that none is set.
 	LookupEnv func(name string) (string, bool)
 	// Home is the user's home folder.
 	Home string
+	// EditSettings opens the interactive editor of the settings. Nil means the real one. A test supplies its
+	// own, because the real one needs a terminal.
+	EditSettings func(env settings.Env, st style.Style, in io.Reader, out io.Writer) error
 	// Version and PluginVersion, when set, replace the values that the build stamped, so that a test can act as
 	// a release.
 	Version       string
@@ -57,6 +65,8 @@ func Process() Deps {
 		IsTerminal: func() bool {
 			return term.IsTerminal(int(os.Stdin.Fd())) && term.IsTerminal(int(os.Stdout.Fd()))
 		},
+		StdoutIsTerminal: func() bool { return term.IsTerminal(int(os.Stdout.Fd())) },
+		StderrIsTerminal: func() bool { return term.IsTerminal(int(os.Stderr.Fd())) },
 	}
 }
 
@@ -84,7 +94,9 @@ func (d Deps) pluginVersion() string {
 func Execute(deps Deps, args []string) int {
 	root := newRoot(deps)
 	root.SetArgs(args)
-	return report(deps.Stderr, root.ExecuteContext(context.Background()))
+	stderr, flush := painted(deps.Stderr, deps.styleFor(deps.StderrIsTerminal), paintLabel)
+	defer flush()
+	return report(stderr, root.ExecuteContext(context.Background()))
 }
 
 func newRoot(deps Deps) *cobra.Command {
