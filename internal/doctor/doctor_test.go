@@ -269,6 +269,24 @@ func TestTheOrcaRows(t *testing.T) {
 		}
 	}
 
+	// Orca refuses while its runtime is not ready. That is the gap that the row exists for, with Orca's words.
+	d = standin.Only(t)
+	d.Add("orca",
+		standin.Answer{When: []string{"status"}, Stdout: `{"ok":false,"error":{"code":"x","message":"no runtime is running"}}`, Status: 1},
+		standin.Answer{When: []string{"agent-context"}, Stdout: orcaSchema},
+	)
+	out, gaps, err = doctor(t, env(), Bot, Checks)
+	if err != nil || gaps != 1 {
+		t.Fatalf("gaps %d, err %v", gaps, err)
+	}
+	if want := "error: Orca's runtime did not answer: no runtime is running\nfix: orca open\n"; !strings.Contains(out, want) {
+		t.Errorf("output lacks %q:\n%s", want, out)
+	}
+	// The row after it still runs.
+	if !strings.Contains(out, "ok    orca-schema") {
+		t.Errorf("the schema row did not run:\n%s", out)
+	}
+
 	d = standin.Only(t)
 	d.Add("orca", standin.Answer{Stdout: `{"result":{}}`})
 	_, _, err = doctor(t, env(), Bot, Checks)
@@ -321,6 +339,28 @@ func TestThePluginVersionRow(t *testing.T) {
 		d.Add("pi", pi("/home/u/gadfly"))
 		out, gaps, err := doctor(t, release, "", row)
 		if err != nil || gaps != 0 || !strings.HasSuffix(out, "(claude)\n") {
+			t.Errorf("out %q, gaps %d, err %v", out, gaps, err)
+		}
+	})
+	t.Run("only the user's own plugins count", func(t *testing.T) {
+		d := standin.Only(t)
+		// Claude Code lists a plugin once for each project that has it. Pi lists the working folder's packages
+		// under their own heading.
+		d.Add("claude", standin.Answer{Stdout: `[
+			{"id":"gadfly@gadfly","version":"3.0.0","scope":"local","projectPath":"/some/project"},
+			{"id":"gadfly@gadfly","version":"3.0.0","scope":"project","projectPath":"/another"},
+			{"id":"gadfly@gadfly","version":"3.2.0","scope":"user"}]`})
+		d.Add("pi", standin.Answer{Stdout: "User packages:\n  git:github.com/secondshift-labs/gadfly@v3.2.0\n\nProject packages:\n  git:github.com/secondshift-labs/gadfly@v2.0.0\n"})
+		out, gaps, err := doctor(t, release, "", row)
+		if err != nil || gaps != 0 || !strings.HasSuffix(out, "(claude, pi)\n") {
+			t.Errorf("out %q, gaps %d, err %v", out, gaps, err)
+		}
+		// A plugin that only a project has is not the user's, so the harness is passed over.
+		d = standin.Only(t)
+		d.Add("claude", standin.Answer{Stdout: `[{"id":"gadfly@gadfly","version":"3.0.0","scope":"project"}]`})
+		d.Add("pi", standin.Answer{Stdout: "Project packages:\n  git:github.com/secondshift-labs/gadfly@v2.0.0\n"})
+		out, gaps, err = doctor(t, release, "", row)
+		if err != nil || gaps != 1 || !strings.Contains(out, "error: no harness on PATH has the gadfly plugin\n") {
 			t.Errorf("out %q, gaps %d, err %v", out, gaps, err)
 		}
 	})

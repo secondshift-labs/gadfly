@@ -97,3 +97,52 @@ func TestAgentContext(t *testing.T) {
 		t.Errorf("err = %v", err)
 	}
 }
+
+func TestARefusalIsOrcasOwnAnswerAndNotAMissingField(t *testing.T) {
+	// What Orca prints while its runtime is not ready: ok false, an error, and no result.
+	refused := `{"id":"local","ok":false,"error":{"code":"runtime_unavailable","message":"Orca is not running\nstart it first"}}`
+	d := standin.New(t)
+	d.Add("orca", standin.Answer{Stdout: refused, Status: 1})
+	_, err := client().Status(context.Background())
+	var refusal *Refusal
+	if !errors.As(err, &refusal) {
+		t.Fatalf("err = %v, want a Refusal", err)
+	}
+	if refusal.Command != "status" || refusal.Code != "runtime_unavailable" || refusal.Message != "Orca is not running" {
+		t.Errorf("refusal = %+v", refusal)
+	}
+	if err.Error() != "orca status refused: Orca is not running" {
+		t.Errorf("err = %q", err)
+	}
+	// The schema call goes through the same path.
+	if _, err := client().AgentContext(context.Background()); !errors.As(err, &refusal) || refusal.Command != "agent-context" {
+		t.Errorf("err = %v, want a Refusal of agent-context", err)
+	}
+
+	for name, stdout := range map[string]string{
+		"no error member":  `{"ok":false}`,
+		"an error as text": `{"ok":false,"error":"boom"}`,
+		"an empty message": `{"ok":false,"error":{"code":"x","message":""}}`,
+		"a null error":     `{"ok":false,"error":null}`,
+	} {
+		d := standin.New(t)
+		d.Add("orca", standin.Answer{Stdout: stdout})
+		_, err := client().Status(context.Background())
+		if name == "an error as text" {
+			// The whole answer does not decode into the status, so it is reported as it is: no JSON that fits.
+			if err == nil {
+				t.Errorf("%s: no error", name)
+			}
+			continue
+		}
+		if !errors.As(err, &refusal) || refusal.Message != "Orca gave no reason" {
+			t.Errorf("%s: err = %v, want a Refusal with no reason", name, err)
+		}
+	}
+	// ok true is not a refusal, whatever else the answer holds.
+	d = standin.New(t)
+	d.Add("orca", standin.Answer{Stdout: `{"ok":true,"error":null,"result":{"runtime":{"reachable":true}}}`})
+	if s, err := client().Status(context.Background()); err != nil || !s.Reachable {
+		t.Errorf("status = %+v, err = %v", s, err)
+	}
+}

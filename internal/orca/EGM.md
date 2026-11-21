@@ -18,6 +18,7 @@ This package holds every call that gadfly makes to Orca's command-line program. 
 - Every call passes `--json`, and the output is decoded whatever the exit status was, because Orca prints JSON for a refusal too. A call that prints no JSON is an error that names the call, the status and the first line of stderr. [orca.go:call]
 - Orca's schema lists no output fields. A field that is missing from an answer is found when the answer is parsed, as an error that names the field. [orca.go:missing] [orca.go:Status]
 - A runtime that is not reachable is an answer of `Status`, and not an error. [orca.go:Status]
+- Orca's own refusal, an answer with `ok` false, is returned as a `*Refusal` with Orca's command, code and message. It is never read as an answer that lacks a field. A runtime that is not ready refuses `orca status` this way. [orca.go:Refusal] [orca.go:call]
 
 ## Side Effects
 

@@ -142,6 +142,17 @@ func TestDoctorFixInstallsLoupeAndRunsTheChecks(t *testing.T) {
 	}
 }
 
+func TestDoctorFixKeepsTheFixLineOfABrokenLoupe(t *testing.T) {
+	d := feedbackMachine(t)
+	// A stale entry on PATH: it runs and names no version.
+	d.Add("loupe", standin.Answer{Stdout: "", Status: 1})
+	_, errOut, status := gadfly(t, Deps{IsTerminal: func() bool { return true }}, "doctor", "--fix")
+	want := "error: `loupe --version --json` printed no version (status 1)\nfix: run `which -a loupe` and remove the stale entry ahead of loupe 0.26.0 or later on PATH\n"
+	if status != 3 || errOut != want {
+		t.Errorf("status %d, stderr %q, want 3 and %q", status, errOut, want)
+	}
+}
+
 func TestDoctorFixReportsARefusal(t *testing.T) {
 	d := feedbackMachine(t)
 	d.Add("loupe", standin.Answer{Stdout: `{"loupeVersion":"0.12.0"}`})

@@ -36,6 +36,10 @@ fails in a way that its check does not expect.`,
 					if errors.As(err, &refusal) {
 						return refused(refusal.Msg, refusal.Fix)
 					}
+					var f *doctor.Fault
+					if errors.As(err, &f) {
+						return fault(f.Msg, f.Fix)
+					}
 					return err
 				}
 			}

@@ -5,7 +5,9 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -83,7 +85,10 @@ func TestHostileArgumentsReachAChildWhole(t *testing.T) {
 
 func TestCaptureAddsEnvAndUsesDir(t *testing.T) {
 	dir := t.TempDir()
-	res, err := OS{}.Capture(context.Background(), Cmd{Name: "sh", Args: []string{"-c", `echo "$GADFLY_PROC_TEST"; pwd -P`}, Dir: dir, Env: []string{"GADFLY_PROC_TEST=set"}})
+	// The child sees the variable that the call adds and one that only this process has.
+	t.Setenv("GADFLY_PROC_PARENT", "kept")
+	script := `echo "$GADFLY_PROC_TEST/${GADFLY_PROC_PARENT-lost}"; pwd -P`
+	res, err := OS{}.Capture(context.Background(), Cmd{Name: "sh", Args: []string{"-c", script}, Dir: dir, Env: []string{"GADFLY_PROC_TEST=set"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -91,8 +96,46 @@ func TestCaptureAddsEnvAndUsesDir(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got, want := string(res.Stdout), "set\n"+real+"\n"; got != want {
+	if got, want := string(res.Stdout), "set/kept\n"+real+"\n"; got != want {
 		t.Errorf("stdout = %q, want %q", got, want)
+	}
+}
+
+func TestPassHandsInputAndOutputThrough(t *testing.T) {
+	// The child reads this process's input and writes to its two outputs, so each is swapped for a file.
+	dir := t.TempDir()
+	in := filepath.Join(dir, "in")
+	if err := os.WriteFile(in, []byte("typed\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	open := func(name string, flag int) *os.File {
+		t.Helper()
+		f, err := os.OpenFile(filepath.Join(dir, name), flag, 0o600)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = f.Close() })
+		return f
+	}
+	stdin, stdout, stderr := os.Stdin, os.Stdout, os.Stderr
+	t.Cleanup(func() { os.Stdin, os.Stdout, os.Stderr = stdin, stdout, stderr })
+	os.Stdin = open("in", os.O_RDONLY)
+	os.Stdout = open("out", os.O_CREATE|os.O_WRONLY)
+	os.Stderr = open("err", os.O_CREATE|os.O_WRONLY)
+
+	status, err := OS{}.Pass(context.Background(), Cmd{Name: "sh", Args: []string{"-c", `read -r line; echo "got $line"; echo "warned" >&2`}})
+	os.Stdin, os.Stdout, os.Stderr = stdin, stdout, stderr
+	if err != nil || status != 0 {
+		t.Fatalf("status %d, err %v", status, err)
+	}
+	for name, want := range map[string]string{"out": "got typed\n", "err": "warned\n"} {
+		b, err := os.ReadFile(filepath.Join(dir, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(b) != want {
+			t.Errorf("the child's %s reached this process as %q, want %q", name, b, want)
+		}
 	}
 }
 
@@ -109,11 +152,29 @@ func TestPassReturnsTheStatus(t *testing.T) {
 	}
 }
 
+// waitFor reads a file that a detached child writes, once it has text.
+func waitFor(t *testing.T, path string) string {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		if b, err := os.ReadFile(path); err == nil && len(b) > 0 && b[len(b)-1] == '\n' {
+			return string(b)
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the detached child never wrote %s", path)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
 func TestADetachedChildOutlivesTheCall(t *testing.T) {
 	dir := t.TempDir()
+	pid := filepath.Join(dir, "pid")
 	done := filepath.Join(dir, "done")
 	log := filepath.Join(dir, "child.log")
-	script := "echo started; sleep 0.5; echo \"$ONLY\" > '" + done + "'"
+	// A variable of this process MUST NOT reach a child that was given an environment of its own.
+	t.Setenv("GADFLY_PROC_PARENT", "leaked")
+	script := "echo started; echo $$ > '" + pid + "'; sleep 0.5; echo \"$ONLY/${GADFLY_PROC_PARENT-absent}\" > '" + done + "'"
 	err := OS{}.Detach(Cmd{Name: "sh", Args: []string{"-c", script}, Env: []string{"ONLY=mine", "PATH=" + os.Getenv("PATH")}}, log)
 	if err != nil {
 		t.Fatal(err)
@@ -121,18 +182,20 @@ func TestADetachedChildOutlivesTheCall(t *testing.T) {
 	if _, err := os.Stat(done); err == nil {
 		t.Fatal("the child had finished before Detach returned, so the test shows nothing")
 	}
-	deadline := time.Now().Add(10 * time.Second)
-	for {
-		if b, err := os.ReadFile(done); err == nil && len(b) > 0 {
-			if string(b) != "mine\n" {
-				t.Errorf("the child's environment gave %q, want its own", b)
-			}
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("the detached child never finished")
-		}
-		time.Sleep(50 * time.Millisecond)
+	// The child leads a session of its own, so the end of this process's terminal does not end it.
+	child, err := strconv.Atoi(strings.TrimSpace(waitFor(t, pid)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	session, err := syscall.Getsid(child)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if own, _ := syscall.Getsid(0); session != child || session == own {
+		t.Errorf("the child %d is in session %d and this process in %d, want the child to lead its own", child, session, own)
+	}
+	if got := waitFor(t, done); got != "mine/absent\n" {
+		t.Errorf("the child's environment gave %q, want its own alone", got)
 	}
 	b, err := os.ReadFile(log)
 	if err != nil {
@@ -140,6 +203,19 @@ func TestADetachedChildOutlivesTheCall(t *testing.T) {
 	}
 	if string(b) != "started\n" {
 		t.Errorf("log = %q, want the child's output", b)
+	}
+}
+
+func TestADetachedChildWithNoEnvironmentOfItsOwnHasThisProcesss(t *testing.T) {
+	dir := t.TempDir()
+	done := filepath.Join(dir, "done")
+	t.Setenv("GADFLY_PROC_PARENT", "kept")
+	script := "echo \"${GADFLY_PROC_PARENT-absent}\" > '" + done + "'"
+	if err := (OS{}).Detach(Cmd{Name: "sh", Args: []string{"-c", script}}, filepath.Join(dir, "child.log")); err != nil {
+		t.Fatal(err)
+	}
+	if got := waitFor(t, done); got != "kept\n" {
+		t.Errorf("the child saw %q, want this process's variable", got)
 	}
 }
 
