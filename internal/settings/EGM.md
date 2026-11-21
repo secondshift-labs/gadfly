@@ -10,10 +10,12 @@ No skill or script reads the settings file yet. Each later stage of the binary r
 
 - `Env{Lookup, Home}` is what the settings read from the process: the environment variables and the home folder. [paths.go:Env]
 - `ConfigDir`, `StateDir` and `FilePath` give `gadfly` under `XDG_CONFIG_HOME` (or `~/.config`), `gadfly` under `XDG_STATE_HOME` (or `~/.local/state`), and `settings.json` in the first. An XDG variable that is set and empty counts as not set. [paths.go:ConfigDir] [paths.go:StateDir] [paths.go:FilePath]
-- `Keys` is the table: 45 rows, each with a path, a kind, its variables, a built-in value and a check. `Find(path)` returns one row. [keys.go:Keys] [keys.go:Find]
+- `Keys` is the table: 45 rows, each with a path, a kind, one sentence of help, its variables, a built-in value and a check. A key that takes only named values lists them in `Choices`. `Find(path)` returns one row. [keys.go:Keys] [keys.go:Find] [keys.go:help]
+- `LensHarnesses` and `LensTiers` are the names that a model's path takes, `lensModels.<harness>.<tier>`. [keys.go:LensHarnesses]
 - **Kinds and the Go type of a value.** `Text` is a `string`, `List` a `[]string`, `Whole` an `int`, `Number` a `float64`, `Bool` a `bool`, and `Models` a `map[string]map[string]string`. A key with no value has `nil`. [keys.go:Kind]
 - `Load(env)` reads the file and returns a `*Settings`. `Exists` says whether the file is there, and `Unknown` lists each member of the file that the table lacks. [resolve.go:Load] [resolve.go:Settings]
 - `Resolve(path)` returns a `Value`: the value and its `Source`, which is `variable`, `file`, `flavor <name>` or `built-in`. [resolve.go:Resolve] [resolve.go:Value]
+- `Settings.Variable(path)` names the variable that gives a key its value. `Format(value)` prints a value for a person, with `-` for none. [resolve.go:Variable] [resolve.go:Format]
 - `Settings.FlavorDefaults` is where the flavor stage supplies a flavor's defaults. It is nil until then. [resolve.go:Settings]
 - `Set(env, path, words)` replaces a key's whole value in the file. `Unset(env, path)` removes a key. `Init(env, force)` creates the file from the variables that are set. [file.go:Set] [file.go:Unset] [file.go:Init]
 - **Errors.** `*Invalid` is a value that fails its check when it is read. `*Refused` is a change that `Set` or `Init` will not make. `*BadUse` is the wrong number of words for a key. Any other error is a fault, such as a file that is not JSON. [resolve.go:Invalid] [file.go:Refused] [file.go:BadUse]

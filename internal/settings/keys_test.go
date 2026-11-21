@@ -221,3 +221,39 @@ func TestTicketProjectsAreMadeUpperCase(t *testing.T) {
 		t.Error("normalize changed the list that it was given")
 	}
 }
+
+func TestEveryKeySaysWhatItIsFor(t *testing.T) {
+	for _, k := range Keys {
+		if len(k.Help) < 20 || !strings.HasSuffix(k.Help, ".") {
+			t.Errorf("%s has no one-sentence help: %q", k.Path, k.Help)
+		}
+	}
+	for path := range help {
+		if _, ok := Find(path); !ok {
+			t.Errorf("the help table has %s, which is not a setting", path)
+		}
+	}
+}
+
+func TestTheChoicesAreWhatTheCheckTakes(t *testing.T) {
+	w := world{isDir: func(string) bool { return true }}
+	var withChoices []string
+	for _, k := range Keys {
+		if len(k.Choices) == 0 {
+			continue
+		}
+		withChoices = append(withChoices, k.Path)
+		for _, choice := range append(slices.Clone(k.Choices), "not-a-choice") {
+			var value any = choice
+			if k.Kind == List {
+				value = []string{choice}
+			}
+			if err := k.check(w, value); (err == nil) != (choice != "not-a-choice") {
+				t.Errorf("%s: the check of %q gave %v", k.Path, choice, err)
+			}
+		}
+	}
+	if want := []string{"update.harnesses", "update.attestation", "extensions.syncOn"}; !slices.Equal(withChoices, want) {
+		t.Errorf("the keys with choices are %q, want %q", withChoices, want)
+	}
+}

@@ -12,6 +12,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/secondshift-labs/gadfly/internal/settings"
+	"github.com/secondshift-labs/gadfly/internal/settingsui"
 )
 
 func newSettings(deps Deps) *cobra.Command {
@@ -40,11 +41,13 @@ The file is settings.json in the gadfly folder under XDG_CONFIG_HOME, or under ~
 			if asJSON {
 				return writeSettingsJSON(deps.Stdout, values)
 			}
-			return writeSettingsLines(deps.Stdout, values)
+			out, flush := painted(deps.Stdout, deps.styleFor(deps.StdoutIsTerminal), paintSettings)
+			defer flush()
+			return writeSettingsLines(out, values)
 		}),
 	}
 	cmd.Flags().BoolVar(&asJSON, "json", false, "print one JSON object: each key maps to its value and its source")
-	cmd.AddCommand(newSettingsInit(deps), newSettingsSet(deps), newSettingsUnset(deps))
+	cmd.AddCommand(newSettingsInit(deps), newSettingsSet(deps), newSettingsUnset(deps), newSettingsEdit(deps))
 	return cmd
 }
 
@@ -91,7 +94,7 @@ It refuses a key that is not a setting, and a value that fails the key's check.`
 			if err != nil {
 				return settingsError(err)
 			}
-			if _, err := fmt.Fprintf(deps.Stdout, "%s = %s\n", args[0], formatValue(value)); err != nil {
+			if _, err := fmt.Fprintf(deps.Stdout, "%s = %s\n", args[0], settings.Format(value)); err != nil {
 				return err
 			}
 			if variable != "" {
@@ -121,6 +124,29 @@ It also removes a key that this gadfly does not know, such as one that a newer g
 				_, err = fmt.Fprintf(deps.Stdout, "%s was not set\n", args[0])
 			}
 			return err
+		}),
+	}
+}
+
+func newSettingsEdit(deps Deps) *cobra.Command {
+	return &cobra.Command{
+		Use:   "edit",
+		Short: "Change the settings in an interactive editor",
+		Long: `edit opens an editor that fills the terminal. It shows the settings as a menu of groups, then the keys of one
+group with each value and its source, and says what the selected line is for. Enter changes the selected key, x
+removes it from the settings file, and / searches every key. Each change is written to the file at once.
+
+It needs a terminal on its input and output. A script or an agent uses "gadfly settings set" and "unset".`,
+		Args: cobra.NoArgs,
+		RunE: run(func(*cobra.Command, []string) error {
+			if !deps.IsTerminal() {
+				return refused("`gadfly settings edit` runs only with a terminal on its input and output", "gadfly settings set <key> <value>")
+			}
+			edit := deps.EditSettings
+			if edit == nil {
+				edit = settingsui.Run
+			}
+			return settingsError(edit(deps.settingsEnv(), deps.styleFor(deps.StdoutIsTerminal), deps.Stdin, deps.Stdout))
 		}),
 	}
 }
@@ -163,7 +189,7 @@ func writeSettingsLines(w io.Writer, values []settings.Value) error {
 	keyWidth, valueWidth := 0, 0
 	texts := make([]string, len(values))
 	for i, key := range settings.Keys {
-		texts[i] = formatValue(values[i].V)
+		texts[i] = settings.Format(values[i].V)
 		keyWidth = max(keyWidth, len(key.Path))
 		if len(texts[i]) <= longValue {
 			valueWidth = max(valueWidth, len(texts[i]))
@@ -211,29 +237,4 @@ func jsonValue(v any) any {
 		}
 	}
 	return v
-}
-
-// formatValue prints a value for a person: text as it is, a list or an object as JSON, and - for no value.
-func formatValue(v any) string {
-	switch t := jsonValue(v).(type) {
-	case nil:
-		return "-"
-	case string:
-		if t == "" {
-			return `""`
-		}
-		return t
-	case bool:
-		return strconv.FormatBool(t)
-	case int:
-		return strconv.Itoa(t)
-	case float64:
-		return strconv.FormatFloat(t, 'f', -1, 64)
-	default:
-		b, err := json.Marshal(t)
-		if err != nil {
-			return fmt.Sprint(t)
-		}
-		return string(b)
-	}
 }

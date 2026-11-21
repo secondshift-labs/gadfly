@@ -2,12 +2,15 @@ package cli
 
 import (
 	"encoding/json"
+	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/secondshift-labs/gadfly/internal/settings"
+	"github.com/secondshift-labs/gadfly/internal/style"
 )
 
 // settingsMachine gives a test a home folder, variables, and a settings file with the given text (none when
@@ -247,26 +250,37 @@ func TestSettingsInit(t *testing.T) {
 	}
 }
 
-func TestFormatValue(t *testing.T) {
-	for _, c := range []struct {
-		v    any
-		want string
-	}{
-		{nil, "-"},
-		{[]string(nil), "-"},
-		{map[string]map[string]string(nil), "-"},
-		{"", `""`},
-		{"text", "text"},
-		{true, "true"},
-		{7, "7"},
-		{600.0, "600"},
-		{1.5, "1.5"},
-		{[]string{}, "[]"},
-		{[]string{"a", "b"}, `["a","b"]`},
-		{map[string]map[string]string{"pi": {"default": "m"}}, `{"pi":{"default":"m"}}`},
-	} {
-		if got := formatValue(c.v); got != c.want {
-			t.Errorf("formatValue(%#v) = %q, want %q", c.v, got, c.want)
-		}
+func TestSettingsEditNeedsATerminal(t *testing.T) {
+	opened := false
+	deps := settingsMachine(t, "", nil)
+	deps.EditSettings = func(settings.Env, style.Style, io.Reader, io.Writer) error {
+		opened = true
+		return nil
+	}
+	out, errOut, status := gadfly(t, deps, "settings", "edit")
+	want := "error: `gadfly settings edit` runs only with a terminal on its input and output\nfix: gadfly settings set <key> <value>\n"
+	if status != 1 || errOut != want || out != "" || opened {
+		t.Errorf("out %q, stderr %q, status %d, opened %v", out, errOut, status, opened)
+	}
+
+	// With a terminal, the command hands the settings of this run to the editor.
+	deps.IsTerminal = func() bool { return true }
+	var got settings.Env
+	deps.EditSettings = func(env settings.Env, _ style.Style, _ io.Reader, _ io.Writer) error {
+		got = env
+		return nil
+	}
+	if _, errOut, status = gadfly(t, deps, "settings", "edit"); status != 0 || errOut != "" {
+		t.Errorf("stderr %q, status %d", errOut, status)
+	}
+	if got.Home != deps.Home {
+		t.Errorf("the editor got the home folder %q, want %q", got.Home, deps.Home)
+	}
+	// What the editor returns is the command's error: a file that is not JSON is a fault.
+	deps.EditSettings = func(settings.Env, style.Style, io.Reader, io.Writer) error {
+		return errors.New("the settings file is not one JSON object")
+	}
+	if _, errOut, status = gadfly(t, deps, "settings", "edit"); status != 3 || errOut != "error: the settings file is not one JSON object\n" {
+		t.Errorf("stderr %q, status %d", errOut, status)
 	}
 }

@@ -280,3 +280,49 @@ func TestLoad(t *testing.T) {
 		t.Errorf("bot.projectFolder = %+v, want the value as it is written", got)
 	}
 }
+
+func TestFormat(t *testing.T) {
+	for _, c := range []struct {
+		v    any
+		want string
+	}{
+		{nil, "-"},
+		{[]string(nil), "-"},
+		{map[string]map[string]string(nil), "-"},
+		{"", `""`},
+		{"text", "text"},
+		{true, "true"},
+		{7, "7"},
+		{600.0, "600"},
+		{1.5, "1.5"},
+		{[]string{}, "[]"},
+		{[]string{"a", "b"}, `["a","b"]`},
+		{map[string]map[string]string{"pi": {"default": "m"}}, `{"pi":{"default":"m"}}`},
+	} {
+		if got := Format(c.v); got != c.want {
+			t.Errorf("Format(%#v) = %q, want %q", c.v, got, c.want)
+		}
+	}
+}
+
+func TestVariableNamesTheOneThatWins(t *testing.T) {
+	s := load(t, machine(t, `{"orgs": ["from-file"]}`, map[string]string{
+		"GITHUB_ORGS":             "acme",
+		"REVIEW_BATCH_REVIEW_CMD": "",
+		"REVIEW_BATCH_CONFIRM_S":  "soon",
+		"GADFLY_OVERLAY":          "",
+	}))
+	for path, want := range map[string]string{
+		"orgs":                 "GITHUB_ORGS",
+		"flavor":               "GADFLY_OVERLAY",
+		"batch.confirmSeconds": "REVIEW_BATCH_CONFIRM_S",
+		"batch.reviewCommand":  "",
+		"batch.max":            "",
+		"nope":                 "",
+	} {
+		name, ok := s.Variable(path)
+		if name != want || ok != (want != "") {
+			t.Errorf("Variable(%s) = %q, %v; want %q", path, name, ok, want)
+		}
+	}
+}
