@@ -5,9 +5,9 @@ The WSL session's report on `docs/specs/2026-11-21-wsl-overnight-brief.md`. It M
 ## At a glance
 
 - **Subject:** tasks 0 to 5 of the WSL overnight brief: preflight, samples, stage B steps 0 to 4, this report, seed rows, and the note to simplify-f6.
-- **Result:** samples pushed. `secondshift-labs/gadfly-bench` holds a scrubbed import on `wip/initial`: 1558 files, with the store included (29 MB). The scrub leaves every seed F1 unchanged. Seed rows are pending until stage A lands.
+- **Result:** samples pushed. `secondshift-labs/gadfly-bench` holds a scrubbed import on `wip/initial`: 1558 files, with the store included (29 MB). The scrub leaves every seed F1 unchanged. Stage A landed at `232ac95`. Its offline checks passed, and the three seed rows are on gadfly `wip/bench-seed-rows`.
 - **Main finding:** the harness has no upstream CRB files. It is a work-era bench full of work-setting text, and the deny list misses some of it. So the import holds only what the release gate imports, and 35 of the 57 tracked harness files are dropped.
-- **Open:** the baseline subject is not imported, because a scrub would rewrite the baseline's method. The launcher run store (204 MB) is not imported.
+- **Open:** the baseline subject is not imported, because a scrub would rewrite the baseline's method. The launcher run store (204 MB) is not imported. Stage A's config-fix check needs a dry run, which waits for your go.
 - **Asks of you:** read the keep and scrub list below before `wip/initial` merges. Decide on the baseline subject. Fix the folder that `run.sh` copies the baseline agents from, because baseline runs currently get empty agent files.
 
 ## Preflight
@@ -111,11 +111,29 @@ The cost join needs the launcher run store. Stage D or a later `bench:fetch` has
 |---|---|---|---|
 | Samples | gadfly `wip/bench-wsl-samples` | `2ed5fb2` | Codex `gpt-6.2-astra`, read-only, gadfly-review-local: no findings |
 | First import | gadfly-bench `wip/initial` | `f4e3f8d` | Codex `gpt-6.2-astra`, read-only, gadfly-review-local, in three rounds. `4d0da7d`: commit author kept (call 11), and the missing `tuesday-engine.mjs` fixed. `59bc1f2`: the work tool's name in two environment variable names in that file, fixed. `f4e3f8d`: no findings. |
-| This report | gadfly `wip/bench-wsl` | this commit | Codex `gpt-6.2-astra`, read-only |
+| This report | gadfly `wip/bench-wsl` | `b3447ee` | Codex `gpt-6.2-astra`, read-only, gadfly-review-local. First version: three findings, fixed. Re-review: no findings. |
+| This report's task 4 update | gadfly `wip/bench-wsl` | this commit | Codex `gpt-6.2-astra`, read-only, gadfly-review-local. Two wording findings, fixed, then re-reviewed. |
+| Seed rows | gadfly `wip/bench-seed-rows` | `03a2a2a` | Codex `gpt-6.2-astra`, read-only, gadfly-review-local |
 
 ## Task 4: seed rows
 
-Pending. A `Monitor` watches `origin/chore/repeatable-bench` every 10 minutes until 2026-11-21 08:55 EST.
+Stage A landed at `232ac95`. Every offline check passed, and the three rows are on gadfly `wip/bench-seed-rows`, based on that commit. The config-fix check is still open, because it needs a dry run.
+
+- **Checkout:** a detached clone of `232ac95`, at `/tmp/claude-1000/stageA-232ac95`, because `$TMPDIR` is unset here. I removed it after the checks.
+- **`mise run check`** on `232ac95`: exit 0, with 412 Python tests OK and 187 Node tests passing.
+- **Baseline:** stage A moved the baseline pointer to `gadfly-candidate-d53295ef1d4d`. As the stage A README says, I scored the seed labels with `--baseline-id gadfly-baseline-68c6c35`, the baseline they were judged against.
+
+| Label | Candidate F1, expected / actual | Baseline F1, expected / actual |
+|---|---|---|
+| `gadfly-bench-20261117-215501` (2d6ab2a) | 0.3609 / 0.3609 | 0.3430 / 0.3430 |
+| `gadfly-rejudge-20261119-1832ddf` | 0.3621 / 0.3621 | 0.3427 / 0.3427 |
+| `gadfly-rejudge-20261119-d53295e` | 0.3368 / 0.3368 | 0.3369 / 0.3369 |
+
+- **2d6ab2a candidate:** precision 0.2275 (0.227), recall 0.6132 (0.613), and 13.6 findings per run. All three match.
+- **Cost join:** all 48 runs of the 2d6ab2a candidate have a cost: $359.953203 in total, $119.98 per run of 16 cases. I rebuilt the join on my own, from each launcher record's `cwd` and `usage.summarize`, and got the same total. There are 49 records for 48 sandboxes. The extra one is the earlier gate's record for `cal-com-10600` run 1 (`20261117T194810-bf0acc09`), and the join leaves it out. The other two labels' arms predate the run store, so their cost is null with the reason `predates-run-store`.
+- **Recorded** with `bench/results.py record` in date order: `gadfly-bench-20261117-215501`, then `gadfly-rejudge-20261119-1832ddf`, then `gadfly-rejudge-20261119-d53295e`. `results.py check` exits 0.
+- **Commit field:** the 2d6ab2a row carries `--gadfly-commit 2d6ab2a4ae6034895d664d32974b73e8ef3323c5`, the commit in its candidate ID. The two rejudge rows keep `null` with `not-given`, because the commit that ran each rejudge is not on record.
+- **Not done:** the design says the 2d6ab2a row's notes name `88bcb77`. `results.py` has no notes field, and the brief says to record with `results.py`, so I did not edit the row by hand. The config-fix check costs a dry run, so it waits for your go.
 
 ## Task 5: simplify-f6
 
