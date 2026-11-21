@@ -1,0 +1,73 @@
+#!/bin/sh
+# A stand-in for gh, for the queue's recorded comparison. It answers the calls that the queue makes, from the
+# files in the folder that PR_QUEUE_FIXTURES names, and it calls nothing on the network. When PR_QUEUE_CALLS
+# names a file, it adds each call's arguments to that file, one to a line with its number before it.
+#
+# It uses only what sh has built in, and /bin/cat, so that a test can make its folder the whole of PATH.
+set -eu
+
+dir=${PR_QUEUE_FIXTURES:?the stand-in gh needs PR_QUEUE_FIXTURES}
+
+if [ -n "${PR_QUEUE_CALLS:-}" ]; then
+	{
+		echo gh
+		i=0
+		for a in "$@"; do
+			i=$((i + 1))
+			printf '[%s] %s\n' "$i" "$a"
+		done
+	} >>"$PR_QUEUE_CALLS"
+fi
+
+case "${1-} ${2-}" in
+"auth status") exit 0 ;;
+"api graphql") shift 2 ;;
+*)
+	echo "stand-in gh: no answer for $*" >&2
+	exit 97
+	;;
+esac
+
+query=
+q=
+while [ $# -gt 0 ]; do
+	case "$1" in
+	-f)
+		case "$2" in
+		query=*) query=${2#query=} ;;
+		q=*) q=${2#q=} ;;
+		esac
+		shift 2
+		;;
+	--jq) shift 2 ;;
+	*) shift ;;
+	esac
+done
+
+# $q, below, is a variable of GraphQL, and the shell leaves it alone.
+# shellcheck disable=SC2016
+case "$query" in
+'{viewer{login}}')
+	exec /bin/cat "$dir/viewer.txt"
+	;;
+'query($q: String!)'*)
+	case "$q" in
+	*' review-requested:@me') exec /bin/cat "$dir/search-review-requested.json" ;;
+	*' reviewed-by:@me') exec /bin/cat "$dir/search-reviewed-by.json" ;;
+	*' author:@me') exec /bin/cat "$dir/search-author.json" ;;
+	esac
+	;;
+'query {'*)
+	# A detail call is told by its first pull request.
+	rest=${query#*owner: \"}
+	owner=${rest%%\"*}
+	rest=${rest#*name: \"}
+	name=${rest%%\"*}
+	rest=${rest#*number: }
+	number=${rest%%)*}
+	exec /bin/cat "$dir/details-$owner-$name-$number.json"
+	;;
+esac
+
+echo "stand-in gh: no answer for this call" >&2
+exit 97

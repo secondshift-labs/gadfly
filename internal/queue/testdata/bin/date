@@ -1,0 +1,4 @@
+#!/bin/sh
+# A stand-in for date. The queue script asks it for the present time in UTC, and this one gives the same
+# answer every time, so that what the script prints can be recorded.
+echo 2026-08-28T12:00:00Z

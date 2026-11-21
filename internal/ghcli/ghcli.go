@@ -13,6 +13,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -116,29 +117,109 @@ func defaultHost(fromEnv string, known []string) string {
 	return "github.com"
 }
 
-// Viewer returns the login that GitHub gives for the token.
+// LoggedIn runs `gh auth status` and reports whether it succeeded, which is the queue script's test for a
+// login. AuthStatus says more, and is what doctor reads.
+func (c Client) LoggedIn(ctx context.Context) (bool, error) {
+	res, err := c.Run.Capture(ctx, proc.Cmd{Name: "gh", Args: []string{"auth", "status"}})
+	if err != nil {
+		return false, err
+	}
+	return res.Status == 0, nil
+}
+
+// Viewer returns the login that GitHub gives for the token, or no text when GitHub gave none. It sends what
+// the queue script sent: the query, and a filter that leaves the login alone.
 func (c Client) Viewer(ctx context.Context) (string, error) {
-	res, err := c.Run.Capture(ctx, proc.Cmd{Name: "gh", Args: []string{"api", "graphql", "-f", "query={viewer{login}}"}})
+	out, err := c.GraphQL(ctx, []Field{{"query", "{viewer{login}}"}}, ".data.viewer.login")
 	if err != nil {
 		return "", err
 	}
+	login := strings.TrimSpace(string(out))
+	// gh's filter prints the word null for a login that is not there.
+	if login == "null" {
+		return "", nil
+	}
+	return login, nil
+}
+
+// Field is one field of a GraphQL call: a name and its text, which gh sends with -f.
+type Field struct {
+	Name  string
+	Value string
+}
+
+// graphqlLimit is how long one GraphQL call may take. A call for the details of 25 pull requests, with up
+// to a hundred commits each, takes several seconds on a good day.
+const graphqlLimit = 2 * time.Minute
+
+// GraphQL runs `gh api graphql` with one -f for each field, in their order, and with --jq when filter has
+// text. It returns what gh printed. gh exits with a status other than 0 for an answer that holds errors,
+// which is an error here too.
+func (c Client) GraphQL(ctx context.Context, fields []Field, filter string) ([]byte, error) {
+	args := []string{"api", "graphql"}
+	for _, f := range fields {
+		args = append(args, "-f", f.Name+"="+f.Value)
+	}
+	if filter != "" {
+		args = append(args, "--jq", filter)
+	}
+	res, err := c.Run.Capture(ctx, proc.Cmd{Name: "gh", Args: args, Limit: graphqlLimit})
+	if err != nil {
+		return nil, err
+	}
 	if res.Status != 0 {
-		return "", failed("gh api graphql", res)
+		return nil, failed("gh api graphql", res)
+	}
+	return res.Stdout, nil
+}
+
+// searchDocument is the search that the queue script sent. It asks for the first hundred results and for
+// the count of all of them, so that a caller can tell when there are more.
+const searchDocument = `query($q: String!) { search(query: $q, type: ISSUE, first: 100) { issueCount nodes { ... on PullRequest { number repository { nameWithOwner } } } } }`
+
+// Found is the answer of a search for pull requests.
+type Found struct {
+	// Count is how many results the search has in all, of which Keys holds at most the first hundred.
+	Count int
+	// Keys names each pull request as owner/name#number, in the order that GitHub gave them.
+	Keys []string
+}
+
+// Search runs one search for pull requests. A parenthesized OR in a search silently finds nothing, so a
+// caller that wants two searches joined runs both.
+func (c Client) Search(ctx context.Context, query string) (Found, error) {
+	out, err := c.GraphQL(ctx, []Field{{"query", searchDocument}, {"q", query}}, "")
+	if err != nil {
+		return Found{}, err
 	}
 	var answer struct {
 		Data struct {
-			Viewer struct {
-				Login string `json:"login"`
-			} `json:"viewer"`
+			Search *struct {
+				IssueCount int `json:"issueCount"`
+				Nodes      []*struct {
+					Number     int `json:"number"`
+					Repository *struct {
+						NameWithOwner string `json:"nameWithOwner"`
+					} `json:"repository"`
+				} `json:"nodes"`
+			} `json:"search"`
 		} `json:"data"`
 	}
-	if err := json.Unmarshal(res.Stdout, &answer); err != nil {
-		return "", fmt.Errorf("gh api graphql printed no JSON: %w", err)
+	if err := json.Unmarshal(out, &answer); err != nil {
+		return Found{}, fmt.Errorf("gh api graphql printed no JSON for a search: %w", err)
 	}
-	if answer.Data.Viewer.Login == "" {
-		return "", fmt.Errorf("gh api graphql gave no data.viewer.login")
+	if answer.Data.Search == nil {
+		return Found{}, fmt.Errorf("gh api graphql gave no data.search")
 	}
-	return answer.Data.Viewer.Login, nil
+	found := Found{Count: answer.Data.Search.IssueCount}
+	for _, n := range answer.Data.Search.Nodes {
+		// A result that is no pull request has no number and no repository.
+		if n == nil || n.Repository == nil {
+			continue
+		}
+		found.Keys = append(found.Keys, n.Repository.NameWithOwner+"#"+strconv.Itoa(n.Number))
+	}
+	return found, nil
 }
 
 // downloadLimit is how long a download of a release's files may take. The default limit of a call is for an

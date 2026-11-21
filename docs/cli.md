@@ -88,7 +88,7 @@ gadfly settings edit
 
 The Settings section of [Install](install.md#settings) lists each key, its type, its variable and its default, and says where the file is.
 
-No skill reads the settings file yet: the skills still read the variables. A key takes effect in the release whose command first reads it, so keep each variable that you use today.
+A key takes effect in the release whose command first reads it. `gadfly update` reads the keys under `update`, and `gadfly queue` reads `orgs`. The other skills still read the variables, so keep each variable that you use for them.
 
 `gadfly settings` prints one line for each key: the key, its value and its source. The source is `variable`, `file` or `built-in`. A key with no value prints `-`. The first lines, on a machine that sets `GADFLY_CLONE_ROOT` and whose file holds two keys:
 
@@ -187,3 +187,43 @@ For the plugin, `update` acts on each harness on `PATH`, or on the ones that `up
 ### The notice
 
 At most once in `update.noticeHours`, 24 by default, a command looks for a newer release and says so in one line on stderr, after its own output. It does so only when stderr is a terminal, and never after `gadfly update`. It is silent on any failure, and gives up after `update.noticeSeconds`. `update.notice` set to `false` turns it off, and a machine with `update.version` set gets none.
+
+## `gadfly queue`
+
+```
+gadfly queue [requested|mine|all] [--format markdown|json]
+gadfly queue preflight
+```
+
+`queue` answers two questions about pull requests, from GitHub and fixed rules. It reads no diff and judges no change.
+
+| Word | What it prints |
+|---|---|
+| `requested` | The pull requests that wait on your review, and whether anything changed since you last looked at each one. It holds every pull request that asks for your review, and also each one that you reviewed or commented on without being asked. |
+| `mine` | Your own open pull requests, and what each one needs from you: it is ready to merge, a reviewer is silent, changes are requested, the checks fail, or it has conflicts. |
+| `all` | Both. No word means the same. |
+
+It prints markdown, to show as it is. A line that starts with `NOTE-PENDING` marks an entry whose diff is worth a read: the `gadfly-pr-queue` skill replaces each one with a line about what changed. `--format json` prints the same queue for another program. Its first section has the key `reviews`.
+
+The organizations come from the setting `orgs`, or from `GITHUB_ORGS`. The list is the boundary of the search, and it has no default. With no list, `queue` stops and says how to set one, and never searches all of GitHub. It is never worked out from your memberships either.
+
+```
+gadfly settings set orgs my-org my-other-org
+```
+
+`queue preflight` checks what the queue needs and prints one line: who `gh` is logged in as, which `gadfly` this is, and the organizations, with where that list came from.
+
+```
+$ gadfly queue preflight
+ok: gh authed as octo, gadfly 3.4.0, orgs: my-org my-other-org (from the settings file)
+```
+
+A run of `all` makes six calls to GitHub: one for your login, three searches, and one for the details of each section, or more for a section with more than 25 pull requests. A search reads at most 100 results, and `queue` stops when a search has more.
+
+`queue` needs `gh`, logged in with the `read:org` and `repo` scopes. It exits:
+
+- `0` when it printed the queue.
+- `1` when it could not: no organizations, no `gh` or no login, or a call to GitHub that failed. It then prints one line on stderr that starts with `pr-queue:`, and nothing on stdout.
+- `2` for wrong arguments.
+
+It is the Go version of the script that the `gadfly-pr-queue` skill called before, and it prints the same bytes as that script for the same pull requests.

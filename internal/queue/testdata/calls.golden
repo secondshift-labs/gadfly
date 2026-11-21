@@ -1,0 +1,153 @@
+gh
+[1] auth
+[2] status
+gh
+[1] api
+[2] graphql
+[3] -f
+[4] query={viewer{login}}
+[5] --jq
+[6] .data.viewer.login
+gh
+[1] api
+[2] graphql
+[3] -f
+[4] query=query($q: String!) { search(query: $q, type: ISSUE, first: 100) { issueCount nodes { ... on PullRequest { number repository { nameWithOwner } } } } }
+[5] -f
+[6] q=is:pr state:open archived:false draft:false -author:app/dependabot org:acme org:acme-internal -author:@me review-requested:@me
+gh
+[1] api
+[2] graphql
+[3] -f
+[4] query=query($q: String!) { search(query: $q, type: ISSUE, first: 100) { issueCount nodes { ... on PullRequest { number repository { nameWithOwner } } } } }
+[5] -f
+[6] q=is:pr state:open archived:false draft:false -author:app/dependabot org:acme org:acme-internal -author:@me reviewed-by:@me
+gh
+[1] api
+[2] graphql
+[3] -f
+[4] query=query {
+  p0: repository(owner: "acme-internal", name: "alpha-platform") { pullRequest(number: 121) { ...D } }
+  p1: repository(owner: "acme-internal", name: "alpha-platform") { pullRequest(number: 330) { ...D } }
+  p2: repository(owner: "acme-internal", name: "alpha-platform") { pullRequest(number: 654) { ...D } }
+  p3: repository(owner: "acme-internal", name: "alpha-platform") { pullRequest(number: 720) { ...D } }
+  p4: repository(owner: "acme-internal", name: "bravo-platform") { pullRequest(number: 700) { ...D } }
+  p5: repository(owner: "acme-internal", name: "bravo-platform") { pullRequest(number: 807) { ...D } }
+  p6: repository(owner: "acme-internal", name: "bravo-platform") { pullRequest(number: 825) { ...D } }
+  p7: repository(owner: "acme-internal", name: "charlie") { pullRequest(number: 1) { ...D } }
+  p8: repository(owner: "acme-internal", name: "charlie") { pullRequest(number: 11) { ...D } }
+  p9: repository(owner: "acme-internal", name: "charlie") { pullRequest(number: 2) { ...D } }
+  p10: repository(owner: "acme-internal", name: "charlie") { pullRequest(number: 3) { ...D } }
+  p11: repository(owner: "acme-internal", name: "charlie") { pullRequest(number: 4) { ...D } }
+  p12: repository(owner: "acme-internal", name: "charlie") { pullRequest(number: 5) { ...D } }
+  p13: repository(owner: "acme-internal", name: "charlie") { pullRequest(number: 6) { ...D } }
+  p14: repository(owner: "acme-internal", name: "charlie") { pullRequest(number: 7) { ...D } }
+  p15: repository(owner: "acme-internal", name: "charlie") { pullRequest(number: 8) { ...D } }
+  p16: repository(owner: "acme-internal", name: "delta-platform") { pullRequest(number: 91) { ...D } }
+  p17: repository(owner: "acme-internal", name: "delta-platform") { pullRequest(number: 92) { ...D } }
+  p18: repository(owner: "acme", name: "Zeta-tools") { pullRequest(number: 3) { ...D } }
+  p19: repository(owner: "acme", name: "acme-marketplace") { pullRequest(number: 33) { ...D } }
+  p20: repository(owner: "acme", name: "acme-marketplace") { pullRequest(number: 34) { ...D } }
+  p21: repository(owner: "acme", name: "acme-marketplace") { pullRequest(number: 35) { ...D } }
+  p22: repository(owner: "acme", name: "alpha-tools") { pullRequest(number: 1) { ...D } }
+  p23: repository(owner: "acme", name: "alpha-tools") { pullRequest(number: 10) { ...D } }
+  p24: repository(owner: "acme", name: "alpha-tools") { pullRequest(number: 9) { ...D } }
+}
+fragment D on PullRequest {
+  number title url createdAt updatedAt additions deletions changedFiles
+  reviewDecision mergeable isDraft
+  repository { nameWithOwner }
+  author { login }
+  commits(last: 100) { nodes { commit {
+    oid committedDate messageHeadline
+    parents { totalCount }
+    authors(first: 1) { nodes { user { login } name } }
+    statusCheckRollup { state }
+  } } }
+  reviews(last: 100) { nodes { author { login } state submittedAt } }
+  reviewRequests(first: 20) { nodes { requestedReviewer {
+    __typename ... on User { login } ... on Team { slug } } } }
+  reviewThreads(last: 100) { nodes { isResolved } }
+  timelineItems(last: 100, itemTypes: [REVIEW_REQUESTED_EVENT]) {
+    nodes { ... on ReviewRequestedEvent { createdAt requestedReviewer {
+      __typename ... on User { login } ... on Team { slug } } } }
+  }
+}
+[5] --jq
+[6] [.data[] | .pullRequest | select(. != null)]
+gh
+[1] api
+[2] graphql
+[3] -f
+[4] query=query {
+  p0: repository(owner: "acme", name: "alpha.tools") { pullRequest(number: 1) { ...D } }
+  p1: repository(owner: "acme", name: "alpha_tools") { pullRequest(number: 1) { ...D } }
+  p2: repository(owner: "acme", name: "beta") { pullRequest(number: 2) { ...D } }
+  p3: repository(owner: "elsewhere", name: "side-project") { pullRequest(number: 5) { ...D } }
+}
+fragment D on PullRequest {
+  number title url createdAt updatedAt additions deletions changedFiles
+  reviewDecision mergeable isDraft
+  repository { nameWithOwner }
+  author { login }
+  commits(last: 100) { nodes { commit {
+    oid committedDate messageHeadline
+    parents { totalCount }
+    authors(first: 1) { nodes { user { login } name } }
+    statusCheckRollup { state }
+  } } }
+  reviews(last: 100) { nodes { author { login } state submittedAt } }
+  reviewRequests(first: 20) { nodes { requestedReviewer {
+    __typename ... on User { login } ... on Team { slug } } } }
+  reviewThreads(last: 100) { nodes { isResolved } }
+  timelineItems(last: 100, itemTypes: [REVIEW_REQUESTED_EVENT]) {
+    nodes { ... on ReviewRequestedEvent { createdAt requestedReviewer {
+      __typename ... on User { login } ... on Team { slug } } } }
+  }
+}
+[5] --jq
+[6] [.data[] | .pullRequest | select(. != null)]
+gh
+[1] api
+[2] graphql
+[3] -f
+[4] query=query($q: String!) { search(query: $q, type: ISSUE, first: 100) { issueCount nodes { ... on PullRequest { number repository { nameWithOwner } } } } }
+[5] -f
+[6] q=is:pr state:open archived:false -author:app/dependabot org:acme org:acme-internal author:@me
+gh
+[1] api
+[2] graphql
+[3] -f
+[4] query=query {
+  p0: repository(owner: "acme-internal", name: "alpha-platform") { pullRequest(number: 43) { ...D } }
+  p1: repository(owner: "acme-internal", name: "alpha-platform") { pullRequest(number: 44) { ...D } }
+  p2: repository(owner: "acme-internal", name: "alpha-platform") { pullRequest(number: 45) { ...D } }
+  p3: repository(owner: "acme-internal", name: "alpha-platform") { pullRequest(number: 46) { ...D } }
+  p4: repository(owner: "acme-internal", name: "bravo-platform") { pullRequest(number: 47) { ...D } }
+  p5: repository(owner: "acme", name: "acme-marketplace") { pullRequest(number: 40) { ...D } }
+  p6: repository(owner: "acme", name: "acme-marketplace") { pullRequest(number: 41) { ...D } }
+  p7: repository(owner: "acme", name: "acme-marketplace") { pullRequest(number: 42) { ...D } }
+  p8: repository(owner: "elsewhere", name: "side-project") { pullRequest(number: 6) { ...D } }
+}
+fragment D on PullRequest {
+  number title url createdAt updatedAt additions deletions changedFiles
+  reviewDecision mergeable isDraft
+  repository { nameWithOwner }
+  author { login }
+  commits(last: 100) { nodes { commit {
+    oid committedDate messageHeadline
+    parents { totalCount }
+    authors(first: 1) { nodes { user { login } name } }
+    statusCheckRollup { state }
+  } } }
+  reviews(last: 100) { nodes { author { login } state submittedAt } }
+  reviewRequests(first: 20) { nodes { requestedReviewer {
+    __typename ... on User { login } ... on Team { slug } } } }
+  reviewThreads(last: 100) { nodes { isResolved } }
+  timelineItems(last: 100, itemTypes: [REVIEW_REQUESTED_EVENT]) {
+    nodes { ... on ReviewRequestedEvent { createdAt requestedReviewer {
+      __typename ... on User { login } ... on Team { slug } } } }
+  }
+}
+[5] --jq
+[6] [.data[] | .pullRequest | select(. != null)]
