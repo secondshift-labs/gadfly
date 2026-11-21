@@ -148,7 +148,9 @@ class ContainerDockerTest(unittest.TestCase):
         self.assertNotIn("HOST_ONLY", seen["env"])
         self.assertEqual(seen["writable"], {str(work): True, str(self.plugin): False, str(self.config): True})
         # Each parent holds only mount points: the sibling worktree and the run store stay hidden.
-        self.assertEqual(seen["listings"], {str(work.parent): ["sandbox"], str(self.tmp): ["cfg", "gadfly"]})
+        expected = {str(self.tmp): ["cfg", "gadfly"]}
+        expected[str(work.parent)] = sorted(expected.get(str(work.parent), []) + ["sandbox"])
+        self.assertEqual(seen["listings"], expected)
         self.assertEqual(seen["uid"], 1000)
         self.assertEqual(seen["cwd"], str(work))
         self.assertIn(str(work), seen["safe"])
