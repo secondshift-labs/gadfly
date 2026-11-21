@@ -3,7 +3,7 @@
 ## Requirements
 
 - Every skill needs `git`.
-- `gadfly-review-pr` needs `gh`, authenticated with the `repo` and `read:org` scopes, plus `jq` and loupe 0.6.0 or later. Install loupe with `curl -fsSL https://secondshift-labs.github.io/loupe/install.sh | sh`.
+- `gadfly-review-pr` needs `gh`, authenticated with the `repo` and `read:org` scopes, plus `jq` and loupe 0.26.0 or later. Install loupe with `curl -fsSL https://secondshift-labs.github.io/loupe/install.sh | sh`.
 - `gadfly-review-batch` needs Claude Code, Orca with its CLI on `PATH`, `gh`, `node`, and `jq`. Each repository in the batch MUST be an Orca repo.
 - In Claude Code, reviewers run on Opus and verifiers on Sonnet. A team review's Correctness lens asks for Fable, and falls back to Opus where Fable is unavailable. Codex takes its models from `harnesses/codex/models.toml`.
 
