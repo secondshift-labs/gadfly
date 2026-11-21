@@ -1,0 +1,1072 @@
+# gadfly CLI and flavors
+
+*   **Author:** Haris Khan
+*   **Status:** Proposed
+*   **Date:** 2026-11-21
+
+--------------------------------------------------------------------------------
+
+## Overview
+
+gadfly is a code-review package of skills and prompts for Claude Code, Codex and Pi. This document calls each of those three a harness. This design adds three things to gadfly.
+
+1.  **A `gadfly` command-line binary, written in Go.** It gives one name to the work that needs no model: the pull-request queue, the launch of a batch of reviews, the hourly sweep, a check of the machine, the settings, the bot that runs the sweep, and its own update.
+2.  **Flavors.** A flavor is a team's own set of review material and defaults. It sits on top of the default flavor that gadfly ships, and it can replace a part of it. Each replacement is declared, and gadfly reports when the file that it replaced has changed.
+3.  **Extensions.** A program that is registered with gadfly supplies a flavor, checks and commands of its own. An organization's own command-line tool extends gadfly in this way.
+
+All three serve one aim: one gadfly that every person and every team installs. Today there is a package and, beside it, a private fork that one organization keeps in step by hand.
+
+The work is in eight stages. The binary comes first, one command at a time. The flavor model follows, and then extensions. The repository stays private while the stages are built.
+
+### How gadfly works today
+
+*   **The plugin.** Each harness installs gadfly as a plugin: the skills, the shared review method in `core/`, and the agent contracts. [docs/how-it-works.md](../how-it-works.md) describes a review.
+*   **Slots.** A review skill finds its material by listing folders named slots: lenses, checklists, recon files, grounding steps and after-review steps. A lens is one reviewer's point of view. [core/references/slots.md](../../core/references/slots.md) gives the procedure. The other files in `core/references/` are the flow steps that a review follows.
+*   **Coverage.** Every review ends with a Coverage section, which says what was and was not reviewed and which material the run loaded.
+*   **The overlay.** A team can add slot files in a folder named an overlay, which the variable `GADFLY_OVERLAY` points at. [docs/overlays.md](../overlays.md) describes it. An overlay can add files and cannot replace one.
+*   **loupe.** loupe is a separate command-line tool, from the repository `secondshift-labs/loupe`. A pull-request review files its findings into loupe as a local draft, which the documents call a loupe run. A person reads the draft and publishes it to GitHub. gadfly itself posts nothing.
+*   **Orca.** Orca is a desktop application that runs coding agents, each in its own git worktree and terminal. It can also run a bot on a schedule. A bot has a soul, which is a file that describes it. An automation gives the bot a prompt and a schedule. An automation can have a precheck, which is a command that Orca runs first: exit status 0 lets the run go ahead, and any other status is recorded as `skipped_precheck` and starts no agent. Orca gives a precheck 60 seconds by default.
+*   **The batch skill.** `gadfly-review-batch` starts one review agent for each pull request, each in its own Orca worktree. Its Node script, `review-batch`, makes a plan (which pull requests to launch and how they relate), launches them, and waits. Its zsh script, `launch-tab`, creates one worktree and starts one agent. [The scripts' contract](../../skills/gadfly-review-batch/scripts/EGM.md) lists every verb.
+*   **The sweep.** `review-batch sweep` reads the queue of pull requests that wait on the user's review, launches the ones that were never reviewed or have changed, and does housekeeping: it closes the tab of a finished review, retires the worktree of a merged pull request, and nudges an agent that stopped on an error.
+*   **The queue skill.** `gadfly-pr-queue` lists the pull requests that wait on the user, and the user's own pull requests that need something. Its bash script calls GitHub through `gh`. [Its contract](../../skills/gadfly-pr-queue/scripts/EGM.md) lists the verbs.
+*   **Releases.** A release is cut by release-please. A release gate refuses it unless a recorded run of the regression bench covers every change to the method. [docs/releasing.md](../releasing.md) and [bench/README.md](../../bench/README.md) describe both.
+
+## The Problem
+
+Six things are wrong today.
+
+1.  **gadfly's code has no stable address.** Its scripts live at a path inside each harness's plugin cache, and that path changes with every version. A prompt, an Orca automation or a person at a terminal cannot call them by name. The sweep finds the queue script only through the `PR_QUEUE_BIN` variable, which a session-start hook of the fork sets.
+2.  **An idle hour costs a model turn.** The review sweep runs every hour from 9:00 to 17:00 on weekdays, which is 45 runs a week. Each run starts an agent, even when no pull request is waiting.
+3.  **A bot's instructions go stale.** The bot that runs the sweep is handed to a colleague as a shared copy, and a copy stays as it was when the original changes. One colleague's bot ran an older behaviour for that reason. The automation's prompt holds the steps: where the sweep runs, how to start it and how to report. Both the soul and the prompt name the fork's plugin.
+4.  **Setup is checked by hand, from four lists.** The requirements are written in `docs/install.md`, in each skill's prerequisites, in the batch script's `preflight`, and in a note that travels with a shared bot. On one machine loupe was missing, and the hook that should have installed it failed.
+5.  **A team that wants a change needs a fork.** An overlay can add review material, and it cannot replace any: a review stops when an overlay file has the name of a core file. The one fork that exists also carries hooks, three skills and two edits to the method's files. It needs a three-way merge at each upstream release.
+6.  **Coverage does not name the gadfly version.** It names the overlay and the files that the run loaded. Once a team can replace a file, it also has to name each replaced file.
+
+The proposed solution has three parts. A binary on `PATH` gives the work one name, one place for settings and one way to check a machine. A flavor gives a team a declared way to change the review. An extension lets an organization's own tool supply its flavor, so that the fork has nothing left that only it can carry.
+
+## Goals
+
+Each goal names what a person can observe when it is met.
+
+*   **G1. One name for the sweep.** `gadfly sweep`, `gadfly batch` and `gadfly queue` do the work of today's scripts with no variable that a hook has to set. For the same input they give the same result as the scripts, apart from the differences that the plan lists.
+*   **G2. An idle hour starts no agent.** A scheduled sweep hour with nothing to start and no housekeeping due spends no model turn. Orca's run history shows the hour as skipped by the precheck.
+*   **G3. One check of a machine.** `gadfly doctor` reports what a machine is missing for gadfly, and it prints the fix for each gap.
+*   **G4. One place for settings.** `gadfly settings` keeps a settings file of values and paths. `init` creates it, and one value can be changed at a time. Every number, name and schedule that this design fixes is a setting, with the design's value as its default. The same settings reach every `gadfly` command, however it was started. One exception is stated: `gadfly-review-pr` finds a local clone through the `GADFLY_CLONE_ROOT` variable, which it reads itself.
+*   **G5. A bot that comes from the installed gadfly.** `gadfly bot` sets up the Orca bot and its automations. The steps that the bot follows are printed by the installed binary, so they change with an update and nobody shares a copy.
+*   **G6. An update that needs no person.** `gadfly update` installs the latest release of the binary and the plugin together. A person can run it, and a daily automation runs it. At most once a day, gadfly also says when a newer release exists.
+*   **G7. A team changes the review without a fork.** A flavor names its parent, adds material, and overrides its parent's files. Each override is declared and records the file that it replaced. When that file changes, gadfly gives a notice. This is the author's product decision. One flavor exists to build it against: the overlay that the fork carries.
+*   **G8. The fork has nothing left that only it carries.** Each thing that the fork adds has a place: the public package, a flavor, or the organization's own settings.
+*   **G9. The scripts become Go.** The queue script, the batch script with its twelve modules, and the launch script become Go code. The binary runs Go code only. The reason is Problem 1: a binary that started the Node scripts would have to find them in a harness's cache, or carry Node with it. A Go command also starts in about 3 ms where the Node script takes about 36 ms (measured; see Additional Resources), and the hourly precheck pays that on every call. A ported command reaches `main` only when it meets the acceptance of G1.
+*   **G10. gadfly can be extended.** A program is registered with gadfly as an extension. It supplies a flavor, adds checks to `gadfly doctor`, and adds its own commands. This is the author's product decision. One extension exists to build it against: an organization's own command-line tool.
+*   **G11. The default flavor works on its own.** A review with nothing on top of the default flavor reads the plugin's folders as it does today, and it runs on a machine with no `gadfly` binary.
+
+## Non-Goals
+
+*   **A Go port of the routing script, the package check, the release gate or the bench.** The routing script is part of the review method, and a change to it needs a bench run. The others are the maintainers' tools. They stay Python.
+*   **A GitHub client library.** Go code starts the `gh` command for every call to GitHub, as the scripts do.
+*   **Making the repository public.** The audit, the list of strings that the package check keeps out of shared text, and the choice between a new repository and a change of visibility wait for that. Meanwhile the rule under Security holds: no organization is named in this repository.
+*   **A program that nobody registered.** Beside the tools that it is built on (`gh`, `git`, Orca and loupe), gadfly runs only a program that `gadfly extension add` recorded on that machine. It never runs one that a settings value, a flavor or a repository names.
+*   **A setting that turns off a safety rule.** The Settings subsection lists what is not a setting.
+*   **Settings or a flavor read from the repository under review.** A pull request could add either one.
+*   **A flavor's name as something that gadfly's own code or skills test.** A branch on a name would rebuild the fork inside the package.
+*   **An override that updates itself.** gadfly gives a notice and changes no file.
+*   **An organization's own material in this repository.**
+*   **A build for Windows.** The binary is built for Linux and macOS, as loupe is.
+*   **A change to the bench's pass rule, its cases or its judge.**
+*   **A bench run of a flavor against the default flavor.** It depends on the other maintainer's work to make the bench something that others can run. This design leaves two things ready for it: the flavor's variable, which turns a flavor on or off for one run, and a resolve command that needs only the binary on the run's `PATH`.
+
+## Open Questions
+
+None remain. Each question that this design raised was answered by a trial or by the author. Additional Resources lists the trials. One number is still to be measured, the time of the whole precheck, and the Verification Plan gates the sweep stage on it.
+
+## Critical User Journeys (CUJs)
+
+### CUJ 1: A machine is checked and fixed
+
+*   **Given**: a machine with the gadfly plugin and the binary, and no loupe.
+*   **When**: a person runs `gadfly doctor`, and then `gadfly doctor --fix`.
+*   **Then**: the first run prints an `error:` line and a `fix:` line for loupe and exits 1. The second installs loupe, runs the checks again, and exits 0.
+
+### CUJ 2: An hour with nothing to do starts no agent
+
+*   **Given**: the hourly automation is on, no pull request waits, and no housekeeping is due.
+*   **When**: Orca runs the precheck `gadfly sweep --check`.
+*   **Then**: the command exits 1, Orca records `skipped_precheck`, and no agent starts.
+
+### CUJ 3: A fault is reported
+
+*   **Given**: the hourly automation is on, and the `gh` login has expired.
+*   **When**: Orca runs the precheck at 9:00 and again at 10:00.
+*   **Then**: both times the command exits 0 and the sweep runs. The sweep meets the same fault and prints it. At 9:00 the bot says in its chat that GitHub refused the login. At 10:00 its steps tell it to end with no message, because it names a lasting fault once a day.
+
+### CUJ 4: A colleague gets a bot from the installed gadfly
+
+*   **Given**: a machine with Orca, the plugin and the binary, and no bot.
+*   **When**: the colleague makes a bot in Orca with the name and the description that `gadfly bot print setup` gives, runs `gadfly bot setup`, and turns the automations on.
+*   **Then**: the bot exists. Each automation's prompt is one fixed sentence that names `gadfly bot print`, and each precheck holds the binary's full path. `gadfly bot status` reports both automations as current.
+
+### CUJ 5: gadfly updates itself
+
+*   **Given**: the daily automation is on, and a newer release exists.
+*   **When**: Orca runs the precheck `gadfly update --check`, which exits 0, and the bot follows the steps that `gadfly bot print daily` prints.
+*   **Then**: the binary and the plugin are at the new release, the previous binary is kept beside the new one, and the bot's chat has one line that names both releases.
+
+### CUJ 6: A team replaces a lens
+
+*   **Given**: a team's flavor folder with its own security lens, which declares the default lens that it replaces and records that file's hash and version.
+*   **When**: a person points the settings at the folder with `gadfly settings set flavor <folder>` and runs `gadfly-review-pr` on a pull request.
+*   **Then**: the review uses the team's lens and not the default one. Coverage names the flavor, the override and the file that it replaced.
+
+### CUJ 7: The default flavor changes
+
+*   **Given**: the team of CUJ 6, and a new gadfly release that changes the default security lens.
+*   **When**: a person runs `gadfly flavor check`. The flavor's maintainer reads what it prints and runs `gadfly flavor keep <file>` in the flavor's source.
+*   **Then**: the first command names the override as behind. It shows how the default file changed between the recorded version and the installed one when `gh` can fetch the older file. When it cannot, it says so and names both versions. After the second command, the record holds the new hash and version, and Coverage no longer reports the override as behind.
+
+### CUJ 8: The Go version is compared with the scripts
+
+*   **Given**: one machine with the plugin at the last commit that holds the scripts, the new binary, and a copy of the sweep's state folder. `PR_QUEUE_BIN` names the queue script of that same commit.
+*   **When**: a person runs the old `review-batch sweep --dry-run` and then the new `gadfly sweep --dry-run` on the same queue. The second run reads the copy, through `XDG_STATE_HOME`.
+*   **Then**: every section of the two reports matches, once the line that holds the time is left out and the listed differences are set aside. Nothing was nudged, closed or removed.
+
+### CUJ 9: An organization's own tool extends gadfly
+
+*   **Given**: a machine with gadfly and an organization's own command-line tool, which answers gadfly's extension calls.
+*   **When**: the organization's setup runs `gadfly extension add acme -- acme-cli gadfly-extension`, and a person runs `gadfly settings set flavor extension:acme`.
+*   **Then**: gadfly prints what the extension says it provides and records it. Reviews use the flavor that the extension supplied. `gadfly doctor` shows the extension's checks beside its own, and `gadfly extension run acme <command>` runs a command of the extension.
+
+### CUJ 10: A review on a machine with no binary
+
+*   **Given**: a machine with the gadfly plugin installed in a harness, no `gadfly` binary, and no flavor set.
+*   **When**: a person asks for a review of local changes.
+*   **Then**: the review runs the default flavor from the plugin's folders, as it does today. Coverage has one line that says gadfly was not found.
+
+### CUJ 11: A flavor is set and the binary is missing
+
+*   **Given**: a machine with the gadfly plugin, the variable `GADFLY_FLAVOR` set to a team's flavor folder, and no `gadfly` binary on `PATH`.
+*   **When**: a person asks for a review of local changes.
+*   **Then**: the review stops before it reads any material. The error says that a flavor is set and gadfly cannot be reached, and it prints the install command.
+
+### CUJ 12: A scheduled review gets the flavor
+
+*   **Given**: the settings name a flavor, and the hourly automation is on.
+*   **When**: `gadfly sweep` launches a review of a pull request.
+*   **Then**: the agent that Orca starts has the flavor's variable set to that flavor, and the binary's folder first on its `PATH`, and can read the resolved folder. The review resolves the flavor at its first step.
+
+## Technical Plan (Architecture)
+
+Each point starts with **Decided**, for an answer that the author gave, or **Proposed**, for the drafting session's reading that the author has not ruled on. A mark covers the sub-points beneath it. Approval of this section approves the proposals.
+
+### The parts
+
+```text
+ a person, an Orca automation, a skill's step
+                    |
+                    v
+        +-----------------------+        child processes, each started
+        |    gadfly  (Go)       | ----->  with an argument list:
+        |  cmd/gadfly           |         gh   git   orca   loupe
+        |  internal/cli         |
+        +-----------------------+
+          |       |       |       |        |
+          v       v       v       v        v
+      settings  flavor  state  extensions  the plugin's folder
+      (JSON)    chain   folder (registered (skills, core, agents),
+                (folders)       programs)   named by --root
+```
+
+*   **Decided.** The binary is named `gadfly` and is written in Go with cobra, as loupe is. It uses the standard library's JSON package for its files.
+*   **Proposed.** `cmd/gadfly` holds the entry point, and `internal/cli` holds one file per command. Each area has its own package under `internal/`: `settings`, `flavor`, `extension`, `doctor`, `queue`, `batch`, `bot`, `update`, and the four that wrap other programs: `proc`, `ghcli`, `orca` and `loupe`.
+*   **Proposed.** The module needs cobra, `golang.org/x/term` and `golang.org/x/sys`, which loupe also uses, and nothing else outside the standard library. The last two tell whether a terminal is attached and whether a folder can be written.
+*   **Proposed.** The settings file is `${XDG_CONFIG_HOME:-~/.config}/gadfly/settings.json`. gadfly's state folder is `${XDG_STATE_HOME:-~/.local/state}/gadfly/`. The batch code keeps the two places that the scripts use today, so that the two versions can be compared: the plan file in `/tmp`, and the folder `${XDG_STATE_HOME:-~/.local/state}/gadfly-review-batch/` for the sweep's state and its lock.
+
+### Delivery
+
+*   **Decided.** The work lands one command at a time, each as its own pull request, stacked with `gh stack` on the pull request that holds this design.
+*   **Decided.** The order: the skeleton and `gadfly doctor`; `gadfly settings`; `gadfly update` and the release; `gadfly queue`; `gadfly batch` and `gadfly sweep`; `gadfly bot`; the flavor model; then extensions. The release work comes third so that every later stage has an install command, and so that a rollback has a release with an archive to go back to.
+*   **Proposed.** Each stage reaches `main` when its own checks pass, by the repository's rule: rebase onto `origin/main` and push. A pull request is for review. A release is cut only when a recorded bench pass covers `main`, as today.
+*   **Proposed.** Two releases are planned, and each needs one bench run. The first follows stage 3 and is the first with an archive. `main` then already holds method changes that no pass covers: the contracts and the three skills beneath this design, and the PR skill's loupe version from stage 1. The second follows stage 7 and covers the method files that stages 4, 5 and 7 change. A release between the two is the engineer's choice and needs a run of its own.
+*   **Proposed.** This document calls the scripts at the last commit that holds them "the reference". That is the commit of the launch script's edit, the first commit of stage 5's pull request.
+
+### The binary is Go only
+
+*   **Decided.** The binary always runs Go code. It embeds no script and starts none of gadfly's own. This holds for the launch code too: the author chose a Go port over the zsh script's text inside the binary, after both were tried (see Additional Resources).
+*   **Decided.** On the new version, the batch skill and the queue skill call `gadfly`. No caller has both versions of one command. Between stages 4 and 5, the queue skill calls the Go queue and the Node sweep still starts the queue script.
+*   **Decided.** A ported command reaches `main` only after it gives the same result as the reference for the same input, apart from the listed differences.
+*   **Proposed.** `gadfly batch <verb>` has the verbs of `review-batch`: `preflight`, `plan`, `launch`, `wait`, `sweep` and `close-session`, and the hidden verb `close-session-worker`, which only `close-session` starts. `gadfly sweep` is the same as `gadfly batch sweep`. `gadfly queue <verb>` has the verbs of `pr-queue`: `reviews`, `mine`, `all`, `report` and `preflight`.
+*   **Proposed.** Flags, output, error prefixes and exit statuses of the ported verbs stay as the scripts have them. The plan holds one table of every difference. A difference that is not in the table is a defect.
+*   **Proposed.** No commit that ports a script changes behaviour beyond the listed differences. A change that the fork carries lands in the script first, as its own commit, so that the reference holds it.
+*   **Proposed.** The pull request that converts a script removes the script and its node tests, once those tests are Go tests. The queue script is the one exception. It stays one stage longer, because the Node sweep starts it.
+*   **Proposed.** After the conversion, the batch and queue commands need no Node, no zsh and no `jq`. The checks table of `gadfly doctor` holds what they still need.
+
+### How the two versions are compared
+
+All of this subsection is **Proposed**.
+
+*   **Tests.** Every test of a script becomes a Go test with the same cases and the same expected values. Two cases have nothing left to test and are dropped; the plan names them.
+*   **Stand-ins.** A test that runs a whole command keeps the stand-ins that the node test has: small programs on `PATH` for `orca`, `gh` and `loupe`, which can run logic of their own. `git` is never stood in for. A test uses real `git` in a temporary repository.
+*   **The queue in a test.** The sweep reads the queue through an interface, and a test supplies it.
+*   **Recorded output.** The reference's output for fixed input is recorded before the commit that deletes a script, with the steps written down. A test requires the same bytes from the Go command. The Go code takes the present time as an argument, and the comparison replaces temporary paths and times with a marker on both sides.
+*   **Eight rules for the same bytes.** Stock Go differs from Node in eight places, and the port follows Node's behaviour in each, apart from the listed differences: which characters count as whitespace; JSON written with keys in their declared order and with JavaScript's escaping and number forms; a stable sort; text cut by UTF-16 units; time zone data built into the binary, so that the result does not depend on the machine; the order of two pull-request names, which Node takes from the locale; one pattern that looks ahead, which Go's patterns cannot do and which is rewritten to an equal form; and the folding of case in a pattern, which JavaScript does for ASCII letters only.
+*   **One side-by-side run on real data** (CUJ 8). A dry run still takes the sweep's lock and writes plan files. It nudges, closes and removes nothing.
+*   **The launch path.** A dry run of the launch code does not reach the steps that guard an untrusted pull request. So the Go tests run the real path against real `git`, with a stand-in `orca` that creates the worktree. A test of an untrusted pull request plants git hooks in the repository and requires that none ran while the tree held the pull request's files. Another runs the command that would go to the terminal in zsh, bash and `sh`, with hostile values in it, and requires that each value arrives whole.
+*   **Two attended launches.** Before the stage lands, a person watches one real launch of a trusted pull request and one of an untrusted one. It needs the engineer's go, because it starts agents.
+*   **The two versions MUST NOT both run a real sweep on one machine.** They share the plan file, the state file and the lock.
+
+### Calls to other programs
+
+*   **Decided.** Go code calls GitHub through the `gh` command, and uses no GitHub library.
+*   **Proposed.** Every program is started with a list of arguments, through the one package `internal/proc`. gadfly never hands a command line to a shell to parse. A pull request's title, its branch name and its file names come from another person, and a shell would read them as part of a command.
+*   **Proposed.** One string is shell text, because Orca's terminal runs it in the user's shell: the command that the launch code gives to `orca terminal create`. It carries the path of the prompt file, the values of `LOUPE_HOME` and `XDG_DATA_HOME`, the flavor's variable, the path of the setup file, and the names of lock files from the pull request's tree. Every value goes through one quoting function, which wraps it in single quotes.
+*   **Proposed.** The package `internal/orca` holds every call to Orca, and checks the status of each call. `gadfly doctor` compares the commands and flags that this package uses with the schema that `orca agent-context --json` prints. A person who runs `doctor` after an Orca update sees a change before a sweep meets it.
+
+### `gadfly doctor`
+
+*   **Decided.** `doctor` reports what a machine is missing for gadfly, prints the fix for each gap, and installs loupe on request.
+*   **Decided.** Orca's CLI is a requirement, with loupe. loupe's minimum version is 0.26.0, in every place that states one.
+*   **Proposed.** The checks come from one table in the code. Each row names the skills that need it. A test compares the table with the Requirements section of `docs/install.md`. `gadfly batch preflight` and `gadfly queue preflight` check what the scripts check today and no more. They share the table's constants, such as loupe's minimum, and not its rows: a row can ask for more than a script does, as the login row does with its scopes.
+*   **Proposed.** For each gap, `doctor` prints an `error:` line and a `fix:` line with the exact command.
+*   **Proposed.** `doctor --fix` installs loupe with loupe's own installer. It runs only when a terminal is attached, and it refuses a loupe that another tool manages, by loupe's own rule. It fixes nothing else.
+*   **Decided.** A registered extension adds its own checks to `doctor`.
+*   **Proposed.** `doctor --for <skill>` limits the checks to what one skill needs, so a person who uses only the local review is not failed for Orca.
+
+### `gadfly settings`
+
+*   **Decided.** The settings are a JSON file of values and paths, and never a command to run. `gadfly settings init` creates the file, and one value can be changed at a time.
+*   **Decided.** As many things as possible are settings. Every number, name and schedule that this design fixes has a key, and the design's value is the key's default.
+*   **Proposed.** A key is a path of names joined by dots, such as `update.version`. The verbs: `gadfly settings` prints each key, its value and where the value came from. `init` creates the file. `set <key> <value>` and `unset <key>` change one key.
+*   **Proposed.** The groups of keys. The plan holds the full table, with each key's type, check and default.
+    *   `flavor`, `cloneRoots`, `orgs` and `lensModels`: the flavor, the folders that hold local clones, the organizations that the queue searches, and the model for a lens tier on a harness.
+    *   `batch.*`: how many reviews run at once, the review command, and the time limits that the batch script has today.
+    *   `sweep.*`: when the hourly precheck gives up, and how it looks for work.
+    *   `bot.*`: the bot's name, the Orca project that reviews nest under, the two schedules that `gadfly bot setup` creates, the time that Orca gives a precheck, and the folders where a precheck looks for programs.
+    *   `update.*`: a release to hold the machine at, the daily notice, the wait for the sweep's lock, which harnesses get the plugin, and whether an attestation is required.
+    *   `flavors.*` and `extensions.*`: how long a resolved folder is kept, when an extension's flavor is refreshed, and the time limits of an extension's calls.
+*   **Proposed.** A value comes from the first of these that has it: an environment variable, the user's settings file, the defaults of the flavor chain from the chosen flavor toward the default flavor, and the built-in value. An empty variable keeps the meaning that the script gives it, which the plan states for each. For the flavor's variable it turns the flavor off, which is how the overlay is turned off today.
+*   **Proposed.** Every variable that the scripts read keeps its name and its meaning, except `PR_QUEUE_BIN`, which goes away because the queue is inside the binary. The flavor's variable is `GADFLY_FLAVOR`. `GADFLY_OVERLAY` still works, and `GADFLY_FLAVOR` wins when both are set.
+*   **Proposed.** The settings file is read only from the user's configuration folder.
+*   **Proposed.** These are not settings: loupe's minimum version, which the code depends on; the rules of the hook that blocks writes to GitHub; the rule that gadfly runs only a registered program; where settings and flavors are read from; the exit statuses; and the poll intervals of the batch code.
+
+### The hourly precheck
+
+*   **Decided.** When the precheck cannot tell whether work is waiting, the run goes ahead, and the bot reports the fault.
+*   **Proposed.** The command is `gadfly sweep --check`. It exits 1 only when it has established that there is nothing to do. It exits 0 for every other outcome, which includes a fault and running out of time.
+*   **Proposed.** It gives up after `sweep.checkSeconds`, 45 by default. Orca's own limit is `bot.precheckSeconds`, 60 by default, and reaching it would be recorded as a skip. `gadfly settings` refuses a first value that is not below the second.
+*   **Proposed.** Work is a review that the sweep would start, or housekeeping that is due: a finished review's tab to close, a merged or closed pull request's review to retire, or a stalled agent to nudge. The precheck judges housekeeping from what GitHub, Orca and loupe answer, and does not look inside a worktree. So the sweep records each review that it kept for a reason that only a person can clear, such as uncommitted work, and the precheck does not count that review again on the same day. Leftover trees of subagents are not counted. The next sweep that runs removes them.
+*   **Proposed.** The hourly precheck takes no lock and writes no file. The daily one, `gadfly update --check`, can write: it refreshes an extension's flavor when the setting says so.
+*   **Decided.** Three things keep the precheck short, and all are on. It stops at the first work that it finds. It looks up pull requests several at a time, as many as `sweep.checkParallel` gives, six by default. And `gadfly sweep --check --timing` prints how long each part took, so that the time can be measured on any queue.
+*   **Decided.** Three more ways are settings, and none is on by default.
+    *   `sweep.checkChangedOnly` first asks GitHub one question: whether any pull request in the queue's scope changed since the last sweep. When nothing changed and no housekeeping is due, the precheck answers at once.
+    *   `sweep.checkLightQuery` reads the queue with a smaller query, which leaves out what only the report prints. It is built only if the timing shows that it would save much.
+    *   `sweep.checkSeconds` and `bot.precheckSeconds` can both be raised.
+*   **Proposed.** The first two of those can answer "nothing to do" when there is work, and a skipped hour gives no sign. So each falls back to the full check whenever its own answer is not certain: on any error, on an answer that lacks a field, and when the last sweep's time is not known.
+*   **Proposed.** No error inside gadfly can make a precheck skip a run. `gadfly sweep --check` and `gadfly update --check` exit 0 for an error of any kind, which includes a settings file that cannot be read, a fault in a flavor and a bad extensions file. They print the error on stderr.
+*   **Proposed.** A fault reaches the bot's chat through the sweep. The precheck lets the run go ahead, the sweep meets the same fault and prints it, and the bot's steps tell it to pass the line on.
+*   **Proposed.** `gadfly bot setup` writes the binary's full path into each precheck, because Orca starts a precheck from the application's environment and not from the user's shell.
+*   **Proposed.** A trial showed what Orca gives a precheck. The working folder is the bot's folder. The `PATH` held `gh` and `git`, and did not hold `orca`. So `gadfly bot setup` records the folder where it found each of `orca`, `gh`, `git` and `loupe`. A precheck looks in those folders after the folders of its own `PATH`. `bot.precheckPath` gives the folders in place of the recorded ones.
+*   **Proposed.** A precheck that still cannot find a program has an error inside gadfly, so it exits 0 and the run goes ahead. `gadfly bot status` names a program whose recorded folder no longer holds it.
+
+### `gadfly bot`
+
+*   **Decided.** The binary manages the Orca bot through `gadfly bot` commands.
+*   **Decided.** Each automation's stored prompt is one fixed sentence: run `gadfly bot print <name>` and follow what it prints. The steps are text inside the binary. They change with an update. Orca stores only two short strings for each automation, which `gadfly bot update` checks.
+*   **Proposed.** The commands: `status` only reads, and reports the bot, each automation and its last runs. `setup` creates what is missing and can run again safely. `update` repairs the two strings of each automation. `print <name>` writes one of the shipped texts to stdout: `sweep`, `daily` or `setup`. It fills in the values of the settings and the binary's full path.
+*   **Proposed.** gadfly never reads or writes the bot's soul file. `gadfly bot print setup` gives the owner a name and a description to enter when making the bot in Orca. The description states who the bot is and that its steps come from `gadfly bot print`. It states no schedule, no project and no limit.
+*   **Proposed.** `update` compares two strings for each automation, its prompt and its precheck, with what the installed binary would write. It rewrites one that differs and prints the old value. A trial showed that such an edit leaves the schedule and the on or off state as they were, and that it resets the precheck's time limit, so `update` passes that limit too. The schedule, the on or off state and where results go are the owner's, and `update` passes none of them to Orca.
+*   **Proposed.** `setup` finds or creates the Orca project that `bot.project` names. A bot's automation runs in the bot's own folder, and Orca's project flags do not apply to it. So the sweep's steps tell the bot to start one Orca worker in that project's workspace, as today's prompt does, and the worktrees of the reviews nest under it. `setup` creates both automations turned off, under the two names of the settings, with the schedules that `bot.sweepSchedule` and `bot.dailySchedule` give. Orca lets only a bot's own chat propose a new bot, which a trial confirmed, so `setup` cannot make one. With no bot named `bot.name`, it prints what `gadfly bot print setup` prints and stops with status 1. With one, it adopts it and leaves its soul as it is.
+*   **Proposed.** The state folder records the bot's name and each automation's id. When that record is lost, `setup` finds the automations again by their names.
+*   **Proposed.** The behaviours of Orca that this subsection and the precheck rest on were tried, with throwaway automations that were removed afterwards.
+
+### The daily automation
+
+*   **Decided.** One daily automation runs `gadfly update`. `gadfly update` runs `gadfly bot update` as its last step.
+*   **Proposed.** Its precheck is `gadfly update --check`. It exits 0 when a newer release exists that the `update.version` setting allows, when an automation's two strings differ from the installed gadfly's, and on a fault. On any other day it exits 1. It gives up after `update.checkSeconds`, 45 by default, and exits 0.
+*   **Proposed.** `gadfly update` takes the lock that the sweep takes. It waits up to `update.lockWaitSeconds`, 60 by default, and then stops with status 1. The automation is scheduled before the first sweep of the day.
+
+### `gadfly update`
+
+*   **Decided.** `gadfly update` installs the latest release of the binary and the plugin together. At most once a day, gadfly says when a newer release exists. macOS builds are signed with the author's Developer ID and notarized, as loupe's are.
+*   **Proposed.** Releases are downloaded with `gh release download`, which works for a private repository and for a public one. loupe's installer downloads with `curl`, which a private repository does not serve.
+*   **Proposed.** Three checks. The archive MUST match the release's `checksums.txt`. On macOS, the new binary MUST carry the same Developer ID as the one that is running. When the release has an attestation, `gh attestation verify` MUST pass. GitHub offers attestations to a private repository only on its Enterprise Cloud plan, and this organization is on the Team plan, so releases carry none while the repository is private.
+*   **Proposed.** Once a machine has installed a release with an attestation, it refuses a later release without one. The setting `update.attestation` can also require one from the start.
+*   **Proposed.** Before the swap, `update` runs the new binary twice, with `--version` and with `update --check`, and installs nothing when either run fails. It keeps the previous binary beside the new one. After the swap it runs the installed binary once more, and on failure it puts the previous binary back and records the release as bad, so that later runs skip it.
+*   **Proposed.** After the swap, the old process starts the new binary to do the rest: install the plugin, sync the extensions and update the bot. Those steps then use the new release's text and tag. When no newer release exists, `update` does those steps itself.
+*   **Proposed.** `update` refuses a build that is not a release, a binary that another tool installed, and a folder that it cannot write. Each refusal prints the command that installs gadfly in that case.
+*   **Proposed.** `update` installs the plugin at the same tag into each harness that `update.harnesses` names, by default each one on `PATH`. It uses the command forms that `docs/install.md` gives for each harness, and it prints that running sessions must be restarted. When the install fails for one harness, `update` finishes the others, names that harness's command, and exits 1. The binary stays.
+
+### Versions and releases
+
+*   **Decided.** The binary and the plugin carry one version. One tag releases both.
+*   **Proposed.** The binary takes its version from the tag at build time, so no Go file holds a version to bump.
+*   **Proposed.** The versions are compared where they are used. At each review, the resolve command compares the plugin's version with its own. It adds a warning to Coverage when they differ, and stops the review when the major versions differ. `gadfly doctor` reports the same.
+*   **Decided.** The release that first makes a released skill need the binary is 4.0.0. That is the queue stage, stage 4, because the release after stage 3 carries the queue skill with its script. An overlay's top file then changes `supports` from `3` to `4`, which is the one change that an existing overlay's folder needs.
+*   **Decided.** The release gate is unchanged. Go code is outside the paths that the gate reads, so a release that changes only Go code needs no new bench pass. While `main` holds a change to the method that no bench pass covers, the gate refuses every release, and a fix to the binary waits for a bench run.
+
+### Exit statuses
+
+All of this subsection is **Proposed**.
+
+*   `0`: the command did what was asked, or the answer is yes.
+*   `1`: a check failed, the answer is no, or the command refused. This document calls the last a refusal.
+*   `2`: the arguments are wrong.
+*   `3`: a fault, such as a program that is missing, a call that failed, or a flavor that breaks a rule.
+*   The ported verbs of `gadfly batch` and `gadfly queue` keep the statuses that the scripts have. `gadfly sweep --check` is new and follows this table, with the meanings that the precheck subsection gives.
+
+### Flavors
+
+*   **Decided.** A flavor is a team's or an organization's set of material and defaults. Flavors form a hierarchy. A flavor names its parent, and a flavor that names none sits on the default flavor.
+*   **Decided.** The default flavor is the baseline that this repository holds: the plugin's skills, the shared method in `core/`, and the agent contracts. It ships with the gadfly CLI. Every other flavor sits on top of it, whether a folder or an extension supplies it.
+*   **Proposed.** "Ships with" means two things. The plugin is installed in each harness with the binary, by one installer and at one version, and a review reads the plugin's files. The binary also carries a copy of the review material in `core/`. It uses that copy for three things: to tell whether an override is behind, to show the present text in `gadfly flavor check`, and to write the resolved folder ahead of time. A review reads a folder that was written that way only when its name matches the plugin's own files.
+*   **Decided.** A flavor can override what its parent holds. An override is declared in its file and records the parent file that it replaced. A file that has the name of its parent's file and no such record stops the review.
+*   **Decided.** When an override's parent file changes, gadfly gives a notice and changes no file.
+*   **Decided.** A review of the default flavor alone needs no binary.
+*   **Decided.** The skills ask the binary for what sits on top. The skills and agent contracts that the plugin ships stay fixed.
+*   **Decided.** The concept is called a flavor everywhere. The variable is `GADFLY_FLAVOR` and a flavor's top file is `gadfly-flavor.md`. The names `GADFLY_OVERLAY` and `gadfly-overlay.md` keep working.
+
+#### What a flavor can and cannot change
+
+*   **Decided.** A flavor can add or replace a slot file, replace a flow step in `core/references/`, and set a default, which includes the model for a lens tier. The author's answer to "what can a flavor change" was "anything", within what the mechanism below can reach.
+*   **Proposed.** A flavor cannot change a `SKILL.md`, an agent contract, a hook or a manifest. A harness loads those itself. So a flavor cannot change when a skill triggers, or what tools an agent has, and the rule that a reviewer is read-only holds for every flavor.
+*   **Proposed.** A flavor cannot add a skill. A team ships its own skills as its own plugin.
+
+#### The folder
+
+All of this is **Proposed**.
+
+*   A flavor is a folder with the layout that `docs/overlays.md` gives for an overlay. Its top file has a `name` and a `supports` field, the major version of gadfly that it was written for.
+*   The top file has one optional field, `parent`: a path to another flavor's folder, or `extension:<name>`. A relative path starts from the folder of the flavor that names it.
+*   Added slot files sit in the slot folders, as now.
+*   An override sits at `overrides/<the file's path in the plugin>`, such as `overrides/core/lenses/security.md`. Its frontmatter has three fields: `replaces`, the path of the file that it replaces; `replaces-sha256`, the hash of that file when the override was written; and `replaces-version`, the gadfly version of that file.
+*   An override is behind when the recorded hash differs from the hash of the file that it replaces now. In a review, that file is the plugin's. At a terminal, it is the binary's copy. The two agree when the versions agree.
+*   A flavor's defaults are in `defaults.json` in its folder. It can default any setting except `flavor` and `update.version`.
+*   A flavor is read only from a folder that the settings or a variable names, or that a registered extension supplied, and never from the repository under review.
+
+#### How a review reaches a flavor
+
+All of this is **Proposed**, except where a point says otherwise.
+
+*   A review skill's first step calls one command: `gadfly method resolve --root <the plugin's folder>`. It is the only command that a review calls.
+*   With nothing on top of the default flavor, the command prints `flavor: default` and writes nothing. The review reads the plugin's folders as it does today.
+*   With a flavor on top, the command writes the `core/` tree in effect into one folder: the default's slot files and flow steps, with each override in place of the file that it replaces, and each added file in its slot folder. It prints that folder's path, the chain of flavors, the model that a flavor sets for a lens tier, and the lines that Coverage copies. The folder also holds a list of each slot's files, and a skill reads that list where it lists a folder today.
+*   The folder's name is a hash of its files and of each override's record, so the same chain gives the same folder. A folder that nobody has used for `flavors.keepDays`, seven by default, is removed at the next resolve.
+*   The folder is written ahead of time where that is possible: by `gadfly settings set flavor`, `gadfly extension sync`, `gadfly update` and `gadfly flavor resolve`, and by `gadfly sweep` before it launches a review. Those build it from the binary's own copy of `core/`. At a review, the command works out the name again from the plugin's files. When the two copies are the same, the folder is there already and nothing is written.
+*   When the folder is missing and cannot be written, the command stops with a fault that names `gadfly flavor resolve`. Codex's sandbox refuses a write outside the working folder, so a review there depends on the folder being written ahead of time.
+*   A skill binds two names at its first step. `<root>` is the plugin's folder, for the agent contracts, the runtime files and the scripts in `core/scripts/`. `<core>` is the folder that holds the review material: `<root>/core`, or the `core` folder that the command printed. Every read of a slot file or a flow step goes through `<core>`. The links between flow steps are relative, so they stay inside the folder that the review is reading.
+*   The routing script stays in the plugin and is handed `<core>/lenses`.
+*   A fault in a flavor exits 3 and names the file, and the review stops, as a review stops today for an overlay that fails its check.
+*   **Decided.** When `gadfly` cannot be reached, the skill reads the flavor's variable with one shell command, which the plan gives. If the variable names a flavor, the review stops, and the error prints the install command. If it is empty or not set, the review runs the default flavor alone, and Coverage says that gadfly was not found. If the harness refuses the read too, the review runs the default flavor alone, and Coverage says that the flavor was not resolved.
+*   Where gadfly itself starts a review, it passes the flavor on. `gadfly sweep` and `gadfly batch launch` set the flavor's variable for the agent, and put the binary's folder first on the agent's `PATH`, as the launch passes `LOUPE_HOME` today.
+*   Each review skill's `allowed-tools` names the resolve command, the one command that reads the variable, and reads of the resolved folder, so that a run with no one to approve can make those calls. A trial confirmed each for Claude Code: without the grant, such a run was refused both commands, and was refused a read of any folder outside its working folder. A second trial showed that the grant reaches a reviewer agent that the skill starts. Pi asks for no approval: a trial run made all three calls. Codex runs a command in its sandbox without asking.
+*   The resolved trees are always under `~/.local/state/gadfly/resolved/`, whatever `XDG_STATE_HOME` says, because a skill's grant has to name a fixed path.
+*   Where gadfly starts the review, the launch also adds `~/.local/state/gadfly/resolved`, the folder that holds every resolved folder, to the agent's command with `--add-dir`. That opens it to the whole session and to the reviewer agents that the skill starts.
+*   `gadfly-review-local`, `gadfly-review-pr` and `gadfly-review-repo` need the binary only for a flavor on top. `gadfly-pr-feedback` and `gadfly-pr-description` never call it. `gadfly-review-batch` and `gadfly-pr-queue` need it, because their scripts become Go. Their first step stops with the install command when `gadfly` is not on `PATH`.
+
+#### The commands that a person calls
+
+All of this is **Proposed**.
+
+*   `gadfly flavor` prints the chain in effect.
+*   `gadfly flavor resolve` writes the resolved folder ahead of time.
+*   `gadfly flavor check` checks every record, parent and `supports` field, and names each override that is behind. For each one it shows how the default file changed between the recorded version and the binary's version. It fetches the older file from the repository at that version's tag, through `gh`. When it cannot, it says so, names both versions, and shows the override beside the present file. `gadfly doctor` runs the check.
+*   `gadfly flavor keep <file>` records that the flavor's maintainer compared the file with the new parent and keeps it. It writes the new hash and version to the override's frontmatter. It is run in the flavor's source, and it refuses a folder that an extension supplied.
+
+#### What this changes in the review method
+
+All of this is **Proposed**.
+
+*   No lens, checklist or recon file is edited. The flow steps and the three review skills change in one way: each `<root>/core/` becomes `<core>/`, except where it names a script.
+*   Each review skill's first step gains one sentence, which binds `<core>` as `core/references/slots.md` says. That file holds the procedure.
+*   Coverage copies the lines that the command printed, where it writes `overlay: none` today. The first of them starts with `flavor:`.
+*   These texts are part of the method, so the release gate asks for a recorded bench pass before a release. The bench runs the default flavor, which is the path that a review takes today.
+*   The bench MUST set the flavor's variable to empty, which turns off whatever sits on top, whatever the settings say. It needs no binary.
+
+#### What the fork carries, and where each piece goes
+
+All of this is **Proposed**.
+
+| Fork piece | Where it goes |
+|---|---|
+| The overlay's checklists, grounding step and label table | The organization's flavor folder, which its own tool supplies as a registered extension. One line of its top file changes. |
+| The hook that sets the overlay, the clone folders and `PR_QUEUE_BIN` | The settings and the flavor's defaults carry the first two. The third is not needed. The organization's managed settings keep `GADFLY_CLONE_ROOT` for `gadfly-review-pr`. |
+| The hook that installs loupe | `gadfly doctor --fix`. |
+| The hook that blocks writes to GitHub | The public plugin, on by default, for Claude Code. |
+| The hook that asks for a review before a pull request | The organization's own managed settings, which can carry a hook. |
+| The edit that makes one lens's model a choice | The `lensModels` default in the organization's flavor. |
+| The edit that hides lock files from git | This repository's launch script first, as its own commit, and then the Go launch code. |
+| The three skills | This repository. They are in the stack already. |
+| The rewritten skill prefix | `gadfly bot update` rewrites each automation's prompt. A soul that names the fork's plugin is the owner's to edit. |
+
+### Extensions
+
+*   **Decided.** gadfly has an extension API. An extension is a program that is registered by running `gadfly extension add` on the machine. A person runs it, or the setup of a tool that the person ran.
+*   **Decided.** In the first version an extension can do three things: supply a flavor, add checks to `gadfly doctor`, and add its own commands under `gadfly`.
+
+The rest of this subsection is **Proposed**.
+
+*   **Registration.** `gadfly extension add <name> -- <program> [arguments]` records the program and its arguments in `extensions.json`, beside the settings file. Only this command and `gadfly extension remove <name>` write that file. `gadfly extension list` prints it.
+*   **What gadfly will run.** gadfly runs a program only when it is in that file. The file is read only from the user's configuration folder, so a repository under review cannot register anything.
+*   **The calls.** gadfly starts the program with one more argument, the name of the call. The program prints one JSON object and exits 0. The plan gives each object's fields.
+
+| Call | What the extension prints | When gadfly makes it |
+|---|---|---|
+| `describe` | Its name, its own version, the version of the API that it answers (`1`), which of the three things it provides, and the name and one-line summary of each command | On `add`, and before every other call |
+| `flavor` | The path of a folder that holds its flavor, which it brings up to date first | On `add`, on `gadfly extension sync`, on `gadfly update`, and at the times that `extensions.syncOn` names |
+| `checks` | A list of checks, each with an id, a summary, whether it passed, and an `error` and a `fix` line when it did not | On `gadfly doctor` |
+| `run <command> [arguments]` | Whatever the command prints. gadfly hands input and output through unchanged and returns the command's exit status. | On `gadfly extension run <name> <command>` |
+
+*   **What an extension's flavor is.** A folder with the layout of the Flavors subsection. It sits on top of the default flavor, as every flavor does. gadfly reads it as it reads any flavor.
+*   **When the flavor is refreshed.** **Decided.** gadfly always asks on `add`, on `gadfly extension sync` and on `gadfly update`. An organization's tool can run `gadfly extension sync` whenever it updates itself, and it is the one program that knows when its flavor changed. The setting `extensions.syncOn` adds more times, and holds any of three words:
+    *   `precheck`, the default. The daily precheck, `gadfly update --check`, asks first. It runs on each day of the daily schedule and starts no agent, so on a machine that has the bot the flavor is as old as the last such day.
+    *   `sweep`. `gadfly sweep` asks before it plans.
+    *   `review`. The resolve command asks at a review's first step, when the last answer is older than `extensions.reviewMaxAgeHours`.
+*   **A failed refresh never stops anything.** gadfly keeps the folder of the last good answer. It records the failure, which `gadfly doctor` and Coverage show. A failed refresh does not change a precheck's exit status.
+*   **Not during a review, by default.** A review reads the folder that the last `flavor` call returned, and Coverage names the time of that call. With `review` in the setting, a review does call the extension and waits for it, up to the call's time limit. Codex's sandbox refuses the write that a refresh needs, so on Codex that setting only adds the failure line.
+*   **Where an extension's commands sit.** `gadfly extension run <name> <command>` always works. `gadfly <name> <command>` is a shortcut while no built-in command has that name. A built-in wins. `gadfly doctor` and `gadfly extension list` name each extension whose shortcut a built-in has taken.
+*   **Limits.** An extension whose API version gadfly does not know is a fault. Each call but `run` has a time limit, which is a setting, and a call that runs past it counts as a failed call. `gadfly doctor` lists each extension and whether it answers.
+
+## Alternatives Considered
+
+Each entry gives the trade-off that decided it. "Rejected by author" marks a choice that the author made. Entries that answer one question are grouped in a table.
+
+#### Alternative A: Name the binary `gadfly-cli`
+
+*   **Pros**: `gadfly` already names the plugin, the marketplace and the skill prefix, and a second name would keep the binary apart from them.
+*   **Cons**: Every prompt, automation, skill step and document would carry the longer name.
+*   **Reason for Rejection**: Rejected by author: the binary and the plugin are released as one thing under one version, so one name fits both, and the short name is the one that people type.
+
+#### Alternative B: Keep the fork, with a wider overlay
+
+*   **Pros**: No new mechanism. The fork works today.
+*   **Cons**: A three-way merge at each upstream release, and two packages to keep in step.
+*   **Reason for Rejection**: Rejected by author: every fix reaches the fork's users late and by hand, and each new team would need a fork of its own.
+
+#### Alternative C: Keep some or all of the scripts, and have the binary run them
+
+| Option | Pros | Cons | Reason for rejection |
+|---|---|---|---|
+| The binary finds the plugin's scripts and starts them | No behaviour is rewritten, and the scripts' tests stay. | Node, zsh and `jq` stay requirements. Finding the scripts depends on each harness's cache layout, which is Problem 1. | Rejected by author: the binary would not have a stable address for its own code. |
+| The binary embeds every script and runs it unchanged | The sweep works from the first release. | A second copy of each script on the machine. Node stays a requirement, and each start costs about 36 ms. | Rejected by author: a binary that needs Node on every machine is not one install. |
+| Only the launch script stays zsh, as text inside the binary | The tested script runs byte for byte, which a trial confirmed. The steps for an untrusted pull request are not rewritten. | zsh and `jq` stay requirements of the batch skill. The binary holds two languages. | Rejected by author: one language in the binary and no zsh or `jq` on the machine. Tests on real `git` and two attended launches answer the risk of the rewrite. |
+
+#### Alternative D: Leave the batch and queue commands out of this design
+
+*   **Pros**: No code that removes a worktree or a branch is rewritten early.
+*   **Cons**: Problems 1 and 2 are about the sweep, and both would stay.
+*   **Reason for Rejection**: Rejected by author, who first chose this in the brainstorm and then reversed it: a binary without the sweep would leave the two problems that started the work.
+
+#### Alternative E: urfave/cli as the command framework
+
+*   **Pros**: Smaller, with almost no requirements of its own.
+*   **Cons**: loupe's command code and the tests of its commands use cobra. A second framework would mean two ways of writing a command across two tools with the same maintainers.
+*   **Reason for Rejection**: Rejected by author: with one framework, command code and its tests can be copied from loupe.
+
+#### Alternative F: viper for the settings
+
+*   **Pros**: It merges flags, variables and files with no new code.
+*   **Cons**: It writes back the merged result of every source, and it reports no source for a value.
+*   **Reason for Rejection**: Rejected by author: one `set` would copy the defaults and the variables into the user's file, and `gadfly settings` has to say where each value came from.
+
+#### Alternative G: An environment variable that names a command to run for extra context
+
+*   **Pros**: One variable, which Claude Code's managed settings can set for an organization.
+*   **Cons**: The variable reaches only what Claude Code starts. It runs a program with no act of registration.
+*   **Reason for Rejection**: Rejected by author: a program that a variable names can be set by anything that can set a variable, and a registered extension cannot.
+
+#### Alternative H: Other ways to deliver an update
+
+| Option | Pros | Cons | Reason for rejection |
+|---|---|---|---|
+| A person runs every update | No release reaches a machine unseen. | A team's machines each wait for a person, and the bot's steps stay old until then. | Rejected by author, who first chose this and then reversed it: the automation is off until its owner turns it on, and the `update.version` setting holds a machine at a release. |
+| A list of held releases, or a wait of some days before an unattended install | A bad release could be stopped without a new release. | A second record of which release is current, which someone has to keep. Fixes arrive later. | Rejected by author: the new binary is run before the swap and the previous one is kept, and the rest of the risk is accepted (see Risks and Limits). |
+
+#### Alternative I: Flavors that cannot replace, or that replace with no record
+
+| Option | Pros | Cons | Reason for rejection |
+|---|---|---|---|
+| Review material that only adds | It is today's rule. No copy of a default file can go stale. | A team that needs a default lens changed has a fork as its only route. | Rejected by author: that route is the fork that this design removes. |
+| An optional record of the replaced file | Less to write for a team that overrides one file. | Without the record, gadfly cannot say that the file has changed. | Rejected by author: an override with no record is a fork of one file that nobody is told about. |
+
+#### Alternative J: Other ways to arrange flavors
+
+| Option | Pros | Cons | Reason for rejection |
+|---|---|---|---|
+| A stack of flavors that the user's settings list | A person composes any set of flavors. | The order lives on each machine. | Rejected by author: two machines with the same flavors could review differently. A flavor that names its parent gives one order everywhere. |
+| A parent found by place, with a child's folder inside its parent's | No field to write. | It works only inside one owner's folder. | Rejected by author: an organization's tool replaces its folder whole, which would remove a team's child flavor. |
+
+#### Alternative K: Keep the word "overlay" for the whole concept
+
+*   **Pros**: The variable, the top file and the Coverage line of every review already use it.
+*   **Cons**: It names a folder that is laid over the core, and not a set with a parent and a place in a hierarchy.
+*   **Reason for Rejection**: Rejected by author: one word for the concept, with the old names still accepted so that an overlay that exists keeps working.
+
+#### Alternative L: A design for the commands only
+
+*   **Pros**: A shorter design that can be finished and built sooner.
+*   **Cons**: The settings, the way a review finds a flavor, and the launch that passes the flavor on are shared by the commands and the flavors.
+*   **Reason for Rejection**: Rejected by author: a design of the commands alone would fix those three shapes before the flavor's needs were known.
+
+#### Alternative M: Other ways for a review to reach a flavor
+
+| Option | Pros | Cons | Reason for rejection |
+|---|---|---|---|
+| A generated copy of the plugin, installed in each harness | No skill text changes. A review needs no binary. | Every change to a flavor needs the copy installed again, and a running session keeps the old one. A flavor could remove the rule that a reviewer is read-only. | Rejected by author: a flavor must not be able to change a skill or an agent contract. |
+| Patch the overridden files inside each harness's plugin cache | No skill text changes, and no second copy. | A harness that refreshes its cache undoes the patch with no message. Three harnesses have three layouts. | Rejected by author: a review could lose a flavor with no sign. |
+| The binary writes the folder ahead of time, and no skill calls it | No command runs during a review. | The folder is as old as the last time something resolved it, and a review cannot tell. | Rejected by author: the skills ask the binary, so the folder is resolved at the review. |
+| The variable alone names the flavor, with no `flavor` setting | With the variable empty, a review calls no command. | A flavor chosen with `gadfly settings`, or supplied by an extension, would have to be copied by hand into each harness's settings. | Rejected by author: that is the setup on each machine that G4 removes. |
+| A call to the binary before every read of a slot or a flow step | Each call only reads. | A missed call reads the default file with no error, while Coverage reports the override. | Not adopted: it was the first form of this design, and a trial showed that one resolved folder removes the fault. |
+
+#### Alternative N: Other answers when the binary cannot be reached
+
+| Option | Pros | Cons | Reason for rejection |
+|---|---|---|---|
+| Every review skill needs the binary | One path through each skill. | A person who installs the plugin alone cannot run a review. | Rejected by author: the default flavor is complete in this repository and must work alone. |
+| With a flavor set, run the default flavor alone | A review never stops for a missing program. | A team's flavor is skipped with no error. | Rejected by author: every user of the fork would be in this position on the day of the switch. |
+| With a flavor set, the skill reads the flavor's folder itself | A plain flavor works without the binary. | The skill keeps two ways of finding material. | Rejected by author: a flavor with an override would be read wrongly by the second way. |
+
+#### Alternative O: A precheck that skips the run on a fault
+
+| Option | Pros | Cons | Reason for rejection |
+|---|---|---|---|
+| Skip at once | A fault costs no model turn. | A fault looks the same as an idle hour. | Rejected by author: an expired login could stop every sweep for days with no message. |
+| Let the same fault through once a day, and skip the other hours | A lasting fault costs one turn a day. | A precheck that is only slow drops the sweep to once a day. The rule needs a meaning for "the same fault" and for "a day". | Not adopted: it was the first form of this design, and it takes back the author's rule from the second hour. |
+
+#### Alternative P: Two versions, one for the binary and one for the plugin
+
+*   **Pros**: A fix to the binary ships when it is ready, whatever the state of the bench.
+*   **Cons**: Every pair of versions raises the question of whether they work together, and the plugin would have to state the oldest binary that it accepts.
+*   **Reason for Rejection**: Rejected by author: with one version the question has one answer for each release, and the resolve command checks it at each review.
+
+#### Alternative Q: Other shapes for an extension
+
+| Option | Pros | Cons | Reason for rejection |
+|---|---|---|---|
+| An extension that answers a review's calls itself | An answer can be computed at the moment of the review. | gadfly cannot check what a program returns. A slow extension would stop every review. | Rejected by author: an override's record would depend on the extension. |
+| An extension that only supplies a flavor | The smallest contract: two calls. | An organization's own checks and commands would stay outside gadfly. | Rejected by author: the organization's tool already has checks that belong in `gadfly doctor`. |
+
+#### Alternative R: The bot's text as a copy that gadfly rewrites
+
+*   **Pros**: A person who opens the automation in Orca sees the steps.
+*   **Cons**: gadfly would have to find its own parts inside a soul file that the bot's model also rewrites, and keep a hash and a stored copy of each part.
+*   **Reason for Rejection**: Rejected by author: a prompt that points at the binary leaves two short strings to keep in step, and not the steps themselves.
+
+#### Alternative S: `gadfly doctor` with nobody watching
+
+The brainstorm's review advised against both. The author did not rule on them, and the design follows the advice.
+
+| Option | Pros | Cons | Reason for rejection |
+|---|---|---|---|
+| `gadfly doctor` as an Orca precheck | A broken machine would start no agent. | Any failure of a precheck is recorded as a skip. | Not adopted: the skip hides the fault that `doctor` exists to show. |
+| `doctor --fix` with no terminal attached | A machine could repair itself. | loupe's installer changes plugin settings in three harnesses. | Not adopted: an install that stops halfway with nobody watching leaves a machine that nobody knows is broken. |
+
+## Risks and Limits
+
+Each entry names what can go wrong, and what limits it. "Accepted" means that the design does nothing more.
+
+**The update**
+
+*   **A release with a defect reaches every machine that turned the daily automation on, on its next scheduled day.** The new binary is run before the swap, the previous one is kept and put back when the installed one fails, and `update.version` holds a machine at a release. A defect that those runs do not show is accepted. Its fix is a new release, which waits for a bench run while `main` holds a method change that no pass covers.
+*   **The checks show less than where a release came from.** The checksum shows that the download is whole. The Developer ID covers macOS only. No release has an attestation while the repository is private. The plugin is not verified, because each harness installs it from a git tag with its own command. Accepted, with the rule that a machine which has seen an attestation refuses a release without one.
+*   **No rollback reaches before the first release that carries an archive.** Before that release, the earlier plugin is installed with the harness commands in `docs/install.md`.
+
+**The sweep and the bot**
+
+*   **A `gadfly` that Orca cannot find skips every run, with no message.** `gadfly bot setup` writes the binary's full path into each precheck, and `gadfly bot status` counts the skipped runs. A binary that is moved afterwards is skipped until `gadfly bot update` runs. Accepted.
+*   **A precheck that cannot find `orca` lets every hour run.** In a trial, the `PATH` that Orca gave a precheck did not hold `orca`. `gadfly bot setup` records where the programs are, and the precheck looks there. If a program moves afterwards, each sweep hour starts an agent, as it does today, until `gadfly bot update` runs. `gadfly bot status` names the program. Accepted.
+*   **A fault costs a model turn each sweep hour while it lasts.** That is what every hour costs today. Accepted.
+*   **A precheck that runs out of time lets a run go ahead that may find nothing.** The parts of the precheck took about 15 seconds on a queue of 47 pull requests, against a default limit of 45. The whole command is timed in the sweep stage.
+*   **The two faster ways to check can skip an hour that had work.** `sweep.checkChangedOnly` and `sweep.checkLightQuery` each trust a smaller question than the sweep asks. Both are off by default, and each falls back to the full check when its answer is not certain. A person who turns one on accepts the rest.
+*   **An hour whose sweep would only report is skipped.** That is an hour where unread reviews hold the sweep back. `gadfly queue report` shows the queue on request. Accepted.
+*   **gadfly cannot make the bot.** Orca lets only a bot's own chat propose a new one. The owner makes the bot by hand, with the values that `gadfly bot print setup` gives, and `gadfly bot setup` adopts it.
+*   **A bot whose session cannot reach the binary has no steps.** The sweep could not run there either. The bot says so in its chat.
+
+**The launch code**
+
+*   **The Go launch code rewrites the steps that guard an untrusted pull request.** Git hooks are turned off by one option on the command that moves the tree to the pull request's head. A trial showed what each mistake does: git refuses the option in the wrong place and moves nothing, but a launch that leaves the option out runs the hooks and reports no error. The tests run the real path on real `git` with planted hooks, and a person attends one real launch of each kind before the stage lands. What Orca itself does is first seen in those launches.
+*   **The terminal's command is shell text.** One function quotes every value, and a test runs the result in three shells with hostile values.
+*   **The port keeps two faults that were read in the scripts and not run.** The launch can exit after the agent has started, and a nudge that was sent can go unrecorded. See Future Improvements.
+
+**Flavors and extensions**
+
+*   **A flavor can be skipped with only a line in Coverage.** One case is a person's own session where only the settings name the flavor and the binary cannot be reached. The other is a run that refuses both the call and the read of the variable. Every review that gadfly starts gets the flavor from the launch. Accepted.
+*   **A flavor can replace any flow step, the verification panel's included.** Coverage names each replaced file, so a reader of the review sees it. No bench run measures a flavor. Accepted by the author.
+*   **A review on Codex cannot write the resolved folder.** Its sandbox refuses a write outside the working folder. The folder is written ahead of time, and a review that finds it missing stops with the command that writes it. Two real runs in Codex confirmed the sandbox's behaviour.
+*   **The trials of approvals used small models and one version of each harness.** In Claude Code, a skill's grant opened the two commands and the resolved folder to the session and to an agent that it starts. That version had no tool for listing a folder, so the resolved folder carries its own list of files.
+*   **An override is kept against one release.** A machine on another release reports it as behind when that release's file differs.
+*   **The binary and the plugin can differ on a machine.** A harness's marketplace can update the plugin alone, a plugin install can fail for one harness, and a session can be older than an update. The resolve command warns at each review and stops when the major versions differ.
+*   **An extension is a program with the user's rights.** Registering one is an act of trust in whoever wrote it. gadfly runs only a registered program, gives each call a time limit, and makes no call during a review unless `extensions.syncOn` holds `review`. Accepted.
+*   **With `review` in `extensions.syncOn`, a review waits for the extension.** A slow extension delays every review by up to the call's time limit. The setting is off by default.
+*   **The extension API is designed against one extension.** Each change to a call needs a new API version.
+*   **Codex takes no model for one lens tier from a flavor.** Its launcher reads its own table.
+
+**The package**
+
+*   **The hook that blocks writes to GitHub covers Claude Code only.** Codex and Pi have no such hook. When the hook cannot run, it says so and allows the call. It reads the command's text, so it does not see a command that is built from a variable or handed to `bash -c` or `xargs`, and it covers the `gh` command groups that the plan lists and no others.
+*   **Two limits of today's scripts stay.** The queue stops when one search returns more than 100 results, and a plan stops at 1,000 open pull requests. The scripts' contracts describe both.
+*   **The side-by-side dry run rewrites plan files that a real sweep reads.** Accepted for the comparison of CUJ 8.
+
+--------------------------------------------------------------------------------
+
+## Non-Functional Requirements
+
+### Security and privacy
+
+*   **No shell parses a command line that gadfly builds,** except the terminal's command, which "Calls to other programs" describes.
+*   **Nothing is read from the repository under review.** The settings file, `extensions.json` and a flavor are read from the user's configuration folder, from a folder that the settings or a variable name, or from a folder that a registered extension returned.
+*   **As an extension, gadfly runs only a program that `gadfly extension add` recorded.**
+*   **An update MUST pass the three checks** of the `gadfly update` subsection.
+*   **The signing secrets MUST exist only in the `release` environment** of the release workflow, so that a build of a branch cannot read them.
+*   **No organization's name in this repository, beside the project's own.** A flavor, an extension and the settings carry what belongs to one organization. The Go code and its fixtures use the names `acme` and `octo-`, as the queue skill's fixtures do.
+*   **A review posts nothing.** The plugin MUST ship the hook that stops a reviewer agent from writing to GitHub. The plan gives its rules.
+
+### Performance
+
+*   `gadfly sweep --check` gives up after `sweep.checkSeconds` and exits 0. It stops at the first work that it finds, and looks up pull requests several at a time. On the measured queue that puts the slowest case near 16 seconds.
+*   An hour with nothing to do spends no model turn (G2).
+*   A review makes one call to `gadfly`, at its first step, with or without a flavor on top. The call starts no other program, unless `extensions.syncOn` holds `review`, when it can wait for the extension. Otherwise, for a chain of three flavors it MUST return within one second. A trial resolved 57 files in about 10 ms.
+*   The check for a newer release runs at most once in `update.noticeHours`, 24 by default. It runs after the command's own output, with the limit of `update.noticeSeconds`, two by default, and prints nothing when it fails.
+
+### Rollout and rollback
+
+*   **Each stage lands when it passes,** as the Delivery subsection says. A ported command lands only after its comparison.
+*   **The first install** is one command, which needs `gh`: `gh release download --repo secondshift-labs/gadfly --pattern install.sh --output - | sh`. Skills print it when they stop for a missing binary.
+*   **A machine that uses an overlay today needs the binary before it takes the plugin of the flavor stage.** Without the binary, a review on that machine stops and prints the install command. A plugin that is updated through a harness's marketplace alone gets no binary.
+*   **The two versions MUST NOT run a real sweep on one machine.**
+*   **Rollback of a release.** Set `update.version` to an earlier release that carries an archive, and run `gadfly update`. It installs the binary and the plugin at that tag.
+
+--------------------------------------------------------------------------------
+
+### Additional Resources
+
+*   The two concepts briefs of the brainstorm, and the reports of the review of this design's first form. They are local working files and are not committed.
+*   loupe, the sibling CLI that this design copies its build and release from: the repository `secondshift-labs/loupe` at the tag `v0.26.0`. The plan states each value that it takes from there.
+*   This repository's [AGENTS.md](../../AGENTS.md), [docs/overlays.md](../overlays.md), [docs/releasing.md](../releasing.md), [docs/install.md](../install.md) and [bench/README.md](../../bench/README.md).
+*   The contracts of the code that becomes Go: [the batch modules](../../skills/gadfly-review-batch/scripts/lib/EGM.md), [the batch scripts](../../skills/gadfly-review-batch/scripts/EGM.md) and [the queue scripts](../../skills/gadfly-pr-queue/scripts/EGM.md).
+*   Orca's own description of its commands, which `orca agent-context --json` prints, and the help of `orca automations create` and `orca bot create`.
+*   GitHub's documentation on which plans offer artifact attestations to a private repository: [GitHub security features](https://docs.github.com/en/code-security/getting-started/github-security-features).
+
+**Trials behind this design.** Seventeen throwaway trials ran before this form of the design was written. Their code is not kept. The first five ran none of the real `orca`, `gh`, `claude` or `loupe`. The others ran real programs: `claude` and Pi with no one to approve, on small models; reads of the queue and of Orca's lists; two throwaway Orca automations, which were removed, and of which one ran once and was stopped by its precheck before any agent started; a throwaway plugin with a stand-in for `gh`; and the gadfly plugin installed into Codex and Pi from a checkout and removed.
+
+| What was tried | Result |
+|---|---|
+| The launch script from Go, as zsh text run with `zsh -c` | The same output as the script in 17 of 17 dry-run cases. 86 ms a run, of which four `jq` starts take about 60 ms. |
+| The launch script as a Go port, dry-run path only | The same output in 28 of 29 cases. 15 ms a run. A Go function that wraps a value in single quotes passed every tested value through zsh, bash and `sh`. zsh's own quoting cannot be copied byte for byte for all non-ASCII text. |
+| Node logic against a Go port, 160 cases | 158 results byte-identical. Start with the code loaded: 2.8 ms against 36.3 ms. One pass: 31 million instructions against 476 million, and 3.4 MB against 19.7 MB at peak. Two thousand passes in one process: 1.0 s against 2.6 s. |
+| One resolved folder for a flavor | The routing script saw an added lens and an overriding lens, and not the replaced one. All 16 relative links in `core/references/` stay inside `core/`. A changed parent file was reported. About 10 ms for 57 files. |
+| Bare start of a process | An empty Go binary 2.4 ms, `zsh -c` 4.2 ms, Node 28.6 ms. |
+| `allowed-tools` in a Claude Code run with no one to approve | Without the skill's grant, both of a review's calls were denied. With it, both ran. The rule for the read of the variable had to be the exact text of the command. |
+| Reads outside the working folder, in a Claude Code run with no one to approve | Refused by default, for a folder under the home folder and for a plugin's own folder that was loaded from a path. Allowed with a `Read` rule in the skill's `allowed-tools`, and with `--add-dir`. |
+| The git option that turns hooks off | Before the subcommand, no hook ran. After it, git refused the command and moved nothing. Left out, the hooks ran with no error. Hooks also run when a worktree is created at the base. A `git checkout` of one file runs the `post-checkout` hook, and marking a file does not. |
+| GitHub's answer for the attestations of a digest, on this repository | 404, which is its answer for none. |
+| The precheck's calls on a real queue of 47 pull requests | The queue 11 to 14 s, Orca's lists 0.3 s, one pull-request lookup 0.45 s. |
+| A skill's grant and an agent that the skill starts, in Claude Code | The agent's read of the granted folder succeeded. With no grant it was refused, and `--add-dir` also opened it. That run had no tool for listing a folder. |
+| The hook that blocks writes to GitHub, in a reviewer agent of a throwaway plugin, with a stand-in for `gh` | Inside the agent, `gh pr comment` was denied and `gh pr view` ran. The hook's input named the agent as `<plugin>:reviewer`. In the main session the input had no such field, and the same write ran. The `verifier` and `codebase-reviewer` names and the hook's other rules were not tried. |
+| An Orca automation, edited | Created turned off with `--disabled`. An edit of the prompt and the precheck left the schedule, the state and the time zone as they were, and reset the precheck's time limit to 60 seconds. |
+| What Orca gives a precheck | The bot's folder as the working folder, and a command with arguments ran as written. The `PATH` held `gh`, `git` and `claude`, and did not hold `orca`. The run that the precheck stopped has the status `skipped_precheck` and the error "Precheck exited with code 1." |
+| A bot offered to Orca from a terminal | Refused, from a plain terminal and from an Orca agent's terminal, with "Run this from a bot's chat." |
+| Codex 0.171.0, its sandbox alone and two real runs | A command ran a program on `PATH` and read a folder outside the working folder. A run with no one to approve asks for no approval, and its sandbox is read-only unless told otherwise, so every write was refused. In the workspace mode a write to the working folder and to the temporary folder was allowed, and a write under `~/.local/state` was refused until the folder was added with `--add-dir`. `codex plugin list --json` gives each plugin's `version`. |
+| Pi 1.6.0, one run with no one to approve | It ran the resolve command, read the variable and read a folder outside the working folder, with no approval asked. `pi list` prints a package's source, which holds the tag. |
+
+The machine was busy during the timed runs, so wall times carry noise. A real launch takes seconds in `git`, the repository's setup and Orca, which no trial measured.
+
+### Future Improvements
+
+*   **Fix the two faults that the port keeps,** each with its own test, after the batch stage lands.
+*   **Have the release gate read `hooks/`.** The hook runs inside every reviewer agent, and a change to it needs no bench pass today.
+*   **Leave the three pull-request skills out of the release gate,** as it leaves the batch skill out. The bench never runs `gadfly-pr-queue`, `gadfly-pr-feedback` or `gadfly-pr-description`.
+*   **Have `gadfly-review-pr` ask the binary for the clone folders,** so that the `cloneRoots` setting reaches it.
+*   **A check for known vulnerabilities** in the Go dependencies, as loupe runs each week.
+*   **A flavor that adds a skill,** and a second flavor that gadfly ships.
+*   **A batch that launches Codex or Pi agents.** Orca can run both, and the launch code starts `claude` today.
+*   **A bench run of a flavor,** once the bench is something that others can run.
+*   **The audit for a public repository.**
+
+--------------------------------------------------------------------------------
+
+## Detailed Implementation Plan
+
+The work is eight stages. Each stage is one pull request in the stack, on top of the pull request that holds this design. These rules hold for every stage:
+
+*   The Go module is `github.com/secondshift-labs/gadfly`, on Go 1.27.4. It needs cobra 1.10.2, `golang.org/x/term` 0.48.0 and `golang.org/x/sys` 0.50.0, which are loupe's versions, and nothing else outside the standard library.
+*   Each Go file that holds logic has a test file beside it, with the same name and the ending `_test.go`. `cmd/gadfly/main.go` and a program under `testdata/` have none. Each stage ends with the cases that its tests MUST hold.
+*   Each new code folder gets an `EGM.md` contract in the stage that creates it. A stage that changes what a folder offers updates that folder's contract.
+*   A stage that deletes or moves a file that this design links to changes the link in the same commit.
+*   `mise run check` MUST pass at each commit, and each commit subject is a Conventional Commit.
+*   Text differences are printed by `git diff --no-index`.
+*   Each new command's output is written down in `docs/cli.md` in the stage that adds the command, and a test holds one recorded example of it.
+*   A stage that adds or changes a row of the checks table changes the Requirements table of `docs/install.md` in the same commit, because the test of entry 13 compares the two.
+
+### The settings keys
+
+Each key's default is the value that the design or the script has today.
+
+| Key | Type | Check | Variable | Default |
+|---|---|---|---|---|
+| `flavor` | text | a folder that exists, or `extension:<name>` | `GADFLY_FLAVOR`, then `GADFLY_OVERLAY` | none: the default flavor alone |
+| `cloneRoots` | list of text | none; a relative entry is taken as the script takes it | `GADFLY_CLONE_ROOT`, separated by colons, then `REVIEW_BATCH_CLONE_ROOT` | none |
+| `orgs` | list of text | each matches the login pattern of the queue script | `GITHUB_ORGS`, separated by spaces | none |
+| `lensModels` | object: harness, then tier, then model | harness is `claude` or `pi`; tier is `default` or `second-opinion` | none | none: each harness's own table |
+| `batch.max` | whole number | at least 1 | none | 4 |
+| `batch.reviewCommand` | text | not empty | `REVIEW_BATCH_REVIEW_CMD` | `/gadfly:gadfly-review-pr` |
+| `batch.loupeCommands` | list of text | none | `REVIEW_BATCH_LOUPE_CMDS`, separated by commas | the two forms of the default review command |
+| `batch.ticketProjects` | list of text | each is made upper-case | `REVIEW_BATCH_TICKET_PROJECTS`, separated by spaces or commas | none |
+| `batch.confirmSeconds` | number, which can be a fraction | above 0 | `REVIEW_BATCH_CONFIRM_S` | 600 |
+| `batch.orcaSeconds` | number, which can be a fraction | above 0 | `REVIEW_BATCH_ORCA_TIMEOUT_S` | 60 |
+| `batch.closeGraceSeconds` | number, which can be a fraction | above 0 | `REVIEW_BATCH_CLOSE_GRACE_S` | 60 |
+| `batch.closeDeadlineSeconds` | number, which can be a fraction | above 0 | `REVIEW_BATCH_CLOSE_DEADLINE_S` | 1800 |
+| `batch.startGraceSeconds` | number, which can be a fraction | above 0 | none | 180 |
+| `batch.deadlineSeconds` | number, which can be a fraction | above 0 | none | 3600 |
+| `batch.cleanupIdleSeconds` | number, which can be a fraction | above 0 | none | 3600 |
+| `batch.limitHoldSeconds` | number, which can be a fraction | above 0 | none | 18000 |
+| `sweep.checkSeconds` | whole number | below `bot.precheckSeconds` | none | 45 |
+| `sweep.checkParallel` | whole number | 1 to 16 | none | 6 |
+| `sweep.checkChangedOnly` | true or false | none | none | false |
+| `sweep.checkLightQuery` | true or false | none | none | false |
+| `bot.name` | text | not empty | none | `Gadfly Reviewer` |
+| `bot.project` | text | not empty | none | `code-reviews` |
+| `bot.projectFolder` | text | a folder | none | `~/orca/projects` |
+| `bot.sweepName` | text | not empty | none | `gadfly review sweep` |
+| `bot.dailyName` | text | not empty | none | `gadfly daily update` |
+| `bot.sweepSchedule` | text | five cron fields | none | `0 9-17 * * 1-5` |
+| `bot.dailySchedule` | text | five cron fields | none | `30 8 * * 1-5` |
+| `bot.precheckSeconds` | whole number | above `sweep.checkSeconds` and `update.checkSeconds` | none | 60 |
+| `bot.precheckPath` | list of text | each is a folder | none | none: the folders that `gadfly bot setup` recorded |
+| `bot.statusRuns` | whole number | at least 1 | none | 50 |
+| `update.version` | text | `X.Y.Z`, with or without a leading `v` | none | none: the latest release |
+| `update.notice` | true or false | none | none | true |
+| `update.noticeHours` | whole number | at least 1 | none | 24 |
+| `update.noticeSeconds` | whole number | at least 1 | none | 2 |
+| `update.lockWaitSeconds` | whole number | 0 or more | none | 60 |
+| `update.checkSeconds` | whole number | below `bot.precheckSeconds` | none | 45 |
+| `update.harnesses` | list of text | each is `claude`, `codex` or `pi` | none | each one on `PATH` |
+| `update.attestation` | text | `when-present` or `required` | none | `when-present` |
+| `flavors.keepDays` | whole number | at least 1 | none | 7 |
+| `extensions.syncOn` | list of text | each is `precheck`, `sweep` or `review` | none | `precheck` |
+| `extensions.reviewMaxAgeHours` | whole number | at least 1 | none | 24 |
+| `extensions.syncWarnDays` | whole number | at least 1 | none | 7 |
+| `extensions.describeSeconds` | whole number | at least 1 | none | 5 |
+| `extensions.checksSeconds` | whole number | at least 1 | none | 30 |
+| `extensions.flavorSeconds` | whole number | at least 1 | none | 120 |
+
+A flavor's `defaults.json` can set any key except `flavor` and `update.version`. Stage 2 creates the whole table. A value of the `lensModels` object is set one at a time, as `lensModels.<harness>.<tier>`. `set` and `unset` accept that path, though it is not a row of the table. `set` with a key and no value writes an empty list for a list key. A variable that is set and empty keeps the meaning that the script gives it. For three it is a value, and it wins over the file: the flavor's variable (the flavor is off), `REVIEW_BATCH_LOUPE_CMDS` (an empty list, so no review command counts as writing loupe runs) and `GADFLY_CLONE_ROOT` (no folder comes from the variable, and the older variable is not read). For every other variable it counts as not set, and the next source gives the value.
+
+### The files that gadfly keeps
+
+Each is one JSON object. Each but `settings.json` has a `version` key, which is 1. A binary ignores a key that it does not know, with a warning, so that an older binary can read a file that a newer one wrote.
+
+| File | Where | Keys |
+|---|---|---|
+| `settings.json` | the configuration folder | the settings keys above |
+| the batch's files | `/tmp` and the batch's state folder | the plan, `sweep-state.json`, `sweep.lock` and `close-session.log`, as the scripts keep them, with no `version` key. The state file gains the reviews that the sweep kept, and what it said today. |
+| `extensions.json` | the configuration folder | `extensions`: a list of objects with `name`, `program` and `args` |
+| `update.json` | the state folder | `attested` (true or false), `badTags` (a list), `checkedAt` (a time) and `latest` (a tag) |
+| `bot.json` | the state folder | `bot` (a name), `automations` (an object with the ids under `sweep` and `daily`) and `tools` (an object with the folder of each of `orca`, `gh`, `git` and `loupe` that was found) |
+| `extensions/<name>.json` | the state folder | `path`, `syncedAt`, `extensionVersion`, and `triedAt` and `lastError` for a refresh that failed |
+| `resolved/<id>/manifest.json` | `~/.local/state/gadfly/`, always | `id`, `chain` (a list of objects with `name` and `folder`), `files` (a list with `path`, `slot`, `from` and `sha256`) and `overrides` (a list with `path`, `flavor`, `replacesSha256`, `replacesVersion` and `behind`) |
+
+### The listed differences from the scripts
+
+| Where | The scripts | The Go version | Why |
+|---|---|---|---|
+| The launch, dry-run: the terminal's command | Values quoted by zsh with backslashes | Values in single quotes | One Go function, which every shell reads the same way |
+| The launch: a broken answer from Orca | A parse error from `jq` can reach stderr | No such line | The answer is parsed in Go |
+| The first line of each `preflight` | Holds `node <version>` | Holds `gadfly <version>` in that place | No Node |
+| The queue's `preflight` line | Ends "(from the GITHUB_ORGS env var)" | Ends with the source that supplied the value: "(from the GITHUB_ORGS env var)", "(from the settings file)" or "(from the flavor <name>)" | The value has three sources |
+| Help | `pr-queue` prints its header comment. `review-batch` has no help. | cobra prints help for `--help` | The framework prints it |
+| The sweep report: times | The machine's locale decides the form | `2006-01-02 15:04` in local time, with the zone's name | Locale output cannot be reproduced |
+| A prompt line cut inside an emoji | Half a character is printed | The cut falls before the emoji | A Go string holds whole characters |
+| The order of pull requests whose names hold non-ASCII text | Node's locale order | Order by code point | The port follows Node's order for ASCII text only |
+| Messages that quote the runtime's own error text | Node's wording | Go's wording | The text comes from the runtime |
+| The four messages that name `$GITHUB_ORGS` | Say to export the variable | Say to run `gadfly settings set orgs`, or to export the variable | The setting exists |
+| A `gh` call that fails in the queue | Differs by call, and was read in the script and never run | `gadfly queue` stops with status 1 and one `pr-queue:` line that holds `gh`'s message | The script's behaviour there is an accident of bash, and cannot be written down as a rule |
+| The message when the sweep's queue fails | Names `PR_QUEUE_BIN` and `pr-queue` | `review-batch: the queue failed: <its line>` | The queue is inside the binary |
+| Two cases of the `env` tests | Test `prQueueBin` | Dropped | The function is gone |
+| The launch script's own command line | `launch-tab` takes flags | None. `gadfly batch launch` calls the launch code directly | The launch code is no separate program |
+| A launch that fails | `review-batch: launch-tab failed for <ref> — Command failed: <the script's path and arguments>` | `review-batch: launch failed for <ref> — <the launch code's message>` | There is no child program to name |
+| Lines that only the scripts' own parts can print | `node not found`, `jq not found`, a missing classifier or formatter, `jq is required to read Orca's JSON`, and the two lines that the queue's filters add after a failure | None of them | Those parts are gone |
+
+These stay as the scripts have them. A missing or unknown verb of `gadfly batch` prints the `verbs:` line and exits 1. An unknown flag exits 1. Every flag of `review-batch` is accepted by every verb of `gadfly batch` but `close-session`, which refuses any argument, as the script does. `gadfly sweep` takes the same flags as `gadfly batch sweep`. The ported verbs do not use cobra's flag parsing. They use a port of the script's own, so that a form such as `--max=4` is refused as it is today, and the messages for a bad flag are the script's. `gadfly queue` keeps the script's usage too: no verb, `help` and `-h` print help and exit 0, and an unknown verb or a surplus argument prints the script's line and exits 1.
+
+The table covers the ports of stages 4 and 5. A later stage that changes a ported command says so in its own entry. Stage 7 does: it adds values to the terminal's command, and it changes the refusal for two repositories with one label.
+
+### Target Files to Create/Modify
+
+#### Stage 1: the skeleton and `gadfly doctor`
+
+1.  **`go.mod`, `go.sum`** (Create, Go module). The module path and the versions above.
+2.  **`cmd/gadfly/main.go`** (Create, entry point). It calls `cli.Execute` and exits with the status that comes back. It holds no logic, so that each command is tested through `internal/cli`.
+3.  **`internal/cli/root.go`** (Create, root command). `--version`, the help text, and the one place that turns an error's kind into exit status 1, 2 or 3. `version` is a package variable that the build sets from the tag. A build that does not set it prints `dev`. A second variable holds the plugin's version at build time, which is three numbers in every build. Every comparison of major versions uses that one.
+4.  **`internal/cli/errors.go`** (Create, error kinds). Three kinds: a failed check or a refusal (1), a usage error (2) and a fault (3). Each carries an `error:` line and an optional `fix:` line. New commands use it. Ported verbs keep the scripts' own prefixes.
+5.  **`internal/proc/proc.go`** (Create, process runner). The one package that starts a child process, always from an argument list. It has three ways to start one: capture stdout and stderr under a time limit; hand input and output through unchanged and return the status; and start detached, with its own environment and its output added to a log file. A `Runner` interface lets a test give recorded answers. `close-session`, the installers and an extension's commands need the second and third ways.
+6.  **`internal/testutil/standin/standin.go`** (Create, test helper). It writes small `sh` programs into a temporary folder and puts that folder first on `PATH`. Each stand-in answers by its arguments from a table that the test gives, which can hold a different answer for each call in turn. It records how it was called, and can run a command of its own, such as a real `git worktree add`. Each test chooses which programs it stands in for. `git` is never one of them.
+7.  **`internal/ghcli/ghcli.go`** (Create, `gh` wrapper). In this stage: `AuthStatus` (the login and the token's scopes), `Viewer` and `ReleaseDownload`. A function returns a fault when `gh` cannot be started, or fails in a way that the caller did not ask about. "Not logged in" is an answer of `AuthStatus`, and not a fault. Each later stage names the functions that it adds.
+8.  **`internal/orca/orca.go`, `internal/orca/schema.go`** (Create, Orca wrapper). The package holds every call to Orca. In this stage: `Status` and `AgentContext`. `schema.go` is a table of each Orca command and flag that the package uses. `Compare` returns the entries that Orca's own schema no longer has. That schema is one object whose `commands` list gives each command's name and its `flags`. It lists no output fields, so a field that is missing from an answer is found when the answer is parsed, as a fault that names the field.
+9.  **`internal/loupe/loupe.go`** (Create, loupe wrapper). `Version`, the constant `MinVersion` (`0.26.0`), and `Managed`, which reports that another tool installed loupe. Its rule is copied from loupe's `internal/cli/selfupdate.go`, lines 244 to 255 at `v0.26.0`: the resolved path lies under mise's installs folder, by either of the two folder names that mise uses.
+10. **`internal/doctor/checks.go`** (Create, the checks table). One row per check: an id, a summary, who needs it, the probe, and the `error:` and `fix:` text. `--for` takes a skill's name or `bot`. Another name is a usage error. The rows of this stage:
+
+    | Id | What it probes | Who needs it | The fix that it prints |
+    |---|---|---|---|
+    | `git` | `git --version` runs | every skill but `gadfly-pr-queue` | install git |
+    | `python3` | `python3 --version` runs | `gadfly-review-local` and `gadfly-review-pr`, for the routing script; `gadfly-review-repo` on Codex, where it can start `review-agent.py` | install Python 3 |
+    | `jq` | `jq --version` runs | the three review skills; the batch skill until stage 5; the queue skill until stage 4 | install `jq` |
+    | `bash` | `bash --version` runs | the batch skill, whose terminal runs a repository's setup with it; the queue skill until stage 4 | install bash |
+    | `gh` | `gh --version` runs | `gadfly-review-pr`, the batch and queue skills, `gadfly-pr-feedback`, `gadfly-pr-description` | install the GitHub CLI |
+    | `gh-login` | `gh auth status` shows a login with the `repo` and `read:org` scopes | the same | `gh auth login`, or `gh auth refresh -s repo,read:org` |
+    | `loupe` | `loupe --version --json` gives 0.26.0 or later, or `dev` | `gadfly-review-pr`, the batch skill | `gadfly doctor --fix`, or `loupe update` for an old one |
+    | `node` | `node --version` runs | the batch skill until stage 5; the queue skill until stage 4 | install Node |
+    | `zsh` | `zsh --version` runs | the batch skill until stage 5 | install zsh |
+    | `lsof` | `lsof -v` runs | the batch skill | install `lsof` |
+    | `mise` | reported as present or absent, and never a gap | the batch skill, which marks an untrusted pull request's mise config where mise exists | none |
+    | `claude` | `claude --version` runs | the batch skill, which starts `claude` in each terminal | install Claude Code |
+    | `orca` | `orca` is on `PATH` | the batch skill, `bot` | install Orca and put its CLI on `PATH` |
+    | `orca-runtime` | `orca status --json` reports the runtime as reachable | the same | `orca open` |
+    | `orca-schema` | `Compare` returns nothing | the same | update gadfly; the line names each entry that is gone |
+    | `plugin-version` | the gadfly plugin in each harness on `PATH` is at the binary's version: Claude Code from the `version` of the entry whose `id` is `gadfly@gadfly` in `claude plugin list --json`, Codex from the `version` of `gadfly@gadfly` in `codex plugin list --json`, and Pi from the tag in the source that `pi list` prints. Skipped for a build that is not a release. | every skill | the harness's own command from `docs/install.md`; from stage 3, `gadfly update --plugins` |
+
+    A build is a release when its version is three numbers and nothing else. The `build` task stamps what `git describe` prints, which starts with `v`, so a build from a clone is never taken for one.
+11. **`internal/doctor/doctor.go`** (Create). It runs the rows, keeps those that `--for <skill>` selects, and prints one line per row: the word `ok`, `gap`, `skip` or `note`, the id and the summary. The `mise` row prints `note`. A gap is followed by its two lines. It exits 0 with no gap and 1 with a gap. A program that is missing is a gap, and a row that depends on a row with a gap prints `skip`. It exits 3 only when a program that is present fails in a way that the row does not expect.
+12. **`internal/doctor/fix.go`** (Create). `--fix` installs loupe and nothing else. It needs a terminal on input and output. It refuses a loupe that `Managed` reports, and prints that tool's own command. It downloads `install.sh` and `checksums.txt` from loupe's latest release with `gh release download`, checks the first against the second, and starts `sh` with that file as its argument, with input and output handed through. loupe's installer also sets up loupe's own plugin in each harness, as it does for any install. Then `doctor` runs the checks again.
+13. **`internal/doctor/docs_test.go`** (Create, test). The Requirements section of `docs/install.md` becomes a table whose first column holds each row's id in a code span. The test reads that column and fails when the two sets of ids differ. This test keeps the table and the guide as one list.
+14. **`internal/cli/doctor.go`** (Create, command). `gadfly doctor [--fix] [--for <skill>]`.
+15. **`internal/cli/plugin_test.go`** (Create, test). It reads each `skills/*/SKILL.md`, each file in `core/references/` and each `harnesses/*/runtime.md`. For each code span or code line that starts with `gadfly `, the longest run of words that names a command in the tree MUST be at least `gadfly` and one command, and each `--flag` after it MUST exist on that command. The binary and the plugin carry one version, so a skill MUST NOT name a command that the binary lacks.
+16. **`.golangci.yml`** (Create, lint config). The linters `errcheck`, `govet`, `staticcheck`, `unused`, `ineffassign` and `misspell` (US), and the formatters `gofmt` and `goimports`, which is loupe's set.
+17. **`mise.toml`** (Modify). Tools: Go 1.27.4 and golangci-lint 2. An `[env]` entry puts `dist/` first on `PATH` inside the repository, so that `gadfly` is the build of this worktree. A `build` task writes `dist/gadfly` with two values: the version from `git describe --tags` (the tags here are lightweight, and plain `git describe` skips those), and the version in `package.json`, which is the plugin's. The `check` task gains `go vet ./...`, `golangci-lint run` and `go test ./...` after its present steps.
+18. **`.gitignore`** (Modify). Add `dist/`.
+19. **`.github/workflows/ci.yml`** (Create, workflow). On each pull request and each push to `main`, on `ubuntu-latest`: check out, install zsh, `jq` and `lsof` with `apt-get` (the tests need all three), set up mise, and run `mise run check`. Each action is pinned by commit, as the release workflow's is. Today the check runs only on an author's machine.
+20. **`docs/cli.md`** (Create, user guide). The reference for the commands: each command, its flags and its exit statuses. It starts with `doctor`, and each later stage adds its commands.
+21. **`docs/install.md`** (Modify). The Requirements section is rewritten from the checks table, with loupe at 0.26.0. It says how to build the binary from a clone, with `mise run build`.
+22. **`skills/gadfly-review-pr/SKILL.md`, `skills/gadfly-review-batch/SKILL.md`, `skills/gadfly-review-batch/scripts/review-batch`, `skills/gadfly-review-batch/scripts/EGM.md`** (Modify). Every statement of loupe's minimum becomes 0.26.0 in one commit: lines 138 to 140 and 357 of the PR skill, line 30 of the batch skill, the script's constant with the comment above it (lines 86 to 90), line 68 of the scripts' contract, and any test that names either old number, 0.6.0 or 0.12.0. Entry 21 makes the same change in `docs/install.md`. The reference and the port then agree, and no difference is listed. The PR skill's lines are a method change, which the bench run before the first release covers.
+23. **`AGENTS.md`** (Modify). The Layout section names `cmd/`, `internal/` and `docs/cli.md`, and counts seven skills. The Rules section gains two rules: Go code starts a program only through `internal/proc`, and a fixture names no real organization. The Workflow section says that a branch MAY be a pull request for review, with the landing rule unchanged. The Extending section says that "extension" there means added material, and that in the CLI it means a registered program.
+24. **`EGM.md`** (Modify, root contract). It names `cmd/gadfly` and `internal` as places that hold code, and the new steps of the check.
+25. **`cmd/gadfly/EGM.md`, `internal/EGM.md`, `internal/cli/EGM.md`, `internal/proc/EGM.md`, `internal/testutil/standin/EGM.md`, `internal/ghcli/EGM.md`, `internal/orca/EGM.md`, `internal/loupe/EGM.md`, `internal/doctor/EGM.md`** (Create, contracts). One contract for each new code folder.
+26. **`scripts/EGM.md`, `bench/EGM.md`, `skills/gadfly-review-batch/EGM.md`, `skills/gadfly-review-batch/scripts/EGM.md`, `skills/gadfly-review-batch/scripts/lib/EGM.md`** (Modify). Each states the steps of the check task, or how many there are, and those change in this stage. The three contracts under `skills/gadfly-pr-queue/` state the same. They are left as they are until stages 4 and 5 rewrite or remove them, because the release gate reads that folder.
+
+**Cases.** Each error kind gives its status and its lines. A child that runs past its limit is stopped. Hostile arguments reach a child whole. A detached child outlives the call. `doctor` exits 1 for a missing program, prints `skip` for the rows that depend on it, and exits 3 for a present program that fails unexpectedly. `--for` keeps only one skill's rows. `--fix` refuses with no terminal and refuses a managed loupe.
+
+#### Stage 2: `gadfly settings`
+
+27. **`internal/settings/paths.go`** (Create). The configuration folder and the state folder.
+28. **`internal/settings/keys.go`** (Create, the keys table). The table above, in code: each key's path, type, check, variable and default. It is the one definition of the settings.
+29. **`internal/settings/file.go`** (Create). It reads and writes `settings.json`, one JSON object in which a dotted key is a nested object. A key that the table lacks is ignored with a warning when the file is read, so that an older binary can read a newer file, and is refused by `set`. A write goes to a temporary file that is then renamed, so a reader never sees half a file.
+30. **`internal/settings/resolve.go`** (Create). `Resolve(key)` returns the value and where it came from: `variable`, `file`, `flavor <name>` or `built-in`, in the order that the Technical Plan gives. A variable that is set and empty follows the rule under the keys table. The flavor's defaults come through a function that stage 7 supplies, and until then no flavor has defaults. A value that fails its check when it is read, from a variable, the file or a flavor, is a fault that names the key and where the value came from. Inside a ported verb it is printed with the script's prefix and the status is 1, as for any failure there. A seconds variable keeps the script's own message.
+31. **`internal/cli/settings.go`** (Create, command). `gadfly settings` prints one line per key: the key, its value and its source. `--json` prints one object in which each key's path maps to an object with `value` and `source`. `init` creates the file from the values of the variables that are set, so a machine that was set up through variables behaves as before, and it refuses a file that exists unless `--force` is given. `set <key> <value>...` replaces the key's whole value, and a list key takes one argument for each item. `unset <key>` removes it, and exits 0 when it was not set. With no variable set, `init` writes an empty object.
+32. **`internal/doctor/checks.go`** (Modify). One new row, `settings`: the file can be read and every key is known; every command needs it; the fix names the key to remove. The row for a setting arrives with the stage that first reads the setting: `orgs` in stage 4 and `clone-roots` in stage 5. Until its reader lands, a key is stored and has no effect.
+33. **`docs/install.md`, `docs/cli.md`** (Modify). The Settings section describes the file, the keys, the variables and the order. Its table of variables keeps the `PR_QUEUE_BIN` row until stage 5.
+34. **`internal/settings/EGM.md`** (Create), **`internal/cli/EGM.md`, `internal/doctor/EGM.md`** (Modify).
+
+**Cases.** Each source wins in its order. An empty variable follows the rule under the keys table: a value for three variables, and not set for the rest. `GADFLY_FLAVOR` wins over `GADFLY_OVERLAY`. `set` refuses a key that is not in the table, and a read ignores one with a warning. A value that fails its check is refused, which includes `sweep.checkSeconds` not below `bot.precheckSeconds`. `init` refuses a file that exists. `set` on a list replaces the list. A write that is interrupted leaves the old file whole.
+
+#### Stage 3: `gadfly update` and the release
+
+35. **`internal/update/release.go`** (Create), **`internal/ghcli/ghcli.go`** (Modify). The stage adds `LatestRelease`, `Attestations` and `AttestationVerify` to `ghcli`. It finds the latest release with `gh release view`, or takes the one that `update.version` names. It downloads the archive and `checksums.txt` with `gh release download`.
+36. **`internal/update/verify.go`, `internal/update/state.go`** (Create). `state.go` reads and writes `update.json`. The checksum. On macOS, the team identifier that `codesign` prints for the new binary MUST equal the running one's. For the attestation, it asks GitHub whether the archive's digest has one, with `gh api repos/secondshift-labs/gadfly/attestations/sha256:<digest>`. GitHub answers 404 when the digest has none, which a trial showed for this repository. Any other failure of that call counts as none too, with a line that says the question could not be asked. When it has, `gh attestation verify` MUST pass on every machine, and the pass is recorded in `update.json`. When it has none, the release is refused if the machine has recorded a pass before, or if `update.attestation` is `required`. Otherwise it is installed, and the output says that it has no attestation. A release that `update.version` names is never refused for having none, so that a pin can go back past the first attestation.
+37. **`internal/update/install.go`, `internal/lock/lock.go`** (Create). `lock.go` is the sweep's lock, as `review-batch` takes it at lines 761 to 818: the file is created exclusively, it holds the process id and the start time, a holder that is no longer alive can be taken over through the takeover folder, and a process releases only its own lock. It adds a wait, which tries again until a limit. The batch code of stage 5 uses the same package, so `update` and either version of the sweep keep each other out. `install.go` holds the refusals of the Technical Plan. A binary counts as another tool's when its resolved path lies under mise's installs folder or under Homebrew's prefix, and the refusal prints that tool's own upgrade command. Then, in order: take the sweep's lock, waiting up to `update.lockWaitSeconds`; download beside the target; make the three checks of entry 36; run the new binary with `--version`, which MUST print the tag's version, and with `update --check`, which MUST exit 0 or 1; copy the present binary to `gadfly.previous` in the same folder; rename the new one into place; run the installed binary with `--version`; and start it with the hidden flag `--finish`. When the installed binary fails, the previous one is renamed back and `update.json` records the tag as bad.
+38. **`internal/update/plugins.go`** (Create). It installs the plugin at the binary's tag into each harness that `update.harnesses` allows, with the forms of `docs/install.md`: `secondshift-labs/gadfly#vX.Y.Z` for Claude Code's marketplace, `--ref vX.Y.Z` for Codex's, and for Pi `npm:pi-subagents` when it is absent and then `git:github.com/secondshift-labs/gadfly@vX.Y.Z`. It acts on a harness only when the plugin's version there differs from the binary's, and it reads that version as the `plugin-version` check does. Then it removes the marketplace named `gadfly`, or Pi's old source, and adds it again at the binary's tag. Each tool's own help gives the form of a pinned source: Claude Code takes `owner/repo#ref`, and Codex takes `--ref`. A trial with a checkout confirmed the commands of Codex and Pi: `codex plugin marketplace add`, `codex plugin add gadfly@gadfly`, `pi install` and `pi remove`. A marketplace that points at a local folder, or that has the older name `gadfly-bench`, is left alone and reported. It prints that running sessions must be restarted.
+39. **`internal/update/notice.go`** (Create). The check for a newer release, its record in `update.json`, and the `update.notice` and `update.noticeHours` settings. It gives up after `update.noticeSeconds`.
+40. **`internal/cli/update.go`** (Create, command). `gadfly update` does the steps of entry 37, and ends with one line that says what it did: the two versions, or that nothing was newer. `--check` is the daily precheck, with the time limit of `update.checkSeconds`. With nothing newer to install, `gadfly update` runs the finish steps itself. `--plugins` installs the plugin at the binary's own version and downloads no binary. The hidden `--finish` installs the plugin; stages 6 and 8 add the bot's update and the extensions' sync to it.
+41. **`internal/cli/root.go`** (Modify). It prints the notice on stderr after a command's own output, and only when stderr is a terminal. A command can mark itself as one that prints no notice. `gadfly update` does so here, and `gadfly sweep --check`, `gadfly bot print` and `gadfly method` do so in their own stages.
+42. **`install.sh`** (Create, installer). The first install. It needs `gh`. It downloads the archive and `checksums.txt` with `gh release download`, checks the archive, puts the binary in `~/.local/bin`, and runs `gadfly update --plugins`. It reads `GADFLY_VERSION`, `GADFLY_INSTALL_DIR` and `GADFLY_NO_PLUGINS`, and it skips the plugins when `CI` is set, as loupe's installer does. The code that installs a plugin into a harness exists once, in Go. **`internal/cli/install_script_test.go`** (Create, test) runs the script against a stand-in `gh`, as loupe tests its installer.
+43. **`.goreleaser.yaml`** (Create, release config). loupe's file at `v0.26.0`, with gadfly's names: builds for Linux and macOS on `amd64` and `arm64`, both version values from the tag, `tar.gz` archives, a `checksums.txt` that also covers `install.sh`, signing and notarizing for macOS with the five secrets that loupe's file names (`MACOS_SIGN_P12`, `MACOS_SIGN_PASSWORD`, `MACOS_NOTARY_ISSUER_ID`, `MACOS_NOTARY_KEY_ID` and `MACOS_NOTARY_KEY`), and the upload to the draft release that release-please made. An archive is named `gadfly_<version>_<os>_<arch>.tar.gz`. The release block keeps loupe's three settings, which make goreleaser add to the draft and make no release of its own: `mode: keep-existing`, `use_existing_draft` and `replace_existing_artifacts`.
+44. **`.github/workflows/release.yml`** (Modify). The release-please step gets an id, and its job gets the outputs `release_created` and `tag_name`. A second job runs when a release was created, on `ubuntu-latest`, in the `release` environment, with `contents: write`. It keeps the steps of loupe's job at `v0.26.0`: a full checkout, the check that exactly one draft has the tag's name, the check that none of the five signing secrets is empty, `mise run check`, and goreleaser at the version that loupe pins, v2.19.0. Each action is at the commit that loupe's workflow pins. Before the check it installs zsh, `jq` and `lsof`, as `ci.yml` does. It has no attestation step, because GitHub does not offer attestations to this repository while it is private. That step is added when the repository becomes public.
+45. **`release-please-config.json`** (Modify). `draft` and `force-tag-creation` are set to `true`, as in loupe, so that goreleaser can add the archives before the release is published.
+46. **`mise.toml`** (Modify). Tools: goreleaser 2, shellcheck 0.11.0 and actionlint 1.7.12, which are loupe's versions. The check gains `shellcheck install.sh` and `actionlint`.
+47. **`internal/doctor/checks.go`** (Modify). A row `sweep-lock`: the folder that holds the sweep's lock can be written, so that `update` and the sweep can each take it. The batch skill needs it, and its fix names the folder. The fix of the `plugin-version` row becomes `gadfly update --plugins`.
+48. **`docs/releasing.md`** (Modify). The goreleaser job, the draft release, and the signing secrets under One-time setup.
+49. **`docs/install.md`, `docs/cli.md`, `README.md`** (Modify). The install command, the update, the pin and the notice.
+50. **`internal/update/EGM.md`, `internal/lock/EGM.md`** (Create), **`EGM.md`, `scripts/EGM.md`, `internal/cli/EGM.md`, `internal/doctor/EGM.md`** (Modify). The contracts that entry 26 names change too, because the check gains two steps.
+
+**Cases.** An archive that fails its checksum is refused. `update` and `--check` obey the pin. A new binary that fails `--version` is not installed. An installed binary that fails is replaced by the previous one, and its tag is skipped afterwards. `update` stops with status 1 when the lock is held past the wait. A machine that has seen an attestation refuses a release without one. The notice appears at most once in the set hours and is silent on failure. Each harness's commands have the guide's form, against stand-ins for `claude`, `codex` and `pi`. A local-folder marketplace is left alone. A harness whose plugin install fails gives status 1 and leaves the binary. `update --check` exits 0 for a settings file that cannot be read. The lock keeps `update` out while a holder is alive, and is taken over from one that is not. `install.sh` is tested against a stand-in `gh`.
+
+#### Stage 4: `gadfly queue`
+
+51. **`internal/jscompat/json.go`, `internal/jscompat/text.go`** (Create). The rules that make Go print what Node prints. `json.go` writes JSON with keys in their declared order, escapes only what JavaScript escapes, prints numbers in JavaScript's forms, and writes an empty list as `[]`. `text.go` holds JavaScript's set of whitespace characters, for trimming and for patterns, and a cut by UTF-16 units that never splits a character. It also holds a comparison of two texts that follows Node's locale order for ASCII text, which the batch code uses to order pull requests. A test checks it against an order that was recorded from Node. The queue and the batch code both use the package. Its contract lists all eight rules and where each is kept: four in this package (whitespace, JSON, the cut, and the order of names, which also orders reviews); a stable sort wherever the scripts sort; the time zone data as an import in `cmd/gadfly/main.go`; the rewritten pattern in `internal/batch/stall.go`; and the ASCII-only folding wherever a script's pattern ignores case, which is in `stall.go` and `settle.go`.
+52. **`internal/queue/search.go`** (Create). The searches and the detail calls of the script, 25 pull requests to a call, made through `ghcli` with the arguments that the script sends. A call that fails stops the command with status 1 and one `pr-queue:` line, which is a listed difference. A Go caller gets the failure as an error, which the precheck of stage 5 reads.
+53. **`internal/queue/classify.go`** (Create). `classify.js` in Go, with the same JSON keys, which other tools read by name. `classify_test.go` has each case of `classify.test.js` with the same expected values.
+54. **`internal/queue/report.go`** (Create). `report.js` in Go. `report_test.go` has each exact-string case of `report.test.js`, because the layout is a contract of the skill.
+55. **`internal/queue/queue.go`** (Create). The five verbs as functions: `Reviews`, `Mine`, `All`, `Report` (which takes `reviews`, `mine` or `all`) and `Preflight`, which checks what the script checks today (that `gh auth status` succeeds, and that the organizations are set) and prints the script's line. The organizations come from the `orgs` setting.
+56. **`internal/queue/testdata/`** (Create, fixtures): the answers of a stand-in `gh` for the viewer, each search and each detail call; the files `reviews.golden.json`, `mine.golden.json`, `all.golden.json`, `report.golden`, `report_reviews.golden` and `report_mine.golden`, which are what the script printed; and `README.md`, which records the commit, the stand-ins and the fixed time. The script reads the time from `date`, so the recording uses a stand-in `date`. **`internal/queue/compare_test.go`** (Create, test) runs the Go verbs against the same stand-in `gh` with the same time and requires the same bytes.
+57. **`internal/cli/queue.go`** (Create, command). `gadfly queue reviews`, `mine`, `all`, `report [reviews, mine or all]` and `preflight`.
+58. **`internal/ghcli/ghcli.go`** (Modify). `GraphQL` and `Search`.
+59. **`skills/gadfly-pr-queue/scripts/`** (no change in this stage). The queue script, its two modules and their tests stay until stage 5. The Node sweep on `main` still starts the one program that `PR_QUEUE_BIN` names, and that program is this script. Stage 5 deletes it with the batch scripts.
+60. **`skills/gadfly-pr-queue/SKILL.md`** (Modify). The four `allowed-tools` lines name `gadfly queue preflight`, `gadfly queue report`, `gadfly queue report reviews` and `gadfly queue report mine`. Each step calls `gadfly queue`. The first step stops with the install command when `gadfly` is not on `PATH`. Lines 20, 28, 31, 34, 68 and 86, which name the scripts, the variable or the old `preflight` line, are reworded. The release after stage 3 carries the queue skill with its script, so this commit is marked as a breaking change. The note on `${CLAUDE_SKILL_DIR}` goes, and so do `node` and `jq` as requirements.
+61. **`skills/gadfly-pr-queue/references/maintainer-notes.md`** (Modify). Lines 7, 42, 75, 79, 103 and 116 name the Go package where they name the JavaScript files.
+62. **`skills/gadfly-pr-queue/EGM.md`** (Modify). The skill calls `gadfly queue`, and its contract points at `internal/queue`. It says that the script stays for the Node sweep until stage 5.
+63. **`mise.toml`** (no change in this stage). The queue's node tests stay in the check until stage 5.
+64. **`internal/queue/EGM.md`, `internal/jscompat/EGM.md`** (Create), **`EGM.md`, `scripts/EGM.md`, `bench/EGM.md`, `internal/cli/EGM.md`, `internal/ghcli/EGM.md`, `internal/doctor/EGM.md`** (Modify).
+65. **`docs/install.md`, `docs/cli.md`, `README.md`, `internal/doctor/checks.go`** (Modify). The queue's commands. The README's list of skills gains `gadfly-pr-queue`, `gadfly-pr-feedback` and `gadfly-pr-description`. The `node`, `jq` and `bash` rows no longer name the queue skill. A row `orgs` is added: the setting has a value; the queue skill and `bot` need it, and for the batch skill it is a `note`, because only a sweep reads the queue; the fix is `gadfly settings set orgs`.
+
+**Cases.** Each of the 48 cases of the queue's two test files. Keys keep their order. `<`, `>` and `&` are printed as they are. The number forms of JavaScript. The no-break space and the byte-order mark count as whitespace. A cut by UTF-16 units over plain text, combined characters and an emoji. The same bytes as each recorded file. No organizations set gives the listed message. A `gh` call that fails gives status 1 and the one line. Two names that differ at a hyphen and a `#` come out in Node's order.
+
+#### Stage 5: `gadfly batch` and `gadfly sweep`
+
+66. **`skills/gadfly-review-batch/scripts/launch-tab`, `skills/gadfly-review-batch/scripts/EGM.md`** (Modify, as its own commit before the port). The fork's edit, so that the reference holds it. Before the agent's command, and after the setup, the terminal's command marks each tracked file that matches `mise*.lock` at any depth with `git update-index --skip-worktree`, because a review rewrites those files and Orca does not remove a worktree with changes in one step. When a review worktree is reused, the script finds the files that carry that mark, clears it, and restores them with `git checkout`, before it checks for uncommitted work. It stops when the restore fails. The edit runs for a trusted and for an untrusted pull request. The marking starts nothing. The restore is a `git checkout` of files, which runs the `post-checkout` hook, so the restore runs with hooks off for every pull request, with `-c core.hooksPath=/dev/null` before the subcommand. A trial confirmed both. The same commit updates line 107 of the scripts' contract, which lists the git state that the launch script changes. The marking joins the agent's command with `&&`, as the fork has it. No node test reaches these blocks, because a dry run stops before them. The Go tests of the real path cover them.
+67. **`internal/batch/cleanup.go`, `closer.go`, `commands.go`, `env.go`, `overlap.go`, `placement.go`, `refs.go`, `retire.go`, `settle.go`, `stall.go`, `sweep.go`, `trust.go`** (Create). The twelve decision modules in Go, one file for each, with each function under the same name in Go's letter case. Each test file has every case of the module's `.test.js` file with the same expected values. As today, these files start no process, write no file and read no clock. `env.go` reads the clone folders and each `batch.*` value through the settings, and does not carry `prQueueBin`. Until stage 7 it reads the label table from the folder that `GADFLY_OVERLAY` names, as the script does.
+68. **`internal/batch/close_worker_test.go`, `launchtab_test.go`, `launch_test.go`, `retire_sweep_test.go`** (Create, tests). The four node tests that run a whole script, in Go, each with the stand-ins that the node test has and with real `git` in a temporary repository.
+69. **`internal/batch/preflight.go`, `plan.go`, `launch.go`, `wait.go`, `sweeprun.go`, `closesession.go`** (Create). The six verbs of `review-batch` and the hidden `close-session-worker`, which `close-session` starts detached with its own environment and a log file. `preflight` checks what the script checks today and prints the script's two lines: the login from `gh api user`, an Orca whose status reports the runtime as reachable, and loupe only when the review command writes loupe runs, read from `loupe --version --json`, where `dev` passes. The sweep reads the queue through an interface that `internal/queue` fills. Its state file gains two things that the script's has not: the reviews that it kept and why, and what it already said today. With `--quiet-repeats`, the sweep leaves out of its report each lasting line that it already printed on the same day: the unread reviews that hold it back, and a fault that lasts.
+70. **`internal/batch/state.go`** (Create). The plan file at `/tmp/review-batch-plan-<id>.json`, and in `${XDG_STATE_HOME:-~/.local/state}/gadfly-review-batch/`: `sweep-state.json`, `sweep.lock` with its takeover folder, and `close-session.log`. These are the script's paths. The lock itself is `internal/lock`, from stage 3.
+71. **`internal/batch/launchtab.go`** (Create). The launch script in Go. It does what the script does, in the same order:
+    *   It is a function that `gadfly batch launch` calls, and it takes the values that the script takes as flags. A stacked pull request's number holds ASCII digits only. An empty value where one is required, or an empty stack base, counts as missing. The messages for those stay as the script has them.
+    *   It parses each answer from `orca` as JSON. An answer whose `ok` is not `true` stops the launch with Orca's message, with the two exceptions that the script has: `worktree current` answering `selector_not_found` means that no worktree started the launch, and a failed `terminal show` only warns.
+    *   It fetches the pull request's head, its base, and each stacked pull request's, with `git` and an argument list.
+    *   For an untrusted pull request: the worktree is created at the base and then moved to the head with git hooks off. The fetch and the creation run with hooks on, as in the script; they run the base's code and not the pull request's. The option that turns hooks off comes before the subcommand: `git -C <worktree> -c core.hooksPath=/dev/null reset --hard -q <head>`. Where `mise` is on `PATH`, `mise trust --untrust -q <worktree>` runs before and after the move, and a failure stops the launch. Where it is not, the step is skipped. The agent starts with user settings only, and the setup does not run.
+    *   A reused worktree with uncommitted work stops the launch.
+    *   The setup's text goes to a temporary file. The terminal's command keeps the script's form, so that a setup that fails prints `review-batch: setup failed (exit N)`. `settle.go` matches that line.
+    *   Every value in the terminal's command goes through one function, `shQuote`, which wraps it in single quotes.
+    *   It carries the lock-file edit of entry 66.
+    *   It prints the same JSON line for the plan, through `internal/jscompat`.
+    *   It keeps the two faults that Future Improvements names.
+72. **`internal/batch/gitx.go`** (Create). The `git` and `lsof` calls that the script makes for worktrees, through `internal/proc`.
+73. **`internal/batch/precheck.go`** (Create). The answer of `gadfly sweep --check`. It asks the queue, Orca and loupe, and decides in memory whether a review would start or housekeeping is due. It exits 0 when any call fails and when `sweep.checkSeconds` runs out. It takes no lock and writes no file. A review whose pull request is merged or closed counts as due, unless the sweep's state file says that the sweep kept it today for a reason that only a person can clear. It stops at the first work that it finds, and makes its pull-request lookups `sweep.checkParallel` at a time. With `--timing` it prints one line for each part: the queue, Orca, loupe and the lookups. The two optional ways are in the same file. With `sweep.checkChangedOnly`, it reads the time of the last sweep from the sweep's state file and runs the queue's two searches with `updated:>=<that time>` added and a limit of one result each. Nothing from either, and no housekeeping due, is the answer "nothing to do". With `sweep.checkLightQuery`, the detail query leaves out the fields that only the report prints. The fields that decide a launch need commits, reviews and the timeline, which are most of the query, so the saving may be small. This way is built only if `--timing` shows that the detail calls take more than half of the queue's time. Each falls back to the full check on an error, on a missing field and on a missing time.
+74. **`internal/batch/testdata/`** (Create, fixtures): `plan.golden.json` and `sweep_dry_run.golden`, which are what the reference printed against the stand-ins, and `README.md` with the steps. **`internal/batch/compare_test.go`** (Create, test) requires the same bytes from the Go verbs, with temporary paths and times replaced by a marker on both sides.
+75. **`internal/cli/batch.go`, `internal/cli/sweep.go`** (Create, commands). `gadfly batch` with its verbs, and `gadfly sweep`, which is `gadfly batch sweep` with the same flags. Both take `--check`, and `--timing` with it. Both take `--quiet-repeats`.
+76. **`internal/orca/orca.go`, `internal/orca/schema.go`** (Modify). The calls that the batch scripts' contract lists at the reference commit, for repositories, worktrees and terminals, and their rows in the schema table.
+77. **`internal/ghcli/ghcli.go`, `internal/loupe/loupe.go`** (Modify). One function for each `gh` call that `review-batch` makes: `RepoSlug` and `DefaultBranch` (`gh repo view`), `Pull` (the REST call that the trust check reads), `PullView` (the `gh pr view` with the fields that a plan needs), `PullFiles`, `PullState` (`gh pr view --json state`), `OpenPulls` and `Reviews`. For loupe: `Runs` and `Show`.
+78. **`skills/gadfly-pr-queue/scripts/pr-queue`**, and in `skills/gadfly-pr-queue/scripts/lib/`: **`classify.js`, `classify.test.js`, `report.js`, `report.test.js`** (Delete), with **`skills/gadfly-pr-queue/scripts/EGM.md`** and **`skills/gadfly-pr-queue/scripts/lib/EGM.md`** (Delete). **`skills/gadfly-review-batch/scripts/review-batch`, `skills/gadfly-review-batch/scripts/launch-tab`** (Delete), and in `skills/gadfly-review-batch/scripts/lib/`: **`cleanup.js`, `closer.js`, `commands.js`, `env.js`, `overlap.js`, `placement.js`, `refs.js`, `retire.js`, `settle.js`, `stall.js`, `sweep.js`, `trust.js`, `cleanup.test.js`, `close-worker.test.js`, `closer.test.js`, `commands.test.js`, `env.test.js`, `launch-tab.test.js`, `launch.test.js`, `overlap.test.js`, `placement.test.js`, `refs.test.js`, `retire-sweep.test.js`, `retire.test.js`, `settle.test.js`, `stall.test.js`, `sweep.test.js`, `trust.test.js`** (Delete), with **`skills/gadfly-review-batch/scripts/EGM.md`** and **`skills/gadfly-review-batch/scripts/lib/EGM.md`** (Delete). The Go code and its tests take their place.
+79. **`skills/gadfly-review-batch/SKILL.md`** (Modify). Each call names `gadfly batch <verb>` or `gadfly sweep`. The first step stops with the install command when `gadfly` is not on `PATH`. The prerequisites point at `gadfly doctor --for gadfly-review-batch`, and `node`, `jq` and `PR_QUEUE_BIN` go. The skill's sweep passes `--quiet-repeats` through when it is given. Lines 19, 23, 30, 33, 49, 108, 127, 133, 137 and 145, which name the scripts, are reworded.
+80. **`skills/gadfly-review-batch/references/plan-contract.md`** (Modify). It names `gadfly batch plan` and `gadfly batch launch` where it names the scripts. The plan's fields do not change.
+81. **`skills/gadfly-review-batch/EGM.md`** (Modify). The skill folder holds no code now, and its contract points at `internal/batch`.
+82. **`mise.toml`** (Modify). The check drops the node tests of the batch and the queue. Node stays, because the release-please test needs it. `package.json` is not touched here, because the release gate reads it: its `test` script, which then matches no file, is removed in stage 7. The two workflows keep zsh, `jq` and `lsof`, which the Go tests of this stage and the hook's test of stage 7 use.
+83. **`internal/doctor/checks.go`** (Modify). The `node` and `zsh` rows go. The `jq` row names the three review skills, and the `bash` row names the batch skill. A row `clone-roots` is added: each folder exists; the batch skill needs it; the fix is `gadfly settings set cloneRoots`.
+84. **`internal/batch/EGM.md`** (Create), **this design, `EGM.md`, `scripts/EGM.md`, `bench/EGM.md`, `skills/gadfly-pr-queue/EGM.md`, `internal/cli/EGM.md`, `internal/doctor/EGM.md`, `internal/orca/EGM.md`, `internal/ghcli/EGM.md`, `internal/loupe/EGM.md`** (Modify). The design's links to the deleted contracts point at the new ones.
+85. **`docs/install.md`, `docs/cli.md`, `docs/overlays.md`, `harnesses/codex/runtime.md`** (Modify). The batch skill needs the binary and no longer Node, zsh or `jq`. Line 12 of the Codex runtime file names a skill's packaged scripts folder, which no skill has now. The `PR_QUEUE_BIN` row leaves the variables table of `docs/install.md`. The overlay guide says that `supports` is `4` from this release.
+
+The commit that makes the batch skill need the binary is marked as a breaking change too. The next release after stage 4 is 4.0.0.
+
+**Cases.** Each of the 187 cases of the batch tests, less the two of `prQueueBin`. The same bytes as each recorded file. For the launch: each dry-run case of the node test, and the cases of a bad value, a refusal from Orca, an answer that is not JSON, a missing prompt file and a folder that is not a repository. On real `git`: a trusted launch ends at the pull request's head; an untrusted launch with planted hooks, which record whether the pull request's own file is in the tree when they run, leaves no record that it was; a stand-in `mise` is called before and after the move, a missing one is skipped, and a failing one stops the launch; a reused worktree with uncommitted work stops; a failing setup prints the exact line; lock files are marked and then restored; a reused worktree of an untrusted pull request, with a marked lock file and a planted `post-checkout` hook, is restored with no hook run. The terminal's command, run by zsh, bash and `sh` with a stand-in `claude`, delivers a prompt path that holds spaces, both kinds of quote, `$(...)` and a newline. For the precheck: nothing waits gives 1; a pull request that was never reviewed gives 0; housekeeping that is due gives 0; a failed `gh` call gives 0; running out of time gives 0; no file is written; the first work that is found ends the check; `--timing` prints a line for each part; each optional way gives the full check's answer on the recorded queue, and falls back on an error, on a missing field and on a missing time. A lock whose holder is gone is taken over. A plan for a stack of two pull requests names both in one wave order. With `--quiet-repeats`, a fault is printed once on a day and left out after that, and a new fault is printed at once. Two entries with equal keys keep their order. A reset time in a named zone gives the same instant on a machine with no zone files.
+
+#### Stage 6: `gadfly bot`
+
+The three trials that this stage rests on have run, and entry 92 writes what they showed into `docs/bot.md`. Orca makes no bot from a terminal, so the owner makes it. An edit of the prompt and the precheck leaves the schedule and the state alone, and resets the precheck's time limit. The `PATH` that Orca gives a precheck held `gh` and `git` and did not hold `orca`.
+
+86. **`internal/bot/describe.md`, `steps_sweep.md`, `steps_daily.md`, `steps_setup.md`** (Create, shipped text, built into the binary). What each MUST say:
+    *   `describe.md`: the bot runs gadfly's review sweep for its owner. It reviews nothing itself and posts nothing on GitHub. Its steps come from `gadfly bot print`.
+    *   `steps_sweep.md`: start one Orca worker in the workspace of the project that the settings name, with `orca orchestration worker-start`, and have it run the sweep of the batch skill, so that each review's worktree nests under that project. The sweep approves its own plan, so launch without asking, and never ask about a pull request that the report leaves to the owner. Report one line for each launched pull request, and one for each that did not start or step that failed, with its reason. The worker runs the sweep with `--quiet-repeats`, so the sweep itself leaves out what it already said today. Report what it prints. End with no message when another sweep holds the lock or there is nothing to say.
+    *   `steps_daily.md`: run `gadfly update`, and report its last line, or its `fix:` line when it refuses.
+    *   `steps_setup.md`: how to make the bot in Orca, with the name of `bot.name` and the text of `describe.md` to paste.
+87. **`internal/bot/state.go`** (Create). `bot.json` in the state folder, with the keys that the table of kept files gives.
+88. **`internal/bot/bot.go`** (Create). `Status`, `Setup`, `Update` and `Print`.
+    *   `Setup` looks for a bot named `bot.name` in `orca bot list --json`. With none, it prints the text of `steps_setup.md` and stops with status 1. With one, it records the name and leaves the soul alone.
+    *   `Setup` then finds the Orca project whose `displayName` in `orca repo list --json` is `bot.project`. With none, it creates a folder of that name under `bot.projectFolder`, makes it a git repository with one empty commit, and adds it with `orca repo add`. With two, it refuses and names both.
+    *   `Setup` then creates the two automations, named by `bot.sweepName` and `bot.dailyName`, unless the bot already has one of that name. It passes `--bot`, `--name`, `--prompt`, `--trigger` with the schedule of the settings, `--precheck`, `--precheck-timeout` and `--disabled`. The prompt of each is the fixed sentence with the binary's full path, such as "Run `/full/path/gadfly bot print sweep` and follow what it prints." The prechecks are `/full/path/gadfly sweep --check` and `/full/path/gadfly update --check`, with `bot.precheckSeconds` as Orca's limit.
+    *   `Setup` then records in `bot.json` the folder where it found each of `orca`, `gh`, `git` and `loupe` on its own `PATH`. `Setup` and `Update` replace a program's recorded folder only when they find the program.
+    *   `Update` reads each automation, compares its prompt and its precheck with what this binary would write, and edits the ones that differ. It passes `orca automations edit` the id, `--prompt`, `--precheck` and `--precheck-timeout`, and no other flag. With no Orca, no bot of that name or no automation, `Update` does nothing and reports no failure.
+    *   `Status` prints the bot, and for each automation its schedule, whether it is on, whether its two strings are current, and how many of its last runs were skipped by the precheck, over the number that `bot.statusRuns` gives. It names a program whose recorded folder no longer holds it. It also names any other automation of the bot, which gadfly leaves alone.
+    *   `Print` fills in the settings' values and the binary's full path. It writes nothing.
+89. **`internal/orca/bot.go`** (Create), **`internal/orca/schema.go`** (Modify). The calls `bot list`, `repo list`, `repo add`, and `automations list`, `create`, `edit`, `show` and `runs`, and `orchestration worker-start`, which the printed steps name. The fields that the package reads: of a bot, `id`, `name` and `paused`; of a repository, `id`, `displayName` and `path`; of an automation, `id`, `name`, `bot` (an object with `botId`), `enabled`, `prompt`, `precheck` (an object with `command` and `timeoutSeconds`), `rrule` and `nextRunAt`; and of a run, `status` and `error`. A run that the precheck stopped has the status `skipped_precheck`, which a trial showed. `--trigger` takes the five cron fields of the setting, which Orca stores in `rrule`, and `--bot` takes the bot's name; a trial showed both. The steps start the worker with `orca orchestration worker-start --worktree <workspace> --agent claude --task-title <title> --spec <text>`, as today's prompt does.
+90. **`internal/cli/bot.go`** (Create, command). `gadfly bot status`, `setup`, `update` and `print <name>`.
+91. **`internal/cli/update.go`, `internal/update/install.go`, `internal/cli/batch.go`, `internal/cli/sweep.go`** (Modify). `--finish` runs the bot's update. `update --check` exits 0 when an automation's strings differ. A `--check` run of `sweep`, `batch sweep` or `update` first adds folders after the folders of its own `PATH`: those of `bot.precheckPath`, or else the ones that `bot.json` records. It sets its own `PATH` to the longer list, so each program that it starts has it too. A missing `bot.json` adds nothing.
+92. **`docs/bot.md`** (Create, user guide), **`docs/cli.md`, `README.md`** (Modify). How to set up the bot and its two automations.
+93. **`internal/bot/EGM.md`** (Create), **`internal/cli/EGM.md`, `internal/orca/EGM.md`, `internal/update/EGM.md`** (Modify).
+
+**Cases.** With no bot, `setup` prints the setup text and stops with status 1. With one, it creates the project and both automations. A bot with the name is adopted and its soul is not touched. Two projects with the name are refused. Both prechecks hold the binary's full path. `update` rewrites a changed prompt, passes the precheck's time limit, and passes no schedule. `status` counts the skipped runs, and names a program whose recorded folder no longer holds it. A `--check` run whose `PATH` lacks `orca` finds it in a recorded folder, and `bot.precheckPath` replaces the recorded folders. `print` gives each of the three texts, with the settings' values in place. With its state file lost, `setup` finds both automations by name and makes no third.
+
+#### Stage 7: flavors
+
+94. **`embed.go`** (Create, at the repository's root, package `gadfly`). It builds the review material into the binary: `core/checklists`, `core/lenses`, `core/recon` and `core/references`. The flavor code reads it for the three uses that the Technical Plan names, and never as a review's source.
+95. **`internal/flavor/frontmatter.go`** (Create). It reads the plain `key: value` lines at the top of a markdown file, with a value bare or in quotes. The flavor code needs six keys (`name`, `supports`, `parent`, `replaces`, `replaces-sha256`, `replaces-version`) and never reads `when` or `applies-to`, which a skill judges. It can rewrite the last two record lines and changes nothing else in a file.
+96. **`internal/flavor/chain.go`** (Create). It builds the chain from the chosen flavor through each `parent` to the default flavor. The top file is `gadfly-flavor.md`, or `gadfly-overlay.md` when the first is absent. These are faults: a loop, a parent that is missing, a top file that is missing, and a `supports` value that differs from the major version. In a review that version is the plugin's, from `<root>/package.json`. At a terminal it is the binary's. Until stage 8, a `flavor` or a `parent` of `extension:<name>` is a fault that says so.
+97. **`internal/flavor/override.go`** (Create). It reads each file under `overrides/`. `replaces` is the file's path from the plugin's root, and it MUST equal the file's own path under `overrides/`. The path MUST lie in one of the four folders of entry 94. The file that it names MUST exist in the chain below. Where a parent flavor also overrides that file, the child's `replaces-sha256` is the hash of the parent's override, which is the file that it replaces. `replaces` is still the file's path in the plugin. Each breach is a fault. So is a file in a slot folder that has the name of a file below it and no record. An override whose recorded hash differs is behind, which is a notice and not a fault.
+98. **`internal/flavor/resolve.go`** (Create). It writes the tree in effect as copies into `~/.local/state/gadfly/resolved/<id>/core/`, with a `manifest.json` that names where each file came from and each override's record, and lists the files of each slot. The same code runs in two ways. At a review it reads the plugin's files at `--root`. Ahead of time it reads the binary's own copy of entry 94. Both give the same id when the two copies hold the same files. When the tree for an id exists, only its time is set, and a refused write of the time is ignored. When it is missing and the write is refused, the command stops with a fault whose `fix:` line is `gadfly flavor resolve`. It builds the tree from the four folders of entry 94 at `--root`, with each flavor applied from the bottom of the chain up, and with a flavor's `grounding` and `after-review` folders added. The id is the first 12 hex digits of a SHA-256 over one line for each file (its path and its hash, in path order) and one for each override's record. A tree that exists is used as it is. A new one is written under a temporary name and renamed, so that two resolves at once leave one whole tree. A resolve sets the modification time of the tree that it uses, and removes each tree that was not used for `flavors.keepDays`, where the folder can be written.
+99. **`internal/flavor/defaults.go`** (Create). It reads each flavor's `defaults.json` and gives `internal/settings/resolve.go` the function that it left open. `flavor` or `update.version` in the file is a fault.
+100. **`internal/flavor/coverage.go`** (Create). The lines that Coverage copies:
+    *   `flavor: default`, or the chain, such as `flavor: acme on default`
+    *   one line for each override: its path, the flavor that holds it, and `current` or `behind since <version>`
+    *   `gadfly: <version>`, and the line `warning: the plugin is at <version> and gadfly is at <version>` when the two differ
+101. **`internal/flavor/check.go`, `internal/flavor/keep.go`** (Create). `check` judges an override of a default file against the binary's copy. For one that is behind, it fetches the file at the recorded version's tag with `ghcli.FileAtTag`, which this stage adds, and prints the difference from the binary's copy. When the fetch fails, it says so, names both versions, and prints the override against the binary's copy. `keep <file>` takes the override's path, rewrites its two record lines to the hash and the version of the file that it replaces now. An override of a parent flavor's override is judged against that parent's file, by its hash alone. A flavor carries no version, so `replaces-version` is empty there and no older text can be fetched. `check` exits 0 when every override is current, 1 when one is behind, and 3 for a fault.
+102. **`internal/cli/method.go`** (Create, command). `gadfly method resolve --root <plugin folder> [--harness <name>]`. It prints lines of `key: value`:
+
+    ```text
+    flavor: acme on default
+    core: /home/user/.local/state/gadfly/resolved/3f2a9c81b04e/core
+    model.second-opinion: <the model that a flavor sets>
+    coverage: flavor: acme on default
+    coverage: override: core/lenses/security.md by acme (current)
+    coverage: gadfly: 4.1.0
+    ```
+
+    With the default flavor alone, `core:` is `<root>/core` and nothing is written. A `model.<tier>` line appears only for a tier that the settings or a flavor set for that harness. The command exits 3 for a fault in a flavor, and 1 when the major versions of the plugin and the binary differ.
+103. **`internal/cli/flavor.go`** (Create, command). `gadfly flavor`, `gadfly flavor check`, `gadfly flavor keep <file>` and `gadfly flavor resolve`, which writes the tree ahead of time.
+104. **`internal/settings/resolve.go`, `internal/cli/settings.go`, `internal/cli/update.go`, `internal/batch/env.go`, `internal/batch/launch.go`, `internal/batch/launchtab.go`, `internal/batch/sweeprun.go`, `internal/doctor/checks.go`** (Modify). The flavor's defaults enter the order of sources, after the user's file. The label table is read from `batch/abbrev.json` of the first flavor that has one, from the chosen flavor toward the default, and the messages for a bad table already name the file that was read. The refusal that `launch` prints when two repositories get one label names `$GADFLY_OVERLAY/batch/abbrev.json` today (line 1330 of `review-batch`). It names `batch/abbrev.json` in the chosen flavor's folder, or says to set a flavor when none is set, and the Go test that was ported from `launch.test.js` changes with it. The launch adds the flavor's variable and the binary's folder on `PATH` to the terminal's command, and `--add-dir ~/.local/state/gadfly/resolved` to the agent's, and the launch test that counts the command's values changes with it. It adds them only when a flavor is in effect. When the session that starts the launch has the flavor turned off, the launch passes the empty variable on. `doctor` gains a row, `flavor`, that runs the flavor check. The three review skills need it, and its fix is the line that `gadfly flavor check` prints. `gadfly settings set flavor`, `gadfly update` and `gadfly sweep` write the resolved tree ahead of time.
+105. **`core/references/slots.md`** (Modify). Step 1 becomes "Bind the flavor", and a skill does it at its first step. It runs `gadfly method resolve --root <root> --harness <harness>` and binds `<core>` to the folder that the `core:` line names. When gadfly cannot be reached, it runs `echo "${GADFLY_FLAVOR-${GADFLY_OVERLAY-}}"`. A value stops the review with the install command. No value binds `<core>` to `<root>/core`, and Coverage gets the line `flavor: default (gadfly not found)`. When the read is refused too, Coverage gets `flavor: not resolved`. Step 2 takes a slot's files from the list in the resolved folder's `manifest.json` when a flavor is on top, and lists `<root>/core/<slot>/` as today with the default flavor alone. The rule that an overlay file with a core file's name stops the review moves into the binary. Step 4 copies each `coverage:` line.
+106. **`core/references/*.md`, `skills/gadfly-review-pr/references/finding-fields.md`, `reviewer-watchdog.md`, `summary.md`** (Modify). Each `<root>/core/` becomes `<core>/`, except where it names `core/scripts/`. A search of the repository for `<root>/core/` finds every place. The three reference files of the PR skill hold six of them. `core/references/routing.md` passes `--lenses <core>/lenses` in each call of the routing script, which would otherwise read the variable itself. `core/references/selection.md` says "a flavor's grounding".
+107. **`skills/gadfly-review-local/SKILL.md`, `skills/gadfly-review-pr/SKILL.md`, `skills/gadfly-review-repo/SKILL.md`** (Modify).
+    *   Each gains `allowed-tools`, which none has today: `Bash(gadfly method resolve *)`, `Bash(echo "${GADFLY_FLAVOR-${GADFLY_OVERLAY-}}")` and `Read(~/.local/state/gadfly/resolved/**)`. The second rule is the exact text of the command, because a pattern does not match a command that holds a variable in braces.
+    *   Each first step gains one sentence that binds `<core>` as `<root>/core/references/slots.md` says. That one path keeps `<root>`, because it is read before `<core>` is bound.
+    *   Each `<root>/core/` becomes `<core>/`, except where it names a script.
+    *   Line 201 of the PR skill, which gives the routing script's flags, gains `--lenses <core>/lenses`.
+    *   The Coverage step of each copies the `coverage:` lines where it writes `overlay: none` (lines 71, 305 and 123).
+    *   "With no overlay set" becomes "with the default flavor alone", and "the overlay's" becomes "a flavor's".
+    *   The caps of the local and PR skills rise by the words added, at most 30 each.
+108. **`skills/gadfly-review-batch/SKILL.md`** (Modify). It says "flavor" where it says "overlay" for the label table.
+109. **`harnesses/claude/runtime.md`, `harnesses/codex/runtime.md`, `harnesses/pi/runtime.md`** (Modify). The Claude Code and Pi files say that a `model.<tier>` line from the resolve command wins over the table. The Codex file says that a flavor's tier model has no effect there, and that a review with a flavor needs the resolved folder to exist already, because the sandbox refuses the write. The Claude Code file's sentence on reading the variable names the new command and says that the read happens only when gadfly cannot be reached, and its line 49 says `flavor: not resolved`. Its lines 39 and 45 name `<core>/`, and line 45 says that with a flavor on top a slot's files come from the manifest.
+110. **`hooks/hooks.json`, `hooks/deny-github-writes.sh`** (Create, plugin hook), **`hooks/EGM.md`** (Create). A `PreToolUse` hook on the Bash tool, in bash, which needs `jq`.
+    *   It acts only when the `agent_type` field of its input names this plugin's `reviewer`, `verifier` or `codebase-reviewer`. It reads the plugin's name from the manifest. Anywhere else it allows the call. A trial showed the field inside a plugin's agent, as `<plugin>:reviewer`, and that the main session's input has no such field.
+    *   It first folds away a path, or a `which` lookup, in front of `gh`, `git` and `loupe`.
+    *   A command counts where its name stands at the start of the line, or after a space, `;`, `&`, `|` or `(`, so a compound command is covered.
+    *   It denies these verbs of `gh pr`: `review`, `comment`, `merge`, `edit`, `close`, `ready`, `reopen`, `create`, `checkout`, `update-branch`, `lock` and `unlock`.
+    *   It denies these verbs of other `gh` groups. `issue`: `comment`, `create`, `close`, `edit`, `delete`, `reopen`, `lock`, `unlock`, `pin`, `unpin`, `transfer`, `develop`. `release`: `create`, `delete`, `edit`, `upload`, `delete-asset`. `workflow`: `run`, `enable`, `disable`. `run`: `rerun`, `cancel`, `delete`. `repo`: `create`, `delete`, `edit`, `rename`, `archive`, `unarchive`, `fork`, `sync`. `label`: `create`, `edit`, `delete`, `clone`. `secret` and `variable`: `set`, `delete`. `gist`: `create`, `edit`, `delete`.
+    *   It denies `gh api` with a method of POST, PUT, PATCH or DELETE; `gh api graphql` with the word `mutation` or with `--input`; and any other `gh api` with a body field (`-f`, `-F`, `--field`, `--raw-field` or `--input`) and no explicit GET.
+    *   It denies `git push`, with any global options before it, and `loupe publish` and `loupe review`.
+    *   When it cannot run, because `jq` is missing or its input or the manifest cannot be read, it prints a notice on stderr and allows the call.
+    *   The `bash` row of the checks table gains the three review skills on Claude Code as a `note`, because a missing program there turns the hook off and stops no review.
+111. **`tests/deny_github_writes_test.py`** (Create, test). One input for each rule that denies, one for a read that is allowed, one for the main session, and one for each way of failing to run.
+112. **`scripts/check_package.py`, `tests/check_package_test.py`, `mise.toml`, `package.json`** (Modify). A ninth rule: each of the three review skills MUST name `gadfly method resolve` in `allowed-tools`. The rule against the listed strings also reads `hooks/` and every `testdata` folder under `internal/`, so that a recorded file cannot hold a home path or a real organization. The package check reads `<core>/` as `<root>/core/`, in the rule that checks paths and in the rule against naming a slot file, so that neither stops seeing these references. The check gains `shellcheck hooks/deny-github-writes.sh`. `package.json` loses its `test` script, which matches no file since stage 5.
+113. **`bench/run.sh`, `bench/pilot.sh`** (Modify). Each exports `GADFLY_FLAVOR` and `GADFLY_OVERLAY` as empty where it unsets the second today, because an unset variable would let a settings file choose a flavor. Each adds a rule that allows `gadfly method resolve`. The dry-run check of `run.sh` looks for `flavor:` where it looks for `overlay:`.
+114. **`tests/bench_test.py`, `bench/README.md`** (Modify). The fixture line becomes `flavor: default`, and line 55 of the guide names the `flavor:` line. Its line 57 names the new allow rule.
+115. **`docs/flavors.md`** (Create), **`docs/overlays.md`** (Delete). The guide to flavors: the folder, `parent`, overrides and their records, `defaults.json`, and the commands. It takes the place of the overlay guide and keeps what that guide says of a folder that only adds.
+116. **`README.md`, `docs/how-it-works.md`, `docs/install.md`, `docs/cli.md`, `AGENTS.md`** (Modify). Prose that says "overlay" says "flavor", with a link to `docs/flavors.md`. `AGENTS.md` sends setting-specific text and a grounding step to a flavor.
+117. **`internal/flavor/EGM.md`** (Create), **this design, `EGM.md`, `bench/EGM.md`, `scripts/EGM.md`, `core/EGM.md`, `harnesses/EGM.md`, `internal/cli/EGM.md`, `internal/settings/EGM.md`, `internal/batch/EGM.md`, `internal/doctor/EGM.md`, `internal/update/EGM.md`** (Modify).
+
+**Cases.** The Go reader of frontmatter gives the same value as the package check's reader, for every key and every file that both read. The default flavor alone prints `flavor: default` and writes nothing. An added lens is in the tree. An override is in the tree and the file that it replaces is not. The routing script, given `<core>/lenses`, picks the overriding lens. A changed parent file gives `behind` in the manifest and in Coverage, and a new id. Each fault of entries 96 and 97 exits 3 and names the file. A child overrides a parent's override. Two resolves at once leave one whole tree. An old tree is removed. `defaults.json` with `update.version` is a fault. A variable that is set and empty gives the default flavor. `gadfly-overlay.md` is accepted where `gadfly-flavor.md` is absent. `check` says so when `gh` cannot fetch. Different major versions of the plugin and the binary exit 1. The launch's command holds the flavor's variable, the `PATH` and `--add-dir`. A tree that `gadfly flavor resolve` wrote from the binary's copy has the id that a review works out from the same files in the plugin. A review that finds no tree and cannot write one exits 3 and names `gadfly flavor resolve`.
+
+#### Stage 8: extensions
+
+118. **`internal/extension/registry.go`** (Create). `extensions.json` beside the settings file: a list of entries, each with a name, a program and its arguments. A name is a lower-case letter followed by up to 31 lower-case letters, digits or hyphens. Only `Add` and `Remove` write the file. `Add` refuses a name that a built-in command has.
+119. **`internal/extension/types.go`** (Create). The answer of each call:
+    *   `describe`: `name` (text), `version` (text), `api` (the number 1), `provides` (a list of `flavor`, `checks` and `commands`), and `commands` (a list of objects with `name` and `summary`)
+    *   `flavor`: `path` (the absolute path of a folder)
+    *   `checks`: `checks` (a list of objects with `id`, `summary`, `ok` as true or false, `error` and `fix`)
+120. **`internal/extension/call.go`** (Create). It starts the program with the call's name as one more argument. For `describe`, `flavor` and `checks` it reads one JSON object, under the call's time limit from the settings. For `run` it hands input and output through and returns the status, with no limit. It makes `describe` before every other call. An `api` other than 1 is a fault. For the first three, an answer that is not JSON, an exit status other than 0, or a call past its limit is a failed call. When `describe` fails, `add` records nothing and exits 3. On `add`, gadfly makes `describe` and then `flavor`, when the extension provides one. When `flavor` fails there, the extension is recorded with no folder, and a `flavor` setting that names it is a fault until a sync succeeds. When `flavor` fails on a later sync, the folder of the last good call is kept, and the output says so. `remove` also deletes the record of the last sync. A `flavor` setting that names an extension which is not registered is a fault.
+121. **`internal/extension/sync.go`** (Create). It makes the `flavor` call and records the folder, the time and the extension's version in `extensions/<name>.json` in the state folder. A review reads that record. A sync then writes the resolved tree ahead of time. A sync that fails keeps the folder of the last good answer and records `triedAt` and `lastError`. `Due(when)` says whether `extensions.syncOn` holds one of `precheck`, `sweep` or `review`, and for `review` whether the last answer is older than `extensions.reviewMaxAgeHours`.
+122. **`internal/extension/testdata/fakeext/main.go`** (Create, test program). An extension that the tests build and register. It answers each call, and can be told to hang, to fail, or to answer with another API version.
+123. **`internal/cli/extension.go`** (Create, command). `gadfly extension add <name> -- <program> [arguments]`, `remove <name>`, `list`, `sync` and `run <name> <command> [arguments]`.
+124. **`internal/cli/root.go`** (Modify). Each registered extension's name becomes a shortcut command, unless a built-in has the name. When `extensions.json` cannot be read, root prints a warning, adds no shortcut and goes on, so that one bad file does not stop every command.
+125. **`internal/flavor/chain.go`, `internal/flavor/coverage.go`, `internal/flavor/keep.go`** (Modify). The value `extension:<name>` resolves to the folder that the extension last returned. Coverage gains a line with the extension's name and the time of its last sync. `gadfly flavor keep` refuses a flavor that an extension supplied. 
+126. **`internal/doctor/doctor.go`, `internal/cli/update.go`, `internal/batch/sweeprun.go`, `internal/cli/method.go`** (Modify). `doctor` lists each extension, whether it answers, its checks beside gadfly's own, a sync that is older than `extensions.syncWarnDays`, a refresh that failed, and a shortcut that a built-in has taken. `--finish` runs the sync. Each of the three other places asks `Due` and runs the sync when it says so: `update --check` before it decides, with what is left of `update.checkSeconds` as the sync's limit; a sync that runs out counts as failed, and the exit status is what it would be without it; `gadfly sweep` before it plans; and `gadfly method resolve` before it resolves.
+127. **`docs/extensions.md`** (Create, the API's contract), **`docs/cli.md`, `README.md`** (Modify). Version 1 of the API: each call, each answer's fields, the time limits, and what gadfly refuses.
+128. **`internal/extension/EGM.md`** (Create), **`EGM.md`, `internal/cli/EGM.md`, `internal/flavor/EGM.md`, `internal/batch/EGM.md`, `internal/doctor/EGM.md`, `internal/update/EGM.md`** (Modify).
+
+**Cases.** `add` records the extension and prints what it describes. `add` refuses a built-in's name. An unknown API version exits 3. A call that hangs counts as failed after its limit. The chain uses the folder that `flavor` returned. `doctor` shows the extension's checks. `run` returns the command's status. A shortcut that a built-in has taken is reported. Coverage names the time of the last sync. `gadfly flavor keep` refuses an extension's flavor. With the default setting, `update --check` runs the sync and a review does not. A sync that fails in `update --check` leaves its exit status as it was. With `review` in the setting, a review whose record is older than the limit runs the sync, and one whose sync fails goes on with the last folder and a line in Coverage.
+
+#### Files that a reader would expect to change, and do not
+
+*   `core/scripts/route.py` and `core/scripts/routing.json`: the routing script is part of the method and is not ported. It is handed its lens folder.
+*   Every file in `core/lenses/`, `core/checklists/` and `core/recon/`, and the three agent contracts in `agents/`.
+*   `scripts/release_gate.py` and `scripts/release.sh`: the release gate is unchanged.
+*   `bench/pass_rule.py`, `bench/cases.txt` and the judge: a Non-Goal.
+*   `harnesses/codex/permissions.json`, `harnesses/codex/models.toml` and `harnesses/codex/review-agent.py`: Codex asks for no approval, so it needs no rule for `gadfly`, and it takes no tier model from a flavor.
+*   `.claude-plugin/plugin.json`, `.codex-plugin/plugin.json` and `.release-please-manifest.json`: release-please bumps their versions, and nothing else in them changes. The two marketplace files hold no version and do not change. Claude Code finds `hooks/hooks.json` by its place in the plugin.
+*   `lefthook.yml`: it runs `mise run check`, which gains the Go steps.
+
+### Verification Plan
+
+*   **Compilation/Build**: `mise run build` writes `dist/gadfly`. `goreleaser release --snapshot --clean` builds the four targets without a release.
+*   **Unit Tests**: `go test ./...` and `python3 -m unittest discover -s tests -p '*_test.py'`, both inside `mise run check`. Each stage's cases above MUST be among them.
+*   **Static Analysis & Linting**: `go vet ./...`, `golangci-lint run`, `shellcheck`, `actionlint` and `python3 scripts/check_package.py`, all inside `mise run check`.
+*   **Test Coverage Requirement**: no percentage. No case is lost: each of the 48 cases of the queue's tests and each of the 187 cases of the batch's tests, less the two that the listed differences name, has a Go test with the same input and the same expected value. The pull request that removes a script lists each old test name beside its Go test.
+*   **E2E/Integration**: each item says what is observed, and whether it gates a landing.
+    *   **The same bytes as the reference.** `internal/queue/compare_test.go` and `internal/batch/compare_test.go` pass. Gates stages 4 and 5.
+    *   **CUJ 8, on real data.** The two dry-run reports match section by section. Gates stage 5.
+    *   **Two attended launches.** A person sees a trusted pull request's agent start at the pull request's head, and an untrusted one start with no setup, and with no hook run after its tree held the pull request's files. Needs the engineer's go. Gates stage 5.
+    *   **The precheck's time.** `gadfly sweep --check --timing` runs through one working day on the owner's real queue. The slowest run MUST be under 30 seconds, which is two thirds of the default of `sweep.checkSeconds`. If it is not, the default changes before the stage lands. Gates stage 5.
+    *   **CUJ 10 and CUJ 11.** On a machine with the plugin and no `gadfly` on `PATH`, a local review finishes and Coverage holds `flavor: default (gadfly not found)`. With `GADFLY_FLAVOR` set, the review stops and prints the install command. Gates stage 7.
+    *   **CUJ 6, CUJ 7 and CUJ 12.** A review with a test flavor that overrides one lens has `override:` and that lens's file in its Coverage. After the default's lens changes, `gadfly flavor check` exits 1 and names the override. A review that the sweep launched has the same `flavor:` line. Gates stage 7.
+    *   **The bench, twice.** One run of `mise run bench` on the commit of stage 3 gates the first release that carries an archive. One run on the commit of stage 7, with the default flavor, gates the next release. Each prints PASS and runs only on the engineer's go. Each also needs the two manual checks that `bench/README.md` asks for, one real pull-request review and one real repository review, because the bench runs neither skill and both stages change them. A line goes into `bench/passes.txt` only after all three.
+    *   **CUJ 9.** With the test extension registered, `gadfly doctor` prints its check, and `gadfly extension run` returns its command's status. Gates stage 8.
+    *   **CUJ 1.** On a machine with no loupe, `gadfly doctor` exits 1 with the two lines, and `gadfly doctor --fix` ends with exit 0. Observed once by hand. Gates stage 1.
+    *   **CUJ 4.** `gadfly bot status` reports both automations as current after `setup`. With the hourly automation on, Orca records one idle hour as `skipped_precheck`. Observed once by hand. Gates stage 6.
+    *   **CUJ 5.** After the release that follows stage 7, the bot's chat names both releases. Observed once, and gates nothing, because `gadfly update` installs only a release.
+    *   **G2.** Over the first week with the hourly automation on, `gadfly bot status` counts the hours that the precheck skipped. Observed, and gates nothing.
+
+--------------------------------------------------------------------------------
+
+*Drafted with EGM*
