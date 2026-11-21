@@ -26,7 +26,7 @@ pi install git:github.com/secondshift-labs/gadfly@vX.Y.Z
 
 Then open a session in a repository that has uncommitted changes and ask for `review my changes`. The findings come back in the session.
 
-The `gadfly` binary checks a machine with `gadfly doctor`, keeps the settings, and updates itself and the plugin with `gadfly update`. It is installed with `gh release download --repo github.com/secondshift-labs/gadfly --pattern install.sh --output - | sh`.
+The `gadfly` binary checks a machine with `gadfly doctor`, keeps the settings, updates itself and the plugin with `gadfly update`, and prints the queue of pull requests with `gadfly queue`. It is installed with `gh release download --repo github.com/secondshift-labs/gadfly --pattern install.sh --output - | sh`.
 
 [Install](docs/install.md) covers each skill's requirements, the binary, upgrading to a new tag, local checkouts, and the skill and agent names in each harness. [The command reference](docs/cli.md) covers the binary's commands, and [CHANGELOG.md](CHANGELOG.md) lists every release.
 
@@ -47,6 +47,9 @@ The first reviews your uncommitted changes, or everything on the branch since it
 | `gadfly-review-pr` | review one pull request | a local loupe draft, which you review and publish yourself. The skill never posts to GitHub. |
 | `gadfly-review-repo` | review a whole repository, one directory chunk at a time | a report grouped by concern |
 | `gadfly-review-batch` | start one PR review per pull request, each in its own Orca worktree and agent. Claude Code only. | the list of launched agents. You follow up in Orca. |
+| `gadfly-pr-queue` | see which pull requests wait on your review, and which of your own need something from you. It needs the `gadfly` binary. | a list in the session. It writes nothing to GitHub. |
+| `gadfly-pr-feedback` | work through the review feedback on your own pull request: sort it, fix what you approve, and answer the threads. | commits and a push that you confirm, and replies on the threads |
+| `gadfly-pr-description` | write or refresh a pull request's description, with each claim checked against its diff. | the pull request's new description. It changes no code. |
 
 loupe is a local tool that holds review comments as a draft until you publish them. Orca is a workspace manager that runs agents in their own git worktrees.
 

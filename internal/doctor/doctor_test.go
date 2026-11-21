@@ -52,8 +52,16 @@ func machine(t *testing.T, without ...string) *standin.Dir {
 // sits in a folder that can be written, as a person's does.
 var noSettings = settings.Env{Home: filepath.Join(os.TempDir(), "gadfly-doctor-test-home")}
 
+// someOrgs is noSettings with one organization for the queue to search, from the variable.
+var someOrgs = settings.Env{Home: noSettings.Home, Lookup: func(name string) (string, bool) {
+	if name == "GITHUB_ORGS" {
+		return "acme", true
+	}
+	return "", false
+}}
+
 func env() Env {
-	return Env{Run: proc.OS{}, Version: "v3.1.0-4-gabc1234", PluginVersion: "3.1.0", Settings: noSettings}
+	return Env{Run: proc.OS{}, Version: "v3.1.0-4-gabc1234", PluginVersion: "3.1.0", Settings: someOrgs}
 }
 
 // withoutGit drops the git row, which needs the real git that the stand-in folder leaves out.
@@ -93,6 +101,7 @@ ok    orca-runtime    Orca's runtime is reachable
 ok    orca-schema     Orca has the commands and flags that gadfly uses
 skip  plugin-version  the gadfly plugin in each harness is at this binary's version (this build is not a release)
 ok    settings        the settings can be read and every key is known (no file)
+ok    orgs            the queue has organizations to search (acme)
 ok    sweep-lock      the folder of the sweep's lock can be written
 `
 	if out != want {
@@ -152,14 +161,15 @@ func TestAPresentProgramThatFailsIsAFault(t *testing.T) {
 func TestForKeepsOnlyOneSkillsRows(t *testing.T) {
 	machine(t)
 	for target, want := range map[string][]string{
-		Local:       {"python3", "jq", "plugin-version", "settings"},
-		PR:          {"python3", "jq", "gh", "gh-login", "loupe", "plugin-version", "settings"},
-		Repo:        {"python3", "jq", "plugin-version", "settings"},
-		Batch:       {"jq", "bash", "gh", "gh-login", "loupe", "node", "zsh", "lsof", "mise", "claude", "orca", "orca-runtime", "orca-schema", "plugin-version", "settings", "sweep-lock"},
-		Queue:       {"jq", "bash", "gh", "gh-login", "node", "plugin-version", "settings"},
+		Local: {"python3", "jq", "plugin-version", "settings"},
+		PR:    {"python3", "jq", "gh", "gh-login", "loupe", "plugin-version", "settings"},
+		Repo:  {"python3", "jq", "plugin-version", "settings"},
+		Batch: {"jq", "bash", "gh", "gh-login", "loupe", "node", "zsh", "lsof", "mise", "claude", "orca", "orca-runtime", "orca-schema", "plugin-version", "settings", "orgs", "sweep-lock"},
+		// The queue is Go, so its skill needs no jq, bash or node.
+		Queue:       {"gh", "gh-login", "plugin-version", "settings", "orgs"},
 		Feedback:    {"gh", "gh-login", "plugin-version", "settings"},
 		Description: {"gh", "gh-login", "plugin-version", "settings"},
-		Bot:         {"orca", "orca-runtime", "orca-schema", "settings"},
+		Bot:         {"orca", "orca-runtime", "orca-schema", "settings", "orgs"},
 	} {
 		out, _, err := doctor(t, env(), target, withoutGit())
 		if err != nil {
@@ -473,6 +483,58 @@ func TestTheSettingsRow(t *testing.T) {
 				t.Errorf("gaps = %d, want a gap: %v", gaps, wantGap)
 			}
 		})
+	}
+}
+
+func TestTheOrgsRow(t *testing.T) {
+	row := func(id string) Check {
+		return Checks[slices.IndexFunc(Checks, func(c Check) bool { return c.ID == id })]
+	}
+	orgs := []Check{row("orgs")}
+	// With a list, the row names it.
+	out, gaps, err := doctor(t, env(), "", orgs)
+	if err != nil || gaps != 0 || out != "ok    orgs  the queue has organizations to search (acme)\n" {
+		t.Errorf("out %q, gaps %d, err %v", out, gaps, err)
+	}
+	// With none, the queue cannot search: a gap for the queue skill, for the bot, and for a run of every row.
+	none := env()
+	none.Settings = noSettings
+	for _, target := range []string{"", Queue, Bot} {
+		out, gaps, err = doctor(t, none, target, orgs)
+		want := "gap   orgs  the queue has organizations to search\nerror: the setting orgs has no value, so the queue has no organization to search\nfix: gadfly settings set orgs <org>...\n"
+		if err != nil || gaps != 1 || out != want {
+			t.Errorf("--for %q: out %q, gaps %d, err %v", target, out, gaps, err)
+		}
+	}
+	// The batch skill reads the queue only in a sweep, so for that skill it is a note and no gap.
+	out, gaps, err = doctor(t, none, Batch, orgs)
+	if err != nil || gaps != 0 || out != "note  orgs  the queue has organizations to search (none set, and a sweep needs them to read the queue)\n" {
+		t.Errorf("--for the batch skill: out %q, gaps %d, err %v", out, gaps, err)
+	}
+	// A skill that does not read the queue does not get the row.
+	if out, _, _ = doctor(t, none, Local, orgs); out != "" {
+		t.Errorf("--for a skill that reads no queue: %q", out)
+	}
+	// The list from the settings file counts as the variable's does.
+	filed := env()
+	filed.Settings = settings.Env{Home: t.TempDir()}
+	path := settings.FilePath(filed.Settings)
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(`{"orgs": ["acme", "acme-internal"]}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if out, gaps, err = doctor(t, filed, Queue, orgs); err != nil || gaps != 0 || !strings.HasSuffix(out, "(acme, acme-internal)\n") {
+		t.Errorf("from the file: out %q, gaps %d, err %v", out, gaps, err)
+	}
+	// Settings that cannot be read are the settings row's gap, and this row waits for it.
+	if err := os.WriteFile(path, []byte(`{"orgs": `), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	out, gaps, err = doctor(t, filed, Queue, []Check{row("settings"), row("orgs")})
+	if err != nil || gaps != 1 || !strings.Contains(out, "skip  orgs      the queue has organizations to search (needs settings)\n") {
+		t.Errorf("with settings that cannot be read: out %q, gaps %d, err %v", out, gaps, err)
 	}
 }
 

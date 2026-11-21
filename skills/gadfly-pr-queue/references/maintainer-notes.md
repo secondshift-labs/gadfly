@@ -4,7 +4,7 @@ For whoever changes this skill, not for the model executing it — SKILL.md is l
 
 ## JSON contract
 
-`scripts/lib/classify.js` emits a stable shape. Other tooling reads these keys by name, so **treat a rename as a breaking change**:
+`internal/queue/classify.go`, in the gadfly binary's source, emits a stable shape. Other tooling reads these keys by name, so **treat a rename as a breaking change**:
 
 ```json
 {
@@ -39,7 +39,7 @@ For whoever changes this skill, not for the model executing it — SKILL.md is l
 
 `reviews` is present only for the `reviews` and `all` verbs, `mine` only for `mine` and `all`. The bare JSON verbs are deliberately excluded from `allowed-tools` in SKILL.md so the executor cannot hand-format the queue; they exist for other tooling.
 
-There is no `review_anchor` field: the anchor is a pure function of `my_last_decision` and `my_last_review`, and `report.js` derives it (`anchorOf`). It used to be a contract field and drifted out of sync with the two fields it restates — a derived fact MUST NOT travel next to its inputs.
+There is no `review_anchor` field: the anchor is a pure function of `my_last_decision` and `my_last_review`, and `report.go` derives it (`anchorOf`). It used to be a contract field and drifted out of sync with the two fields it restates — a derived fact MUST NOT travel next to its inputs.
 
 ## Reading the `reviews` section
 
@@ -72,11 +72,11 @@ Both halves come from live wrong answers. Anchoring the block on `my_last_review
 | `team` | only a team you are in was asked; always `bucket: team_only` |
 | `none` | nobody asked you, but you have reviewed or commented here before |
 
-Where each of those lands in the output is decided by `scripts/lib/report.js`, not by the executor.
+Where each of those lands in the output is decided by `internal/queue/report.go`, not by the executor.
 
 ## The model pass rule
 
-`needs_model_pass` is computed in one place, `classify.js`: `bucket === 'changed_since_review'` and either more than three non-merge commits since the anchor or a standing `CHANGES_REQUESTED` from the viewer (read from `my_last_decision`, so a later reply of your own does not switch it off). The bucket gate lives in the classifier, not the renderer, so the contract never ships a flagged entry with no diff to read — `blocked_on_author` carries the same standing block but nothing pushed since it.
+`needs_model_pass` is computed in one place, `classify.go`: the bucket is `changed_since_review`, and either more than three non-merge commits since the anchor or a standing `CHANGES_REQUESTED` from the viewer (read from `my_last_decision`, so a later reply of your own does not switch it off). The bucket gate lives in the classifier, not the renderer, so the contract never ships a flagged entry with no diff to read — `blocked_on_author` carries the same standing block but nothing pushed since it.
 
 A `team_only` row **never** draws a marker, even carrying commits the viewer has not read. Nobody asked; the row shows its own history so the viewer can decide, and spending a diff read there inverts the section's stated lowest priority. That is deliberate — do not re-raise it.
 
@@ -100,7 +100,7 @@ A blocking signal outranks a silent reviewer in the rendered status: a conflicte
 
 ## The next complexity cliff
 
-`statusFor` in `report.js` branches per bucket, and each branch is a true statement about a genuinely different n=0 meaning — that is why it stays. It is also the named cliff: one more bucket-specific string and the status vocabulary becomes an open template family. Before adding one, ask whether the section heading already says it.
+`statusFor` in `report.go` branches per bucket, and each branch is a true statement about a genuinely different n=0 meaning — that is why it stays. It is also the named cliff: one more bucket-specific string and the status vocabulary becomes an open template family. Before adding one, ask whether the section heading already says it.
 
 ## Known and deferred
 
@@ -113,4 +113,6 @@ Real, reported, and left alone on purpose. Each needs input this org does not cu
 
 ## Gotchas
 
-Every gotcha the scripts encode — the OR-split search, pending-only `reviewRequests`, null-login Bots, thread-reply `COMMENTED` reviews, title neutralization, the batched detail fetch — lives as a comment at the exact code that handles it, in `scripts/pr-queue` and `scripts/lib/classify.js`/`report.js`. Do not "fix" one by hand without reading the comment that says which wrong answer it produced.
+Every gotcha the code encodes — the OR-split search, pending-only `reviewRequests`, null-login Bots, thread-reply `COMMENTED` reviews, title neutralization, the batched detail fetch — lives as a comment at the exact code that handles it, in `internal/queue/search.go`, `classify.go` and `report.go`. Do not "fix" one by hand without reading the comment that says which wrong answer it produced.
+
+The skill calls `gadfly queue`. The script in this skill's `scripts` folder, with its two modules, is what the skill called before, and it stays for now: the batch skill's sweep still starts it, through `PR_QUEUE_BIN`. `internal/queue/testdata` holds what that script printed for a fixed queue, and a test requires the same bytes from the Go code, so the two cannot drift apart while both exist.

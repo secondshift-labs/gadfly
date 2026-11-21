@@ -8,12 +8,12 @@
 |---|---|---|
 | `git` | `git` runs | every skill but `gadfly-pr-queue` |
 | `python3` | `python3` runs | `gadfly-review-local` and `gadfly-review-pr`, for the routing script; `gadfly-review-repo` in Codex, where it can start `review-agent.py` |
-| `jq` | `jq` runs | the three review skills, `gadfly-review-batch` and `gadfly-pr-queue` |
-| `bash` | `bash` runs | `gadfly-review-batch`, whose terminal runs a repository's setup with it, and `gadfly-pr-queue` |
+| `jq` | `jq` runs | the three review skills and `gadfly-review-batch` |
+| `bash` | `bash` runs | `gadfly-review-batch`, whose terminal runs a repository's setup with it |
 | `gh` | the GitHub CLI runs | `gadfly-review-pr`, `gadfly-review-batch`, `gadfly-pr-queue`, `gadfly-pr-feedback` and `gadfly-pr-description` |
 | `gh-login` | `gh` is logged in with the `repo` and `read:org` scopes | the same five |
 | `loupe` | loupe is 0.26.0 or later | `gadfly-review-pr` and `gadfly-review-batch` |
-| `node` | `node` runs | `gadfly-review-batch` and `gadfly-pr-queue` |
+| `node` | `node` runs | `gadfly-review-batch` |
 | `zsh` | `zsh` runs | `gadfly-review-batch` |
 | `lsof` | `lsof` runs | `gadfly-review-batch` |
 | `mise` | reported as present or absent, and never a gap | `gadfly-review-batch`, which marks an untrusted pull request's mise config where mise exists |
@@ -23,13 +23,14 @@
 | `orca-schema` | Orca still has the commands and flags that gadfly uses | the same two |
 | `plugin-version` | the gadfly plugin in each harness is at the binary's version; skipped for a build that is not a release | every skill |
 | `settings` | the settings file can be read, every key in it is known, and every value passes its check | every skill, and the Orca bot |
+| `orgs` | the setting `orgs` has a value, so the queue has organizations to search | `gadfly-pr-queue` and the Orca bot. For `gadfly-review-batch` it is a note and never a gap, because only a sweep reads the queue |
 | `sweep-lock` | the folder that holds the sweep's lock can be written, so that a sweep and `gadfly update` can each take it | `gadfly-review-batch` |
 
 - Install loupe with `gadfly doctor --fix`, or with `curl -fsSL https://secondshift-labs.github.io/loupe/install.sh | sh`.
 - Each repository in a batch MUST be an Orca repo.
 - In Claude Code, reviewers run on Opus and verifiers on Sonnet. A team review's Correctness lens asks for Fable, and falls back to Opus where Fable is unavailable. Codex takes its models from `harnesses/codex/models.toml`.
 
-Each skill checks its own prerequisites at its first step, and stops with the missing tool's name. The skills do not need the `gadfly` binary yet.
+Each skill checks its own prerequisites at its first step, and stops with the missing tool's name. `gadfly-pr-queue` calls the `gadfly` binary, and stops with the command that installs it when it is not on `PATH`. The other skills do not need the binary yet.
 
 ## The `gadfly` binary
 
@@ -119,7 +120,7 @@ The skill names differ by harness:
 
 A setting is a value in a file, or an environment variable. `gadfly settings` prints each key, its value and where the value came from, and [the command reference](cli.md#gadfly-settings) describes its commands.
 
-**The skills still read the variables.** `gadfly` stores every key below, and no skill or script reads the file yet. A key takes effect in the release whose command first reads it. Until then, keep each variable that you use today.
+**Most skills still read the variables.** `gadfly` stores every key below, and a key takes effect in the release whose command first reads it. Two commands read keys today: `gadfly update` reads the keys under `update`, and `gadfly queue`, which the `gadfly-pr-queue` skill calls, reads `orgs`. The other skills' scripts read no file yet, so keep each variable that you use for them.
 
 ### The variables that the skills read today
 

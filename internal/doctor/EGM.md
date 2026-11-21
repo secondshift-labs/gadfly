@@ -7,7 +7,7 @@ This package checks what a machine is missing for gadfly. [checks.go](./checks.g
 ## Interface
 
 - `Checks` is the table. Each row has an id, a summary, the skills that need it (`Needs`), the row that it depends on (`After`), and a probe. [checks.go:Checks] [checks.go:Check]
-- The ids, in order: `git`, `python3`, `jq`, `bash`, `gh`, `gh-login`, `loupe`, `node`, `zsh`, `lsof`, `mise`, `claude`, `orca`, `orca-runtime`, `orca-schema`, `plugin-version`, `settings` and `sweep-lock`. [checks.go:Checks]
+- The ids, in order: `git`, `python3`, `jq`, `bash`, `gh`, `gh-login`, `loupe`, `node`, `zsh`, `lsof`, `mise`, `claude`, `orca`, `orca-runtime`, `orca-schema`, `plugin-version`, `settings`, `orgs` and `sweep-lock`. [checks.go:Checks]
 - `Targets` lists the names that `--for` takes: the seven skills and `bot`. `CheckTarget` returns an error that wraps `ErrUnknownTarget` for any other name. [checks.go:Targets] [doctor.go:CheckTarget]
 - `Run(ctx, w, env, target)` runs the rows that the target selects, or every row for an empty target, and returns how many had a gap. [doctor.go:Run]
 - **A row's line** is the outcome, the id and the summary, with the id padded to the longest one. A detail follows in brackets when the probe gave one. A gap is followed by an `error:` line and a `fix:` line. [doctor.go:run]
@@ -26,6 +26,8 @@ This package checks what a machine is missing for gadfly. [checks.go](./checks.g
 - The `loupe` row passes for `MinVersion` or later and for `dev`. An older loupe is a gap whose fix is `loupe update`, and a missing one is a gap whose fix is `gadfly doctor --fix`. [checks.go:probeLoupe]
 - The `plugin-version` row is skipped for a build that is not a release. For a release it asks each harness on `PATH` for the gadfly plugin's version, through [harness](../harness/EGM.md), which also says which entries count. A harness without the plugin is passed over. It is a gap when a harness has another version, and when no harness has the plugin. Its fix is `gadfly update --plugins`. [checks.go:probePluginVersion]
 - The `settings` row is a gap when the settings file cannot be read, when it holds a key that the table lacks, and when a value from a variable or the file fails its check. Every skill and the bot need it. With no file it passes, with a detail that says so. [checks.go:probeSettings]
+- The `orgs` row is a gap when the setting `orgs` has no value, because the queue then has no organization to search. The queue skill and the bot need it. For the batch skill it is a note and no gap: that skill reads the queue only in a sweep. It waits for the `settings` row. `Env.Target` tells a probe who asks. [checks.go:probeOrgs] [checks.go:Env] [doctor_test.go:TestTheOrgsRow]
+- The queue skill needs no `jq`, `bash` or `node`: its code is Go. The batch skill still does. [checks.go:Checks]
 - The `sweep-lock` row is a gap when the folder that holds the sweep's lock cannot be written. A folder that is not there yet is made by the first sweep or update, so the row tests the nearest folder that exists. It is a gap too when something is in the way of the folder: a file where the folder or a folder above it has to be, and a link that leads nowhere. Only the batch skill needs it. [checks.go:probeSweepLock] [doctor_test.go:TestTheSweepLockRow]
 - `Fix` installs nothing when loupe is on `PATH`. A good loupe is left alone, an old one is refused with `loupe update`, and one that mise installed is refused with mise's command. [fix.go:Fix]
 - `Fix` runs only with a terminal on input and output, and it refuses without `gh`. [fix.go:Fix]
