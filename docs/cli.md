@@ -2,6 +2,10 @@
 
 `gadfly` is the command-line program of the gadfly review skills. [Install](install.md#the-gadfly-binary) says how to get it.
 
+## Help
+
+`gadfly --help` lists every command. `gadfly <command> --help` prints that command's usage, its options, and a few notes. The pages are short on purpose, and this guide describes each command at length.
+
 ## Exit statuses
 
 Every command exits with one of these:

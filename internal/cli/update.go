@@ -21,20 +21,12 @@ func newUpdate(deps Deps) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "update",
 		Short: "Install the latest release of gadfly and its plugin",
-		Long: `update installs the latest release of gadfly over the one that runs, and then the plugin at the same release
-in each harness. The setting update.version holds this machine at one release.
-
-It checks a release before it installs it: the archive against the release's checksums, on macOS the Developer
-ID against the running binary's, and the attestation when the release has one. It runs the new binary before
-the swap, keeps the previous one beside it as gadfly.previous, and puts that one back when the new binary fails
-in its place.
-
-With nothing newer, it only brings the plugin in each harness to this binary's version.
-
-It exits 0 when it did that, 1 when it refused or a harness's plugin was not installed, and 3 for a fault.
-
---check is the precheck of the daily automation. It exits 0 when a release is there to install, and also on
-any error, so that a fault never skips a run. It exits 1 when there is nothing to do.`,
+		Long: `The setting update.version holds this machine at one release.
+A release is checked first: its checksum, on macOS its signer, and its attestation when it has one.
+The binary before it is kept beside the new one as gadfly.previous, and comes back when the new one fails.
+With nothing newer, update only brings each harness's plugin to this binary's version.
+--check is the precheck of the daily automation. It exits 0 on an error too, so that a fault never skips a run.
+Exits 0 when done, 1 for a refusal or a plugin that was not installed, and 3 for a fault.`,
 		Args:        cobra.NoArgs,
 		Annotations: map[string]string{noNotice: "true"},
 		RunE: run(func(cmd *cobra.Command, _ []string) error {
@@ -70,8 +62,8 @@ any error, so that a fault never skips a run. It exits 1 when there is nothing t
 			return err
 		}),
 	}
-	cmd.Flags().BoolVar(&check, "check", false, "exit 0 when a release is there to install or on any error, and 1 when there is nothing to do")
-	cmd.Flags().BoolVar(&plugins, "plugins", false, "install the plugin at this binary's version into each harness, and download no binary")
+	cmd.Flags().BoolVar(&check, "check", false, "Exit 0 when a release is there to install, and 1 when there is nothing to do")
+	cmd.Flags().BoolVar(&plugins, "plugins", false, "Install the plugin at this binary's version in each harness, and no binary")
 	cmd.Flags().BoolVar(&finish, "finish", false, "do the steps that follow a new binary")
 	// The binary that was just installed is started with it. A person has no use for it.
 	_ = cmd.Flags().MarkHidden("finish")

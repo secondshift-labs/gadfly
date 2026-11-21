@@ -111,7 +111,7 @@ func TestQueueRefusesWrongArgumentsBeforeItAsksGitHub(t *testing.T) {
 	}
 	// The help names the words and the flag.
 	out, errOut, status := gadfly(t, deps, "queue", "--help")
-	if status != 0 || errOut != "" || !strings.Contains(out, "gadfly queue [requested|mine|all] [flags]") || !strings.Contains(out, "--format string") || !strings.Contains(out, "preflight") {
+	if status != 0 || errOut != "" || !strings.Contains(out, "Usage: gadfly queue [requested|mine|all] [--format <markdown|json>] [--exclude <qualifier>]...\n") || !strings.Contains(out, "preflight") {
 		t.Errorf("the help: status %d, stderr %q\n%s", status, errOut, out)
 	}
 }
