@@ -105,6 +105,13 @@ class PilotTest(unittest.TestCase):
         p = self.pilot(CASE, "1")
         self.assertNotIn("already stored", p.stderr)
 
+    def test_a_candidate_rev_is_refused(self):
+        # pilot.sh reviews the checkout itself, so a rev's ID would label HEAD's results.
+        p = self.pilot(CASE, "1", BENCH_CANDIDATE_REV="HEAD")
+        self.assertEqual(p.returncode, 2, p.stderr)
+        self.assertIn("BENCH_CANDIDATE_REV", p.stderr)
+        self.assertFalse(self.mark.exists())
+
     def test_a_missing_harness_fails_loudly(self):
         p = self.pilot(CASE, "1", BENCH_DIR=str(self.tmp / "nowhere"))
         self.assertEqual(p.returncode, 1, p.stderr)

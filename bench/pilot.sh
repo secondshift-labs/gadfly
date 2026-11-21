@@ -23,7 +23,12 @@ RUN="$2"
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 GADFLY_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
-BENCH_DIR="${BENCH_DIR:-${HOME}/.local/share/gadfly-bench/bench}"
+BENCH_DIR="${BENCH_DIR:-$(python3 "${SCRIPT_DIR}/fetch.py" --print-dir)/bench}"
+# The pilot reviews this checkout, so a rev's candidate ID would label HEAD's results.
+if [[ -n "${BENCH_CANDIDATE_REV:-}" ]]; then
+    echo "pilot.sh: BENCH_CANDIDATE_REV is for bench/run.sh; pilot.sh reviews the checkout itself" >&2
+    exit 2
+fi
 STATE_ROOT="${XDG_STATE_HOME:-${HOME}/.local/state}/gadfly-bench"
 CANDIDATE_CONFIG_DIR="${CANDIDATE_CONFIG_DIR:-${STATE_ROOT}/candidate}"
 HARNESS="${BENCH_DIR}/evals/harness"

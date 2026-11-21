@@ -460,9 +460,16 @@ class TestCandidateId(unittest.TestCase):
 
     def _run(self, **env):
         clean = {k: v for k, v in os.environ.items() if not k.startswith("BENCH_")}
+        # The ID needs no bench copy, so a machine that has not fetched one can still ask for it.
+        clean["XDG_DATA_HOME"] = str(self.no_copy)
         clean.update(env)
         return subprocess.run([str(BENCH / "run.sh"), "--print-candidate-id"], env=clean,
                               capture_output=True, text=True, check=False)
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.no_copy = Path(tmp.name)
 
     @classmethod
     def setUpClass(cls):

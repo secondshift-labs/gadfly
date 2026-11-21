@@ -56,6 +56,8 @@ def link_workspace(out: Path, state: Path) -> None:
     link = out / WORKSPACE
     if link.is_symlink() or link.exists():
         return
+    # A relative target would resolve from the link's folder, not from where fetch.py ran.
+    state = state.resolve()
     state.mkdir(parents=True, exist_ok=True)
     link.parent.mkdir(parents=True, exist_ok=True)
     link.symlink_to(state, target_is_directory=True)
