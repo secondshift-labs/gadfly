@@ -41,6 +41,11 @@ type Deps struct {
 	LookupEnv func(name string) (string, bool)
 	// Home is the user's home folder.
 	Home string
+	// Executable returns the path of the binary that runs, which an update replaces. Nil means os.Executable.
+	Executable func() (string, error)
+	// GOOS and GOARCH, when set, replace the platform that this binary was built for, so that a test can
+	// act as another one.
+	GOOS, GOARCH string
 	// EditSettings opens the interactive editor of the settings. Nil means the real one. A test supplies its
 	// own, because the real one needs a terminal.
 	EditSettings func(env settings.Env, st style.Style, in io.Reader, out io.Writer) error
@@ -95,8 +100,13 @@ func Execute(deps Deps, args []string) int {
 	root := newRoot(deps)
 	root.SetArgs(args)
 	stderr, flush := painted(deps.Stderr, deps.styleFor(deps.StderrIsTerminal), paintLabel)
-	defer flush()
-	return report(stderr, root.ExecuteContext(context.Background()))
+	ctx := context.Background()
+	cmd, err := root.ExecuteContextC(ctx)
+	status := report(stderr, err)
+	// The error's lines go out whole before the notice, which is written to the same stream.
+	flush()
+	notice(ctx, deps, cmd)
+	return status
 }
 
 func newRoot(deps Deps) *cobra.Command {
@@ -105,7 +115,8 @@ func newRoot(deps Deps) *cobra.Command {
 		Short: "The command-line program of the gadfly review skills",
 		Long: `gadfly is the command-line program of the gadfly review skills.
 
-It checks that a machine has what the skills need, and it keeps the settings. Run "gadfly doctor" first.`,
+It checks that a machine has what the skills need, keeps the settings, and updates itself. Run "gadfly doctor"
+first.`,
 		Version: deps.version(),
 		// Each error is printed once, by Execute, in gadfly's own two lines.
 		SilenceErrors: true,
@@ -119,7 +130,7 @@ It checks that a machine has what the skills need, and it keeps the settings. Ru
 	root.SetOut(deps.Stdout)
 	root.SetErr(deps.Stderr)
 	root.SetVersionTemplate("gadfly {{.Version}}\n")
-	root.AddCommand(newDoctor(deps), newSettings(deps))
+	root.AddCommand(newDoctor(deps), newSettings(deps), newUpdate(deps))
 	return root
 }
 

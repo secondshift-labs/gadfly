@@ -3,15 +3,18 @@
 package doctor
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 
+	"golang.org/x/sys/unix"
+
 	"github.com/secondshift-labs/gadfly/internal/ghcli"
+	"github.com/secondshift-labs/gadfly/internal/harness"
 	"github.com/secondshift-labs/gadfly/internal/loupe"
 	"github.com/secondshift-labs/gadfly/internal/orca"
 	"github.com/secondshift-labs/gadfly/internal/proc"
@@ -130,6 +133,8 @@ var Checks = []Check{
 		Probe: probePluginVersion},
 	{ID: "settings", Summary: "the settings can be read and every key is known", Needs: Targets,
 		Probe: probeSettings},
+	{ID: "sweep-lock", Summary: "the folder of the sweep's lock can be written", Needs: []string{Batch},
+		Probe: probeSweepLock},
 }
 
 // runs makes the probe of a row that asks only that a program runs.
@@ -244,56 +249,33 @@ func probeOrcaSchema(ctx context.Context, env Env) (Result, error) {
 	return Result{Outcome: OK}, nil
 }
 
-// PluginID is the name that Claude Code and Codex list the gadfly plugin by.
-const PluginID = "gadfly@gadfly"
-
 var releasePattern = regexp.MustCompile(`^\d+\.\d+\.\d+$`)
 
 // IsRelease reports whether a version is three numbers and nothing else. The build task stamps what git describe
 // prints, which starts with v, so a build from a clone is never taken for a release.
 func IsRelease(version string) bool { return releasePattern.MatchString(version) }
 
-// harnesses lists, for each harness, the call that lists its plugins and how to read the gadfly plugin's
-// version from the answer. An empty version means that the harness does not have the plugin.
-var harnesses = []struct {
-	name    string
-	args    []string
-	version func(stdout []byte) (string, error)
-}{
-	{"claude", []string{"plugin", "list", "--json"}, claudePluginVersion},
-	{"codex", []string{"plugin", "list", "--json"}, codexPluginVersion},
-	{"pi", []string{"list"}, piPluginVersion},
-}
-
 func probePluginVersion(ctx context.Context, env Env) (Result, error) {
 	if !IsRelease(env.Version) {
 		return Result{Outcome: Skip, Detail: "this build is not a release"}, nil
 	}
-	fix := "install the plugin at v" + env.Version + " with the harness's own command from docs/install.md"
+	const fix = "gadfly update --plugins"
 	var at, differ []string
-	for _, h := range harnesses {
-		if _, err := env.Run.LookPath(h.name); err != nil {
+	for _, h := range harness.All {
+		if _, err := env.Run.LookPath(h.Name); err != nil {
 			continue
 		}
-		call := h.name + " " + strings.Join(h.args, " ")
-		res, err := env.Run.Capture(ctx, proc.Cmd{Name: h.name, Args: h.args})
+		version, err := h.PluginVersion(ctx, env.Run)
 		if err != nil {
-			return Result{}, &Fault{Msg: "`" + call + "` failed: " + err.Error()}
-		}
-		if res.Status != 0 {
-			return Result{}, &Fault{Msg: fmt.Sprintf("`%s` exited with status %d", call, res.Status)}
-		}
-		version, err := h.version(res.Stdout)
-		if err != nil {
-			return Result{}, &Fault{Msg: "`" + call + "`: " + err.Error()}
+			return Result{}, &Fault{Msg: err.Error()}
 		}
 		switch version {
 		case "":
 			// The harness does not have the plugin, so it is passed over.
 		case env.Version:
-			at = append(at, h.name)
+			at = append(at, h.Name)
 		default:
-			differ = append(differ, h.name+" has "+version)
+			differ = append(differ, h.Name+" has "+version)
 		}
 	}
 	if len(differ) > 0 {
@@ -305,55 +287,27 @@ func probePluginVersion(ctx context.Context, env Env) (Result, error) {
 	return Result{Outcome: OK, Detail: strings.Join(at, ", ")}, nil
 }
 
-// claudePluginVersion reads the version of the plugin that the user installed for every project. Claude Code
-// also lists a plugin once for each project that has it, and such an entry depends on a folder, which is not
-// this check's to read.
-func claudePluginVersion(stdout []byte) (string, error) {
-	var plugins []struct {
-		ID      string `json:"id"`
-		Version string `json:"version"`
-		Scope   string `json:"scope"`
-	}
-	if err := json.Unmarshal(stdout, &plugins); err != nil {
-		return "", fmt.Errorf("printed no JSON list: %w", err)
-	}
-	for _, p := range plugins {
-		if p.ID == PluginID && (p.Scope == "" || p.Scope == "user") {
-			return p.Version, nil
+// probeSweepLock looks at the folder that holds the sweep's lock, which a sweep and an update each take. A
+// folder that is not there yet is made by the first of them, so the nearest folder that exists is the one
+// that has to be writable.
+func probeSweepLock(_ context.Context, env Env) (Result, error) {
+	dir := settings.BatchStateDir(env.Settings)
+	at := dir
+	for {
+		if _, err := os.Stat(at); err == nil {
+			break
 		}
-	}
-	return "", nil
-}
-
-func codexPluginVersion(stdout []byte) (string, error) {
-	var answer struct {
-		Installed []struct {
-			PluginID string `json:"pluginId"`
-			Version  string `json:"version"`
-		} `json:"installed"`
-	}
-	if err := json.Unmarshal(stdout, &answer); err != nil {
-		return "", fmt.Errorf("printed no JSON object: %w", err)
-	}
-	for _, p := range answer.Installed {
-		if p.PluginID == PluginID {
-			return p.Version, nil
+		parent := filepath.Dir(at)
+		if parent == at {
+			break
 		}
+		at = parent
 	}
-	return "", nil
-}
-
-var piSource = regexp.MustCompile(`secondshift-labs/gadfly(?:\.git)?@v?(\d+\.\d+\.\d+)\b`)
-
-// piPluginVersion reads the tag from the source that `pi list` prints for the package. A package that was
-// installed from a folder names no tag, and counts as not there. The packages of the working folder's project
-// come after the user's own, under their own heading, and are left out, as loupe's installer leaves them out.
-func piPluginVersion(stdout []byte) (string, error) {
-	stdout, _, _ = bytes.Cut(stdout, []byte("Project packages:"))
-	if m := piSource.FindSubmatch(stdout); m != nil {
-		return string(m[1]), nil
+	if err := unix.Access(at, unix.W_OK); err != nil {
+		return Result{Outcome: Gap, Error: "the folder " + at + " cannot be written, so a sweep and an update cannot take their lock in " + dir,
+			Fix: "make " + dir + " a folder that you can write"}, nil
 	}
-	return "", nil
+	return Result{Outcome: OK}, nil
 }
 
 // probeSettings reads the settings file and resolves every key, so that a file that cannot be read, a key that

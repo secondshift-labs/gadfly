@@ -93,7 +93,7 @@ func TestFixDoesNotRunAnInstallerThatFailsItsChecksum(t *testing.T) {
 	d := standin.Only(t, "sh")
 	marker := release(t, d, "echo ran > '@MARKER@'\n", strings.Repeat("ab", 32))
 	_, err := fix(t, true)
-	if err == nil || !strings.Contains(err.Error(), "does not match checksums.txt") {
+	if err == nil || !strings.Contains(err.Error(), "loupe's installer was not run") || !strings.Contains(err.Error(), "does not match checksums.txt") {
 		t.Fatalf("err = %v", err)
 	}
 	var refusal *Refusal
@@ -186,41 +186,5 @@ func TestFixRefusesAManagedLoupe(t *testing.T) {
 	}
 	if _, err := os.Stat(marker); err == nil {
 		t.Error("the installer ran")
-	}
-}
-
-func TestVerify(t *testing.T) {
-	dir := t.TempDir()
-	file := filepath.Join(dir, "install.sh")
-	if err := os.WriteFile(file, []byte("echo hi\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	h := sha256.Sum256([]byte("echo hi\n"))
-	sum := hex.EncodeToString(h[:])
-	list := filepath.Join(dir, "checksums.txt")
-	write := func(text string) {
-		t.Helper()
-		if err := os.WriteFile(list, []byte(text), 0o600); err != nil {
-			t.Fatal(err)
-		}
-	}
-	write(sum + "  install.sh\n")
-	if err := verify(file, list); err != nil {
-		t.Errorf("a matching sum: %v", err)
-	}
-	write(strings.ToUpper(sum) + " *install.sh\n")
-	if err := verify(file, list); err != nil {
-		t.Errorf("an upper-case sum with a binary mark: %v", err)
-	}
-	write(sum + "  other.sh\n")
-	if err := verify(file, list); err == nil || !strings.Contains(err.Error(), "no line for install.sh") {
-		t.Errorf("no line: %v", err)
-	}
-	write(sum + "  install.sh\n")
-	if err := verify(filepath.Join(dir, "absent.sh"), list); err == nil {
-		t.Error("a file with no line and no content passed")
-	}
-	if err := verify(file, filepath.Join(dir, "absent.txt")); err == nil || !strings.Contains(err.Error(), "no checksums.txt") {
-		t.Errorf("no list: %v", err)
 	}
 }

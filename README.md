@@ -26,7 +26,9 @@ pi install git:github.com/secondshift-labs/gadfly@vX.Y.Z
 
 Then open a session in a repository that has uncommitted changes and ask for `review my changes`. The findings come back in the session.
 
-[Install](docs/install.md) covers each skill's requirements, upgrading to a new tag, local checkouts, and the skill and agent names in each harness. [CHANGELOG.md](CHANGELOG.md) lists every release.
+The `gadfly` binary checks a machine with `gadfly doctor`, keeps the settings, and updates itself and the plugin with `gadfly update`. It is installed with `gh release download --repo github.com/secondshift-labs/gadfly --pattern install.sh --output - | sh`.
+
+[Install](docs/install.md) covers each skill's requirements, the binary, upgrading to a new tag, local checkouts, and the skill and agent names in each harness. [The command reference](docs/cli.md) covers the binary's commands, and [CHANGELOG.md](CHANGELOG.md) lists every release.
 
 ## Usage
 

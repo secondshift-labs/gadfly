@@ -48,8 +48,9 @@ func machine(t *testing.T, without ...string) *standin.Dir {
 	return d
 }
 
-// noSettings is a machine with no settings file and no settings variable.
-var noSettings = settings.Env{Home: "/gadfly-test/no-such-home"}
+// noSettings is a machine with no settings file and no settings variable. Its home folder is never made, and
+// sits in a folder that can be written, as a person's does.
+var noSettings = settings.Env{Home: filepath.Join(os.TempDir(), "gadfly-doctor-test-home")}
 
 func env() Env {
 	return Env{Run: proc.OS{}, Version: "v3.1.0-4-gabc1234", PluginVersion: "3.1.0", Settings: noSettings}
@@ -92,6 +93,7 @@ ok    orca-runtime    Orca's runtime is reachable
 ok    orca-schema     Orca has the commands and flags that gadfly uses
 skip  plugin-version  the gadfly plugin in each harness is at this binary's version (this build is not a release)
 ok    settings        the settings can be read and every key is known (no file)
+ok    sweep-lock      the folder of the sweep's lock can be written
 `
 	if out != want {
 		t.Errorf("output:\n%s\nwant:\n%s", out, want)
@@ -153,7 +155,7 @@ func TestForKeepsOnlyOneSkillsRows(t *testing.T) {
 		Local:       {"python3", "jq", "plugin-version", "settings"},
 		PR:          {"python3", "jq", "gh", "gh-login", "loupe", "plugin-version", "settings"},
 		Repo:        {"python3", "jq", "plugin-version", "settings"},
-		Batch:       {"jq", "bash", "gh", "gh-login", "loupe", "node", "zsh", "lsof", "mise", "claude", "orca", "orca-runtime", "orca-schema", "plugin-version", "settings"},
+		Batch:       {"jq", "bash", "gh", "gh-login", "loupe", "node", "zsh", "lsof", "mise", "claude", "orca", "orca-runtime", "orca-schema", "plugin-version", "settings", "sweep-lock"},
 		Queue:       {"jq", "bash", "gh", "gh-login", "node", "plugin-version", "settings"},
 		Feedback:    {"gh", "gh-login", "plugin-version", "settings"},
 		Description: {"gh", "gh-login", "plugin-version", "settings"},
@@ -342,7 +344,7 @@ func TestThePluginVersionRow(t *testing.T) {
 		if err != nil || gaps != 1 {
 			t.Fatalf("gaps %d, err %v", gaps, err)
 		}
-		want := "error: the gadfly plugin is not at 3.2.0: pi has 3.1.0\nfix: install the plugin at v3.2.0 with the harness's own command from docs/install.md\n"
+		want := "error: the gadfly plugin is not at 3.2.0: pi has 3.1.0\nfix: gadfly update --plugins\n"
 		if !strings.Contains(out, want) {
 			t.Errorf("output lacks %q:\n%s", want, out)
 		}
@@ -471,5 +473,36 @@ func TestTheSettingsRow(t *testing.T) {
 				t.Errorf("gaps = %d, want a gap: %v", gaps, wantGap)
 			}
 		})
+	}
+}
+
+func TestTheSweepLockRow(t *testing.T) {
+	row := []Check{Checks[slices.IndexFunc(Checks, func(c Check) bool { return c.ID == "sweep-lock" })]}
+	home := t.TempDir()
+	e := env()
+	e.Settings = settings.Env{Home: home}
+	// The folder is not there yet. The first sweep makes it, so the folder above it is the one that counts.
+	out, gaps, err := doctor(t, e, "", row)
+	if err != nil || gaps != 0 || out != "ok    sweep-lock  the folder of the sweep's lock can be written\n" {
+		t.Errorf("out %q, gaps %d, err %v", out, gaps, err)
+	}
+	dir := settings.BatchStateDir(e.Settings)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if out, gaps, err = doctor(t, e, "", row); err != nil || gaps != 0 {
+		t.Errorf("a folder that is there: out %q, gaps %d, err %v", out, gaps, err)
+	}
+	if os.Geteuid() == 0 {
+		t.Skip("a folder that cannot be written does not stop the root user")
+	}
+	if err := os.Chmod(dir, 0o555); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(dir, 0o755) })
+	out, gaps, err = doctor(t, e, "", row)
+	want := "error: the folder " + dir + " cannot be written, so a sweep and an update cannot take their lock in " + dir + "\nfix: make " + dir + " a folder that you can write\n"
+	if err != nil || gaps != 1 || !strings.HasSuffix(out, want) {
+		t.Errorf("out %q, gaps %d, err %v", out, gaps, err)
 	}
 }

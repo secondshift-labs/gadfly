@@ -1,0 +1,257 @@
+package harness
+
+import (
+	"context"
+	"reflect"
+	"strings"
+	"testing"
+
+	"github.com/secondshift-labs/gadfly/internal/proc"
+	"github.com/secondshift-labs/gadfly/internal/testutil/standin"
+)
+
+func install(t *testing.T, name, want string) (Outcome, error) {
+	t.Helper()
+	h, ok := Named(name)
+	if !ok {
+		t.Fatalf("no harness named %s", name)
+	}
+	return h.Install(context.Background(), proc.OS{}, want)
+}
+
+func TestNamed(t *testing.T) {
+	var names []string
+	for _, h := range All {
+		names = append(names, h.Name)
+	}
+	if !reflect.DeepEqual(names, []string{"claude", "codex", "pi"}) {
+		t.Errorf("harnesses = %q", names)
+	}
+	if _, ok := Named("cursor"); ok {
+		t.Error("a harness that gadfly does not know was found")
+	}
+}
+
+func TestPluginVersion(t *testing.T) {
+	for _, c := range []struct {
+		name, harness, stdout, want string
+	}{
+		{"claude", "claude", `[{"id":"other@market","version":"9.9.9"},{"id":"gadfly@gadfly","version":"3.2.0","scope":"user"}]`, "3.2.0"},
+		{"claude, with no scope", "claude", `[{"id":"gadfly@gadfly","version":"3.2.0"}]`, "3.2.0"},
+		{"claude, a project's entry only", "claude", `[{"id":"gadfly@gadfly","version":"3.0.0","scope":"project"},{"id":"gadfly@gadfly","version":"3.0.0","scope":"local"}]`, ""},
+		{"claude, the user's among projects", "claude", `[{"id":"gadfly@gadfly","version":"3.0.0","scope":"local"},{"id":"gadfly@gadfly","version":"3.2.0","scope":"user"}]`, "3.2.0"},
+		{"claude, not installed", "claude", `[]`, ""},
+		{"codex", "codex", `{"installed":[{"pluginId":"gadfly@gadfly","version":"3.2.0"}],"available":[]}`, "3.2.0"},
+		{"codex, not installed", "codex", `{"installed":[],"available":[]}`, ""},
+		{"pi", "pi", "User packages:\n  git:github.com/secondshift-labs/gadfly@v3.2.0\n", "3.2.0"},
+		{"pi, a project's package only", "pi", "Project packages:\n  git:github.com/secondshift-labs/gadfly@v2.0.0\n", ""},
+		{"pi, the user's before a project's", "pi", "User packages:\n  git:github.com/secondshift-labs/gadfly@v3.2.0\n\nProject packages:\n  git:github.com/secondshift-labs/gadfly@v2.0.0\n", "3.2.0"},
+		{"pi, a branch and not a release", "pi", "  git:github.com/secondshift-labs/gadfly@main\n", ""},
+		{"pi, from a folder", "pi", "  /home/u/gadfly\n", ""},
+		{"pi, none", "pi", "No packages installed.\n", ""},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			d := standin.Only(t)
+			d.Add(c.harness, standin.Answer{Stdout: c.stdout})
+			h, _ := Named(c.harness)
+			got, err := h.PluginVersion(context.Background(), proc.OS{})
+			if err != nil || got != c.want {
+				t.Errorf("version = %q, err %v; want %q", got, err, c.want)
+			}
+		})
+	}
+	// A harness that fails, or that prints something else, is an error that names its command.
+	d := standin.Only(t)
+	d.Add("claude", standin.Answer{Stderr: "boom\nmore\n", Status: 1})
+	h, _ := Named("claude")
+	if _, err := h.PluginVersion(context.Background(), proc.OS{}); err == nil || err.Error() != "`claude plugin list --json` exited with status 1: boom" {
+		t.Errorf("err = %v", err)
+	}
+	d = standin.Only(t)
+	d.Add("codex", standin.Answer{Stdout: "not json"})
+	h, _ = Named("codex")
+	if _, err := h.PluginVersion(context.Background(), proc.OS{}); err == nil || !strings.Contains(err.Error(), "`codex plugin list --json`: printed no JSON object") {
+		t.Errorf("err = %v", err)
+	}
+}
+
+func TestInstallIntoClaudeCode(t *testing.T) {
+	d := standin.Only(t)
+	d.Add("claude",
+		standin.Answer{When: []string{"plugin", "marketplace", "list"}, Stdout: `[{"name":"other","source":"github","repo":"acme/other"},{"name":"gadfly","source":"github","repo":"secondshift-labs/gadfly","ref":"v3.1.0"}]`},
+		standin.Answer{When: []string{"plugin", "list"}, Stdout: `[{"id":"gadfly@gadfly","version":"3.1.0","scope":"user"}]`},
+		standin.Answer{When: []string{"plugin"}},
+	)
+	got, err := install(t, "claude", "3.2.0")
+	if err != nil || !got.Installed {
+		t.Fatalf("outcome %+v, err %v", got, err)
+	}
+	// The commands have the forms of the guide: the marketplace pinned with #, then the plugin from it.
+	want := [][]string{
+		{"plugin", "marketplace", "list", "--json"},
+		{"plugin", "list", "--json"},
+		{"plugin", "marketplace", "remove", "gadfly"},
+		{"plugin", "marketplace", "add", "secondshift-labs/gadfly#v3.2.0"},
+		{"plugin", "install", "gadfly@gadfly"},
+	}
+	if calls := d.Calls("claude"); !reflect.DeepEqual(calls, want) {
+		t.Errorf("calls = %q, want %q", calls, want)
+	}
+}
+
+func TestInstallIntoAHarnessThatHasNoMarketplaceYet(t *testing.T) {
+	d := standin.Only(t)
+	d.Add("claude",
+		standin.Answer{When: []string{"plugin", "marketplace", "list"}, Stdout: `[]`},
+		standin.Answer{When: []string{"plugin", "list"}, Stdout: `[]`},
+		standin.Answer{When: []string{"plugin"}},
+	)
+	if got, err := install(t, "claude", "3.2.0"); err != nil || !got.Installed {
+		t.Fatalf("outcome %+v, err %v", got, err)
+	}
+	// Nothing to remove first.
+	for _, call := range d.Calls("claude") {
+		if strings.Join(call, " ") == "plugin marketplace remove gadfly" {
+			t.Error("a marketplace that is not there was removed")
+		}
+	}
+}
+
+func TestInstallDoesNothingAtTheSameVersion(t *testing.T) {
+	d := standin.Only(t)
+	d.Add("claude",
+		standin.Answer{When: []string{"plugin", "marketplace", "list"}, Stdout: `[{"name":"gadfly","source":"github","repo":"secondshift-labs/gadfly"}]`},
+		standin.Answer{When: []string{"plugin", "list"}, Stdout: `[{"id":"gadfly@gadfly","version":"3.2.0","scope":"user"}]`},
+	)
+	got, err := install(t, "claude", "3.2.0")
+	if err != nil || !got.Already || got.Installed {
+		t.Fatalf("outcome %+v, err %v", got, err)
+	}
+	if calls := d.Calls("claude"); len(calls) != 2 {
+		t.Errorf("calls = %q, want the two that read", calls)
+	}
+}
+
+func TestInstallLeavesALocalFolderAndTheOlderMarketplaceAlone(t *testing.T) {
+	for name, c := range map[string]struct {
+		harness string
+		markets string
+		list    string
+		want    string
+	}{
+		"claude, a local folder": {"claude", `[{"name":"gadfly","source":"directory","path":"/home/u/gadfly"}]`, `[]`,
+			"the marketplace gadfly points at /home/u/gadfly, and not at secondshift-labs/gadfly"},
+		"claude, another repository": {"claude", `[{"name":"gadfly","source":"github","repo":"someone/fork"}]`, `[]`,
+			"the marketplace gadfly points at someone/fork, and not at secondshift-labs/gadfly"},
+		"claude, the older marketplace": {"claude", `[{"name":"gadfly-bench","source":"github","repo":"secondshift-labs/gadfly"}]`, `[{"id":"gadfly@gadfly-bench","version":"3.1.0"}]`,
+			"the plugin comes from the older marketplace gadfly-bench; remove that one, and run this again"},
+		"codex, a local folder": {"codex", `{"marketplaces":[{"name":"gadfly","root":"/home/u/gadfly","marketplaceSource":{"sourceType":"local","source":"/home/u/gadfly"}}]}`, `{"installed":[]}`,
+			"the marketplace gadfly points at /home/u/gadfly, and not at secondshift-labs/gadfly"},
+		"codex, no source at all": {"codex", `{"marketplaces":[{"name":"gadfly","root":"/home/u/.codex/plugins"}]}`, `{"installed":[]}`,
+			"the marketplace gadfly points at /home/u/.codex/plugins, and not at secondshift-labs/gadfly"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			d := standin.Only(t)
+			d.Add(c.harness,
+				standin.Answer{When: []string{"plugin", "marketplace", "list"}, Stdout: c.markets},
+				standin.Answer{When: []string{"plugin", "list"}, Stdout: c.list},
+			)
+			got, err := install(t, c.harness, "3.2.0")
+			if err != nil || got.LeftAlone != c.want || got.Installed {
+				t.Errorf("outcome %+v, err %v; want it left alone: %q", got, err, c.want)
+			}
+			for _, call := range d.Calls(c.harness) {
+				if joined := strings.Join(call, " "); strings.Contains(joined, " add") || strings.Contains(joined, " remove") || strings.Contains(joined, " install") {
+					t.Errorf("a command that changes the harness ran: %q", joined)
+				}
+			}
+		})
+	}
+	d := standin.Only(t)
+	d.Add("pi", standin.Answer{When: []string{"list"}, Stdout: "User packages:\n  npm:pi-subagents\n  /home/u/work/gadfly\n"})
+	got, err := install(t, "pi", "3.2.0")
+	if err != nil || got.LeftAlone != "the package comes from the folder /home/u/work/gadfly" {
+		t.Errorf("outcome %+v, err %v", got, err)
+	}
+	if calls := d.Calls("pi"); len(calls) != 1 {
+		t.Errorf("calls = %q", calls)
+	}
+}
+
+func TestInstallIntoCodex(t *testing.T) {
+	d := standin.Only(t)
+	d.Add("codex",
+		standin.Answer{When: []string{"plugin", "marketplace", "list"}, Stdout: `{"marketplaces":[{"name":"gadfly","root":"/x","marketplaceSource":{"sourceType":"git","source":"https://github.com/secondshift-labs/gadfly.git"}}]}`},
+		standin.Answer{When: []string{"plugin", "list"}, Stdout: `{"installed":[{"pluginId":"gadfly@gadfly","version":"3.1.0"}]}`},
+		standin.Answer{When: []string{"plugin"}},
+	)
+	if got, err := install(t, "codex", "3.2.0"); err != nil || !got.Installed {
+		t.Fatalf("outcome %+v, err %v", got, err)
+	}
+	want := [][]string{
+		{"plugin", "marketplace", "list", "--json"},
+		{"plugin", "list", "--json"},
+		{"plugin", "marketplace", "remove", "gadfly"},
+		{"plugin", "marketplace", "add", "secondshift-labs/gadfly", "--ref", "v3.2.0"},
+		{"plugin", "add", "gadfly@gadfly"},
+	}
+	if calls := d.Calls("codex"); !reflect.DeepEqual(calls, want) {
+		t.Errorf("calls = %q, want %q", calls, want)
+	}
+}
+
+func TestInstallIntoPi(t *testing.T) {
+	d := standin.Only(t)
+	d.Add("pi",
+		standin.Answer{When: []string{"list"}, Stdout: "User packages:\n  git:github.com/secondshift-labs/gadfly@v3.1.0\n"},
+		standin.Answer{},
+	)
+	if got, err := install(t, "pi", "3.2.0"); err != nil || !got.Installed {
+		t.Fatalf("outcome %+v, err %v", got, err)
+	}
+	// The package that the skills need comes first when it is absent, then the old source goes, then the new.
+	want := [][]string{
+		{"list"},
+		{"install", "npm:pi-subagents"},
+		{"remove", "git:github.com/secondshift-labs/gadfly@v3.1.0"},
+		{"install", "git:github.com/secondshift-labs/gadfly@v3.2.0"},
+	}
+	if calls := d.Calls("pi"); !reflect.DeepEqual(calls, want) {
+		t.Errorf("calls = %q, want %q", calls, want)
+	}
+
+	// With the needed package there and no gadfly yet, one install is enough.
+	d = standin.Only(t)
+	d.Add("pi", standin.Answer{When: []string{"list"}, Stdout: "User packages:\n  npm:pi-subagents\n"}, standin.Answer{})
+	if got, err := install(t, "pi", "3.2.0"); err != nil || !got.Installed {
+		t.Fatalf("outcome %+v, err %v", got, err)
+	}
+	if calls := d.Calls("pi"); !reflect.DeepEqual(calls, [][]string{{"list"}, {"install", "git:github.com/secondshift-labs/gadfly@v3.2.0"}}) {
+		t.Errorf("calls = %q", calls)
+	}
+	// At the version already: nothing but the read.
+	d = standin.Only(t)
+	d.Add("pi", standin.Answer{When: []string{"list"}, Stdout: "  npm:pi-subagents\n  git:github.com/secondshift-labs/gadfly@v3.2.0\n"})
+	if got, err := install(t, "pi", "3.2.0"); err != nil || !got.Already {
+		t.Fatalf("outcome %+v, err %v", got, err)
+	}
+}
+
+func TestAnInstallThatFailsNamesItsCommand(t *testing.T) {
+	d := standin.Only(t)
+	d.Add("claude",
+		standin.Answer{When: []string{"plugin", "marketplace", "list"}, Stdout: `[]`},
+		standin.Answer{When: []string{"plugin", "list"}, Stdout: `[]`},
+		standin.Answer{When: []string{"plugin", "marketplace", "add"}, Stderr: "could not clone\n", Status: 1},
+	)
+	_, err := install(t, "claude", "3.2.0")
+	if err == nil || err.Error() != "`claude plugin marketplace add secondshift-labs/gadfly#v3.2.0` exited with status 1: could not clone" {
+		t.Fatalf("err = %v", err)
+	}
+	// The plugin's own install does not run after a marketplace that failed.
+	for _, call := range d.Calls("claude") {
+		if strings.Join(call, " ") == "plugin install gadfly@gadfly" {
+			t.Error("the plugin was installed after its marketplace failed")
+		}
+	}
+}

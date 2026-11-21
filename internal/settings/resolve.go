@@ -343,6 +343,53 @@ func (s *Settings) Variable(path string) (name string, ok bool) {
 	return name, ok
 }
 
+// Text returns the value of a text key, or no text for a key that has no value.
+func (s *Settings) Text(path string) (string, error) {
+	v, err := s.Resolve(path)
+	if err != nil {
+		return "", err
+	}
+	text, _ := v.V.(string)
+	return text, nil
+}
+
+// Int returns the value of a whole-number key.
+func (s *Settings) Int(path string) (int, error) {
+	v, err := s.Resolve(path)
+	if err != nil {
+		return 0, err
+	}
+	n, ok := v.V.(int)
+	if !ok {
+		return 0, fmt.Errorf("the setting %s is not a whole number", path)
+	}
+	return n, nil
+}
+
+// Bool returns the value of a key that is true or false.
+func (s *Settings) Bool(path string) (bool, error) {
+	v, err := s.Resolve(path)
+	if err != nil {
+		return false, err
+	}
+	b, ok := v.V.(bool)
+	if !ok {
+		return false, fmt.Errorf("the setting %s is not true or false", path)
+	}
+	return b, nil
+}
+
+// List returns the value of a list key. has is false for a key that has no value, which for some keys means
+// something other than an empty list.
+func (s *Settings) List(path string) (items []string, has bool, err error) {
+	v, err := s.Resolve(path)
+	if err != nil {
+		return nil, false, err
+	}
+	items, _ = v.V.([]string)
+	return items, items != nil, nil
+}
+
 // Own returns a key's value as its own row checks it, without the order that it is held in with another key.
 // It is for showing a key that Resolve refuses because of the other key's value.
 func (s *Settings) Own(path string) (Value, error) {

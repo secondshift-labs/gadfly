@@ -1,17 +1,11 @@
 package doctor
 
 import (
-	"bufio"
-	"bytes"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
-	"errors"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
-	"strings"
 
 	"github.com/secondshift-labs/gadfly/internal/ghcli"
 	"github.com/secondshift-labs/gadfly/internal/loupe"
@@ -66,8 +60,8 @@ func Fix(ctx context.Context, w io.Writer, env Env, terminal bool) error {
 		return err
 	}
 	script := filepath.Join(dir, "install.sh")
-	if err := verify(script, filepath.Join(dir, "checksums.txt")); err != nil {
-		return err
+	if err := ghcli.VerifyChecksum(script, filepath.Join(dir, "checksums.txt")); err != nil {
+		return fmt.Errorf("loupe's installer was not run: %w", err)
 	}
 	if _, err := fmt.Fprintln(w, "running loupe's installer"); err != nil {
 		return err
@@ -78,43 +72,6 @@ func Fix(ctx context.Context, w io.Writer, env Env, terminal bool) error {
 	}
 	if status != 0 {
 		return fmt.Errorf("loupe's installer exited with status %d", status)
-	}
-	return nil
-}
-
-// verify compares a file's SHA-256 with the line for its name in a checksums file of the form that goreleaser
-// writes: the sum, two spaces and the name.
-func verify(file, checksums string) error {
-	name := filepath.Base(file)
-	list, err := os.ReadFile(checksums)
-	if err != nil {
-		return fmt.Errorf("loupe's release has no checksums.txt: %w", err)
-	}
-	want := ""
-	scanner := bufio.NewScanner(bytes.NewReader(list))
-	for scanner.Scan() {
-		fields := strings.Fields(scanner.Text())
-		if len(fields) == 2 && strings.TrimPrefix(fields[1], "*") == name {
-			want = fields[0]
-		}
-	}
-	if want == "" {
-		return fmt.Errorf("checksums.txt of loupe's release has no line for %s", name)
-	}
-	f, err := os.Open(file)
-	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			return fmt.Errorf("loupe's release has no %s", name)
-		}
-		return err
-	}
-	defer func() { _ = f.Close() }()
-	h := sha256.New()
-	if _, err := io.Copy(h, f); err != nil {
-		return err
-	}
-	if got := hex.EncodeToString(h.Sum(nil)); !strings.EqualFold(got, want) {
-		return fmt.Errorf("%s of loupe's release does not match checksums.txt: its SHA-256 is %s, and the list has %s", name, got, want)
 	}
 	return nil
 }

@@ -1,0 +1,334 @@
+package update
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"golang.org/x/sys/unix"
+
+	"github.com/secondshift-labs/gadfly/internal/ghcli"
+	"github.com/secondshift-labs/gadfly/internal/lock"
+	"github.com/secondshift-labs/gadfly/internal/proc"
+	"github.com/secondshift-labs/gadfly/internal/settings"
+)
+
+// installCommand is how gadfly is installed from a release, which is what a refusal prints.
+const installCommand = "gh release download --repo " + Repo + " --pattern install.sh --output - | sh"
+
+// Env is what an update needs from the process. A test supplies its own.
+type Env struct {
+	Run      proc.Runner
+	Settings settings.Env
+	// Version is this binary's version.
+	Version string
+	// GOOS and GOARCH name the platform, as Go names it.
+	GOOS, GOARCH string
+	// Executable returns the path of the binary that runs. Nil means os.Executable.
+	Executable func() (string, error)
+	// Now is the present time. Nil means time.Now.
+	Now func() time.Time
+	// Out receives the lines that say what an update does.
+	Out io.Writer
+	// Lock is what the sweep's lock needs from the process.
+	Lock lock.Options
+	// LockEvery is how long the wait for the lock rests between tries. Zero means one second.
+	LockEvery time.Duration
+}
+
+func (e Env) say(format string, args ...any) {
+	if e.Out != nil {
+		_, _ = fmt.Fprintf(e.Out, format+"\n", args...)
+	}
+}
+
+func (e Env) now() time.Time {
+	if e.Now != nil {
+		return e.Now()
+	}
+	return time.Now()
+}
+
+func (e Env) gh() ghcli.Client { return ghcli.Client{Run: e.Run} }
+
+// Refusal is an update that gadfly will not make, with the command to run instead.
+type Refusal struct {
+	Msg string
+	Fix string
+}
+
+func (r *Refusal) Error() string { return r.Msg }
+
+// Exit is the status of a step that has already printed what went wrong.
+type Exit struct{ Status int }
+
+func (e *Exit) Error() string { return fmt.Sprintf("exit status %d", e.Status) }
+
+// Due is the answer of a look for a release to install.
+type Due struct {
+	// Tag is the release that this machine should be at, and Pinned says that the setting update.version
+	// names it.
+	Tag    string
+	Pinned bool
+	// Install says that the release differs from the one that runs, in the direction that counts: any other
+	// version for a pin, and a later one otherwise.
+	Install bool
+}
+
+// Check looks for a release to install. A build that is not a release has none, and neither has a machine on
+// which the release's binary failed before.
+func Check(ctx context.Context, e Env) (Due, error) {
+	if !isRelease(e.Version) {
+		return Due{}, nil
+	}
+	s, err := settings.Load(e.Settings)
+	if err != nil {
+		return Due{}, err
+	}
+	pin, err := s.Text("update.version")
+	if err != nil {
+		return Due{}, err
+	}
+	tag, pinned, err := wanted(ctx, e.gh(), pin)
+	if err != nil {
+		return Due{}, err
+	}
+	due := Due{Tag: tag, Pinned: pinned}
+	st, err := ReadState(e.Settings)
+	if err != nil {
+		return Due{}, err
+	}
+	switch {
+	case st.bad(tag):
+		// Its binary failed here after it was installed. A later release is tried again.
+	case pinned:
+		due.Install = versionOf(tag) != e.Version
+	default:
+		due.Install = newer(versionOf(tag), e.Version)
+	}
+	return due, nil
+}
+
+// target returns the path of the binary that runs, through its links, after the refusals that depend on
+// where it is: a binary that another tool installed, and a folder that cannot be written.
+func (e Env) target() (string, error) {
+	executable := e.Executable
+	if executable == nil {
+		executable = os.Executable
+	}
+	path, err := executable()
+	if err != nil {
+		return "", fmt.Errorf("find the running gadfly: %w", err)
+	}
+	if path, err = filepath.EvalSymlinks(path); err != nil {
+		return "", fmt.Errorf("resolve the running gadfly: %w", err)
+	}
+	switch {
+	case strings.Contains(path, "/mise/installs/"):
+		return "", &Refusal{Msg: "gadfly at " + path + " was installed by mise", Fix: "mise use -g github:secondshift-labs/gadfly@latest"}
+	case strings.Contains(path, "/Cellar/") || strings.Contains(path, "/homebrew/") || strings.Contains(path, "/linuxbrew/"):
+		return "", &Refusal{Msg: "gadfly at " + path + " was installed by Homebrew", Fix: "brew upgrade gadfly"}
+	}
+	if err := unix.Access(filepath.Dir(path), unix.W_OK); err != nil {
+		return "", &Refusal{Msg: "the folder " + filepath.Dir(path) + " cannot be written, so gadfly cannot be replaced there",
+			Fix: "install into a folder of your own: GADFLY_INSTALL_DIR=\"$HOME/.local/bin\"; export GADFLY_INSTALL_DIR; " + installCommand}
+	}
+	return path, nil
+}
+
+// Result says what Install did.
+type Result struct {
+	// From and To are the versions before and after. They are equal when nothing was installed.
+	From, To string
+	// Installed says that the binary was replaced. The new binary has then done the steps that follow.
+	Installed bool
+}
+
+// Install installs the release that this machine should be at, when it differs from the one that runs. The
+// steps, in order: take the sweep's lock, download beside the binary, make the three checks, run the new
+// binary, keep the present one as gadfly.previous, put the new one in its place, run it there, and start it
+// to do the steps that follow. A release whose binary fails in its place is taken out again, and is skipped
+// from then on.
+//
+// The error is a *Refusal for what update will not do, an *Exit for a step that printed its own lines, and a
+// fault otherwise.
+func Install(ctx context.Context, e Env) (Result, error) {
+	if !isRelease(e.Version) {
+		return Result{}, &Refusal{Msg: "this gadfly is a build from a clone (" + e.Version + "), and update installs a release over a release", Fix: installCommand}
+	}
+	target, err := e.target()
+	if err != nil {
+		return Result{}, err
+	}
+	due, err := Check(ctx, e)
+	if err != nil {
+		return Result{}, err
+	}
+	result := Result{From: e.Version, To: e.Version}
+	if !due.Install {
+		return result, nil
+	}
+	s, err := settings.Load(e.Settings)
+	if err != nil {
+		return result, err
+	}
+	wait, err := s.Int("update.lockWaitSeconds")
+	if err != nil {
+		return result, err
+	}
+	mode, err := s.Text("update.attestation")
+	if err != nil {
+		return result, err
+	}
+
+	// The sweep and an update keep each other out: a sweep that starts agents with a binary that is being
+	// replaced would start them with half of each.
+	every := e.LockEvery
+	if every == 0 {
+		every = time.Second
+	}
+	held, err := lock.Wait(ctx, filepath.Join(settings.BatchStateDir(e.Settings), lock.Name), time.Duration(wait)*time.Second, every, e.Lock)
+	if err != nil {
+		var holder *lock.Held
+		if errors.As(err, &holder) {
+			return result, &Refusal{Msg: fmt.Sprintf("a sweep (pid %d, started %s) holds the lock, and update waited %d seconds for it", holder.Pid, holder.StartedAt, wait),
+				Fix: "run `gadfly update` again when the sweep has ended"}
+		}
+		var busy *lock.Busy
+		if errors.As(err, &busy) {
+			return result, &Refusal{Msg: busy.Reason, Fix: busy.Fix}
+		}
+		return result, err
+	}
+	defer func() { _ = held.Release() }()
+
+	version := versionOf(due.Tag)
+	// Beside the binary, so that the rename into place stays inside one file system.
+	tmp, err := os.MkdirTemp(filepath.Dir(target), ".gadfly-update-")
+	if err != nil {
+		return result, fmt.Errorf("make a folder beside %s: %w", target, err)
+	}
+	defer func() { _ = os.RemoveAll(tmp) }()
+
+	archive := filepath.Join(tmp, archiveName(version, e.GOOS, e.GOARCH))
+	if err := e.gh().ReleaseDownload(ctx, Repo, due.Tag, []string{filepath.Base(archive), "checksums.txt"}, tmp); err != nil {
+		return result, err
+	}
+	// The first check: the archive is the one that the release lists.
+	digest, err := ghcli.Checksum(archive, filepath.Join(tmp, "checksums.txt"))
+	if err != nil {
+		return result, &Refusal{Msg: due.Tag + " was not installed: " + err.Error(), Fix: "run `gadfly update` again, and report it at https://" + Repo + "/issues if it fails again"}
+	}
+	fresh, err := extract(archive, tmp)
+	if err != nil {
+		return result, err
+	}
+	if err := sameSigner(ctx, e, fresh, target); err != nil {
+		return result, err
+	}
+	st, err := ReadState(e.Settings)
+	if err != nil {
+		return result, err
+	}
+	if err := attestation(ctx, e, e.gh(), &st, mode, due.Pinned, due.Tag, archive, digest); err != nil {
+		return result, err
+	}
+
+	// The new binary runs twice before it replaces anything.
+	if err := e.reports(ctx, fresh, version); err != nil {
+		return result, &Refusal{Msg: due.Tag + " was not installed: " + err.Error(), Fix: "report it at https://" + Repo + "/issues"}
+	}
+	// That check has a limit of its own, which the setting update.checkSeconds gives, so it gets more room here.
+	check, err := e.Run.Capture(ctx, proc.Cmd{Name: fresh, Args: []string{"update", "--check"}, Limit: 3 * time.Minute})
+	if err != nil || (check.Status != 0 && check.Status != 1) {
+		return result, &Refusal{Msg: fmt.Sprintf("%s was not installed: its `update --check` failed (%v, status %d)", due.Tag, err, check.Status),
+			Fix: "report it at https://" + Repo + "/issues"}
+	}
+
+	previous := filepath.Join(filepath.Dir(target), "gadfly.previous")
+	if err := copyFile(target, previous); err != nil {
+		return result, fmt.Errorf("keep the present binary as %s: %w", previous, err)
+	}
+	if err := os.Rename(fresh, target); err != nil {
+		return result, fmt.Errorf("put the new binary at %s: %w", target, err)
+	}
+	if err := e.reports(ctx, target, version); err != nil {
+		// The way back. The release is skipped from now on, so that the next run does not install it again.
+		st.BadTags = append(st.BadTags, due.Tag)
+		if werr := WriteState(e.Settings, st); werr != nil {
+			e.say("could not record %s as a release to skip: %v", due.Tag, werr)
+		}
+		if rerr := os.Rename(previous, target); rerr != nil {
+			return result, fmt.Errorf("%s failed where it was installed (%v), and the previous binary could not be put back: %w; it is at %s", due.Tag, err, rerr, previous)
+		}
+		return result, fmt.Errorf("%s failed where it was installed (%v); gadfly %s is back in its place, and %s is skipped from now on", due.Tag, err, e.Version, due.Tag)
+	}
+	if err := WriteState(e.Settings, st); err != nil {
+		return result, err
+	}
+	result.To, result.Installed = version, true
+	e.say("installed gadfly %s over %s; the previous binary is %s", version, e.Version, previous)
+
+	// The new binary does the rest, with the new release's text and tag. The lock goes first, because that
+	// binary is another process.
+	_ = held.Release()
+	status, err := e.Run.Pass(ctx, proc.Cmd{Name: target, Args: []string{"update", "--finish"}})
+	if err != nil {
+		return result, err
+	}
+	if status != 0 {
+		return result, &Exit{Status: status}
+	}
+	return result, nil
+}
+
+// reports runs a binary with --version and requires the line that a release of that version prints.
+func (e Env) reports(ctx context.Context, binary, version string) error {
+	res, err := e.Run.Capture(ctx, proc.Cmd{Name: binary, Args: []string{"--version"}})
+	if err != nil {
+		return fmt.Errorf("`%s --version` failed: %w", filepath.Base(binary), err)
+	}
+	if res.Status != 0 {
+		return fmt.Errorf("`%s --version` exited with status %d", filepath.Base(binary), res.Status)
+	}
+	if got, want := strings.TrimSpace(string(res.Stdout)), "gadfly "+version; got != want {
+		return fmt.Errorf("`%s --version` printed %q, want %q", filepath.Base(binary), got, want)
+	}
+	return nil
+}
+
+// copyFile copies a file with its mode, through a temporary file, so that the copy is whole or not there.
+func copyFile(from, to string) error {
+	in, err := os.Open(from)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = in.Close() }()
+	info, err := in.Stat()
+	if err != nil {
+		return err
+	}
+	out, err := os.CreateTemp(filepath.Dir(to), ".gadfly-previous-")
+	if err != nil {
+		return err
+	}
+	_, cerr := io.Copy(out, in)
+	if err := out.Chmod(info.Mode().Perm()); cerr == nil {
+		cerr = err
+	}
+	if err := out.Close(); cerr == nil {
+		cerr = err
+	}
+	if cerr == nil {
+		cerr = os.Rename(out.Name(), to)
+	}
+	if cerr != nil {
+		_ = os.Remove(out.Name())
+	}
+	return cerr
+}

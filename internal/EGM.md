@@ -10,6 +10,9 @@ A Go file that holds logic has a test file beside it. The tests run the real com
 
 - cli: [cli/EGM.md](./cli/EGM.md) - The commands, one file for each, the wiring of a command to the process, and the one place that turns an error into an exit status.
 - doctor: [doctor/EGM.md](./doctor/EGM.md) - The checks table of `gadfly doctor`, the runner that prints one line for each check, and the step that installs loupe.
+- update: [update/EGM.md](./update/EGM.md) - `gadfly update`: the install of a release over the binary that runs, with its three checks and its way back, the plugin in each harness, and the notice of a newer release.
+- harness: [harness/EGM.md](./harness/EGM.md) - What gadfly knows about each harness's plugin commands: how to read the installed version, and how to install the plugin at a tag.
+- lock: [lock/EGM.md](./lock/EGM.md) - The sweep's lock, which lets one sweep or one update run at a time. It writes the file that the batch script writes.
 - settings: [settings/EGM.md](./settings/EGM.md) - The table of settings keys, the settings file, and the order in which a value is taken from a variable, the file, a flavor or the built-in default.
 - settingsui: [settingsui/EGM.md](./settingsui/EGM.md) - The interactive editor that `gadfly settings edit` opens, built with bubbletea.
 - style: [style/EGM.md](./style/EGM.md) - The one place that decides appearance on a terminal: the palette, a role for each use, and when color is on.
@@ -22,10 +25,10 @@ A Go file that holds logic has a test file beside it. The tests run the real com
 ## Invariants
 
 - Only `proc` starts a process. Every other package goes through a `proc.Runner`. `standin` is the one exception in spirit: it writes programs for a test and starts none. [proc/proc.go:Runner]
-- The packages depend in one direction: `cli` on `doctor`, `settings`, `settingsui` and `style`; `settingsui` on `settings` and `style`; `style` on none of the others; `doctor` on `settings`, `ghcli`, `orca`, `loupe` and `proc`; the three wrappers on `proc`. `settings` imports none of the others, and no package imports `cli`. [cli/doctor.go:newDoctor] [cli/settings.go:newSettings] [doctor/checks.go:Checks]
+- The packages depend in one direction: `cli` on `doctor`, `update`, `settings`, `settingsui` and `style`; `settingsui` on `settings` and `style`; `style` on none of the others; `doctor` on `settings`, `harness`, `ghcli`, `orca`, `loupe` and `proc`; `update` on `settings`, `harness`, `lock`, `ghcli` and `proc`; `harness` and the three wrappers on `proc`. `settings` and `lock` import none of the others, and no package imports `cli`. [cli/doctor.go:newDoctor] [cli/settings.go:newSettings] [cli/update.go:newUpdate] [doctor/checks.go:Checks] [update/install.go:Install]
 - A wrapper returns an ordinary error. `cli` decides the exit status. [cli/errors.go:report]
 
 ## Verification
 
-- Run: `mise run check` from the repository root. Its last three steps are `go vet ./...`, `golangci-lint run` and `go test ./...`.
+- Run: `mise run check` from the repository root. Its Go steps are `go vet ./...`, `golangci-lint run` and `go test ./...`.
 - `go test ./internal/...` runs these packages' tests alone. They start `sh` programs and need `git` on `PATH`, and they call nothing on the network.

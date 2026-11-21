@@ -376,3 +376,43 @@ func TestTheOrderIsBlamedOnTheKeyThatWasSet(t *testing.T) {
 		t.Error("InFile is wrong about what the file holds")
 	}
 }
+
+func TestTheTypedReaders(t *testing.T) {
+	s := load(t, machine(t, `{"update": {"version": "v3.2.0", "harnesses": [], "notice": false}, "batch": {"max": 2}}`, nil))
+	if got, err := s.Text("update.version"); err != nil || got != "v3.2.0" {
+		t.Errorf("Text = %q, %v", got, err)
+	}
+	if got, err := s.Text("flavor"); err != nil || got != "" {
+		t.Errorf("Text of a key with no value = %q, %v", got, err)
+	}
+	if got, err := s.Int("batch.max"); err != nil || got != 2 {
+		t.Errorf("Int = %d, %v", got, err)
+	}
+	if got, err := s.Bool("update.notice"); err != nil || got {
+		t.Errorf("Bool = %v, %v", got, err)
+	}
+	// An empty list is a value, and no value is not a list.
+	if got, has, err := s.List("update.harnesses"); err != nil || !has || len(got) != 0 {
+		t.Errorf("List of an empty list = %q, %v, %v", got, has, err)
+	}
+	if got, has, err := s.List("orgs"); err != nil || has || got != nil {
+		t.Errorf("List of a key with no value = %q, %v, %v", got, has, err)
+	}
+	if got, has, err := s.List("extensions.syncOn"); err != nil || !has || len(got) != 1 {
+		t.Errorf("List of a built-in list = %q, %v, %v", got, has, err)
+	}
+	// A reader of the wrong kind says so, and a value that fails its check stays an error.
+	if _, err := s.Int("update.version"); err == nil {
+		t.Error("Int of a text key gave no error")
+	}
+	if _, err := s.Bool("batch.max"); err == nil {
+		t.Error("Bool of a number key gave no error")
+	}
+	bad := load(t, machine(t, `{"batch": {"max": 0}}`, nil))
+	if _, err := bad.Int("batch.max"); err == nil {
+		t.Error("Int of a value that fails its check gave no error")
+	}
+	if got := BatchStateDir(vars("/home/u", nil)); got != "/home/u/.local/state/gadfly-review-batch" {
+		t.Errorf("BatchStateDir = %q", got)
+	}
+}

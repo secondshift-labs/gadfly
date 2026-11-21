@@ -36,6 +36,13 @@ func StateDir(e Env) string {
 	return filepath.Join(xdg(e, "XDG_STATE_HOME", filepath.Join(".local", "state")), "gadfly")
 }
 
+// BatchStateDir is the folder where the batch code keeps the sweep's state and its lock: gadfly-review-batch
+// under XDG_STATE_HOME, or under ~/.local/state. It is the place that the batch script uses, so that the script
+// and the binary keep each other out.
+func BatchStateDir(e Env) string {
+	return filepath.Join(xdg(e, "XDG_STATE_HOME", filepath.Join(".local", "state")), "gadfly-review-batch")
+}
+
 // FilePath is the settings file. It is read from this one place only.
 func FilePath(e Env) string {
 	return filepath.Join(ConfigDir(e), "settings.json")
