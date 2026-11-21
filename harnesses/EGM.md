@@ -2,7 +2,7 @@
 
 ## Overview
 
-Each folder here adapts gadfly to one harness. A harness folder holds a `runtime.md`, which a skill reads at its first step to map the skills' Claude Code mechanics onto that harness. Its frontmatter names the harness in `harness` and gives `agent-adapters`: a path pattern with `<agent>`, or `none`. `scripts/check_package.py` refuses a `runtime.md` that lacks `agent-adapters`, and it refuses a pattern whose path does not exist for every agent contract. `[scripts/check_package.py:check_adapters]`
+Each folder here adapts gadfly to one harness. A harness folder holds a `runtime.md`, which a skill's guide reads at its first step to map the skills' Claude Code mechanics onto that harness. The skill's `SKILL.md` is a stub that binds the root before the guide is loaded. Its frontmatter names the harness in `harness` and gives `agent-adapters`: a path pattern with `<agent>`, or `none`. `scripts/check_package.py` refuses a `runtime.md` that lacks `agent-adapters`, and it refuses a pattern whose path does not exist for every agent contract. `[scripts/check_package.py:check_adapters]`
 
 Only `codex/` holds source code, so it is the only folder here with a contract file. The other two folders hold prose only.
 

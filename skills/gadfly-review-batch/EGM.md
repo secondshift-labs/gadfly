@@ -9,7 +9,7 @@ The folder holds no source code of its own. The instructions are markdown, and t
 ## Subdirectories & Boundaries
 
 - scripts: [scripts/EGM.md](./scripts/EGM.md) - The two executables, `review-batch` (a Node.js script with the verbs `preflight`, `plan`, `sweep`, `launch`, `wait` and `close-session`, plus the internal `close-session-worker`) and `launch-tab` (a zsh script that puts one agent in one Orca worktree and terminal), plus the `lib` folder of decision modules and their tests. This is the only code in the skill. It reads GitHub, and it changes Orca worktrees and terminals, git worktrees, branches and refs, and its own plan and state files.
-- SKILL.md: [SKILL.md](./SKILL.md) - The skill's instructions for the session that dispatches a batch. It has no contract file, because it is markdown.
+- SKILL.md and guide.md: [SKILL.md](./SKILL.md) is a stub, which a harness loads. It binds the root and the arguments, and tells the agent to run `gadfly skills get gadfly-review-batch`. [guide.md](./guide.md) is what that prints: the skill's instructions for the session that dispatches a batch. With no `gadfly` on `PATH`, the stub tells the agent to read `guide.md` in this folder, because the skill's scripts do not need the binary yet. Neither file has a contract file, because both are markdown.
 - references: no contract file, because the folder holds markdown only. `references/plan-contract.md` and `references/prompt-template.md` are the two references that the skill reads.
 
 ## Verification

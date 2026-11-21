@@ -15,18 +15,19 @@ mise exec -- lefthook install
 
 ## Layout
 
-- `skills/` holds the seven skills. A reference that one skill reads stays in that skill's `references/` folder.
+- `skill-guides/` holds the seven skills' text, one file for each: `skill-guides/<name>.md`. The file's frontmatter is what a harness reads about the skill, and its body is the guide that `gadfly skills get <name>` prints. The binary carries each guide, so every skill needs the binary.
+- `skills/` holds what a harness loads. `skills/<name>/SKILL.md` is a stub that tells the agent to run `gadfly skills get <name>`. `scripts/skill_stubs.py` writes each stub from the skill's guide and from `skill-stubs/stub.md`, the one text of every stub. You MUST NOT edit a `SKILL.md`. A reference that one skill reads stays in that skill's `references/` folder.
 - `core/` holds the shared method: `references/` for the flow steps, `scripts/` for routing, and the slot folders `lenses/`, `checklists/`, and `recon/`. A slot is a folder that a review loads files from by their frontmatter.
 - `agents/` holds the agent contracts. Claude Code loads them as agents. Pi and Codex read them by path.
-- `harnesses/<name>/runtime.md` maps the skills' Claude Code mechanics onto one harness. Each skill reads it at its first step.
+- `harnesses/<name>/runtime.md` maps the skills' Claude Code mechanics onto one harness. Each guide reads it at its first step.
 - `.claude-plugin/`, `.codex-plugin/`, `.agents/plugins/`, and `package.json` are the manifests for Claude Code, Codex, and Pi.
-- `scripts/check_package.py` checks the package. `scripts/release_gate.py` and `scripts/release.sh` run the release. `scripts/check_commit_msg.py` is the commit-msg hook.
+- `scripts/check_package.py` checks the package. `scripts/skill_stubs.py` writes the skills' stubs with `--write`, and checks them with no option. `scripts/release_gate.py` and `scripts/release.sh` run the release. `scripts/check_commit_msg.py` is the commit-msg hook.
 - `bench/` runs the regression check, and `bench/passes.txt` records each pass. `bench/results.jsonl` is the results ledger, one row per recorded run, and `bench/RESULTS.md` is its generated view. `bench/experiments/` records one-off measurements of the method, with their result.
-- `cmd/gadfly/` holds the entry point of the `gadfly` binary, and `internal/` holds its Go packages, one folder for each area. A Go file that holds logic has its test beside it. `mise run build` writes `dist/gadfly`, and `docs/cli.md` is the reference for the commands.
+- `cmd/gadfly/` holds the entry point of the `gadfly` binary, and `internal/` holds its Go packages, one folder for each area. `guides.go` at the root embeds the skills' guides, because Go embeds a file only from a Go file's own folder or from below it. A Go file that holds logic has its test beside it. `mise run build` writes `dist/gadfly`, and `docs/cli.md` is the reference for the commands.
 - `tests/` holds the Python tests that `mise run check` runs.
 - `docs/` holds the user guides that the README links to, plus `releasing.md`. `assets/` holds the logo and the Slack emoji.
 
-**The method** is `skills/`, `core/`, `agents/`, `harnesses/`, `package.json`, `.claude-plugin/plugin.json`, and `.codex-plugin/plugin.json`, except `skills/gadfly-review-batch/`, which the bench never runs, and the `EGM.md` contract files, which no skill, agent or harness reads. A change to the method changes what a review does.
+**The method** is `skills/`, `skill-guides/`, `core/`, `agents/`, `harnesses/`, `package.json`, `.claude-plugin/plugin.json`, and `.codex-plugin/plugin.json`, except the batch skill, `skills/gadfly-review-batch/` and `skill-guides/gadfly-review-batch.md`, which the bench never runs, and the `EGM.md` contract files, which no skill, agent or harness reads. A change to the method changes what a review does.
 
 ## Making a change
 
@@ -58,8 +59,9 @@ Pick the type for what a gadfly user would notice. Use `feat` or `fix` for a cha
 
 `mise run check` enforces most of these.
 
-- Shared text MUST NOT name a home or work setting. `scripts/deny-strings.txt` lists the patterns, and `scripts/check_package.py` refuses them in `core/`, `skills/`, `agents/`, and `harnesses/`. Setting-specific text goes in an overlay, a folder outside this repository that [Overlays](docs/overlays.md) describes.
+- Shared text MUST NOT name a home or work setting. `scripts/deny-strings.txt` lists the patterns, and `scripts/check_package.py` refuses them in `core/`, `skills/`, `skill-guides/`, `agents/`, and `harnesses/`. Setting-specific text goes in an overlay, a folder outside this repository that [Overlays](docs/overlays.md) describes.
 - Skill descriptions MUST name only gadfly skills.
+- A skill's name MUST start with `gadfly-`, and its folder under `skills/` has the same name. Pi and Codex keep every skill in one list, so the prefix is what keeps a name from another package's.
 - You MUST NOT link to a slot file or name its path from another file. Prose MAY name a lens or a checklist as a word.
 - The versions in `package.json`, `.claude-plugin/plugin.json`, `.codex-plugin/plugin.json`, `.release-please-manifest.json`, and every `skills/*/SKILL.md` MUST match. release-please bumps them, so you MUST NOT edit them by hand. A SKILL.md version line MUST end with `# x-release-please-version`, or release-please skips it.
 - Go code MUST start a program only through `internal/proc`, from a list of arguments. It MUST NOT hand a command line to a shell.
@@ -78,7 +80,7 @@ Each extension MUST add exactly what its line below lists, with that frontmatter
 - **A grounding or after-review step:** add it to an overlay. The core has none.
 - **A reviewer agent:** add `agents/<agent>.md`, `harnesses/pi/agents/<agent>.md`, an `[<agent>]` entry in `harnesses/codex/models.toml`, and the agent's name to the `--role` choices in `harnesses/codex/review-agent.py`. It runs only once a skill spawns it.
 - **A harness:** add `harnesses/<name>/runtime.md` with `agent-adapters` in its frontmatter (a path pattern with `<agent>`, or `none`), its adapters, and its manifest at the root.
-- **A skill:** add `skills/<name>/SKILL.md` with a `version:` line that matches the others and carries the release-please marker. The glob in `release-please-config.json` picks it up.
+- **A skill:** add `skill-guides/gadfly-<name>.md`. Its frontmatter holds `name`, a one-line `summary` for `gadfly skills list`, the `description` that makes the skill load, and where the skill has them an `argument-hint` and the `allowed-tools` that its commands need. Its body is the skill's text. Then run `python3 scripts/skill_stubs.py --write`, which writes `skills/gadfly-<name>/SKILL.md`. The glob in `release-please-config.json` picks the stub up, and the binary embeds the guide. `go test ./internal/skills/` holds the rules that tie a stub to its guide.
 
 [core/references/slots.md](core/references/slots.md) gives the slot frontmatter in full.
 

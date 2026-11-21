@@ -31,6 +31,10 @@ Pull requests:
   queue            Show the pull requests that wait on you, and your own that need you
   queue preflight  Check gh's login and the organizations that the queue searches
 
+Skills:
+  skills list  List the guides that this gadfly carries
+  skills get   Print a skill's guide as Markdown
+
 Options:
   --version  Show gadfly's version
   --help     Show this help message
@@ -104,7 +108,7 @@ func everyCommand(cmd *cobra.Command) []*cobra.Command {
 
 func TestEveryCommandsHelpHasTheOneShape(t *testing.T) {
 	commands := everyCommand(newRoot(Deps{}))
-	if len(commands) < 9 {
+	if len(commands) < 12 {
 		t.Fatalf("found %d commands, and gadfly has more", len(commands))
 	}
 	for _, cmd := range commands {

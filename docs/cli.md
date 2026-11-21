@@ -252,3 +252,41 @@ A run of `all` makes six calls to GitHub: one for your login, three searches, an
 - `2` for wrong arguments.
 
 It is the Go version of the script that the `gadfly-pr-queue` skill called before, with the same rules and the same keys in its JSON.
+
+## `gadfly skills`
+
+```
+gadfly skills list
+gadfly skills get <name>
+```
+
+Each gadfly skill has two files. `SKILL.md` is a stub, which is what a harness loads. `guide.md` is the skill's text, and the binary carries a copy of it. The stub tells the agent to run `gadfly skills get <name>` and to follow what that prints. So the guide that an agent follows is the guide of the `gadfly` that it runs, and the commands that the guide names are the commands of that binary.
+
+`skills list` prints one line for each guide: its name, and what the skill does.
+
+```
+$ gadfly skills list
+gadfly-pr-description  Write or refresh the description of a pull request
+gadfly-pr-feedback     Work through the review feedback on your own pull request
+gadfly-pr-queue        Show the pull requests that wait on your review, and your own that need you
+gadfly-review-batch    Launch a review of each pull request as its own agent in Orca
+gadfly-review-local    Review the changes in the working tree or on the branch
+gadfly-review-pr       Review a pull request, and prepare the findings as a loupe draft
+gadfly-review-repo     Review a whole codebase, one folder at a time
+```
+
+`skills get <name>` prints one guide as Markdown. The last line of the output is not part of the guide. It says that the guide ends there, and names the binary that printed it:
+
+```
+<!-- end of the guide gadfly-pr-queue, from gadfly 3.4.0 -->
+```
+
+A harness cuts a long output short, so a stub tells the agent to look for that line and to read the rest when it is missing.
+
+Both commands read the binary alone. They read no file and no setting, and they start no other program, so they work on a machine where everything else is broken.
+
+A guide still names files of the plugin: the flow steps and checklists under `core/`, and the references of its own skill. Those are read from the plugin's folder. Keep the plugin and the binary at one version, which `gadfly update` does. `gadfly doctor` reports a plugin at another version.
+
+When `gadfly` is not on `PATH`, the stubs of the review skills, `gadfly-pr-description` and `gadfly-pr-feedback` tell the agent to read the `guide.md` beside the stub, which is the plugin's copy, and to say that gadfly was not found. The stub of `gadfly-pr-queue` stops and prints the install command, because every step of that skill is a command of the binary.
+
+`skills` exits `0` when it printed, and `2` for wrong arguments, which includes a name that no guide has.

@@ -116,6 +116,7 @@ func Execute(deps Deps, args []string) int {
 const (
 	setup        = "setup"
 	pullRequests = "pull-requests"
+	skillGuides  = "skills"
 )
 
 func newRoot(deps Deps) *cobra.Command {
@@ -141,13 +142,15 @@ docs/cli.md in gadfly's repository describes each command at length.`,
 	root.SetErr(deps.Stderr)
 	root.SetVersionTemplate("gadfly {{.Version}}\n")
 	// The first command's help lists every command under the heading of its group.
-	root.AddGroup(&cobra.Group{ID: setup, Title: "Setup:"}, &cobra.Group{ID: pullRequests, Title: "Pull requests:"})
+	root.AddGroup(&cobra.Group{ID: setup, Title: "Setup:"}, &cobra.Group{ID: pullRequests, Title: "Pull requests:"},
+		&cobra.Group{ID: skillGuides, Title: "Skills:"})
 	for _, group := range []struct {
 		id       string
 		commands []*cobra.Command
 	}{
 		{setup, []*cobra.Command{newDoctor(deps), newSettings(deps), newUpdate(deps)}},
 		{pullRequests, []*cobra.Command{newQueue(deps)}},
+		{skillGuides, []*cobra.Command{newSkills(deps)}},
 	} {
 		for _, cmd := range group.commands {
 			cmd.GroupID = group.id
