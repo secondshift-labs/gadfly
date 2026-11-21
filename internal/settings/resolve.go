@@ -1,0 +1,319 @@
+package settings
+
+import (
+	"encoding/json"
+	"fmt"
+	"math"
+	"os"
+	"strconv"
+)
+
+// The sources of a value, in the order that they are tried.
+const (
+	FromVariable = "variable"
+	FromFile     = "file"
+	FromBuiltIn  = "built-in"
+)
+
+// Value is a key's value and where it came from: variable, file, "flavor <name>" or built-in. V is nil for a key
+// that has no value.
+type Value struct {
+	V      any
+	Source string
+}
+
+// Invalid reports a value that fails its key's check. From says where the value came from, in words.
+type Invalid struct {
+	Key    string
+	From   string
+	Reason string
+	// script, when it is not empty, is a script's own message for the value, which is printed as it is.
+	script string
+}
+
+func (e *Invalid) Error() string {
+	if e.script != "" {
+		return e.script
+	}
+	return fmt.Sprintf("the setting %s from %s is not valid: %s", e.Key, e.From, e.Reason)
+}
+
+// Settings is the settings of one run: the variables, the file as it was read, and the table.
+type Settings struct {
+	env Env
+	// Path is the settings file, whether or not it exists.
+	Path string
+	// Exists says whether the file is there.
+	Exists bool
+	// Unknown lists each member of the file that the table lacks. Such a member is ignored, so that an older
+	// binary can read a file that a newer one wrote.
+	Unknown []string
+	// FlavorDefaults gives a key's value from the chosen flavor's chain, with the flavor's name. The flavor
+	// stage supplies it. Until then it is nil, and no flavor has defaults.
+	FlavorDefaults func(key string) (raw any, flavor string, ok bool)
+
+	file  map[string]any
+	world world
+}
+
+// Load reads the settings file. A file that does not exist gives settings with no file values. A file that
+// cannot be read, or that is not one JSON object, is an error.
+func Load(env Env) (*Settings, error) {
+	path := FilePath(env)
+	raw, err := readRaw(path)
+	if err != nil {
+		return nil, err
+	}
+	known, unknown := flatten(raw)
+	_, statErr := os.Stat(path)
+	return &Settings{env: env, Path: path, Exists: statErr == nil, Unknown: unknown, file: known, world: newWorld(env)}, nil
+}
+
+func newWorld(env Env) world {
+	return world{home: env.Home, isDir: func(path string) bool {
+		info, err := os.Stat(path)
+		return err == nil && info.IsDir()
+	}}
+}
+
+// Resolve returns a key's value from the first source that has it: a variable, the file, the flavor's defaults,
+// then the built-in value. A value that fails its check, from any source, is an *Invalid error that names the
+// key and the source.
+func (s *Settings) Resolve(path string) (Value, error) {
+	key, ok := Find(path)
+	if !ok {
+		return Value{}, fmt.Errorf("%s is not a setting", path)
+	}
+	value, from, err := s.lookup(key)
+	if err != nil {
+		return Value{}, err
+	}
+	if err := s.checkOrder(key, value.V, from); err != nil {
+		return Value{}, err
+	}
+	return value, nil
+}
+
+// lookup finds the value and checks it by its own row. from says where it came from, in words.
+func (s *Settings) lookup(key Key) (value Value, from string, err error) {
+	if v, name, ok, err := s.fromVariable(key); err != nil {
+		return Value{}, "", err
+	} else if ok {
+		return Value{V: v, Source: FromVariable}, "the variable " + name, nil
+	}
+	if raw, ok := s.file[key.Path]; ok {
+		from := "the settings file " + s.Path
+		v, err := fromJSON(key, raw)
+		if err == nil {
+			v, err = s.checked(key, v)
+		}
+		if err != nil {
+			return Value{}, "", &Invalid{Key: key.Path, From: from, Reason: err.Error()}
+		}
+		return Value{V: v, Source: FromFile}, from, nil
+	}
+	if s.FlavorDefaults != nil && !key.NoFlavor {
+		if raw, flavor, ok := s.FlavorDefaults(key.Path); ok {
+			from := "the flavor " + flavor
+			v, err := fromJSON(key, raw)
+			if err == nil {
+				v, err = s.checked(key, v)
+			}
+			if err != nil {
+				return Value{}, "", &Invalid{Key: key.Path, From: from, Reason: err.Error()}
+			}
+			return Value{V: v, Source: "flavor " + flavor}, from, nil
+		}
+	}
+	return Value{V: key.Default, Source: FromBuiltIn}, "the built-in value", nil
+}
+
+// fromVariable returns the value that the key's variables give, with the name of the one that gave it. The
+// first variable that is set wins. A variable that is set and empty counts as not set, unless its row says
+// that empty is a value.
+func (s *Settings) fromVariable(key Key) (v any, name string, ok bool, err error) {
+	if s.env.Lookup == nil {
+		return nil, "", false, nil
+	}
+	for _, variable := range key.Vars {
+		raw, set := s.env.Lookup(variable.Name)
+		if !set || (raw == "" && !variable.EmptyIsValue) {
+			continue
+		}
+		var parsed any
+		if variable.parse != nil {
+			parsed, err = variable.parse(variable.Name, raw)
+		} else {
+			parsed, err = fromText(key, []string{raw})
+		}
+		if err == nil {
+			parsed, err = s.checked(key, parsed)
+		}
+		if err != nil {
+			invalid := &Invalid{Key: key.Path, From: "the variable " + variable.Name, Reason: err.Error()}
+			if script, isScript := err.(*scriptMessage); isScript {
+				invalid.script = script.msg
+			}
+			return nil, "", false, invalid
+		}
+		return parsed, variable.Name, true, nil
+	}
+	return nil, "", false, nil
+}
+
+// checked puts a value into the form that is kept and applies the row's check.
+func (s *Settings) checked(key Key, v any) (any, error) {
+	if key.normalize != nil {
+		v = key.normalize(v)
+	}
+	if key.check != nil {
+		if err := key.check(s.world, v); err != nil {
+			return nil, err
+		}
+	}
+	return v, nil
+}
+
+// checkOrder holds the pairs of the below table: the first key's value MUST be below the second's. The other
+// key's value comes from lookup, and not from Resolve, so that the two keys do not check each other for ever.
+func (s *Settings) checkOrder(key Key, v any, from string) error {
+	for _, pair := range below {
+		var other string
+		switch key.Path {
+		case pair[0]:
+			other = pair[1]
+		case pair[1]:
+			other = pair[0]
+		default:
+			continue
+		}
+		otherKey, _ := Find(other)
+		otherValue, _, err := s.lookup(otherKey)
+		if err != nil {
+			return err
+		}
+		low, high := v.(int), otherValue.V.(int)
+		if key.Path == pair[1] {
+			low, high = high, low
+		}
+		if low >= high {
+			return &Invalid{Key: key.Path, From: from,
+				Reason: fmt.Sprintf("%s (%d) must be below %s (%d)", pair[0], low, pair[1], high)}
+		}
+	}
+	return nil
+}
+
+// fromText reads a value from words, as `gadfly settings set` and a plain variable give it.
+func fromText(key Key, words []string) (any, error) {
+	if key.Kind == List {
+		return nonEmptyKeep(words), nil
+	}
+	if len(words) != 1 {
+		return nil, fmt.Errorf("takes one value, and got %d", len(words))
+	}
+	word := words[0]
+	switch key.Kind {
+	case Text:
+		return word, nil
+	case Whole:
+		n, err := strconv.Atoi(word)
+		if err != nil {
+			return nil, fmt.Errorf("%q is not a whole number", word)
+		}
+		return n, nil
+	case Number:
+		n, err := strconv.ParseFloat(word, 64)
+		if err != nil || math.IsNaN(n) || math.IsInf(n, 0) {
+			return nil, fmt.Errorf("%q is not a number", word)
+		}
+		return n, nil
+	case Bool:
+		switch word {
+		case "true":
+			return true, nil
+		case "false":
+			return false, nil
+		}
+		return nil, fmt.Errorf("%q is not true or false", word)
+	}
+	return nil, fmt.Errorf("is set one value at a time, as %s.<harness>.<tier>", key.Path)
+}
+
+// nonEmptyKeep copies a list, and never returns nil.
+func nonEmptyKeep(words []string) []string {
+	return append([]string{}, words...)
+}
+
+// fromJSON reads a value as the settings file or a flavor's defaults hold it.
+func fromJSON(key Key, raw any) (any, error) {
+	wrong := fmt.Errorf("must be a %s", key.Kind)
+	switch key.Kind {
+	case Text:
+		if s, ok := raw.(string); ok {
+			return s, nil
+		}
+	case Bool:
+		if b, ok := raw.(bool); ok {
+			return b, nil
+		}
+	case Whole:
+		if n, ok := number(raw); ok && n == math.Trunc(n) && math.Abs(n) < 1<<53 {
+			return int(n), nil
+		}
+	case Number:
+		if n, ok := number(raw); ok {
+			return n, nil
+		}
+	case List:
+		items, ok := raw.([]any)
+		if !ok {
+			return nil, wrong
+		}
+		out := []string{}
+		for _, item := range items {
+			s, ok := item.(string)
+			if !ok {
+				return nil, wrong
+			}
+			out = append(out, s)
+		}
+		return out, nil
+	case Models:
+		harnesses, ok := raw.(map[string]any)
+		if !ok {
+			return nil, wrong
+		}
+		out := map[string]map[string]string{}
+		for harness, value := range harnesses {
+			tiers, ok := value.(map[string]any)
+			if !ok {
+				return nil, fmt.Errorf("the member %s must be an object of tier and model", harness)
+			}
+			out[harness] = map[string]string{}
+			for tier, model := range tiers {
+				s, ok := model.(string)
+				if !ok {
+					return nil, fmt.Errorf("the model for %s.%s must be text", harness, tier)
+				}
+				out[harness][tier] = s
+			}
+		}
+		return out, nil
+	}
+	return nil, wrong
+}
+
+// number reads a JSON number, whichever way the decoder gave it.
+func number(raw any) (float64, bool) {
+	switch n := raw.(type) {
+	case json.Number:
+		f, err := n.Float64()
+		return f, err == nil
+	case float64:
+		return n, true
+	case int:
+		return float64(n), true
+	}
+	return 0, false
+}

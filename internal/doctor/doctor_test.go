@@ -4,11 +4,14 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 
 	"github.com/secondshift-labs/gadfly/internal/proc"
+	"github.com/secondshift-labs/gadfly/internal/settings"
 	"github.com/secondshift-labs/gadfly/internal/testutil/standin"
 )
 
@@ -45,7 +48,12 @@ func machine(t *testing.T, without ...string) *standin.Dir {
 	return d
 }
 
-func env() Env { return Env{Run: proc.OS{}, Version: "v3.1.0-4-gabc1234", PluginVersion: "3.1.0"} }
+// noSettings is a machine with no settings file and no settings variable.
+var noSettings = settings.Env{Home: "/gadfly-test/no-such-home"}
+
+func env() Env {
+	return Env{Run: proc.OS{}, Version: "v3.1.0-4-gabc1234", PluginVersion: "3.1.0", Settings: noSettings}
+}
 
 // withoutGit drops the git row, which needs the real git that the stand-in folder leaves out.
 func withoutGit() []Check {
@@ -83,6 +91,7 @@ ok    orca            orca is on PATH
 ok    orca-runtime    Orca's runtime is reachable
 ok    orca-schema     Orca has the commands and flags that gadfly uses
 skip  plugin-version  the gadfly plugin in each harness is at this binary's version (this build is not a release)
+ok    settings        the settings can be read and every key is known (no file)
 `
 	if out != want {
 		t.Errorf("output:\n%s\nwant:\n%s", out, want)
@@ -141,14 +150,14 @@ func TestAPresentProgramThatFailsIsAFault(t *testing.T) {
 func TestForKeepsOnlyOneSkillsRows(t *testing.T) {
 	machine(t)
 	for target, want := range map[string][]string{
-		Local:       {"python3", "jq", "plugin-version"},
-		PR:          {"python3", "jq", "gh", "gh-login", "loupe", "plugin-version"},
-		Repo:        {"python3", "jq", "plugin-version"},
-		Batch:       {"jq", "bash", "gh", "gh-login", "loupe", "node", "zsh", "lsof", "mise", "claude", "orca", "orca-runtime", "orca-schema", "plugin-version"},
-		Queue:       {"jq", "bash", "gh", "gh-login", "node", "plugin-version"},
-		Feedback:    {"gh", "gh-login", "plugin-version"},
-		Description: {"gh", "gh-login", "plugin-version"},
-		Bot:         {"orca", "orca-runtime", "orca-schema"},
+		Local:       {"python3", "jq", "plugin-version", "settings"},
+		PR:          {"python3", "jq", "gh", "gh-login", "loupe", "plugin-version", "settings"},
+		Repo:        {"python3", "jq", "plugin-version", "settings"},
+		Batch:       {"jq", "bash", "gh", "gh-login", "loupe", "node", "zsh", "lsof", "mise", "claude", "orca", "orca-runtime", "orca-schema", "plugin-version", "settings"},
+		Queue:       {"jq", "bash", "gh", "gh-login", "node", "plugin-version", "settings"},
+		Feedback:    {"gh", "gh-login", "plugin-version", "settings"},
+		Description: {"gh", "gh-login", "plugin-version", "settings"},
+		Bot:         {"orca", "orca-runtime", "orca-schema", "settings"},
 	} {
 		out, _, err := doctor(t, env(), target, withoutGit())
 		if err != nil {
@@ -303,8 +312,8 @@ func TestTheOrcaRows(t *testing.T) {
 }
 
 func TestThePluginVersionRow(t *testing.T) {
-	row := []Check{Checks[len(Checks)-1]}
-	release := Env{Run: proc.OS{}, Version: "3.2.0", PluginVersion: "3.2.0"}
+	row := []Check{Checks[slices.IndexFunc(Checks, func(c Check) bool { return c.ID == "plugin-version" })]}
+	release := Env{Run: proc.OS{}, Version: "3.2.0", PluginVersion: "3.2.0", Settings: noSettings}
 	claude := func(version string) standin.Answer {
 		return standin.Answer{When: []string{"plugin", "list", "--json"}, Stdout: `[{"id":"other@market","version":"9.9.9"},{"id":"gadfly@gadfly","version":"` + version + `"}]`}
 	}
@@ -404,5 +413,60 @@ func TestIsRelease(t *testing.T) {
 		if got := IsRelease(version); got != want {
 			t.Errorf("IsRelease(%q) = %v, want %v", version, got, want)
 		}
+	}
+}
+
+func TestTheSettingsRow(t *testing.T) {
+	row := []Check{Checks[slices.IndexFunc(Checks, func(c Check) bool { return c.ID == "settings" })]}
+	// machineWith gives a home folder that holds a settings file with the text, and the variables.
+	machineWith := func(t *testing.T, file string, set map[string]string) Env {
+		t.Helper()
+		home := t.TempDir()
+		e := env()
+		e.Settings = settings.Env{Home: home, Lookup: func(name string) (string, bool) {
+			v, ok := set[name]
+			return v, ok
+		}}
+		if file != "" {
+			path := settings.FilePath(e.Settings)
+			if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(path, []byte(file), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return e
+	}
+	for name, c := range map[string]struct {
+		file string
+		set  map[string]string
+		want string
+	}{
+		"no file":     {"", nil, "ok    settings  the settings can be read and every key is known (no file)\n"},
+		"a good file": {`{"batch": {"max": 2}}`, nil, "ok    settings  the settings can be read and every key is known\n"},
+		"not JSON": {`{"batch": `, nil,
+			"is not one JSON object: unexpected EOF\nfix: mend @FILE@, or move it away and run `gadfly settings init`\n"},
+		"a key that the table lacks": {`{"futureKey": 1, "batch": {"later": 2}}`, nil,
+			"error: the settings file @FILE@ holds a key that this gadfly does not know: batch.later, futureKey\nfix: gadfly settings unset batch.later\n"},
+		"a value that fails its check": {`{"batch": {"max": 0}}`, nil,
+			"error: the setting batch.max from the settings file @FILE@ is not valid: must be at least 1\nfix: gadfly settings set batch.max <value>, or gadfly settings unset batch.max\n"},
+		"a variable that fails its check": {"", map[string]string{"GITHUB_ORGS": "bad/org"},
+			"error: the setting orgs from the variable GITHUB_ORGS is not valid: \"bad/org\" is not letters, digits and dashes only\nfix: give the variable GITHUB_ORGS a valid value, or unset it\n"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := machineWith(t, c.file, c.set)
+			out, gaps, err := doctor(t, e, "", row)
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := strings.ReplaceAll(c.want, "@FILE@", settings.FilePath(e.Settings))
+			if !strings.HasSuffix(out, want) {
+				t.Errorf("output %q, want it to end with %q", out, want)
+			}
+			if wantGap := strings.Contains(c.want, "fix: "); (gaps == 1) != wantGap {
+				t.Errorf("gaps = %d, want a gap: %v", gaps, wantGap)
+			}
+		})
 	}
 }

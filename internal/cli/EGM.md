@@ -2,7 +2,7 @@
 
 ## Overview
 
-This package holds the commands of the `gadfly` binary, built with cobra. [root.go](./root.go) builds the command tree and wires it to the process, [errors.go](./errors.go) holds the three kinds of failure, and each command has a file of its own. So far there is one: [doctor.go](./doctor.go).
+This package holds the commands of the `gadfly` binary, built with cobra. [root.go](./root.go) builds the command tree and wires it to the process, [errors.go](./errors.go) holds the three kinds of failure, and each command has a file of its own. So far there are two: [doctor.go](./doctor.go) and [settings.go](./settings.go).
 
 ## Interface
 
@@ -12,7 +12,10 @@ This package holds the commands of the `gadfly` binary, built with cobra. [root.
 - **`gadfly --version`** prints `gadfly <version>`. The version is the package variable `version`, which the build sets and which is `dev` otherwise. `pluginVersion` holds the plugin's version at build time. `Deps.Version` and `Deps.PluginVersion` replace both in a test. [root.go:version] [root.go:pluginVersion] [root.go:newRoot]
 - **`gadfly` with no command** prints the help and exits 0. A first word that names no command, an unknown flag and a stray argument each exit 2. [root.go:newRoot]
 - **`gadfly doctor [--fix] [--for <name>]`** runs the checks of [doctor](../doctor/EGM.md) and prints its lines on stdout. It exits 0 with no gap and 1 with one. `--for` keeps one skill's checks, or the bot's, and any other name exits 2 before anything else runs. `--fix` first runs `doctor.Fix`, whose refusal exits 1 with its two lines. A fault exits 3, from `Fix` or from a check, and keeps its `fix:` line. [doctor.go:newDoctor]
-- `docs/cli.md` is the guide for these commands. It holds the same example of `doctor`'s output as `doctorExample` in the tests.
+- **`gadfly settings [--json]`** prints one line for each key of [settings](../settings/EGM.md): the key, its value and its source. `--json` prints one object in which each key's path maps to `value` and `source`, in the table's order. A value that fails its check, or a file that cannot be read, exits 3. [settings.go:newSettings] [settings.go:writeSettingsLines] [settings.go:writeSettingsJSON]
+- **`gadfly settings init [--force]`**, **`set <key> [value...]`** and **`unset <key>`** change the settings file. A refusal exits 1: a key that is not a setting, a value that fails its check, or a file that exists. The wrong number of values exits 2. `set` warns on stderr when a variable is set and wins over the file. [settings.go:newSettingsInit] [settings.go:newSettingsSet] [settings.go:newSettingsUnset] [settings.go:settingsError]
+- `gadfly settings` warns on stderr about each key of the file that the table lacks, and goes on. `init`, `set` and `unset` print no such warning. [settings.go:loadSettings]
+- `docs/cli.md` is the guide for these commands. It holds the same example of `doctor`'s output as `doctorExample` in the tests, and the first lines of `settingsExample`.
 
 ## Invariants
 
@@ -20,13 +23,14 @@ This package holds the commands of the `gadfly` binary, built with cobra. [root.
 - An error that reaches `report` without a kind was made by cobra, for a flag or a command that does not exist, so it is a usage error. Every command's function MUST go through `run` for this to hold. [errors.go:report] [root.go:run]
 - cobra prints no error and no usage text of its own. `SilenceErrors` and `SilenceUsage` are set on the root. [root.go:newRoot]
 - The root has no `Args` rule. With none, cobra refuses a first word that names no command; with one, it would print the help and exit 0. [root.go:newRoot]
-- A command reads the process only through `Deps`: the streams, the runner and the terminal test. [root.go:Deps]
+- A command reads the process only through `Deps`: the streams, the runner, the terminal test, the environment variables and the home folder. [root.go:Deps]
 - The plugin's text MUST NOT name a command or a flag that the binary lacks. `plugin_test.go` reads each `skills/*/SKILL.md`, each skill's `references/*.md`, each file in `core/references`, each agent contract and each `harnesses/*/runtime.md` for code that starts with `gadfly `. [plugin_test.go:checkCommandText]
 
 ## Side Effects
 
 - The commands write to the streams of `Deps` and start processes through `Deps.Run`. What each command changes is in its package's contract. [root.go:Deps]
-- `Process` asks the terminal driver whether stdin and stdout are terminals. [root.go:Process]
+- `Process` asks the terminal driver whether stdin and stdout are terminals, and reads the home folder. [root.go:Process]
+- The settings commands write `settings.json`. [settings.go:newSettingsSet]
 
 ## Verification
 

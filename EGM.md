@@ -12,7 +12,7 @@ Most of the package is Markdown that an agent reads: the skills, the shared meth
 - The script of the queue skill, which reads from GitHub the pull requests that wait on a person and classifies each one.
 - The maintenance scripts: the package check, the commit-msg hook, the release gate, and the release command.
 - The regression bench that a method change must pass before a release.
-- The `gadfly` binary, written in Go: its entry point in `cmd/gadfly` and its packages in `internal`. So far it has one command, `gadfly doctor`, which checks what a machine is missing for the skills.
+- The `gadfly` binary, written in Go: its entry point in `cmd/gadfly` and its packages in `internal`. So far it has two commands: `gadfly doctor`, which checks what a machine is missing for the skills, and `gadfly settings`, which shows the settings and changes one at a time.
 
 The repository root holds no source code. Its own files are manifests and configuration, among them `go.mod`, `go.sum`, `.golangci.yml`, `package.json`, `mise.toml`, `lefthook.yml`, `renovate.json`, `release-please-config.json`, `.release-please-manifest.json`, `.claude-plugin/plugin.json`, `.codex-plugin/plugin.json`, and the two `marketplace.json` files. Two pieces of automation sit outside the code folders: the workflow `.github/workflows/release.yml`, which runs release-please on each push to `main`, and the workflow `.github/workflows/ci.yml`, which runs `mise run check` on each pull request and each push to `main`.
 
@@ -21,7 +21,7 @@ Each entry below cites its source as `[file:symbol_or_flag]`, with the file path
 ## Subdirectories & System Boundaries
 
 - cmd/gadfly: [cmd/gadfly/EGM.md](./cmd/gadfly/EGM.md) - The entry point of the `gadfly` binary. It calls `cli.Execute` and exits with the status that comes back, and holds no logic.
-- internal: [internal/EGM.md](./internal/EGM.md) - The Go packages of the binary: the commands in `cli`, the checks of `gadfly doctor` in `doctor`, the one process runner in `proc`, the wrappers of `gh`, `orca` and `loupe`, and the stand-in programs that the tests use.
+- internal: [internal/EGM.md](./internal/EGM.md) - The Go packages of the binary: the commands in `cli`, the checks of `gadfly doctor` in `doctor`, the settings in `settings`, the one process runner in `proc`, the wrappers of `gh`, `orca` and `loupe`, and the stand-in programs that the tests use.
 - bench: The regression check that gates a release. `run.sh` drives an external harness under `BENCH_DIR` to review 16 stored cases with a baseline arm and a candidate arm, through `launch.py`, which starts headless `claude` processes, each in its own container of `BENCH_IMAGE` when that is set. `export.py` builds the judge input, and `pass_rule.py` prints PASS, FAIL, INCOMPLETE, or RERUN. It spends subscription quota. [docs/bench/reference.md](./docs/bench/reference.md) is its reference, so it has no contract file.
 - core: [core/EGM.md](./core/EGM.md) - The shared review method. Only its scripts folder holds code: `route.py` proposes a depth (`quick`, `standard`, or `deep`) and a lens list from the rules in `routing.json` and the routing fields in each lens's frontmatter. The lenses, checklists, recon, and references folders are Markdown only.
 - harnesses: [harnesses/EGM.md](./harnesses/EGM.md) - One folder per harness, each with a `runtime.md` that maps the skills' Claude Code mechanics onto that harness. Only the Codex folder holds code: `review-agent.py` runs one agent contract as a `codex exec` job under a fixed read-only permission profile.

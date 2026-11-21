@@ -1,0 +1,223 @@
+package settings
+
+import (
+	"reflect"
+	"regexp"
+	"slices"
+	"strings"
+	"testing"
+)
+
+var keyPath = regexp.MustCompile(`^[a-z][A-Za-z]*(\.[a-z][A-Za-z]*)?$`)
+
+func TestEveryKeyIsWhole(t *testing.T) {
+	seen := map[string]bool{}
+	for _, k := range Keys {
+		if !keyPath.MatchString(k.Path) {
+			t.Errorf("%q is not one or two names joined by a dot", k.Path)
+		}
+		if seen[k.Path] {
+			t.Errorf("%s is in the table twice", k.Path)
+		}
+		seen[k.Path] = true
+		if k.Default == nil {
+			continue
+		}
+		// The built-in value has the key's kind and passes the key's own check, except for a folder that this
+		// machine may not have.
+		want := map[Kind]string{Text: "string", List: "[]string", Whole: "int", Number: "float64", Bool: "bool"}[k.Kind]
+		if got := reflect.TypeOf(k.Default).String(); got != want {
+			t.Errorf("the default of %s is a %s, want a %s", k.Path, got, want)
+		}
+		if k.check != nil && k.Path != "bot.projectFolder" {
+			if err := k.check(world{isDir: func(string) bool { return true }}, k.Default); err != nil {
+				t.Errorf("the default of %s fails its check: %v", k.Path, err)
+			}
+		}
+	}
+	if len(Keys) != 45 {
+		t.Errorf("the table has %d keys; the design's table has 45, so change both", len(Keys))
+	}
+}
+
+func TestTheDefaultsAreTheScriptsValues(t *testing.T) {
+	for path, want := range map[string]any{
+		"batch.max":                  4,
+		"batch.reviewCommand":        "/gadfly:gadfly-review-pr",
+		"batch.loupeCommands":        []string{"/gadfly:gadfly-review-pr", "/gadfly-review-pr"},
+		"batch.confirmSeconds":       600.0,
+		"batch.orcaSeconds":          60.0,
+		"batch.closeGraceSeconds":    60.0,
+		"batch.closeDeadlineSeconds": 1800.0,
+		"batch.startGraceSeconds":    180.0,
+		"batch.deadlineSeconds":      3600.0,
+		"batch.cleanupIdleSeconds":   3600.0,
+		"batch.limitHoldSeconds":     18000.0,
+		"sweep.checkSeconds":         45,
+		"bot.precheckSeconds":        60,
+		"update.checkSeconds":        45,
+		"extensions.syncOn":          []string{"precheck"},
+	} {
+		k, ok := Find(path)
+		if !ok {
+			t.Errorf("%s is not in the table", path)
+			continue
+		}
+		if !reflect.DeepEqual(k.Default, want) {
+			t.Errorf("the default of %s is %v, want %v", path, k.Default, want)
+		}
+	}
+	if _, ok := Find("batch"); ok {
+		t.Error("a group's name was found as a key")
+	}
+}
+
+func TestEveryPairOfTheOrderTableNamesWholeNumberKeys(t *testing.T) {
+	for _, pair := range below {
+		for _, path := range pair {
+			k, ok := Find(path)
+			if !ok || k.Kind != Whole {
+				t.Errorf("%s of the order table is not a whole-number key", path)
+			}
+		}
+		low, _ := Find(pair[0])
+		high, _ := Find(pair[1])
+		if low.Default.(int) >= high.Default.(int) {
+			t.Errorf("the defaults of %s and %s are not in order", pair[0], pair[1])
+		}
+	}
+}
+
+func TestOnlyThreeVariablesTakeEmptyAsAValue(t *testing.T) {
+	var got []string
+	for _, k := range Keys {
+		for _, v := range k.Vars {
+			if v.EmptyIsValue {
+				got = append(got, v.Name)
+			}
+		}
+	}
+	// The flavor's variable has two names.
+	want := []string{"GADFLY_FLAVOR", "GADFLY_OVERLAY", "GADFLY_CLONE_ROOT", "REVIEW_BATCH_LOUPE_CMDS"}
+	if !slices.Equal(got, want) {
+		t.Errorf("empty is a value for %q, want %q", got, want)
+	}
+}
+
+func TestTheVariablesAreReadAsTheScriptsReadThem(t *testing.T) {
+	read := func(path, name, raw string) any {
+		t.Helper()
+		k, _ := Find(path)
+		for _, v := range k.Vars {
+			if v.Name == name {
+				got, err := v.parse(name, raw)
+				if err != nil {
+					t.Fatalf("%s=%q: %v", name, raw, err)
+				}
+				return got
+			}
+		}
+		t.Fatalf("%s has no variable %s", path, name)
+		return nil
+	}
+	for _, c := range []struct {
+		path, name, raw string
+		want            any
+	}{
+		{"cloneRoots", "GADFLY_CLONE_ROOT", "/a:/b::/c", []string{"/a", "/b", "/c"}},
+		{"cloneRoots", "GADFLY_CLONE_ROOT", "", []string{}},
+		{"cloneRoots", "REVIEW_BATCH_CLONE_ROOT", "/old", []string{"/old"}},
+		{"orgs", "GITHUB_ORGS", "  acme   other-org\n", []string{"acme", "other-org"}},
+		{"batch.loupeCommands", "REVIEW_BATCH_LOUPE_CMDS", " /a , ,/b", []string{"/a", "/b"}},
+		{"batch.loupeCommands", "REVIEW_BATCH_LOUPE_CMDS", "", []string{}},
+		{"batch.ticketProjects", "REVIEW_BATCH_TICKET_PROJECTS", "abc, def  GHI,", []string{"abc", "def", "GHI"}},
+		{"batch.confirmSeconds", "REVIEW_BATCH_CONFIRM_S", " 1.5 ", 1.5},
+		{"batch.confirmSeconds", "REVIEW_BATCH_CONFIRM_S", "1e3", 1000.0},
+	} {
+		if got := read(c.path, c.name, c.raw); !reflect.DeepEqual(got, c.want) {
+			t.Errorf("%s=%q gave %#v, want %#v", c.name, c.raw, got, c.want)
+		}
+	}
+	k, _ := Find("batch.orcaSeconds")
+	for _, raw := range []string{"abc", "0", "-5", "Infinity", "NaN", "5s", "   "} {
+		_, err := k.Vars[0].parse("REVIEW_BATCH_ORCA_TIMEOUT_S", raw)
+		want := "REVIEW_BATCH_ORCA_TIMEOUT_S=" + raw + " is not a positive number of seconds"
+		if err == nil || err.Error() != want {
+			t.Errorf("%q: err = %v, want the script's message %q", raw, err, want)
+		}
+	}
+}
+
+func TestTheChecks(t *testing.T) {
+	w := world{home: "/home/u", isDir: func(path string) bool { return path == "/there" || path == "/home/u/there" }}
+	for _, c := range []struct {
+		path string
+		v    any
+		ok   bool
+	}{
+		{"flavor", "", true},
+		{"flavor", "/there", true},
+		{"flavor", "~/there", true},
+		{"flavor", "/absent", false},
+		{"flavor", "extension:acme", true},
+		{"flavor", "extension:", false},
+		{"orgs", []string{"acme", "a-b", "A1"}, true},
+		{"orgs", []string{"acme", "-bad"}, false},
+		{"orgs", []string{"has space"}, false},
+		{"orgs", []string{"*"}, false},
+		{"lensModels", map[string]map[string]string{"claude": {"default": "opus", "second-opinion": "fable"}, "pi": {"default": "x"}}, true},
+		{"lensModels", map[string]map[string]string{"codex": {"default": "x"}}, false},
+		{"lensModels", map[string]map[string]string{"claude": {"third": "x"}}, false},
+		{"lensModels", map[string]map[string]string{"claude": {"default": ""}}, false},
+		{"batch.max", 1, true},
+		{"batch.max", 0, false},
+		{"batch.reviewCommand", "", false},
+		{"batch.confirmSeconds", 0.5, true},
+		{"batch.confirmSeconds", 0.0, false},
+		{"sweep.checkParallel", 16, true},
+		{"sweep.checkParallel", 17, false},
+		{"sweep.checkParallel", 0, false},
+		{"bot.projectFolder", "/there", true},
+		{"bot.projectFolder", "/absent", false},
+		{"bot.sweepSchedule", "0 9-17 * * 1-5", true},
+		{"bot.sweepSchedule", "*/5 * * * MON-FRI", true},
+		{"bot.sweepSchedule", "0 9 * *", false},
+		{"bot.sweepSchedule", "0 9 * * 1 2", false},
+		{"bot.sweepSchedule", "0 9 * * $(id)", false},
+		{"bot.precheckPath", []string{"/there", "~/there"}, true},
+		{"bot.precheckPath", []string{"/there", "/absent"}, false},
+		{"update.version", "3.2.0", true},
+		{"update.version", "v3.2.0", true},
+		{"update.version", "3.2", false},
+		{"update.version", "latest", false},
+		{"update.lockWaitSeconds", 0, true},
+		{"update.lockWaitSeconds", -1, false},
+		{"update.harnesses", []string{"claude", "codex", "pi"}, true},
+		{"update.harnesses", []string{"cursor"}, false},
+		{"update.attestation", "required", true},
+		{"update.attestation", "always", false},
+		{"extensions.syncOn", []string{"precheck", "sweep", "review"}, true},
+		{"extensions.syncOn", []string{"always"}, false},
+		{"extensions.syncOn", []string{}, true},
+	} {
+		k, ok := Find(c.path)
+		if !ok {
+			t.Fatalf("%s is not in the table", c.path)
+		}
+		err := k.check(w, c.v)
+		if (err == nil) != c.ok {
+			t.Errorf("%s = %v: err = %v, want ok = %v", c.path, c.v, err, c.ok)
+		}
+	}
+}
+
+func TestTicketProjectsAreMadeUpperCase(t *testing.T) {
+	k, _ := Find("batch.ticketProjects")
+	in := []string{"abc", "Def"}
+	if got := k.normalize(in); !reflect.DeepEqual(got, []string{"ABC", "DEF"}) {
+		t.Errorf("normalize = %v", got)
+	}
+	if strings.Join(in, ",") != "abc,Def" {
+		t.Error("normalize changed the list that it was given")
+	}
+}

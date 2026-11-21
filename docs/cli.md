@@ -49,6 +49,7 @@ gap   loupe           loupe is 0.26.0 or later
 error: loupe is not on PATH
 fix: gadfly doctor --fix
 skip  plugin-version  the gadfly plugin in each harness is at this binary's version (this build is not a release)
+ok    settings        the settings can be read and every key is known (no file)
 ```
 
 | Flag | Effect |
@@ -68,3 +69,45 @@ skip  plugin-version  the gadfly plugin in each harness is at this binary's vers
 - `1` when a check has a gap, or `--fix` refused.
 - `2` for wrong arguments.
 - `3` when a program that is present fails in a way that its check does not expect. `doctor` stops at that check and names it.
+
+## `gadfly settings`
+
+```
+gadfly settings [--json]
+gadfly settings init [--force]
+gadfly settings set <key> [value...]
+gadfly settings unset <key>
+```
+
+The Settings section of [Install](install.md#settings) lists each key, its type, its variable and its default, and says where the file is.
+
+`gadfly settings` prints one line for each key: the key, its value and its source. The source is `variable`, `file` or `built-in`. A key with no value prints `-`. The first lines, on a machine that sets `GADFLY_CLONE_ROOT` and whose file holds two keys:
+
+```
+$ gadfly settings
+flavor                        -                                                 built-in
+cloneRoots                    ["/home/octo/code"]                               variable
+orgs                          ["acme"]                                          file
+lensModels                    -                                                 built-in
+batch.max                     2                                                 file
+```
+
+| Command or flag | Effect |
+|---|---|
+| `--json` | Print one JSON object. Each key's path maps to an object with `value` and `source`. A key with no value has `null`. |
+| `init` | Create the file from the value of each settings variable that is set. With no variable set, it writes an empty object. It refuses a file that exists. |
+| `init --force` | Replace a file that exists. |
+| `set <key> <value>` | Replace the key's whole value, and create the file when it is missing. A list key takes one argument for each item, and no argument gives an empty list. |
+| `set lensModels.<harness>.<tier> <model>` | Set one model of the `lensModels` object. |
+| `unset <key>` | Remove the key from the file. It also removes a key that this `gadfly` does not know. |
+
+`set` prints the key and the value that it wrote. When a variable is set and gives the key its value, `set` also prints a `warning:` line, because the file's value has no effect while the variable stays.
+
+A file can hold a key that this `gadfly` does not know, such as one that a newer `gadfly` wrote. `gadfly settings` ignores it and prints a `warning:` line on stderr, and `gadfly doctor` reports it. `set` leaves such a key in the file, and `unset` removes it.
+
+The commands exit:
+
+- `0` when the command did what was asked. `unset` exits 0 when the key was not set.
+- `1` when `set` refused a key that is not a setting or a value that fails its check, or `init` refused a file that exists.
+- `2` for wrong arguments, such as two values for a key that takes one.
+- `3` when the file cannot be read, or a value from a variable or the file fails its check. The error names the key and where the value came from.
