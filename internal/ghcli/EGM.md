@@ -11,6 +11,10 @@ This package holds gadfly's calls to GitHub. Each goes through the `gh` command,
 - `Auth.HasScope(scope)` reports whether the token carries a scope. For `read:org` it also accepts `write:org` and `admin:org`. [ghcli.go:HasScope]
 - `Viewer(ctx)` runs `gh api graphql` with the query `{viewer{login}}` and returns the login. [ghcli.go:Viewer]
 - `ReleaseDownload(ctx, repo, tag, patterns, dir)` runs `gh release download` with `--repo`, `--dir`, `--clobber` and one `--pattern` for each pattern. An empty tag means the latest release. [ghcli.go:ReleaseDownload]
+- `Release(ctx, repo, tag)` runs `gh release view --json tagName` and returns the tag of the latest release, or of the release with the tag that it is given. Its error wraps `ErrNoRelease` when there is none. [ghcli.go:Release] [ghcli.go:ErrNoRelease]
+- `Attested(ctx, repo, digest)` asks GitHub whether a SHA-256 digest of one of a repository's files has an attestation, with `gh api --hostname <host> repos/<owner>/<name>/attestations/sha256:<digest>`. `repo` names the host, as in `github.com/owner/name`. [ghcli.go:Attested]
+- `AttestationVerify(ctx, repo, file)` runs `gh attestation verify <file> --repo <owner>/<name>`. A file that does not pass is an error. [ghcli.go:AttestationVerify]
+- `VerifyChecksum(file, checksums)` compares a file's SHA-256 with the line for its name in a checksums file of the form that goreleaser writes. `Checksum` does the same and returns the digest in hexadecimal. Neither starts `gh`. [ghcli.go:VerifyChecksum] [ghcli.go:Checksum]
 
 ## Invariants
 
@@ -18,11 +22,14 @@ This package holds gadfly's calls to GitHub. Each goes through the `gh` command,
 - **The login is the one on the host that `gh` takes for a call that names none.** That is `gh`'s own rule: the variable `GH_HOST` when it is set, the only host when `gh` knows exactly one, and `github.com` otherwise. A login on another host is not the answer, and the order in which `gh` lists its hosts never decides. The variable is read from this process, which is where `gh` gets it. [ghcli.go:defaultHost] [ghcli_test.go:TestAuthStatusReadsTheHostThatGhUses]
 - Every function returns an error when `gh` cannot be started, when it exits with a status that the caller did not ask about, and when its output is not the JSON that the function reads. The error names the call, the status and the first line that `gh` printed. [ghcli.go:failed]
 - A missing `gh` gives an error that wraps `proc.ErrNotFound`. [ghcli.go:AuthStatus]
+- "No attestation" is an answer of `Attested`, and not an error. GitHub answers 404 for a digest that has none, and an empty list counts the same. Any other failure of the call is an error, and the caller decides what it means. [ghcli.go:Attested]
+- A checksums file with no line for the file, a file that is missing, and a digest that differs are each an error of `Checksum`. A name in the list may carry the `*` that marks a binary file. [ghcli.go:Checksum]
 - A token that reports no scopes gives an empty `Scopes` list. The caller decides what that means. [ghcli.go:AuthStatus]
 
 ## Side Effects
 
 - Starts `gh`, which reads its own login and calls GitHub. `ReleaseDownload` writes the release's files into the folder that it is given. Nothing here writes to GitHub. [ghcli.go:ReleaseDownload]
+- `Checksum` reads the two files that it is given. [ghcli.go:Checksum]
 
 ## Verification
 

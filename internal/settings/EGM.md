@@ -4,17 +4,19 @@
 
 This package holds gadfly's settings. [keys.go](./keys.go) is the table of keys and the one definition of them. [paths.go](./paths.go) gives the configuration folder and the state folder. [file.go](./file.go) reads and writes `settings.json` and holds the three changes that a person can make to it. [resolve.go](./resolve.go) finds a key's value and says where it came from. `internal/cli/settings.go` is the command.
 
-No skill or script reads the settings file yet. Each later stage of the binary reads the keys that it needs.
+No skill or script reads the settings file yet. `gadfly update` is the first command of the binary that reads keys for its own work, the ones under `update`. Each later stage reads the keys that it needs.
 
 ## Interface
 
 - `Env{Lookup, Home}` is what the settings read from the process: the environment variables and the home folder. [paths.go:Env]
 - `ConfigDir`, `StateDir` and `FilePath` give `gadfly` under `XDG_CONFIG_HOME` (or `~/.config`), `gadfly` under `XDG_STATE_HOME` (or `~/.local/state`), and `settings.json` in the first. An XDG variable that is set and empty counts as not set. [paths.go:ConfigDir] [paths.go:StateDir] [paths.go:FilePath]
+- `BatchStateDir` gives `gadfly-review-batch` under `XDG_STATE_HOME` (or `~/.local/state`). It is the folder that the batch script keeps its state and its lock in, so the binary takes the lock that the script takes. [paths.go:BatchStateDir]
 - `Keys` is the table: 45 rows, each with a path, a kind, one sentence of help, its variables, a built-in value and a check. A key that takes only named values lists them in `Choices`. `Find(path)` returns one row. [keys.go:Keys] [keys.go:Find] [keys.go:help]
 - `LensHarnesses` and `LensTiers` are the names that a model's path takes, `lensModels.<harness>.<tier>`. [keys.go:LensHarnesses]
 - **Kinds and the Go type of a value.** `Text` is a `string`, `List` a `[]string`, `Whole` an `int`, `Number` a `float64`, `Bool` a `bool`, and `Models` a `map[string]map[string]string`. A key with no value has `nil`. [keys.go:Kind]
 - `Load(env)` reads the file and returns a `*Settings`. `Exists` says whether the file is there, and `Unknown` lists each member of the file that the table lacks. [resolve.go:Load] [resolve.go:Settings]
 - `Resolve(path)` returns a `Value`: the value and its `Source`, which is `variable`, `file`, `flavor <name>` or `built-in`. [resolve.go:Resolve] [resolve.go:Value]
+- `Settings.Text(path)`, `Int(path)`, `Bool(path)` and `List(path)` return a key's value in its Go type. `Text` gives no text for a key that has no value. `List` also says whether the key has a value, because for some keys no value means something other than an empty list. Each returns the error of `Resolve`, and `Int` and `Bool` return an error for a key of another kind. [resolve.go:Text] [resolve.go:Int] [resolve.go:Bool] [resolve.go:List]
 - `Settings.Variable(path)` names the variable that gives a key its value, `Settings.InFile(path)` says whether the file gives it one, and `Settings.Own(path)` returns a key's value without the order that it is held in. `Format(value)` prints a value for a person, with `-` for none. [resolve.go:Variable] [resolve.go:InFile] [resolve.go:Own] [resolve.go:Format]
 - `Settings.FlavorDefaults` is where the flavor stage supplies a flavor's defaults. It is nil until then. [resolve.go:Settings]
 - `Set(env, path, words)` replaces a key's whole value in the file. `Unset(env, path)` removes a key. `Init(env, force)` creates the file from the variables that are set. `IsKey(path)` says whether `Set` takes a path. [file.go:Set] [file.go:Unset] [file.go:Init] [file.go:IsKey]

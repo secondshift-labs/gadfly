@@ -23,6 +23,7 @@
 | `orca-schema` | Orca still has the commands and flags that gadfly uses | the same two |
 | `plugin-version` | the gadfly plugin in each harness is at the binary's version; skipped for a build that is not a release | every skill |
 | `settings` | the settings file can be read, every key in it is known, and every value passes its check | every skill, and the Orca bot |
+| `sweep-lock` | the folder that holds the sweep's lock can be written, so that a sweep and `gadfly update` can each take it | `gadfly-review-batch` |
 
 - Install loupe with `gadfly doctor --fix`, or with `curl -fsSL https://secondshift-labs.github.io/loupe/install.sh | sh`.
 - Each repository in a batch MUST be an Orca repo.
@@ -32,14 +33,40 @@ Each skill checks its own prerequisites at its first step, and stops with the mi
 
 ## The `gadfly` binary
 
-No release carries the binary yet, so build it from a clone:
+Install it from a release with the GitHub CLI, logged in to an account that can read the repository:
+
+```
+gh release download --repo github.com/secondshift-labs/gadfly --pattern install.sh --output - | sh
+```
+
+The installer downloads the archive for your machine, checks it against the release's `checksums.txt`, and puts `gadfly` in `~/.local/bin`. Then it runs `gadfly update --plugins`, which installs the plugin at the same release in each of Claude Code, Codex and Pi on `PATH`.
+
+It downloads with `curl` first and falls back to `gh`. While the repository is private, only `gh` can read its releases, so `gh` must be installed and logged in. Once the repository is public, the same script needs neither.
+
+| Variable | Effect |
+|---|---|
+| `GADFLY_VERSION` | Install that release, such as `3.4.0`, and not the latest one. |
+| `GADFLY_INSTALL_DIR` | Install into that folder, and not `~/.local/bin`. |
+| `GADFLY_NO_PLUGINS` | Install the binary alone. `CI` does the same. |
+
+A release carries the binary when its page lists `gadfly_*.tar.gz` files. The macOS binaries are signed with a Developer ID and notarized.
+
+### Updating
+
+`gadfly update` installs the latest release over the one that runs, and then the plugin at the same release in each harness. [The command reference](cli.md#gadfly-update) gives its checks.
+
+- To hold a machine at one release, run `gadfly settings set update.version 3.4.0`. `gadfly update` then installs that release and no other.
+- At most once a day, a command says on stderr that a newer release exists. `gadfly settings set update.notice false` turns that off.
+- `gadfly update` installs a release over a release. A binary that mise or Homebrew installed is updated with that tool.
+
+### From a clone
 
 ```
 mise trust && mise install
 mise run build
 ```
 
-The build writes `dist/gadfly`. Inside the clone, mise puts `dist/` first on `PATH`, so `gadfly` is the build of that worktree. To use it elsewhere, copy `dist/gadfly` to a folder on your `PATH`.
+The build writes `dist/gadfly`. Inside the clone, mise puts `dist/` first on `PATH`, so `gadfly` is the build of that worktree. Such a build is not a release: `gadfly update` refuses it, and it prints its version as `git describe` gives it.
 
 ## Access and release tags
 

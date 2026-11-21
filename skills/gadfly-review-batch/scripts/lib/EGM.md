@@ -135,4 +135,4 @@ This folder has no subdirectories.
 
 ## Verification
 
-- Run: `node --test 'skills/gadfly-review-batch/scripts/lib/*.test.js'` from the repository root. `npm test` in the root `package.json` runs it together with the queue skill's tests, and it is one of the seven steps of `mise run check`.
+- Run: `node --test 'skills/gadfly-review-batch/scripts/lib/*.test.js'` from the repository root. `npm test` in the root `package.json` runs it together with the queue skill's tests, and it is one of the nine steps of `mise run check`.

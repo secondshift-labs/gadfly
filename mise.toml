@@ -1,6 +1,12 @@
 [tools]
+# Exact, unlike the tools below: both carry rule sets that gate a commit, and a new rule in a patch release would turn
+# the runner red while a developer who has not run `mise up` stays green. They are loupe's versions.
+actionlint = "1.7.12"
+# actionlint runs its shellcheck pass over run: blocks only where shellcheck exists.
+shellcheck = "0.11.0"
 go = "1.27.4"
 golangci-lint = "2"
+goreleaser = "2"
 lefthook = "2.2.2"
 node = "26"
 "npm:release-please" = "17.11.2"
@@ -11,7 +17,7 @@ python = "3.15.2"
 _.path = ["{{config_root}}/dist"]
 
 [tasks.check]
-description = "Run the package check, its tests, the batch and queue script tests, and the Go checks"
+description = "Run the package check, its tests, the batch and queue script tests, the Go checks, and the two linters"
 run = [
   "python3 scripts/check_package.py",
   "python3 -m unittest discover -s tests -p '*_test.py'",
@@ -20,6 +26,8 @@ run = [
   "go vet ./...",
   "golangci-lint run",
   "go test ./...",
+  "shellcheck install.sh",
+  "actionlint",
 ]
 
 # The build stamps two versions. The first is what git describe prints, so a build says what it came from: the

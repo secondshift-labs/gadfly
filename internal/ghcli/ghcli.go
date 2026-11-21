@@ -2,10 +2,17 @@
 package ghcli
 
 import (
+	"bufio"
+	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/secondshift-labs/gadfly/internal/proc"
@@ -152,6 +159,125 @@ func (c Client) ReleaseDownload(ctx context.Context, repo, tag string, patterns 
 		return failed("gh release download from "+repo, res)
 	}
 	return nil
+}
+
+// ErrNoRelease reports that the repository has no release, or none with the tag that was asked for.
+var ErrNoRelease = errors.New("no such release")
+
+// Release returns the tag of a release of a repository: the latest one for an empty tag, or the one with that
+// tag. The error wraps ErrNoRelease when there is none.
+func (c Client) Release(ctx context.Context, repo, tag string) (string, error) {
+	args := []string{"release", "view"}
+	if tag != "" {
+		args = append(args, tag)
+	}
+	args = append(args, "--repo", repo, "--json", "tagName")
+	res, err := c.Run.Capture(ctx, proc.Cmd{Name: "gh", Args: args})
+	if err != nil {
+		return "", err
+	}
+	if res.Status != 0 {
+		if strings.Contains(string(res.Stderr), "release not found") {
+			return "", fmt.Errorf("%s: %w", repo, ErrNoRelease)
+		}
+		return "", failed("gh release view", res)
+	}
+	var answer struct {
+		TagName string `json:"tagName"`
+	}
+	if err := json.Unmarshal(res.Stdout, &answer); err != nil {
+		return "", fmt.Errorf("gh release view printed no JSON: %w", err)
+	}
+	if answer.TagName == "" {
+		return "", fmt.Errorf("gh release view gave no tagName")
+	}
+	return answer.TagName, nil
+}
+
+// Attested reports whether GitHub lists an attestation for the SHA-256 digest of one of a repository's files.
+// GitHub answers 404 for a digest that has none, which is an answer and not an error. repo names the host, as
+// in github.com/owner/name.
+func (c Client) Attested(ctx context.Context, repo, digest string) (bool, error) {
+	host, path, ok := strings.Cut(repo, "/")
+	if !ok || strings.Count(path, "/") != 1 {
+		return false, fmt.Errorf("%q is not host/owner/name", repo)
+	}
+	call := "repos/" + path + "/attestations/sha256:" + digest
+	res, err := c.Run.Capture(ctx, proc.Cmd{Name: "gh", Args: []string{"api", "--hostname", host, call}})
+	if err != nil {
+		return false, err
+	}
+	if res.Status != 0 {
+		if strings.Contains(string(res.Stderr), "HTTP 404") {
+			return false, nil
+		}
+		return false, failed("gh api "+call, res)
+	}
+	var answer struct {
+		Attestations []json.RawMessage `json:"attestations"`
+	}
+	if err := json.Unmarshal(res.Stdout, &answer); err != nil {
+		return false, fmt.Errorf("gh api %s printed no JSON: %w", call, err)
+	}
+	return len(answer.Attestations) > 0, nil
+}
+
+// AttestationVerify checks a file against its attestation, with `gh attestation verify`. A file that does not
+// pass is an error.
+func (c Client) AttestationVerify(ctx context.Context, repo, file string) error {
+	_, path, _ := strings.Cut(repo, "/")
+	res, err := c.Run.Capture(ctx, proc.Cmd{Name: "gh", Args: []string{"attestation", "verify", file, "--repo", path}})
+	if err != nil {
+		return err
+	}
+	if res.Status != 0 {
+		return failed("gh attestation verify", res)
+	}
+	return nil
+}
+
+// VerifyChecksum compares a file's SHA-256 with the line for its name in a checksums file of the form that
+// goreleaser writes: the sum, spaces and the name. A file with no line, and a sum that differs, are errors.
+func VerifyChecksum(file, checksums string) error {
+	_, err := Checksum(file, checksums)
+	return err
+}
+
+// Checksum does what VerifyChecksum does, and returns the file's SHA-256 in hexadecimal.
+func Checksum(file, checksums string) (string, error) {
+	name := filepath.Base(file)
+	list, err := os.ReadFile(checksums)
+	if err != nil {
+		return "", fmt.Errorf("the release has no checksums.txt: %w", err)
+	}
+	want := ""
+	scanner := bufio.NewScanner(bytes.NewReader(list))
+	for scanner.Scan() {
+		fields := strings.Fields(scanner.Text())
+		if len(fields) == 2 && strings.TrimPrefix(fields[1], "*") == name {
+			want = fields[0]
+		}
+	}
+	if want == "" {
+		return "", fmt.Errorf("checksums.txt of the release has no line for %s", name)
+	}
+	f, err := os.Open(file)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return "", fmt.Errorf("the release has no %s", name)
+		}
+		return "", err
+	}
+	defer func() { _ = f.Close() }()
+	h := sha256.New()
+	if _, err := io.Copy(h, f); err != nil {
+		return "", err
+	}
+	got := hex.EncodeToString(h.Sum(nil))
+	if !strings.EqualFold(got, want) {
+		return "", fmt.Errorf("%s of the release does not match checksums.txt: its SHA-256 is %s, and the list has %s", name, got, want)
+	}
+	return got, nil
 }
 
 // failed describes a gh call that exited with a status that the caller did not ask about.
