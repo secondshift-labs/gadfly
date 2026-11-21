@@ -7,9 +7,10 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
-	"syscall"
 	"testing"
 	"time"
+
+	"golang.org/x/sys/unix"
 )
 
 func TestCaptureReturnsOutputAndStatus(t *testing.T) {
@@ -187,11 +188,11 @@ func TestADetachedChildOutlivesTheCall(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	session, err := syscall.Getsid(child)
+	session, err := unix.Getsid(child)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if own, _ := syscall.Getsid(0); session != child || session == own {
+	if own, _ := unix.Getsid(0); session != child || session == own {
 		t.Errorf("the child %d is in session %d and this process in %d, want the child to lead its own", child, session, own)
 	}
 	if got := waitFor(t, done); got != "mine/absent\n" {
