@@ -1,5 +1,5 @@
 {
-  "baseline": "gadfly-candidate-d53295ef1d4d",
+  "baseline": "gadfly-baseline-0e2fd3801e41-20261121",
   "subjects": [
     {
       "id": "gadfly-baseline-68c6c35",
@@ -26,7 +26,21 @@
       "installed_skill": false,
       "prompt": "/gadfly:gadfly-review-local review my branch against base. Delegate to the reviewer agent as the skill specifies. I am explicitly requesting agent use. Skip the skill retrospective step.",
       "ready_marker": "gadfly-review-local",
-      "note": "Baseline: gadfly 3.3.0 at d53295ef1d4d. Its stored runs are the 2026-11-06 candidate runs of that commit. A new run loads the plugin from a git archive of the rev, which config.py export-rev writes."
+      "note": "gadfly 3.0.0 plus 5 commits (v3.0.0-5) at d53295ef1d4d. Its stored runs are the 2026-11-06 candidate runs of that commit. A new run loads the plugin from a git archive of the rev, which config.py export-rev writes. Its manifest names the marketplace gadfly-bench, not gadfly."
+    },
+    {
+      "id": "gadfly-baseline-0e2fd3801e41-20261121",
+      "kind": "plugin-at-rev",
+      "rev": "0e2fd3801e41",
+      "dry_run": {
+        "skill": "gadfly:gadfly-review-local",
+        "overlay_check": 1
+      },
+      "install": "__GADFLY_DIR__/bench/empty-subject",
+      "installed_skill": false,
+      "prompt": "/gadfly:gadfly-review-local review my branch against base. Delegate to the reviewer agent as the skill specifies. I am explicitly requesting agent use. Skip the skill retrospective step.",
+      "ready_marker": "gadfly-review-local",
+      "note": "Baseline: gadfly 3.3.0 at v3.3.0 (0e2fd3801e41), the release before 3.4.0, built in agent containers on 2026-11-21. No stored run shares its ID. A run loads the plugin from a git archive of the rev, which config.py export-rev writes."
     },
     {
       "id": "gadfly-candidate",
