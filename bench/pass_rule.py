@@ -30,7 +30,7 @@ import math
 import sys
 from pathlib import Path
 
-SUBJECTS = ["gadfly-baseline-68c6c35", "gadfly-candidate"]
+SUBJECTS_FILE = Path(__file__).resolve().parent / "subjects.json"
 RUNS = 3
 RERUN_RUNS = (4, 5, 6)
 ARM = "delegated"
@@ -195,12 +195,15 @@ def main() -> int:
     ap.add_argument("--eval-dir", required=True, type=Path)
     ap.add_argument("--bench-dir", required=True, type=Path)
     ap.add_argument("--cases", required=True, type=Path)
+    ap.add_argument("--baseline-id", default=None,
+                    help="the baseline subject id (default: the pointer in bench/subjects.json)")
     ap.add_argument("--candidate-id", default="gadfly-candidate",
                     help="the candidate subject id, which run.sh keys by commit")
     ap.add_argument("--rerun-eval-dir", type=Path, default=None,
                     help="the judge results of the candidate's runs 4 to 6 of each lost case")
     args = ap.parse_args()
-    baseline, candidate = SUBJECTS[0], args.candidate_id
+    baseline = args.baseline_id or json.loads(SUBJECTS_FILE.read_text())["baseline"]
+    candidate = args.candidate_id
 
     eval_dir = args.eval_dir.expanduser().resolve()
     bench_dir = args.bench_dir.expanduser().resolve()
@@ -249,7 +252,7 @@ def main() -> int:
     print("=" * 60)
     print("GADFLY BENCH RESULT")
     print("=" * 60)
-    print(f"\nBaseline (gadfly-baseline-68c6c35):")
+    print(f"\nBaseline ({baseline}):")
     print(f"  Per-run mean F1: {[f'{v:.4f}' for v in baseline_run_f1s]}")
     print(f"  Mean F1:         {baseline_mean:.4f}")
     print(f"  Run-to-run SD:   {baseline_sd:.4f}  (baseline's own SD, used as threshold)")
