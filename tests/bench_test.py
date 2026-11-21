@@ -21,6 +21,8 @@ def _load(name: str, path: Path):
 
 export = _load("export", BENCH / "export.py")
 pass_rule = _load("pass_rule", BENCH / "pass_rule.py")
+BASE = json.loads((BENCH / "subjects.json").read_text())["baseline"]
+CAND = "gadfly-candidate"
 
 
 # ---------------------------------------------------------------------------
@@ -32,7 +34,7 @@ def _make_record(findings=None, is_error=False, cost_usd=None):
         "case": "test-case",
         "arm": "delegated",
         "run": 1,
-        "subject": "gadfly-baseline-68c6c35",
+        "subject": BASE,
         "exit": 0,
         "is_error": is_error,
         "cost_usd": cost_usd,
@@ -47,7 +49,7 @@ def _make_evaluations(baseline_tp, baseline_fp, baseline_fn,
     """Build a minimal evaluations.json structure for three runs each."""
     entry = {}
     for run_no in range(1, runs + 1):
-        entry[f"gadfly-baseline-68c6c35-run{run_no}"] = {
+        entry[f"{BASE}-run{run_no}"] = {
             "skipped": False,
             "tp": baseline_tp,
             "fp": baseline_fp,
@@ -153,7 +155,7 @@ class TestBuildExport(unittest.TestCase):
         md_body = prose or ("This is a review. " * 40)
         (arm_dir / f"run-{run_no}.md").write_text(md_body)
 
-    def _all_runs(self, ws, case_id, subjects=export.SUBJECTS):
+    def _all_runs(self, ws, case_id, subjects=(BASE, CAND)):
         for subject in subjects:
             for run_no in range(1, export.RUNS + 1):
                 self._make_run_files(ws, subject, case_id, run_no)
@@ -162,10 +164,10 @@ class TestBuildExport(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp_str:
             ws = Path(tmp_str)
             self._all_runs(ws, "test-case")
-            data = export.build_export([CASE], {}, ws)
+            data = export.build_export([CASE], {}, ws, [BASE, CAND])
             tools = {r["tool"] for r in data[KEY]["reviews"]}
             self.assertEqual(len(tools), 6)
-            self.assertIn("gadfly-baseline-68c6c35-run1", tools)
+            self.assertIn(f"{BASE}-run1", tools)
             self.assertIn("gadfly-candidate-run3", tools)
 
     def test_a_rerun_exports_only_the_candidates_runs_4_to_6(self):
@@ -184,14 +186,14 @@ class TestBuildExport(unittest.TestCase):
             pad = {**CASE, "id": "test-case-pad"}
             self._all_runs(ws, "test-case")
             self._all_runs(ws, "test-case-pad")
-            data = export.build_export([CASE, pad], {}, ws)
+            data = export.build_export([CASE, pad], {}, ws, [BASE, CAND])
             self.assertEqual(sorted(data), [KEY, KEY + "-pad"])
             self.assertEqual({r["repo_name"] for r in data[KEY + "-pad"]["reviews"]}, {"test-case-pad"})
 
     def test_candidate_id_names_the_tools(self):
         with tempfile.TemporaryDirectory() as tmp_str:
             ws = Path(tmp_str)
-            subjects = ["gadfly-baseline-68c6c35", "gadfly-candidate-abc123"]
+            subjects = [BASE, "gadfly-candidate-abc123"]
             self._all_runs(ws, "test-case", subjects)
             data = export.build_export([CASE], {}, ws, subjects)
             tools = {r["tool"] for r in data[KEY]["reviews"]}
@@ -200,18 +202,18 @@ class TestBuildExport(unittest.TestCase):
     def test_skips_failed_run(self):
         with tempfile.TemporaryDirectory() as tmp_str:
             ws = Path(tmp_str)
-            arm_dir = ws / "gadfly-baseline-68c6c35" / "test-case" / "delegated"
+            arm_dir = ws / BASE / "test-case" / "delegated"
             arm_dir.mkdir(parents=True, exist_ok=True)
             (arm_dir / "run-1.json").write_text(json.dumps(_make_record(findings=None, is_error=True)))
             (arm_dir / "run-1.md").write_text("")
             for run_no in [2, 3]:
-                self._make_run_files(ws, "gadfly-baseline-68c6c35", "test-case", run_no)
+                self._make_run_files(ws, BASE, "test-case", run_no)
             for run_no in range(1, export.RUNS + 1):
                 self._make_run_files(ws, "gadfly-candidate", "test-case", run_no)
-            data = export.build_export([CASE], {}, ws)
+            data = export.build_export([CASE], {}, ws, [BASE, CAND])
             tools = {r["tool"] for r in data[KEY]["reviews"]}
             self.assertEqual(len(tools), 5)
-            self.assertNotIn("gadfly-baseline-68c6c35-run1", tools)
+            self.assertNotIn(f"{BASE}-run1", tools)
 
 
     def test_skips_empty_run_even_with_long_prose(self):
@@ -224,10 +226,10 @@ class TestBuildExport(unittest.TestCase):
             (arm_dir / "run-1.json").write_text(json.dumps(_make_record(findings=[])))
             (arm_dir / "run-1.md").write_text("The review did not run. " * 40)
             for run_no in range(1, export.RUNS + 1):
-                self._make_run_files(ws, "gadfly-baseline-68c6c35", "test-case", run_no)
+                self._make_run_files(ws, BASE, "test-case", run_no)
             for run_no in [2, 3]:
                 self._make_run_files(ws, "gadfly-candidate", "test-case", run_no)
-            data = export.build_export([CASE], {}, ws)
+            data = export.build_export([CASE], {}, ws, [BASE, CAND])
             tools = {r["tool"] for r in data[KEY]["reviews"]}
             self.assertEqual(len(tools), 5)
             self.assertNotIn("gadfly-candidate-run1", tools)
@@ -242,10 +244,10 @@ class TestBuildExport(unittest.TestCase):
             (arm_dir / "run-1.json").write_text(json.dumps(_make_record(findings=[])))
             (arm_dir / "run-1.md").write_text("Reviewed the whole diff and found no defects.")
             for run_no in range(1, export.RUNS + 1):
-                self._make_run_files(ws, "gadfly-baseline-68c6c35", "test-case", run_no)
+                self._make_run_files(ws, BASE, "test-case", run_no)
             for run_no in [2, 3]:
                 self._make_run_files(ws, "gadfly-candidate", "test-case", run_no)
-            data = export.build_export([CASE], {}, ws)
+            data = export.build_export([CASE], {}, ws, [BASE, CAND])
             self.assertNotIn("gadfly-candidate-run1", {r["tool"] for r in data[KEY]["reviews"]})
 
 class TestCollectRouting(unittest.TestCase):
@@ -255,7 +257,7 @@ class TestCollectRouting(unittest.TestCase):
                 "signals=none; 4 meaningful lines in 1 system (src); wide reach=unknown")
         with tempfile.TemporaryDirectory() as tmp_str:
             ws = Path(tmp_str)
-            for subject in export.SUBJECTS:
+            for subject in (BASE, CAND):
                 arm = ws / subject / "test-case" / "delegated"
                 arm.mkdir(parents=True)
                 for run_no in range(1, export.RUNS + 1):
@@ -263,12 +265,12 @@ class TestCollectRouting(unittest.TestCase):
             cand = ws / "gadfly-candidate" / "test-case" / "delegated"
             (cand / "run-1.md").write_text(f"Coverage\n- Routing: `{line}`\n")
             (cand / "run-2.md").write_text("Coverage\n- routing: failed (no such ref)\n")
-            routing = export.collect_routing([CASE], ws)
+            routing = export.collect_routing([CASE], ws, [BASE, CAND])
             runs = routing[KEY]
             self.assertEqual(runs["gadfly-candidate-run1"], line)
             self.assertEqual(runs["gadfly-candidate-run2"], "routing: failed (no such ref)")
             self.assertIsNone(runs["gadfly-candidate-run3"])
-            self.assertIsNone(runs["gadfly-baseline-68c6c35-run1"])
+            self.assertIsNone(runs[f"{BASE}-run1"])
 
 
 # ---------------------------------------------------------------------------
@@ -304,9 +306,6 @@ class TestStddev(unittest.TestCase):
         self.assertAlmostEqual(pass_rule._stddev([0.4, 0.5, 0.6]), 0.1)
 
 
-BASE, CAND = "gadfly-baseline-68c6c35", "gadfly-candidate"
-
-
 class TestPerRunF1s(unittest.TestCase):
     def test_computes_per_run_means(self):
         cases = pass_rule.by_case(_make_evaluations(4, 1, 1, 3, 1, 2))
@@ -316,7 +315,8 @@ class TestPerRunF1s(unittest.TestCase):
 
 
 class TestPassRule(unittest.TestCase):
-    def _main(self, evaluations, cases_lines=("test-case",), candidate_id=None, rerun=None, records=None):
+    def _main(self, evaluations, cases_lines=("test-case",), candidate_id=None, rerun=None, records=None,
+              baseline_id=None):
         with tempfile.TemporaryDirectory() as tmp_str:
             tmp = Path(tmp_str)
             # records: {(subject, case, run): run-N.json content}, as run_variance.py stores them.
@@ -331,6 +331,8 @@ class TestPassRule(unittest.TestCase):
                         "--cases", str(tmp / "cases.txt")]
             if candidate_id:
                 sys.argv += ["--candidate-id", candidate_id]
+            if baseline_id:
+                sys.argv += ["--baseline-id", baseline_id]
             if rerun is not None:
                 (tmp / "rerun").mkdir()
                 (tmp / "rerun" / "evaluations.json").write_text(json.dumps(rerun))
@@ -436,6 +438,18 @@ class TestPassRule(unittest.TestCase):
         code, out = self._main(evaluations, candidate_id=cid)
         self.assertEqual(code, 0, out)
         self.assertIn("PASS", out)
+
+    def test_baseline_id_names_another_baseline(self):
+        evaluations = _make_evaluations(4, 1, 1, 4, 1, 1)
+        entry = evaluations[KEY]
+        for run_no in range(1, 4):
+            entry[f"gadfly-baseline-other-run{run_no}"] = entry.pop(f"{BASE}-run{run_no}")
+        code, out = self._main(evaluations, baseline_id="gadfly-baseline-other")
+        self.assertEqual(code, 0, out)
+        self.assertIn("Baseline (gadfly-baseline-other)", out)
+        code, out = self._main(evaluations)
+        self.assertEqual(code, 2, out)
+        self.assertIn(f"no scored result for {BASE}-run1", out)
 
     def _cost_lines(self, out):
         return [line.strip() for line in out.splitlines() if line.strip().startswith("Cost:")]
@@ -604,8 +618,9 @@ if __name__ == "__main__":
     cases = [args[i + 1] for i, a in enumerate(args) if a == "--case"]
     subject = opt("--subject")
     bench = Path(__file__).resolve().parents[2]
-    prompt = next(s["prompt"] for s in json.loads(Path(opt("--subjects")).read_text())["subjects"]
-                  if s["id"] == subject)
+    registry = json.loads(Path(opt("--subjects")).read_text())
+    entry = next(s for s in registry["subjects"] if s["id"] == subject)
+    prompt = entry["prompt"]
     manifest = {c["id"] for c in json.loads((bench / opt("--manifest")).read_text())["cases"]}
     cases = [c for c in cases if c in manifest]
     with open(bench / "calls.jsonl", "a") as log:
@@ -615,7 +630,8 @@ if __name__ == "__main__":
                               "config": os.environ.get("CLAUDE_CONFIG_DIR"),
                               "launcher": os.environ.get("BENCH_LAUNCHER"),
                               "runs_store": os.environ.get("GADFLY_BENCH_RUNS"),
-                              "judge_key_seen": "JUDGE_ANTHROPIC_API_KEY" in os.environ}) + "\\n")
+                              "judge_key_seen": "JUDGE_ANTHROPIC_API_KEY" in os.environ,
+                              "registry_keys": sorted(registry), "entry_keys": sorted(entry)}) + "\\n")
     if os.environ.get("STUB_HANG") and opt("--runs") in ("3", "6"):
         # Stand in for a sweep that reaches the weekly limit. The launcher records the signal that stops it.
         store = Path(os.environ["GADFLY_BENCH_RUNS"])
@@ -654,7 +670,8 @@ class TestArmSelection(unittest.TestCase):
 
     AGENTS = {"reviewer": "# reviewer\n", "verifier": "# verifier\n", "codebase-reviewer": "# codebase\n"}
 
-    def _run(self, seed_settings=None, expect_ok=True, rerun_label=None, args=(), agents=None, **env):
+    def _run(self, seed_settings=None, expect_ok=True, rerun_label=None, args=(), subjects=None,
+             agents=None, **env):
         tmp = Path(tempfile.mkdtemp())
         self.addCleanup(__import__("shutil").rmtree, tmp)
         self.tmp = tmp
@@ -675,7 +692,13 @@ class TestArmSelection(unittest.TestCase):
         repo = tmp / "gadfly"
         __import__("shutil").copytree(BENCH, repo / "bench", ignore=lambda *_: ["__pycache__"])
         (repo / "bench" / "empty-subject" / ".keep").write_text("")
-        (repo / "bench" / "skill_call.py").write_text("raise SystemExit(0)\n")
+        if subjects is not None:
+            registry = json.loads((repo / "bench" / "subjects.json").read_text())
+            subjects(registry)
+            (repo / "bench" / "subjects.json").write_text(json.dumps(registry))
+        (repo / "bench" / "skill_call.py").write_text(
+            "import json, os, sys\n"
+            "open(os.environ['STUB_SKILL_LOG'], 'a').write(json.dumps(sys.argv[1:]) + '\\n')\n")
         (repo / "bench" / "export.py").write_text(
             "import json, os, sys\n"
             "open(os.environ['STUB_EXPORT_LOG'], 'w').write(json.dumps(sys.argv[1:]))\n")
@@ -707,7 +730,8 @@ class TestArmSelection(unittest.TestCase):
                       "BASELINE_CONFIG_DIR": str(tmp / "base-cfg"),
                       "CANDIDATE_CONFIG_DIR": str(tmp / "cand-cfg"),
                       "BASELINE_AGENTS_REPO": str(agents_repo), "BASELINE_AGENTS_REV": agents_rev,
-                      "STUB_EXPORT_LOG": str(tmp / "export.json")}, **env)
+                      "STUB_EXPORT_LOG": str(tmp / "export.json"),
+                      "STUB_SKILL_LOG": str(tmp / "skill.jsonl")}, **env)
         result = subprocess.run([str(repo / "bench" / "run.sh"), *args], env=clean,
                                 capture_output=True, text=True, check=False, timeout=120)
         self.result = result
@@ -757,6 +781,48 @@ class TestArmSelection(unittest.TestCase):
     def test_a_candidate_only_run_needs_no_baseline_agents(self):
         self._run(BENCH_ARMS="candidate", BASELINE_AGENTS_REPO="/nonexistent/agents-repo")
         self.assertEqual(list((self.tmp / "base-cfg" / "agents").iterdir()), [])
+
+    def skill_checks(self):
+        log = self.tmp / "skill.jsonl"
+        lines = [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
+        return [argv[argv.index("--skill") + 1] for argv in lines]
+
+    def test_the_baseline_arm_comes_from_the_pointer(self):
+        def point_elsewhere(registry):
+            base = next(s for s in registry["subjects"] if s["id"] == registry["baseline"])
+            registry["subjects"].append({**base, "id": "gadfly-baseline-other",
+                                         "dry_run": {"skill": "other-skill", "overlay_check": 0}})
+            registry["baseline"] = "gadfly-baseline-other"
+        _, calls = self._run(subjects=point_elsewhere)
+        self.assertEqual([c["subject"] for c in calls if "baseline" in c["subject"]],
+                         ["gadfly-baseline-other"] * 3)
+        self.assertEqual(self.skill_checks(), ["other-skill", "gadfly:gadfly-review-local"])
+
+    def test_the_harness_sees_no_registry_fields(self):
+        _, calls = self._run()
+        for call in calls:
+            self.assertEqual(call["registry_keys"], ["subjects"], call)
+            self.assertFalse({"kind", "rev", "dry_run"} & set(call["entry_keys"]), call)
+
+    def test_a_bad_registry_is_refused(self):
+        def no_entry(registry):
+            registry["baseline"] = "gadfly-baseline-missing"
+
+        def no_rev(registry):
+            base = next(s for s in registry["subjects"] if s["id"] == registry["baseline"])
+            base["kind"] = "plugin-at-rev"
+            base.pop("rev", None)
+
+        def bad_kind(registry):
+            next(s for s in registry["subjects"] if s["id"] == registry["baseline"])["kind"] = "zip"
+
+        for mutate, message in ((no_entry, "baseline 'gadfly-baseline-missing' names no entry"),
+                                (no_rev, "needs a rev"), (bad_kind, "kind")):
+            with self.subTest(message=message):
+                self._run(expect_ok=False, subjects=mutate)
+                self.assertEqual(self.result.returncode, 2, self.result.stderr)
+                self.assertIn(message, self.result.stderr)
+                self.assertFalse((self.bench / "calls.jsonl").exists())
 
     def test_candidate_only_skips_the_baseline(self):
         arms, calls = self._run(BENCH_ARMS="candidate", BENCH_MODEL="anthropic/claude-sonnet-5-5",
