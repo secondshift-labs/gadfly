@@ -949,26 +949,35 @@ def check_skill_rules(root, deny_patterns, failures):
                 f"over the {DESCRIPTION_WORD_CAP}-word cap"
             )
 
+        # A skill's text can be in guide.md beside a SKILL.md that is a stub. The rules that read the text
+        # read both files, or a stub would hide the text from them.
+        guide_md = sd / "guide.md"
+        files = [(rel, text)]
+        if guide_md.is_file():
+            files.append((str(guide_md.relative_to(root)), guide_md.read_text(encoding="utf-8")))
+
         if fm and FORK_RE.search(fm):
             body_start = text.find("\n---\n", 3)
             body = text[body_start + 5:] if body_start >= 0 else text
+            body = "\n".join([body] + [t for _, t in files[1:]])
             if SPAWN_RE.search(body) and (CONSUME_RE.search(body) or MERGE_RE.search(body)):
                 add(
                     f"{name}: sets `context: fork` and body waits on spawned agents; "
                     "drop the fork or dispatch one agent via `agent:` frontmatter"
                 )
 
-        if text and not text.endswith("\n"):
-            add(f"{name}: {rel} does not end with a newline")
+        for file_rel, file_text in files:
+            if file_text and not file_text.endswith("\n"):
+                failures.append((file_rel, 1, "skill-rules", f"{name}: {file_rel} does not end with a newline"))
 
-        for i, line in enumerate(text.splitlines(), 1):
-            bad = [c for c in CODE_SPAN_RE.sub("", line) if is_emoji(c)]
-            if bad:
-                shown = " ".join(
-                    f"{c!r} ({unicodedata.name(c, 'U+%04X' % ord(c))})"
-                    for c in bad[:3]
-                )
-                failures.append((rel, i, "skill-rules", f"{name}: emoji on line {i} — {shown}"))
+            for i, line in enumerate(file_text.splitlines(), 1):
+                bad = [c for c in CODE_SPAN_RE.sub("", line) if is_emoji(c)]
+                if bad:
+                    shown = " ".join(
+                        f"{c!r} ({unicodedata.name(c, 'U+%04X' % ord(c))})"
+                        for c in bad[:3]
+                    )
+                    failures.append((file_rel, i, "skill-rules", f"{name}: emoji on line {i} — {shown}"))
 
         # home-skill: description must not name home skills
         if desc:

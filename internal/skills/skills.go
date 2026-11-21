@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"path"
 	"sort"
+	"strconv"
 	"strings"
 
 	gadfly "github.com/secondshift-labs/gadfly"
@@ -24,9 +25,18 @@ type Guide struct {
 	Body string
 }
 
-// EndPrefix starts the last line of a printed guide. A reader that has not met it has not read the whole guide:
-// a harness cuts a long output short, and nothing else in the output would show that.
-const EndPrefix = "<!-- end of the guide"
+// StartPrefix and EndPrefix start the first and the last line of a printed guide. A harness cuts a long output
+// short, and each one keeps a different part: Claude Code keeps the start, Pi keeps the end, and Codex keeps
+// both ends. A reader that has met both lines, with no word from the harness between them, has the whole guide.
+const (
+	StartPrefix = "<!-- start of the guide"
+	EndPrefix   = "<!-- end of the guide"
+)
+
+// MaxPrinted is the most bytes that a printed guide may have. Pi keeps the last 50 KB of a command's output, and
+// Codex 0.171 was seen to deliver a guide of 43.7 KB whole, so a guide of this size arrives whole in both. A
+// guide that outgrows it has to be split, or printed in parts.
+const MaxPrinted = 45_000
 
 // Unknown is the error for a name that no guide has. Names holds the names that exist.
 type Unknown struct {
@@ -55,10 +65,14 @@ func Get(name string) (Guide, error) {
 	return Guide{}, &Unknown{Name: name, Names: names}
 }
 
-// Print returns the guide as `gadfly skills get` writes it: the body, an empty line, and the line that ends it,
-// which names the guide and the version of the gadfly that printed it.
+// Print returns the guide as `gadfly skills get` writes it: a first line that names the guide and says how many
+// lines the output has, an empty line, the body, an empty line, and a last line that names the guide and the
+// version of the gadfly that printed it.
 func (g Guide) Print(version string) string {
-	return g.Body + "\n" + EndPrefix + " " + g.Name + ", from gadfly " + version + " -->\n"
+	// The two lines of its own, the two empty lines, and the body's.
+	lines := strings.Count(g.Body, "\n") + 4
+	return StartPrefix + " " + g.Name + ", " + strconv.Itoa(lines) + " lines -->\n\n" +
+		g.Body + "\n" + EndPrefix + " " + g.Name + ", from gadfly " + version + " -->\n"
 }
 
 // load reads the guides of a file system that holds them at skills/<name>/guide.md.
@@ -115,8 +129,10 @@ func parse(folder, text string) (Guide, error) {
 		return Guide{}, fmt.Errorf("the guide is empty")
 	}
 	for _, line := range strings.Split(body, "\n") {
-		if strings.HasPrefix(line, EndPrefix) {
-			return Guide{}, fmt.Errorf("a line of the guide starts with %q, which is how the printed guide ends", EndPrefix)
+		for _, prefix := range []string{StartPrefix, EndPrefix} {
+			if strings.HasPrefix(line, prefix) {
+				return Guide{}, fmt.Errorf("a line of the guide starts with %q, which is how a printed guide starts or ends", prefix)
+			}
 		}
 	}
 	return Guide{Name: folder, Description: fields["description"], Body: body + "\n"}, nil

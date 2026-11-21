@@ -1,7 +1,10 @@
 package cli
 
 import (
+	"io/fs"
 	"os"
+	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -41,15 +44,18 @@ func TestSkillsListPrintsEachGuidesNameAndWhatItsSkillDoes(t *testing.T) {
 	}
 }
 
-func TestSkillsGetPrintsTheGuideOfTheRepositoryAndTheLineThatEndsIt(t *testing.T) {
+func TestSkillsGetPrintsTheGuideOfTheRepositoryBetweenItsTwoLines(t *testing.T) {
 	for _, name := range []string{"gadfly-pr-queue", "gadfly-review-pr"} {
 		file, err := os.ReadFile("../../skills/" + name + "/guide.md")
 		if err != nil {
 			t.Fatal(err)
 		}
-		// What is printed is the file after its frontmatter, and then the line that ends it.
+		// What is printed is the file after its frontmatter, between a line that starts the guide and says how
+		// many lines the output has, and a line that ends it and names this gadfly.
 		_, guide, _ := strings.Cut(strings.TrimPrefix(string(file), "---\n"), "\n---\n")
-		want := strings.Trim(guide, "\n") + "\n\n<!-- end of the guide " + name + ", from gadfly 3.4.0 -->\n"
+		body := strings.Trim(guide, "\n") + "\n"
+		want := "<!-- start of the guide " + name + ", " + strconv.Itoa(strings.Count(body, "\n")+4) + " lines -->\n\n" +
+			body + "\n<!-- end of the guide " + name + ", from gadfly 3.4.0 -->\n"
 		out, errOut, status := gadfly(t, Deps{Version: "3.4.0"}, "skills", "get", name)
 		if out != want || errOut != "" || status != 0 {
 			t.Errorf("%s: status %d, stderr %q, and the output is %d bytes where the guide is %d", name, status, errOut, len(out), len(want))
@@ -57,25 +63,62 @@ func TestSkillsGetPrintsTheGuideOfTheRepositoryAndTheLineThatEndsIt(t *testing.T
 		if strings.Contains(out, "\nname: "+name+"\n") || strings.HasPrefix(out, "---") {
 			t.Errorf("%s: the output holds the file's frontmatter", name)
 		}
+		if lines := strings.Count(out, "\n"); !strings.HasPrefix(out, "<!-- start of the guide "+name+", "+strconv.Itoa(lines)+" lines -->\n") {
+			t.Errorf("%s: the first line does not give the output's %d lines: %q", name, lines, out[:min(len(out), 80)])
+		}
 	}
 }
 
 func TestSkillsReadsTheBinaryAlone(t *testing.T) {
-	// No program is on PATH, and the settings file cannot be read. A guide is in the binary, so neither matters:
-	// an agent can load its guide on a machine where everything else is broken.
+	// Every program is a stand-in that records its calls, and the settings file cannot be read. A guide is in
+	// the binary, so neither matters: an agent can load its guide on a machine where everything else is broken.
 	d := standin.Only(t)
-	deps := settingsMachine(t, `{"batch": {`, nil)
-	deps.Version = "3.4.0"
-	for _, args := range [][]string{{"skills", "list"}, {"skills", "get", "gadfly-pr-feedback"}} {
-		out, errOut, status := gadfly(t, deps, args...)
+	for _, program := range []string{"gh", "orca", "loupe"} {
+		d.Add(program, standin.Answer{})
+	}
+	broken := settingsMachine(t, `{"batch": {`, nil)
+	broken.Version = "3.4.0"
+	for _, args := range [][]string{{"skills", "list"}, {"skills", "get", "gadfly-pr-feedback"}, {"skills"}} {
+		out, errOut, status := gadfly(t, broken, args...)
 		if out == "" || errOut != "" || status != 0 {
 			t.Errorf("gadfly %q: status %d, stderr %q, %d bytes", args, status, errOut, len(out))
 		}
 	}
-	for _, program := range []string{"gh", "git", "orca", "loupe"} {
+
+	// A release at a terminal is when a command ends with the notice of a newer release, which reads the
+	// settings, asks gh and writes a file. These commands end with no notice.
+	release := settingsMachine(t, "", nil)
+	release.Version, release.PluginVersion = "3.4.0", "3.4.0"
+	release.StderrIsTerminal = func() bool { return true }
+	written := func() []string {
+		var files []string
+		_ = filepath.WalkDir(release.Home, func(path string, entry fs.DirEntry, err error) error {
+			if err == nil && !entry.IsDir() {
+				files = append(files, path)
+			}
+			return nil
+		})
+		return files
+	}
+	for _, args := range [][]string{{"skills", "list"}, {"skills", "get", "gadfly-pr-feedback"}, {"skills"}} {
+		if out, errOut, status := gadfly(t, release, args...); out == "" || errOut != "" || status != 0 {
+			t.Errorf("gadfly %q: status %d, stderr %q, %d bytes", args, status, errOut, len(out))
+		}
+	}
+	for _, program := range []string{"gh", "orca", "loupe"} {
 		if calls := d.Calls(program); len(calls) != 0 {
 			t.Errorf("%s was called: %q", program, calls)
 		}
+	}
+	if files := written(); len(files) != 0 {
+		t.Errorf("a skills command wrote %q", files)
+	}
+	// The same machine does give another command its notice, so the checks above can fail.
+	if _, _, status := gadfly(t, release, "settings"); status != 0 {
+		t.Fatalf("gadfly settings: status %d", status)
+	}
+	if len(d.Calls("gh")) == 0 && len(written()) == 0 {
+		t.Error("gadfly settings asked gh for nothing and wrote nothing, so this test cannot tell a notice from none")
 	}
 }
 

@@ -275,18 +275,23 @@ gadfly-review-pr       Review a pull request, and prepare the findings as a loup
 gadfly-review-repo     Review a whole codebase, one folder at a time
 ```
 
-`skills get <name>` prints one guide as Markdown. The last line of the output is not part of the guide. It says that the guide ends there, and names the binary that printed it:
+`skills get <name>` prints one guide as Markdown. The first and the last line of the output are not part of the guide. The first says how many lines the output has, and the last names the binary that printed it:
 
 ```
+<!-- start of the guide gadfly-pr-queue, 75 lines -->
+
+# PR queue
+...
+
 <!-- end of the guide gadfly-pr-queue, from gadfly 3.4.0 -->
 ```
 
-A harness cuts a long output short, so a stub tells the agent to look for that line and to read the rest when it is missing.
+A harness cuts a long output short, and each harness keeps a different part of it. So a stub tells the agent to look for both lines, and to read the rest when one is missing or the harness says that it left part out. Claude Code keeps an output over about 30 KB in a file and shows its start, which happens for the guides of `gadfly-review-pr` and `gadfly-review-batch`: the agent reads the rest from that file. No guide is larger than 45,000 bytes, which Codex and Pi deliver whole.
 
-Both commands read the binary alone. They read no file and no setting, and they start no other program, so they work on a machine where everything else is broken.
+Both commands read the binary alone. They read no file and no setting, and they start no other program, so they work on a machine where everything else is broken. They end with no notice of a newer release, which is what would read the settings and ask GitHub.
 
 A guide still names files of the plugin: the flow steps and checklists under `core/`, and the references of its own skill. Those are read from the plugin's folder. Keep the plugin and the binary at one version, which `gadfly update` does. `gadfly doctor` reports a plugin at another version.
 
-When `gadfly` is not on `PATH`, the stubs of the review skills, `gadfly-pr-description` and `gadfly-pr-feedback` tell the agent to read the `guide.md` beside the stub, which is the plugin's copy, and to say that gadfly was not found. The stub of `gadfly-pr-queue` stops and prints the install command, because every step of that skill is a command of the binary.
+When `gadfly` is not on `PATH`, or the command fails for any other reason, the stubs of the review skills, `gadfly-pr-description` and `gadfly-pr-feedback` tell the agent to read the `guide.md` beside the stub, which is the plugin's copy, and to say that gadfly was not found, or why the command failed. The stub of `gadfly-pr-queue` stops, and prints the install command or the command's error, because every step of that skill is a command of the binary.
 
 `skills` exits `0` when it printed, and `2` for wrong arguments, which includes a name that no guide has.

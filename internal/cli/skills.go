@@ -25,7 +25,7 @@ func newSkills(deps Deps) *cobra.Command {
 		Example: skillsExamples,
 		// The command holds two commands and does nothing itself. With a rule for its words and a function
 		// to run, a word that names no command is a usage error, and not a help page with status 0.
-		Annotations: map[string]string{holdsCommands: "true"},
+		Annotations: map[string]string{holdsCommands: "true", noNotice: "true"},
 		Args:        cobra.NoArgs,
 		RunE:        func(cmd *cobra.Command, _ []string) error { return cmd.Help() },
 	}
@@ -33,7 +33,10 @@ func newSkills(deps Deps) *cobra.Command {
 		&cobra.Command{
 			Use:   "list",
 			Short: "List the guides that this gadfly carries",
-			Args:  cobra.NoArgs,
+			// No notice of a newer release: that reads the settings and can call GitHub, and these commands
+			// read the binary alone.
+			Annotations: map[string]string{noNotice: "true"},
+			Args:        cobra.NoArgs,
 			RunE: run(func(*cobra.Command, []string) error {
 				guides, err := skills.All()
 				if err != nil {
@@ -56,9 +59,10 @@ func newSkills(deps Deps) *cobra.Command {
 		&cobra.Command{
 			Use:   "get <name>",
 			Short: "Print a skill's guide as Markdown",
-			Long: `The guide's last line starts with ` + skills.EndPrefix + `. Output without it was cut short.
-The same line names the gadfly that printed the guide.`,
-			Example: `gadfly skills get gadfly-review-pr`,
+			Long: `The first line starts with ` + skills.StartPrefix + `, and the last with ` + skills.EndPrefix + `.
+Output without both was cut short. The last line names the gadfly that printed the guide.`,
+			Example:     `gadfly skills get gadfly-review-pr`,
+			Annotations: map[string]string{noNotice: "true"},
 			Args: func(_ *cobra.Command, args []string) error {
 				if len(args) != 1 {
 					return &Error{Kind: Usage, Msg: "skills get takes the name of one skill, and got " + fmt.Sprint(len(args)),
