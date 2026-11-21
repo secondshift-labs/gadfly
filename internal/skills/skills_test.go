@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -64,23 +65,42 @@ func TestTheBinaryCarriesAGuideForEverySkill(t *testing.T) {
 	}
 }
 
-func TestAPrintedGuideEndsWithTheLineThatNamesItAndItsGadfly(t *testing.T) {
+func TestAPrintedGuideStartsAndEndsWithALineOfItsOwn(t *testing.T) {
 	g := Guide{Name: "alpha", Description: "Do a thing", Body: "# Alpha\n\nDo it.\n"}
-	if got, want := g.Print("1.2.3"), "# Alpha\n\nDo it.\n\n<!-- end of the guide alpha, from gadfly 1.2.3 -->\n"; got != want {
+	want := "<!-- start of the guide alpha, 7 lines -->\n\n# Alpha\n\nDo it.\n\n<!-- end of the guide alpha, from gadfly 1.2.3 -->\n"
+	if got := g.Print("1.2.3"); got != want {
 		t.Errorf("printed %q, want %q", got, want)
 	}
-	// The last line of every guide starts with the words that a stub tells its reader to look for.
 	guides, err := All()
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, g := range guides {
-		lines := strings.Split(strings.TrimSuffix(g.Print("dev"), "\n"), "\n")
-		if last := lines[len(lines)-1]; !strings.HasPrefix(last, EndPrefix+" "+g.Name+",") {
+		printed := g.Print("dev")
+		lines := strings.Split(strings.TrimSuffix(printed, "\n"), "\n")
+		// The first line says how many lines there are, so a reader can tell that it holds them all.
+		if first := lines[0]; first != StartPrefix+" "+g.Name+", "+strconv.Itoa(len(lines))+" lines -->" {
+			t.Errorf("%s: the first line is %q, and the output has %d lines", g.Name, first, len(lines))
+		}
+		if last := lines[len(lines)-1]; last != EndPrefix+" "+g.Name+", from gadfly dev -->" {
 			t.Errorf("%s: the last line is %q", g.Name, last)
 		}
-		if strings.Count(g.Print("dev"), EndPrefix) != 1 {
-			t.Errorf("%s: the words that end a guide are in it more than once", g.Name)
+		// Each of the two is in the output once, so neither can be met in the middle of a guide.
+		if strings.Count(printed, StartPrefix) != 1 || strings.Count(printed, EndPrefix) != 1 {
+			t.Errorf("%s: the words that start or end a guide are in it more than once", g.Name)
+		}
+	}
+}
+
+func TestNoPrintedGuideIsLargerThanWhatEveryHarnessDeliversWhole(t *testing.T) {
+	guides, err := All()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, g := range guides {
+		// The longest version that a build stamps is what git describe prints for a build from a clone.
+		if size := len(g.Print("v999.999.999-9999-g0123456789ab-dirty")); size > MaxPrinted {
+			t.Errorf("%s prints %d bytes, over the %d that Pi and Codex are known to deliver whole; split the guide, or print it in parts", g.Name, size, MaxPrinted)
 		}
 	}
 }
@@ -116,18 +136,19 @@ func TestAGuideFileThatIsNotWellFormedIsRefused(t *testing.T) {
 		t.Errorf("the guide is %+v", guides[0])
 	}
 	for name, c := range map[string]struct{ text, want string }{
-		"no frontmatter":            {"# Alpha\n", "does not start with a frontmatter"},
-		"a frontmatter never shut":  {"---\nname: alpha\ndescription: Do a thing\n# Alpha\n", "does not start with a frontmatter"},
-		"another folder's name":     {strings.Replace(good, "name: alpha", "name: gamma", 1), `the name "gamma" is not the folder's name, "alpha"`},
-		"no name":                   {"---\ndescription: Do a thing\n---\n# Alpha\n", `the name "" is not the folder's name`},
-		"no description":            {"---\nname: alpha\n---\n# Alpha\n", "has no description"},
-		"a description of spaces":   {"---\nname: alpha\ndescription:   \n---\n# Alpha\n", "has no description"},
-		"a key that is not known":   {"---\nname: alpha\ndescription: Do a thing\nversion: 1.0.0\n---\n# Alpha\n", `the frontmatter line "version: 1.0.0"`},
-		"a folded description":      {"---\nname: alpha\ndescription: >-\n  Do a thing\n---\n# Alpha\n", `the frontmatter line "  Do a thing"`},
-		"a key twice":               {"---\nname: alpha\nname: alpha\ndescription: Do a thing\n---\n# Alpha\n", "has name twice"},
-		"no guide":                  {"---\nname: alpha\ndescription: Do a thing\n---\n\n\n", "the guide is empty"},
-		"a line that ends a guide":  {good + "\n" + EndPrefix + " alpha -->\n", "which is how the printed guide ends"},
-		"a list item in the header": {"---\nname: alpha\ndescription: Do a thing\nallowed-tools:\n  - Bash(ls)\n---\n# Alpha\n", `the frontmatter line "allowed-tools:"`},
+		"no frontmatter":             {"# Alpha\n", "does not start with a frontmatter"},
+		"a frontmatter never shut":   {"---\nname: alpha\ndescription: Do a thing\n# Alpha\n", "does not start with a frontmatter"},
+		"another folder's name":      {strings.Replace(good, "name: alpha", "name: gamma", 1), `the name "gamma" is not the folder's name, "alpha"`},
+		"no name":                    {"---\ndescription: Do a thing\n---\n# Alpha\n", `the name "" is not the folder's name`},
+		"no description":             {"---\nname: alpha\n---\n# Alpha\n", "has no description"},
+		"a description of spaces":    {"---\nname: alpha\ndescription:   \n---\n# Alpha\n", "has no description"},
+		"a key that is not known":    {"---\nname: alpha\ndescription: Do a thing\nversion: 1.0.0\n---\n# Alpha\n", `the frontmatter line "version: 1.0.0"`},
+		"a folded description":       {"---\nname: alpha\ndescription: >-\n  Do a thing\n---\n# Alpha\n", `the frontmatter line "  Do a thing"`},
+		"a key twice":                {"---\nname: alpha\nname: alpha\ndescription: Do a thing\n---\n# Alpha\n", "has name twice"},
+		"no guide":                   {"---\nname: alpha\ndescription: Do a thing\n---\n\n\n", "the guide is empty"},
+		"a line that ends a guide":   {good + "\n" + EndPrefix + " alpha -->\n", "which is how a printed guide starts or ends"},
+		"a line that starts a guide": {good + "\n" + StartPrefix + " alpha -->\n", "which is how a printed guide starts or ends"},
+		"a list item in the header":  {"---\nname: alpha\ndescription: Do a thing\nallowed-tools:\n  - Bash(ls)\n---\n# Alpha\n", `the frontmatter line "allowed-tools:"`},
 	} {
 		_, err := load(fstest.MapFS{"skills/alpha/guide.md": {Data: []byte(c.text)}})
 		if err == nil || !strings.Contains(err.Error(), c.want) || !strings.HasPrefix(err.Error(), "skills/alpha/guide.md: ") {
@@ -140,6 +161,8 @@ func TestAGuideFileThatIsNotWellFormedIsRefused(t *testing.T) {
 // that tie each stub to its guide.
 func TestEachStubSendsItsReaderToItsGuideAndBindsWhatTheGuideNames(t *testing.T) {
 	relative := regexp.MustCompile("\\]\\((references|scripts)/|`(references|scripts)/")
+	// The commands that do a skill's whole work. A review calls gadfly for its guide alone, and works without it.
+	needsBinary := regexp.MustCompile(`gadfly (queue|batch|sweep)\b`)
 	for name, stub := range stubs(t) {
 		guide, err := Get(name)
 		if err != nil {
@@ -159,17 +182,24 @@ func TestEachStubSendsItsReaderToItsGuideAndBindsWhatTheGuideNames(t *testing.T)
 		if !strings.Contains(front+"\n", "allowed-tools:\n  - Bash("+command+")\n") {
 			t.Errorf("%s: the first line of allowed-tools does not grant `%s`", name, command)
 		}
-		if !strings.Contains(body, "`"+EndPrefix+"`") {
-			t.Errorf("%s: the stub does not name the line that ends a guide, %q", name, EndPrefix)
+		for _, prefix := range []string{StartPrefix, EndPrefix} {
+			if !strings.Contains(body, "`"+prefix+"`") {
+				t.Errorf("%s: the stub does not name the line of a whole guide that starts with %q", name, prefix)
+			}
 		}
-		// A machine with no gadfly gets one of two answers, and the stub says which.
+		// A machine where the command fails gets one of two answers, and the stub says which. Either way it
+		// covers a failure for any reason, and not only a gadfly that is missing.
 		alone := strings.Contains(body, "read `guide.md` beside this SKILL.md instead")
 		stops := strings.Contains(body, "stop, and print the command that installs it")
 		if alone == stops {
 			t.Errorf("%s: the stub must say one thing for a machine with no gadfly: read the copy beside it, or stop", name)
 		}
-		if strings.Contains(guide.Body, "gadfly queue") && !stops {
-			t.Errorf("%s: its guide calls gadfly, so the stub must stop on a machine that has none", name)
+		if !strings.Contains(body, "the command fails for any other reason") {
+			t.Errorf("%s: the stub has no answer for a command that fails for another reason than a missing gadfly", name)
+		}
+		// A skill whose every step is a command of the binary cannot work from the copy.
+		if needsBinary.MatchString(guide.Body) && !stops {
+			t.Errorf("%s: its guide runs on gadfly's own commands, so the stub must stop on a machine that has none", name)
 		}
 		// What the harness fills in is filled in only in the stub. The guide is printed by a program, which
 		// cannot know these values, so each one that the guide names is bound in the stub.
@@ -179,7 +209,7 @@ func TestEachStubSendsItsReaderToItsGuideAndBindsWhatTheGuideNames(t *testing.T)
 			named bool
 			text  string
 		}{
-			"the arguments":                         {strings.Contains(guide.Body, "$ARGUMENTS"), "between these brackets, and can be empty: [$ARGUMENTS]"},
+			"the arguments":                         {strings.Contains(guide.Body, "$ARGUMENTS"), "In Claude Code they are between these brackets, and can be empty: [$ARGUMENTS]. Elsewhere they are the text that followed this skill's name."},
 			"the root":                              {strings.Contains(guide.Body, "<root>"), "In Claude Code it is `${CLAUDE_PLUGIN_ROOT}`. Elsewhere, run `realpath \"<folder of this SKILL.md>/../..\"`"},
 			"the skill's folder":                    {variable || paths, "It is the folder of this SKILL.md, which in Claude Code is `${CLAUDE_SKILL_DIR}`."},
 			"the skill's folder as a variable":      {variable, "The guide also writes it as `CLAUDE_SKILL_DIR` in braces after a dollar sign."},
@@ -193,7 +223,7 @@ func TestEachStubSendsItsReaderToItsGuideAndBindsWhatTheGuideNames(t *testing.T)
 			t.Errorf("%s: the guide names the plugin root as a variable, which nothing fills in for a guide", name)
 		}
 		// The stub holds no step of the skill: it is short, and the skill's words are in the guide.
-		if words := len(strings.Fields(body)); words > 280 {
+		if words := len(strings.Fields(body)); words > 340 {
 			t.Errorf("%s: the stub is %d words, and a stub holds no more than how to load the guide", name, words)
 		}
 		if strings.Contains(body, "## Step") {

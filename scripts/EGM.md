@@ -5,6 +5,7 @@
 `scripts/` holds the tooling that guards the gadfly package and its release. Nothing here runs during a review. The `mise` tasks, the git hooks, and the tests in `tests/` run these files.
 
 - `check_package.py` is the package check. It applies nine rules to the package's Markdown, frontmatter, versions, and skill files, and to the bench's results ledger. It is the first command of `mise run check`. `[mise.toml:tasks.check]`
+- `skill_stubs.py` writes each skill's `SKILL.md` from the skill's guide and the text of the stub, and checks that the files in the tree are what it would write. The check is the second command of `mise run check`. `[mise.toml:tasks.check]`
 - `check_commit_msg.py` is the commit-msg hook. It refuses a commit subject that is not a Conventional Commit. `[lefthook.yml:commit-msg]`
 - `release_gate.py` is the release gate. It refuses a pending release whose method has no recorded regression pass in `bench/passes.txt`.
 - `release.sh` is the release command behind `mise run release`. It runs the gate and the package check on the release pull request's branch, then pushes that branch's head to `main` on `origin`. `[mise.toml:tasks.release]`
@@ -34,7 +35,7 @@ Checks. Each one appends `(root-relative path, line, rule, message)` tuples to t
 - `check_deny(root, failures)`, rule `deny`: no line may match a pattern from `deny-strings.txt`.
 - `check_cap(root, failures)`, rule `cap`: each word-capped region in a `*.md` file under `CAP_ROOTS` must be well formed and within its cap. It measures with `cap_regions(text)`.
 - `check_version(root, failures)`, rule `version`: the versioned files must exist, hold semver versions, and agree. It calls `check_release_config(root, versioned, failures)`, which checks that `release-please-config.json` bumps each of them.
-- `check_skill_rules(root, deny_patterns, failures)`, rule `skill-rules`: each `SKILL.md` must pass the description, fork, final-newline, and emoji rules.
+- `check_skill_rules(root, deny_patterns, failures)`, rule `skill-rules`: each `SKILL.md` must pass the description, fork, final-newline, and emoji rules. The last three also read the skill's guide, `skill-guides/<name>.md`, where the skill's text is.
 - `check_results(root, failures)`, rule `results`: when `bench/results.jsonl` exists, no line of it or of `bench/RESULTS.md` may match a deny pattern, which it reports under the rule `deny`. It then runs `bench/results.py check` from the root it checks, and a non-zero exit is a failure. `RESULT_FILES` names the two files.
 
 Helpers. The tests load this module by file path, so its module-level names are its Python surface.
@@ -85,7 +86,7 @@ Constants:
 - It prints one `release-gate: <message>`, to stdout on exit 0 and to stderr otherwise. For wrong arguments the output is argparse's usage error instead. `[release_gate.py:main]`
 - Exit 0: no release is pending, or a recorded pass covers the release. Exit 1: the gate refuses. Exit 2: the manifest cannot be read or has no `.` version, a required git command fails, or the arguments are wrong. `[release_gate.py:gate]` `[release_gate.py:main]`
 - `MANIFEST` is `.release-please-manifest.json`. `PASSES` is `bench/passes.txt`.
-- `METHOD_PATHS` is `skills`, `core`, `agents`, `harnesses`, `package.json`, `.claude-plugin/plugin.json`, `.codex-plugin/plugin.json`, and the exclusions `:(exclude)skills/gadfly-review-batch` and `:(exclude,glob)**/EGM.md`.
+- `METHOD_PATHS` is `skills`, `skill-guides`, `core`, `agents`, `harnesses`, `package.json`, `.claude-plugin/plugin.json`, `.codex-plugin/plugin.json`, and the exclusions `:(exclude)skills/gadfly-review-batch`, `:(exclude)skill-guides/gadfly-review-batch.md` and `:(exclude,glob)**/EGM.md`.
 - `VERSIONED_JSON` is `package.json`, `.claude-plugin/plugin.json`, `.codex-plugin/plugin.json`. `SKILL_MD` matches `skills/<name>/SKILL.md`.
 - `SKILL_VERSION_LINE` and `JSON_VERSION_LINE` match the diff lines that count as version lines. `RECORD` matches one line of `bench/passes.txt`.
 - `gate(repo, ref)` returns `(code, message)`.
@@ -175,9 +176,9 @@ Constants:
 - Each versioned file MUST match an entry of `packages["."]["extra-files"]` in `release-please-config.json`. A JSON file needs `type: json` with `jsonpath: $.version`. A `SKILL.md` needs `type: generic`. An entry with `glob` set matches by `fnmatch.fnmatchcase`. Any other entry matches by equal path. `[check_package.py:check_release_config]`
 - A folder counts as a skill only when it lists a file named exactly `SKILL.md`. The check is case-sensitive. `[check_package.py:skill_dirs_in]`
 - A skill description MUST be a folded block, marked `>-` or `>`, of at most `DESCRIPTION_WORD_CAP` words. `[check_package.py:check_skill_rules]` `[check_package.py:description_of]`
-- A skill with `context: fork` MUST NOT have a body that spawns agents and then waits on them or merges their results. The test is `SPAWN_RE` together with `CONSUME_RE` or `MERGE_RE`. `[check_package.py:check_skill_rules]`
-- A `SKILL.md` MUST end with a newline. `[check_package.py:check_skill_rules]`
-- A `SKILL.md` line MUST NOT hold a character in `EMOJI_RANGES` outside an inline code span. Fenced lines are not exempt. The rule reads no other file. `[check_package.py:check_skill_rules]` `[check_package.py:is_emoji]`
+- A skill with `context: fork` MUST NOT have a body that spawns agents and then waits on them or merges their results. The test is `SPAWN_RE` together with `CONSUME_RE` or `MERGE_RE`. The body is the text of `SKILL.md` after its frontmatter, and the whole of `guide.md` when the skill has one. `[check_package.py:check_skill_rules]`
+- A `SKILL.md` MUST end with a newline, and so MUST the `guide.md` beside it. `[check_package.py:check_skill_rules]`
+- A `SKILL.md` line MUST NOT hold a character in `EMOJI_RANGES` outside an inline code span. Fenced lines are not exempt. The rule reads the `guide.md` beside a `SKILL.md` in the same way, and no other file. `[check_package.py:check_skill_rules]` `[check_package.py:is_emoji]`
 - A skill description MUST NOT match a deny pattern for a home-skill name. `check_skill_rules` picks those patterns by four name substrings that it hard-codes, not by their position in the deny file. `[check_package.py:check_skill_rules]`
 
 ### Commit subject
@@ -227,7 +228,8 @@ Constants:
 
 ## Side Effects
 
-- `check_package.py` writes nothing. It reads the files under `skills/`, `core/`, `agents/`, `harnesses/`, `bench/`, and `tests/`, plus `scripts/deny-strings.txt`, `core/scripts/routing.json`, `package.json`, `.claude-plugin/plugin.json`, `.codex-plugin/plugin.json`, `.release-please-manifest.json`, and `release-please-config.json`, all under its root. Its report goes to stdout, and a usage error or a traceback goes to stderr. It writes no file, makes no network call, and reads no environment variable. Its one subprocess is `bench/results.py check` under the same Python, which reads the ledger, `bench/RESULTS.md`, and `bench/cases.txt` and writes nothing. `[check_package.py:main]` `[check_package.py:check_results]`
+- `check_package.py` writes nothing. It reads the files under `skills/`, `skill-guides/`, `core/`, `agents/`, `harnesses/`, `bench/`, and `tests/`, plus `scripts/deny-strings.txt`, `core/scripts/routing.json`, `package.json`, `.claude-plugin/plugin.json`, `.codex-plugin/plugin.json`, `.release-please-manifest.json`, and `release-please-config.json`, all under its root. Its report goes to stdout, and a usage error or a traceback goes to stderr. It writes no file, makes no network call, and reads no environment variable. Its one subprocess is `bench/results.py check` under the same Python, which reads the ledger, `bench/RESULTS.md`, and `bench/cases.txt` and writes nothing. `[check_package.py:main]` `[check_package.py:check_results]`
+- `skill_stubs.py` with no option only reads: `skill-guides/`, `skill-stubs/stub.md`, `package.json` and each `skills/<name>/SKILL.md`. With `--write` it writes each `SKILL.md` that differs, and makes a skill's folder that is not there. It starts no program. `[skill_stubs.py:main]`
 - `check_commit_msg.py` reads the one file it is given and writes to stderr only. `[check_commit_msg.py:main]`
 - `release_gate.py` runs git subprocesses that only read: `show`, `rev-parse`, `cat-file -e`, `merge-base --is-ancestor`, and `diff`. It writes no file and changes no ref. It prints one message to stdout or stderr. `[release_gate.py:git]` `[release_gate.py:gate]` `[release_gate.py:non_version_changes]`
 - `release.sh` contacts the network on every run, `--dry-run` included: `git fetch --quiet --tags origin main "$BRANCH"` brings `main`, the release branch, and the tags from `origin` into the local clone. `[release.sh:git fetch]`

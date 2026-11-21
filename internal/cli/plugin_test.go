@@ -14,13 +14,14 @@ import (
 // The binary and the plugin carry one version, so a skill MUST NOT name a command or a flag that the binary
 // lacks. This test reads the plugin's text for every use of the gadfly command.
 
-// pluginFiles returns the text that an agent reads: each skill's SKILL.md and its references, each file in
-// core/references, each agent contract and each harness's runtime.md.
+// pluginFiles returns the text that an agent reads: each skill's SKILL.md, its guide and its references, each
+// file in core/references, each agent contract and each harness's runtime.md. A skill's steps are in its guide,
+// which the binary prints, so a guide that names a command which the binary lacks is the worst case of all.
 func pluginFiles(t *testing.T) []string {
 	t.Helper()
 	root := filepath.Join("..", "..")
 	var files []string
-	for _, pattern := range []string{"skills/*/SKILL.md", "skills/*/references/*.md", "core/references/*", "agents/*.md", "harnesses/*/runtime.md"} {
+	for _, pattern := range []string{"skills/*/SKILL.md", "skills/*/guide.md", "skills/*/references/*.md", "core/references/*", "agents/*.md", "harnesses/*/runtime.md"} {
 		found, err := filepath.Glob(filepath.Join(root, pattern))
 		if err != nil {
 			t.Fatal(err)

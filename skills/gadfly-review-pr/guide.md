@@ -23,10 +23,10 @@ Review a pull request against project conventions and intent, then prepare the r
 
 ## Step 1 — Capture the argument, then validate
 
-**Bind the live input first, before reading anything else in this step.** The PR to review is whatever `$ARGUMENTS` holds at invocation — echo it so it's grounded as data, not prose:
+**Bind the live input first, before reading anything else in this step.** The PR to review is whatever `$ARGUMENTS` holds at invocation — echo it so it's grounded as data, not prose. This guide was printed by a program, so the shell knows no such variable: write the arguments that the skill's file bound into the command.
 
 ```bash
-echo "gadfly-review-pr arguments: $ARGUMENTS"
+echo "gadfly-review-pr arguments: <the arguments>"
 ```
 
 Whatever that prints is the only source of the PR reference: a bare integer in it IS the PR number, and the flag-stripped string is the PR reference. Every number written in *this document* is a format illustration. MUST NOT fall back to one of those, and MUST NOT guess from recent branches or open PRs. If `$ARGUMENTS` is empty, ask which PR to review, or bail with "No PR specified — re-invoke as /gadfly:gadfly-review-pr <number> from inside the target clone" if the run is unattended.
@@ -119,6 +119,8 @@ fi
 **Fail open, never closed.** Only skip on a *positive* match — the current head literally named by a review's `commit_id`, its footer, or a round. A lookup that errors, parses to nothing or finds no loupe proceeds; a run MUST NOT skip under uncertainty.
 
 **When the PR changes the review tooling itself** — this plugin or loupe — record which `loupe` and which SKILL.md ran in Coverage as `tooling: <path> @ <version>`.
+
+**When this guide's last line names another version than `SKILL_VERSION`** — the binary and the plugin differ — Coverage MUST say so, as `guide: gadfly <version>`. The version that the review is recorded under is the plugin's, whose flow steps and slot files it read.
 
 ## Step 3.6 — Capture the PR into loupe
 
