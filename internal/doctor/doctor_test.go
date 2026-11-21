@@ -493,6 +493,49 @@ func TestTheSweepLockRow(t *testing.T) {
 	if out, gaps, err = doctor(t, e, "", row); err != nil || gaps != 0 {
 		t.Errorf("a folder that is there: out %q, gaps %d, err %v", out, gaps, err)
 	}
+	// What is in the way of the folder is a gap, although the thing itself can be written: a file where the
+	// folder has to be, a file above it, and a link that leads nowhere.
+	for name, block := range map[string]func(t *testing.T, state string){
+		"the folder is a file": func(t *testing.T, state string) {
+			if err := os.MkdirAll(state, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(state, "gadfly-review-batch"), nil, 0o644); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"a folder above it is a file": func(t *testing.T, state string) {
+			if err := os.MkdirAll(filepath.Dir(state), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(state, nil, 0o644); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"the folder is a link that leads nowhere": func(t *testing.T, state string) {
+			if err := os.MkdirAll(state, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(filepath.Join(state, "gone"), filepath.Join(state, "gadfly-review-batch")); err != nil {
+				t.Fatal(err)
+			}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			blocked := env()
+			blocked.Settings = settings.Env{Home: t.TempDir()}
+			lockDir := settings.BatchStateDir(blocked.Settings)
+			block(t, filepath.Dir(lockDir))
+			out, gaps, err := doctor(t, blocked, "", row)
+			if err != nil || gaps != 1 || !strings.Contains(out, "so a sweep and an update cannot take their lock in "+lockDir) {
+				t.Errorf("out %q, gaps %d, err %v", out, gaps, err)
+			}
+			// The row is right about it: the folder cannot be made.
+			if err := os.MkdirAll(lockDir, 0o755); err == nil {
+				t.Error("the folder could be made after all, so the fixture blocks nothing")
+			}
+		})
+	}
 	if os.Geteuid() == 0 {
 		t.Skip("a folder that cannot be written does not stop the root user")
 	}

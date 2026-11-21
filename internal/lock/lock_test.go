@@ -108,6 +108,33 @@ func TestOneProcessTakesOverAtATime(t *testing.T) {
 	}
 }
 
+func TestATakeoverLeavesALockThatAnotherProcessTookMeanwhile(t *testing.T) {
+	// This process read a dead holder, pid 100. Before it got to the takeover, another process cleared that
+	// lock and took a new one, as pid 300. Removing the file now would remove a lock that is held.
+	path := filepath.Join(t.TempDir(), Name)
+	if _, err := Take(path, options(300)); err != nil {
+		t.Fatal(err)
+	}
+	before, _ := os.ReadFile(path)
+	err := takeOver(path, holder{Pid: 100, StartedAt: "2026-11-21T08:00:00.000Z"}, options(200))
+	var busy *Busy
+	if !errors.As(err, &busy) || !strings.Contains(busy.Reason, "another process took") {
+		t.Fatalf("err = %#v, want a busy lock", err)
+	}
+	if after, _ := os.ReadFile(path); string(after) != string(before) {
+		t.Errorf("the other process's lock changed: %q", after)
+	}
+	// The folder that admits one process at a time is gone again.
+	if _, err := os.Stat(path + ".takeover"); !os.IsNotExist(err) {
+		t.Error("the takeover folder was left behind")
+	}
+	// A lock that went away meanwhile is nobody's, and the next try to create it decides.
+	gone := filepath.Join(t.TempDir(), Name)
+	if err := takeOver(gone, holder{Pid: 100}, options(200)); err != nil {
+		t.Errorf("a lock that is gone: %v", err)
+	}
+}
+
 func TestAnUnreadableLockIsNotTaken(t *testing.T) {
 	path := filepath.Join(t.TempDir(), Name)
 	if err := os.WriteFile(path, []byte("not json"), 0o644); err != nil {

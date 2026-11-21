@@ -20,8 +20,10 @@ const (
 	PluginID = "gadfly@gadfly"
 	// Marketplace is the name of gadfly's marketplace in Claude Code and Codex.
 	Marketplace = "gadfly"
-	// oldMarketplace is the name that releases up to 3.1.0 gave the marketplace.
+	// oldMarketplace is the name that releases up to 3.1.0 gave the marketplace, and oldPluginID is the plugin
+	// that was installed from it.
 	oldMarketplace = "gadfly-bench"
+	oldPluginID    = "gadfly@" + oldMarketplace
 	// Repo is gadfly's repository, as the harnesses' commands take it.
 	Repo = "secondshift-labs/gadfly"
 	// subagents is the Pi package that gadfly's skills need.
@@ -95,24 +97,37 @@ func (h Harness) call(ctx context.Context, run proc.Runner, limit time.Duration,
 }
 
 func claudeVersion(stdout []byte) (string, error) {
+	version, _, err := claudePlugin(stdout, PluginID)
+	return version, err
+}
+
+// claudePlugin reads the plugin with an id from what `claude plugin list --json` prints: its version, and
+// whether the user has it.
+func claudePlugin(stdout []byte, id string) (version string, found bool, err error) {
 	var plugins []struct {
 		ID      string `json:"id"`
 		Version string `json:"version"`
 		Scope   string `json:"scope"`
 	}
 	if err := json.Unmarshal(stdout, &plugins); err != nil {
-		return "", fmt.Errorf("printed no JSON list: %w", err)
+		return "", false, fmt.Errorf("printed no JSON list: %w", err)
 	}
 	// Claude Code also lists a plugin once for each project that has it.
 	for _, p := range plugins {
-		if p.ID == PluginID && (p.Scope == "" || p.Scope == "user") {
-			return p.Version, nil
+		if p.ID == id && (p.Scope == "" || p.Scope == "user") {
+			return p.Version, true, nil
 		}
 	}
-	return "", nil
+	return "", false, nil
 }
 
 func codexVersion(stdout []byte) (string, error) {
+	version, _, err := codexPlugin(stdout, PluginID)
+	return version, err
+}
+
+// codexPlugin reads the plugin with an id from what `codex plugin list --json` prints.
+func codexPlugin(stdout []byte, id string) (version string, found bool, err error) {
 	var answer struct {
 		Installed []struct {
 			PluginID string `json:"pluginId"`
@@ -120,18 +135,33 @@ func codexVersion(stdout []byte) (string, error) {
 		} `json:"installed"`
 	}
 	if err := json.Unmarshal(stdout, &answer); err != nil {
-		return "", fmt.Errorf("printed no JSON object: %w", err)
+		return "", false, fmt.Errorf("printed no JSON object: %w", err)
 	}
 	for _, p := range answer.Installed {
-		if p.PluginID == PluginID {
-			return p.Version, nil
+		if p.PluginID == id {
+			return p.Version, true, nil
 		}
 	}
-	return "", nil
+	return "", false, nil
 }
 
-var piSource = regexp.MustCompile(`git:github\.com/secondshift-labs/gadfly(?:\.git)?(?:@(\S+))?`)
-var piTag = regexp.MustCompile(`^v?(\d+\.\d+\.\d+)$`)
+// repoURL matches gadfly's repository as a harness records the source of a marketplace: the short form, or
+// a URL of GitHub's over HTTPS or SSH.
+var repoURL = regexp.MustCompile(`(?i)^(?:(?:git:|https://|ssh://)?(?:git@)?github\.com[/:])?secondshift-labs/gadfly(?:\.git)?/?$`)
+
+// piGadfly matches the whole source of gadfly's package in `pi list`, in each form that `pi install` takes
+// for a repository of GitHub's, and captures the ref after the @.
+var piGadfly = regexp.MustCompile(`(?i)^(?:git:|https://|ssh://)(?:git@)?github\.com[/:]secondshift-labs/gadfly(?:\.git)?(?:@(\S+))?$`)
+
+// piSubagents matches the source of the package that gadfly's skills need, from npm or from a repository.
+var piSubagents = regexp.MustCompile(`(?:^npm:|[/:])pi-subagents(?:\.git)?(?:@\S+)?$`)
+
+var (
+	piTag    = regexp.MustCompile(`^v?(\d+\.\d+\.\d+)$`)
+	piScheme = regexp.MustCompile(`^[a-z+]+:`)
+	// piNamedGadfly matches a source whose last part is gadfly: a folder, or a repository of any owner.
+	piNamedGadfly = regexp.MustCompile(`(?i)[/:]gadfly(?:\.git)?(?:@\S+)?$`)
+)
 
 // piUser is the part of `pi list` that holds the user's own packages. The packages of the working folder's
 // project come after them, under their own heading, and are left out, as loupe's installer leaves them out.
@@ -140,17 +170,51 @@ func piUser(stdout []byte) []byte {
 	return user
 }
 
+// piSources returns the sources of the user's own packages. `pi list` prints each source on a line of its
+// own, below a heading that starts at the margin, and the folder that holds the package on the line after
+// it, further in. Only the lines at the least indent are sources.
+func piSources(stdout []byte) []string {
+	lines := strings.Split(string(piUser(stdout)), "\n")
+	indent := -1
+	for _, line := range lines {
+		text := strings.TrimLeft(line, " \t")
+		if n := len(line) - len(text); text != "" && n > 0 && (indent < 0 || n < indent) {
+			indent = n
+		}
+	}
+	var sources []string
+	for _, line := range lines {
+		text := strings.TrimLeft(line, " \t")
+		if text != "" && len(line)-len(text) == indent {
+			sources = append(sources, strings.TrimSpace(text))
+		}
+	}
+	return sources
+}
+
+// piPackage finds gadfly's package among the user's sources: the source as `pi list` prints it, which is
+// what `pi remove` takes, and the release that it names. A package from a branch names no release.
+func piPackage(sources []string) (source, version string) {
+	for _, s := range sources {
+		// A source can be followed by a note on the same line.
+		token, _, _ := strings.Cut(s, " ")
+		m := piGadfly.FindStringSubmatch(token)
+		if m == nil {
+			continue
+		}
+		if tag := piTag.FindStringSubmatch(m[1]); tag != nil {
+			return token, tag[1]
+		}
+		return token, ""
+	}
+	return "", ""
+}
+
 // piVersion reads the tag from the source that `pi list` prints for the package. A package that was installed
 // from a folder, or from a branch, names no release, and counts as not there.
 func piVersion(stdout []byte) (string, error) {
-	m := piSource.FindSubmatch(piUser(stdout))
-	if m == nil {
-		return "", nil
-	}
-	if tag := piTag.FindSubmatch(m[1]); tag != nil {
-		return string(tag[1]), nil
-	}
-	return "", nil
+	_, version := piPackage(piSources(stdout))
+	return version, nil
 }
 
 // Outcome is what an install did in one harness.
@@ -179,6 +243,7 @@ func installClaude(ctx context.Context, run proc.Runner, h Harness, want string)
 		Name   string `json:"name"`
 		Source string `json:"source"`
 		Repo   string `json:"repo"`
+		URL    string `json:"url"`
 		Path   string `json:"path"`
 	}
 	if err := json.Unmarshal(out, &markets); err != nil {
@@ -186,14 +251,17 @@ func installClaude(ctx context.Context, run proc.Runner, h Harness, want string)
 	}
 	have := false
 	for _, m := range markets {
-		switch {
-		case m.Name == Marketplace && (m.Source != "github" || !strings.EqualFold(m.Repo, Repo)):
-			return Outcome{LeftAlone: "the marketplace " + Marketplace + " points at " + firstOf(m.Path, m.Repo, m.Source) + ", and not at " + Repo}, nil
-		case m.Name == Marketplace:
-			have = true
+		if m.Name != Marketplace {
+			continue
 		}
+		// A marketplace that was added by its short name has a repo, and one that was added by a URL has a url.
+		ours := (m.Source == "github" && repoURL.MatchString(m.Repo)) || (m.Source == "git" && repoURL.MatchString(m.URL))
+		if !ours {
+			return Outcome{LeftAlone: "the marketplace " + Marketplace + " points at " + firstOf(m.Path, m.Repo, m.URL, m.Source) + ", and not at " + Repo}, nil
+		}
+		have = true
 	}
-	return installFrom(ctx, run, h, want, have, hasMarket(markets, func(i int) string { return markets[i].Name }),
+	return installFrom(ctx, run, h, want, have, claudePlugin,
 		[]string{"plugin", "marketplace", "remove", Marketplace},
 		[]string{"plugin", "marketplace", "add", Repo + "#v" + want},
 		[]string{"plugin", "install", PluginID})
@@ -222,7 +290,7 @@ func installCodex(ctx context.Context, run proc.Runner, h Harness, want string) 
 		if m.Name != Marketplace {
 			continue
 		}
-		if m.Source == nil || m.Source.Type != "git" || !strings.Contains(strings.ToLower(m.Source.Source), Repo) {
+		if m.Source == nil || m.Source.Type != "git" || !repoURL.MatchString(m.Source.Source) {
 			at := m.Root
 			if m.Source != nil && m.Source.Source != "" {
 				at = m.Source.Source
@@ -231,33 +299,30 @@ func installCodex(ctx context.Context, run proc.Runner, h Harness, want string) 
 		}
 		have = true
 	}
-	return installFrom(ctx, run, h, want, have, hasMarket(answer.Marketplaces, func(i int) string { return answer.Marketplaces[i].Name }),
+	return installFrom(ctx, run, h, want, have, codexPlugin,
 		[]string{"plugin", "marketplace", "remove", Marketplace},
 		[]string{"plugin", "marketplace", "add", Repo, "--ref", "v" + want},
 		[]string{"plugin", "add", PluginID})
 }
 
-// hasMarket reports whether a list of marketplaces holds the older one.
-func hasMarket[T any](markets []T, name func(i int) string) bool {
-	for i := range markets {
-		if name(i) == oldMarketplace {
-			return true
-		}
-	}
-	return false
-}
-
 // installFrom is the part that Claude Code and Codex share: read the version, and then remove the
-// marketplace, add it at the tag and install the plugin from it.
-func installFrom(ctx context.Context, run proc.Runner, h Harness, want string, have, old bool, remove, add, install []string) (Outcome, error) {
-	version, err := h.PluginVersion(ctx, run)
+// marketplace, add it at the tag and install the plugin from it. have says that the marketplace is there, and
+// plugin reads one plugin from the harness's list.
+func installFrom(ctx context.Context, run proc.Runner, h Harness, want string, have bool,
+	plugin func(stdout []byte, id string) (version string, found bool, err error), remove, add, install []string) (Outcome, error) {
+	out, err := h.call(ctx, run, proc.DefaultLimit, h.list...)
 	if err != nil {
 		return Outcome{}, err
+	}
+	version, _, err := plugin(out, PluginID)
+	if err != nil {
+		return Outcome{}, fmt.Errorf("`%s %s`: %w", h.Name, strings.Join(h.list, " "), err)
 	}
 	if version == want {
 		return Outcome{Already: true}, nil
 	}
-	if !have && old {
+	// The older plugin is told by the plugin itself. Its marketplace can be left over with nothing from it.
+	if _, old, _ := plugin(out, oldPluginID); old {
 		return Outcome{LeftAlone: "the plugin comes from the older marketplace " + oldMarketplace + "; remove that one, and run this again"}, nil
 	}
 	if have {
@@ -278,20 +343,26 @@ func installPi(ctx context.Context, run proc.Runner, h Harness, want string) (Ou
 	if err != nil {
 		return Outcome{}, err
 	}
-	user := piUser(out)
-	old := string(piSource.Find(user))
-	if old == "" {
-		// A package that was installed from a folder has a path for its source.
-		for _, line := range strings.Split(string(user), "\n") {
-			if source := strings.TrimSpace(line); strings.HasSuffix(source, "/gadfly") && !strings.HasPrefix(source, "git:") {
-				return Outcome{LeftAlone: "the package comes from the folder " + source}, nil
-			}
+	sources := piSources(out)
+	old, version := piPackage(sources)
+	needed := false
+	for _, source := range sources {
+		token, _, _ := strings.Cut(source, " ")
+		needed = needed || piSubagents.MatchString(token)
+		if old != "" || !piNamedGadfly.MatchString(token) {
+			continue
 		}
+		// A gadfly that is not this repository's was put there by hand: a folder, which has a path for its
+		// source and no scheme before it, or another owner's repository.
+		if !piScheme.MatchString(token) {
+			return Outcome{LeftAlone: "the package comes from the folder " + source}, nil
+		}
+		return Outcome{LeftAlone: "the package comes from " + token + ", and not from " + Repo}, nil
 	}
-	if version, _ := piVersion(out); version == want {
+	if version == want {
 		return Outcome{Already: true}, nil
 	}
-	if !bytes.Contains(user, []byte("pi-subagents")) {
+	if !needed {
 		if _, err := h.call(ctx, run, installLimit, "install", subagents); err != nil {
 			return Outcome{}, err
 		}

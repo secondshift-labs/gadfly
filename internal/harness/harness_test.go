@@ -47,6 +47,16 @@ func TestPluginVersion(t *testing.T) {
 		{"pi, a project's package only", "pi", "Project packages:\n  git:github.com/secondshift-labs/gadfly@v2.0.0\n", ""},
 		{"pi, the user's before a project's", "pi", "User packages:\n  git:github.com/secondshift-labs/gadfly@v3.2.0\n\nProject packages:\n  git:github.com/secondshift-labs/gadfly@v2.0.0\n", "3.2.0"},
 		{"pi, a branch and not a release", "pi", "  git:github.com/secondshift-labs/gadfly@main\n", ""},
+		// What pi prints: the source, and the folder that holds the package on the line below it, further in.
+		{"pi, with the folder below the source", "pi", "User packages:\n  git:github.com/secondshift-labs/gadfly@v3.2.0\n    /home/u/.pi/agent/git/github.com/secondshift-labs/gadfly\n", "3.2.0"},
+		// Each form that `pi install` takes for a repository.
+		{"pi, over ssh in git's short form", "pi", "  git:git@github.com:secondshift-labs/gadfly@v3.2.0\n", "3.2.0"},
+		{"pi, over ssh", "pi", "  ssh://git@github.com/secondshift-labs/gadfly@v3.2.0\n", "3.2.0"},
+		{"pi, over https", "pi", "  https://github.com/secondshift-labs/gadfly.git@v3.2.0\n", "3.2.0"},
+		{"pi, with a note after the source", "pi", "  git:github.com/secondshift-labs/gadfly@v3.2.0 (filtered)\n", "3.2.0"},
+		// Another package whose name starts with gadfly's is not gadfly.
+		{"pi, a package with a longer name", "pi", "  git:github.com/secondshift-labs/gadfly-extras@v1.0.0\n", ""},
+		{"pi, another owner's gadfly", "pi", "  git:github.com/someone/gadfly@v3.2.0\n", ""},
 		{"pi, from a folder", "pi", "  /home/u/gadfly\n", ""},
 		{"pi, none", "pi", "No packages installed.\n", ""},
 	} {
@@ -145,6 +155,21 @@ func TestInstallLeavesALocalFolderAndTheOlderMarketplaceAlone(t *testing.T) {
 			"the marketplace gadfly points at someone/fork, and not at secondshift-labs/gadfly"},
 		"claude, the older marketplace": {"claude", `[{"name":"gadfly-bench","source":"github","repo":"secondshift-labs/gadfly"}]`, `[{"id":"gadfly@gadfly-bench","version":"3.1.0"}]`,
 			"the plugin comes from the older marketplace gadfly-bench; remove that one, and run this again"},
+		// The older plugin is what counts, also with the new marketplace beside the old one.
+		"claude, the older plugin beside the new marketplace": {"claude",
+			`[{"name":"gadfly","source":"github","repo":"secondshift-labs/gadfly"},{"name":"gadfly-bench","source":"github","repo":"secondshift-labs/gadfly"}]`,
+			`[{"id":"gadfly@gadfly-bench","version":"3.1.0","scope":"user"}]`,
+			"the plugin comes from the older marketplace gadfly-bench; remove that one, and run this again"},
+		"claude, a git URL of another repository": {"claude", `[{"name":"gadfly","source":"git","url":"https://github.com/someone/fork.git"}]`, `[]`,
+			"the marketplace gadfly points at https://github.com/someone/fork.git, and not at secondshift-labs/gadfly"},
+		"codex, the older plugin": {"codex", `{"marketplaces":[{"name":"gadfly-bench","root":"/x","marketplaceSource":{"sourceType":"git","source":"https://github.com/secondshift-labs/gadfly.git"}}]}`,
+			`{"installed":[{"pluginId":"gadfly@gadfly-bench","version":"3.1.0"}]}`,
+			"the plugin comes from the older marketplace gadfly-bench; remove that one, and run this again"},
+		"codex, another repository": {"codex", `{"marketplaces":[{"name":"gadfly","root":"/x","marketplaceSource":{"sourceType":"git","source":"https://github.com/someone/fork.git"}}]}`, `{"installed":[]}`,
+			"the marketplace gadfly points at https://github.com/someone/fork.git, and not at secondshift-labs/gadfly"},
+		// A name that only starts with the repository's is another repository.
+		"codex, a repository with a longer name": {"codex", `{"marketplaces":[{"name":"gadfly","root":"/x","marketplaceSource":{"sourceType":"git","source":"https://github.com/secondshift-labs/gadfly-next.git"}}]}`, `{"installed":[]}`,
+			"the marketplace gadfly points at https://github.com/secondshift-labs/gadfly-next.git, and not at secondshift-labs/gadfly"},
 		"codex, a local folder": {"codex", `{"marketplaces":[{"name":"gadfly","root":"/home/u/gadfly","marketplaceSource":{"sourceType":"local","source":"/home/u/gadfly"}}]}`, `{"installed":[]}`,
 			"the marketplace gadfly points at /home/u/gadfly, and not at secondshift-labs/gadfly"},
 		"codex, no source at all": {"codex", `{"marketplaces":[{"name":"gadfly","root":"/home/u/.codex/plugins"}]}`, `{"installed":[]}`,
@@ -167,14 +192,58 @@ func TestInstallLeavesALocalFolderAndTheOlderMarketplaceAlone(t *testing.T) {
 			}
 		})
 	}
-	d := standin.Only(t)
-	d.Add("pi", standin.Answer{When: []string{"list"}, Stdout: "User packages:\n  npm:pi-subagents\n  /home/u/work/gadfly\n"})
-	got, err := install(t, "pi", "3.2.0")
-	if err != nil || got.LeftAlone != "the package comes from the folder /home/u/work/gadfly" {
-		t.Errorf("outcome %+v, err %v", got, err)
+	for name, c := range map[string]struct{ list, want string }{
+		"pi, a folder": {"User packages:\n  npm:pi-subagents\n  /home/u/work/gadfly\n    /home/u/work/gadfly\n",
+			"the package comes from the folder /home/u/work/gadfly"},
+		"pi, another owner's repository": {"User packages:\n  git:github.com/someone/gadfly@v1.0.0\n    /home/u/.pi/agent/git/github.com/someone/gadfly\n",
+			"the package comes from git:github.com/someone/gadfly@v1.0.0, and not from secondshift-labs/gadfly"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			d := standin.Only(t)
+			d.Add("pi", standin.Answer{When: []string{"list"}, Stdout: c.list})
+			got, err := install(t, "pi", "3.2.0")
+			if err != nil || got.LeftAlone != c.want {
+				t.Errorf("outcome %+v, err %v; want it left alone: %q", got, err, c.want)
+			}
+			if calls := d.Calls("pi"); len(calls) != 1 {
+				t.Errorf("calls = %q, want the one that reads", calls)
+			}
+		})
 	}
-	if calls := d.Calls("pi"); len(calls) != 1 {
-		t.Errorf("calls = %q", calls)
+}
+
+func TestALeftoverOlderMarketplaceDoesNotStopAnInstall(t *testing.T) {
+	// The older marketplace with no plugin from it is only a leftover.
+	d := standin.Only(t)
+	d.Add("claude",
+		standin.Answer{When: []string{"plugin", "marketplace", "list"}, Stdout: `[{"name":"gadfly-bench","source":"github","repo":"secondshift-labs/gadfly"}]`},
+		standin.Answer{When: []string{"plugin", "list"}, Stdout: `[]`},
+		standin.Answer{When: []string{"plugin"}},
+	)
+	got, err := install(t, "claude", "3.2.0")
+	if err != nil || !got.Installed {
+		t.Fatalf("outcome %+v, err %v", got, err)
+	}
+	want := [][]string{
+		{"plugin", "marketplace", "list", "--json"},
+		{"plugin", "list", "--json"},
+		{"plugin", "marketplace", "add", "secondshift-labs/gadfly#v3.2.0"},
+		{"plugin", "install", "gadfly@gadfly"},
+	}
+	if calls := d.Calls("claude"); !reflect.DeepEqual(calls, want) {
+		t.Errorf("calls = %q, want %q", calls, want)
+	}
+}
+
+func TestAMarketplaceFromAGitURLOfThisRepositoryIsGadflys(t *testing.T) {
+	d := standin.Only(t)
+	d.Add("claude",
+		standin.Answer{When: []string{"plugin", "marketplace", "list"}, Stdout: `[{"name":"gadfly","source":"git","url":"git@github.com:secondshift-labs/gadfly.git"}]`},
+		standin.Answer{When: []string{"plugin", "list"}, Stdout: `[{"id":"gadfly@gadfly","version":"3.1.0","scope":"user"}]`},
+		standin.Answer{When: []string{"plugin"}},
+	)
+	if got, err := install(t, "claude", "3.2.0"); err != nil || !got.Installed {
+		t.Fatalf("outcome %+v, err %v", got, err)
 	}
 }
 
@@ -218,6 +287,44 @@ func TestInstallIntoPi(t *testing.T) {
 	}
 	if calls := d.Calls("pi"); !reflect.DeepEqual(calls, want) {
 		t.Errorf("calls = %q, want %q", calls, want)
+	}
+
+	// A source over SSH is gadfly's too. Its folder is on the line below it, and is no source. What pi printed
+	// is what pi is asked to remove.
+	d = standin.Only(t)
+	d.Add("pi",
+		standin.Answer{When: []string{"list"}, Stdout: "User packages:\n  npm:pi-subagents\n    /home/u/.pi/agent/npm/pi-subagents\n  git:git@github.com:secondshift-labs/gadfly@v3.1.0\n    /home/u/.pi/agent/git/github.com/secondshift-labs/gadfly\n"},
+		standin.Answer{},
+	)
+	if got, err := install(t, "pi", "3.2.0"); err != nil || !got.Installed {
+		t.Fatalf("outcome %+v, err %v", got, err)
+	}
+	want = [][]string{
+		{"list"},
+		{"remove", "git:git@github.com:secondshift-labs/gadfly@v3.1.0"},
+		{"install", "git:github.com/secondshift-labs/gadfly@v3.2.0"},
+	}
+	if calls := d.Calls("pi"); !reflect.DeepEqual(calls, want) {
+		t.Errorf("calls = %q, want %q", calls, want)
+	}
+	// The folder below a source is not a source: another package that happens to live in a folder named
+	// gadfly does not make gadfly a package from a folder.
+	d = standin.Only(t)
+	d.Add("pi", standin.Answer{When: []string{"list"}, Stdout: "User packages:\n  npm:pi-subagents\n    /home/u/.pi/agent/npm/pi-subagents\n  git:github.com/acme/tools@v1.0.0\n    /home/u/work/gadfly\n"}, standin.Answer{})
+	if got, err := install(t, "pi", "3.2.0"); err != nil || !got.Installed {
+		t.Fatalf("outcome %+v, err %v", got, err)
+	}
+	if calls := d.Calls("pi"); !reflect.DeepEqual(calls, [][]string{{"list"}, {"install", "git:github.com/secondshift-labs/gadfly@v3.2.0"}}) {
+		t.Errorf("calls = %q", calls)
+	}
+	// A package whose name only starts with the needed one's is not the needed one.
+	d = standin.Only(t)
+	d.Add("pi", standin.Answer{When: []string{"list"}, Stdout: "User packages:\n  npm:pi-subagents-lite\n"}, standin.Answer{})
+	if got, err := install(t, "pi", "3.2.0"); err != nil || !got.Installed {
+		t.Fatalf("outcome %+v, err %v", got, err)
+	}
+	if calls := d.Calls("pi"); !reflect.DeepEqual(calls, [][]string{{"list"}, {"install", "npm:pi-subagents"}, {"install", "git:github.com/secondshift-labs/gadfly@v3.2.0"}}) {
+		t.Errorf("calls = %q", calls)
 	}
 
 	// With the needed package there and no gadfly yet, one install is enough.

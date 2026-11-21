@@ -292,10 +292,20 @@ func probePluginVersion(ctx context.Context, env Env) (Result, error) {
 // that has to be writable.
 func probeSweepLock(_ context.Context, env Env) (Result, error) {
 	dir := settings.BatchStateDir(env.Settings)
+	fix := "make " + dir + " a folder that you can write"
 	at := dir
 	for {
-		if _, err := os.Stat(at); err == nil {
+		info, err := os.Stat(at)
+		if err == nil {
+			// A file where a folder has to be stops the folder from being made, and can itself be written.
+			if !info.IsDir() {
+				return Result{Outcome: Gap, Error: at + " is not a folder, so a sweep and an update cannot take their lock in " + dir, Fix: fix}, nil
+			}
 			break
+		}
+		// A link that leads nowhere is in the way too: nothing can be made at its name.
+		if _, lerr := os.Lstat(at); lerr == nil {
+			return Result{Outcome: Gap, Error: at + " is a link that leads nowhere, so a sweep and an update cannot take their lock in " + dir, Fix: fix}, nil
 		}
 		parent := filepath.Dir(at)
 		if parent == at {
@@ -303,9 +313,8 @@ func probeSweepLock(_ context.Context, env Env) (Result, error) {
 		}
 		at = parent
 	}
-	if err := unix.Access(at, unix.W_OK); err != nil {
-		return Result{Outcome: Gap, Error: "the folder " + at + " cannot be written, so a sweep and an update cannot take their lock in " + dir,
-			Fix: "make " + dir + " a folder that you can write"}, nil
+	if err := unix.Access(at, unix.W_OK|unix.X_OK); err != nil {
+		return Result{Outcome: Gap, Error: "the folder " + at + " cannot be written, so a sweep and an update cannot take their lock in " + dir, Fix: fix}, nil
 	}
 	return Result{Outcome: OK}, nil
 }

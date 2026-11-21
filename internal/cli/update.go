@@ -57,6 +57,12 @@ any error, so that a fault never skips a run. It exits 1 when there is nothing t
 				_, err = fmt.Fprintf(deps.Stdout, "updated gadfly from %s to %s\n", result.From, result.To)
 				return err
 			}
+			if result.Replaced {
+				// The other update did the steps that follow too, with the binary that it installed. This
+				// process is the older binary, and would put the plugin back at its own version.
+				_, err = fmt.Fprintln(deps.Stdout, "another update replaced gadfly while this one waited for the lock; nothing was installed")
+				return err
+			}
 			if err := updatePlugins(cmd.Context(), env); err != nil {
 				return err
 			}

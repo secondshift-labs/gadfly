@@ -2,7 +2,7 @@
 
 ## Overview
 
-This package is the lock that lets one sweep, or one update, run at a time. It is a port of the lock that the batch script `review-batch` takes: the same file, and the same text in it. The script and the binary therefore keep each other out. The code is in [lock.go](./lock.go). `internal/update` is the only caller so far, and the batch code of a later stage uses the same package.
+This package is the lock that lets one sweep, or one update, run at a time. It is a port of the lock that the batch script `review-batch` takes: the same file, and the same text in it. The script and the binary therefore keep each other out. The code is in [lock.go](./lock.go). `internal/update` is the only caller so far, for the install of a binary and for the install of a plugin, and the batch code of a later stage uses the same package.
 
 ## Interface
 
@@ -18,6 +18,7 @@ This package is the lock that lets one sweep, or one update, run at a time. It i
 - **The file's text is the script's.** One line of JSON, `{"pid":N,"started_at":"<time>"}`, with the time in UTC with milliseconds, as JavaScript's `toISOString` prints it. [lock.go:Take] [lock_test.go:TestTakeWritesWhatTheScriptWrites]
 - **The file is created exclusively.** Two processes that take the lock at once cannot both get it. [lock.go:Take]
 - **A lock whose holder no longer runs is taken over.** The lock was left by a crash. The takeover goes through a folder beside the lock, `sweep.lock.takeover`, which admits one process, so that a second process cannot remove the first one's new lock. `Options.Log` gets one line that names the old holder. [lock.go:takeOver] [lock_test.go:TestOneProcessTakesOverAtATime]
+- **A takeover reads the lock again inside that folder.** When the file now holds another process id, another process took the lock meanwhile, and the file stays. [lock.go:takeOver] [lock_test.go:TestATakeoverLeavesALockThatAnotherProcessTookMeanwhile]
 - A process that this one may not signal still counts as running. [lock.go:pidAlive]
 - A lock file that cannot be read as JSON is not taken. The error is a `*Busy` whose fix names the file to delete. [lock.go:Take] [lock_test.go:TestAnUnreadableLockIsNotTaken]
 - `Take` tries twice and no more. A process that loses the file to another after a takeover gets a `*Busy`. [lock.go:Take]

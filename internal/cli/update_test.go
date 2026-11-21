@@ -8,8 +8,10 @@ import (
 	"encoding/hex"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/secondshift-labs/gadfly/internal/settings"
 	"github.com/secondshift-labs/gadfly/internal/testutil/standin"
@@ -37,10 +39,10 @@ func updateMachine(t *testing.T, running, latest string) (Deps, *standin.Dir, st
 }
 
 // publishRelease gives the stand-in gh a release to download, whose binary prints its version, answers the
-// precheck with 1 and leaves a marker when it finishes.
-func publishRelease(t *testing.T, d *standin.Dir, version, marker string) {
+// precheck with 1, and leaves a marker and exits with the status finish when it is started to finish.
+func publishRelease(t *testing.T, d *standin.Dir, version, marker string, finish int) {
 	t.Helper()
-	text := "#!/bin/sh\ncase \"$1 $2\" in\n\"--version \") echo 'gadfly " + version + "' ;;\n\"update --check\") exit 1 ;;\n\"update --finish\") echo 'pi: installed the plugin at v" + version + "'; echo done > '" + marker + "' ;;\nesac\n"
+	text := "#!/bin/sh\ncase \"$1 $2\" in\n\"--version \") echo 'gadfly " + version + "' ;;\n\"update --check\") exit 1 ;;\n\"update --finish\") echo 'pi: installed the plugin at v" + version + "'; echo done > '" + marker + "'; exit " + strconv.Itoa(finish) + " ;;\nesac\n"
 	var archive bytes.Buffer
 	gz := gzip.NewWriter(&archive)
 	tw := tar.NewWriter(gz)
@@ -107,12 +109,30 @@ func TestUpdateCheckNeverSkipsARunOnAnError(t *testing.T) {
 	if _, errOut, status = gadfly(t, deps, "update", "--check"); status != 0 || !strings.Contains(errOut, "HTTP 503") {
 		t.Errorf("stderr %q, status %d", errOut, status)
 	}
+	// A call to GitHub that hangs. The precheck gives up after the seconds that the setting gives, well
+	// inside the time that Orca gives a precheck, and lets the run go ahead.
+	deps, d, _ = updateMachine(t, "3.4.0", "")
+	path = settings.FilePath(deps.settingsEnv())
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(`{"update": {"checkSeconds": 1}}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	d.Add("gh", standin.Answer{Run: "/bin/sleep 20"})
+	started := time.Now()
+	if _, errOut, status = gadfly(t, deps, "update", "--check"); status != 0 || !strings.HasPrefix(errOut, "error: ") {
+		t.Errorf("a gh that hangs: stderr %q, status %d", errOut, status)
+	}
+	if took := time.Since(started); took > 10*time.Second {
+		t.Errorf("the precheck took %s, and the setting gives it one second", took)
+	}
 }
 
 func TestUpdateInstallsARelease(t *testing.T) {
 	deps, d, target := updateMachine(t, "3.4.0", "3.5.0")
 	marker := filepath.Join(deps.Home, "finished")
-	publishRelease(t, d, "3.5.0", marker)
+	publishRelease(t, d, "3.5.0", marker, 0)
 	out, errOut, status := gadfly(t, deps, "update")
 	if status != 0 || errOut != "" {
 		t.Fatalf("status %d, stderr %q\n%s", status, errOut, out)
@@ -128,6 +148,51 @@ func TestUpdateInstallsARelease(t *testing.T) {
 	// The new binary did the steps that follow.
 	if _, err := os.Stat(marker); err != nil {
 		t.Errorf("the new binary was not started to finish: %v", err)
+	}
+}
+
+func TestUpdateKeepsTheBinaryWhenTheStepsThatFollowFail(t *testing.T) {
+	// The new binary is started to finish, and a harness's plugin fails there: status 1. A fault there is a
+	// fault here. The binary stays in both cases.
+	for finish, want := range map[int]int{1: 1, 3: 3} {
+		deps, d, target := updateMachine(t, "3.4.0", "3.5.0")
+		marker := filepath.Join(deps.Home, "finished")
+		publishRelease(t, d, "3.5.0", marker, finish)
+		out, errOut, status := gadfly(t, deps, "update")
+		if status != want || errOut != "" {
+			t.Errorf("the new binary's finish exits %d: status %d, want %d; stderr %q\n%s", finish, status, want, errOut, out)
+		}
+		if !strings.Contains(out, "installed gadfly 3.5.0 over 3.4.0") {
+			t.Errorf("the output does not say that the binary was installed:\n%s", out)
+		}
+		if b, _ := os.ReadFile(target); !strings.Contains(string(b), "gadfly 3.5.0") {
+			t.Error("the new binary is not in place")
+		}
+		if _, err := os.Stat(marker); err != nil {
+			t.Errorf("the new binary was not started to finish: %v", err)
+		}
+	}
+}
+
+func TestUpdateLeavesThePluginsToAnUpdateThatGotThereFirst(t *testing.T) {
+	// This process is 3.4.0, and the binary at its path already says 3.5.0: another update replaced it.
+	deps, d, target := updateMachine(t, "3.4.0", "3.5.0")
+	if err := os.WriteFile(target, []byte("#!/bin/sh\necho 'gadfly 3.5.0'\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	d.Add("pi", standin.Answer{When: []string{"list"}, Stdout: "  npm:pi-subagents\n  git:github.com/secondshift-labs/gadfly@v3.5.0\n"}, standin.Answer{})
+	out, errOut, status := gadfly(t, deps, "update")
+	if out != "another update replaced gadfly while this one waited for the lock; nothing was installed\n" || errOut != "" || status != 0 {
+		t.Errorf("out %q, stderr %q, status %d", out, errOut, status)
+	}
+	// The older binary does not put the plugin back at its own version.
+	if calls := d.Calls("pi"); len(calls) != 0 {
+		t.Errorf("pi was called: %q", calls)
+	}
+	for _, call := range d.Calls("gh") {
+		if len(call) > 1 && call[1] == "download" {
+			t.Error("the release was downloaded")
+		}
 	}
 }
 
