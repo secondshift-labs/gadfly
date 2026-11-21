@@ -260,12 +260,12 @@ func TestANoticeFollowsACommandOnATerminal(t *testing.T) {
 	deps, _, _ := updateMachine(t, "3.4.0", "3.5.0")
 	deps.StderrIsTerminal = onTerminal
 	// After a command's own output, on stderr.
-	out, errOut, status := gadfly(t, deps, "settings", "--json")
+	out, errOut, status := gadfly(t, deps, "settings", "--format", "json")
 	if status != 0 || !strings.HasPrefix(out, "{") || errOut != "notice: gadfly 3.5.0 is out, and this is 3.4.0; run `gadfly update`\n" {
 		t.Errorf("out starts %q, stderr %q, status %d", out[:1], errOut, status)
 	}
 	// At most once in the hours: the next command has none.
-	if _, errOut, _ = gadfly(t, deps, "settings", "--json"); errOut != "" {
+	if _, errOut, _ = gadfly(t, deps, "settings", "--format", "json"); errOut != "" {
 		t.Errorf("a second notice: %q", errOut)
 	}
 	// Never after update, and never when stderr is not a terminal.
@@ -275,7 +275,7 @@ func TestANoticeFollowsACommandOnATerminal(t *testing.T) {
 		t.Errorf("a notice after update: %q", errOut)
 	}
 	deps, _, _ = updateMachine(t, "3.4.0", "3.5.0")
-	if _, errOut, _ = gadfly(t, deps, "settings", "--json"); errOut != "" {
+	if _, errOut, _ = gadfly(t, deps, "settings", "--format", "json"); errOut != "" {
 		t.Errorf("a notice with no terminal: %q", errOut)
 	}
 }

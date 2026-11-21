@@ -114,7 +114,7 @@ func TestTheGuideShowsTheRecordedSettingsExample(t *testing.T) {
 }
 
 func TestSettingsJSONKeepsTheTablesOrder(t *testing.T) {
-	out, _, status := gadfly(t, exampleMachine(t), "settings", "--json")
+	out, _, status := gadfly(t, exampleMachine(t), "settings", "--format", "json")
 	if status != 0 {
 		t.Fatalf("status %d", status)
 	}
@@ -152,6 +152,29 @@ func TestSettingsJSONKeepsTheTablesOrder(t *testing.T) {
 			t.Fatalf("%s is out of the table's order in:\n%s", key.Path, out)
 		}
 		at = next
+	}
+}
+
+func TestSettingsTakesItsFormAsOneFlag(t *testing.T) {
+	deps := exampleMachine(t)
+	// The form is the flag that every command of gadfly spells the same way. A form that is not one of the two
+	// is a usage error, and so is the flag that this command had before.
+	for line, args := range map[string][]string{
+		"error: --format takes text or json, and got 'yaml'\n": {"settings", "--format", "yaml"},
+		"error: --format takes text or json, and got 'JSON'\n": {"settings", "--format", "JSON"},
+		"error: --format takes text or json, and got ''\n":     {"settings", "--format", ""},
+		"error: unknown flag: --json\n":                        {"settings", "--json"},
+	} {
+		out, errOut, status := gadfly(t, deps, args...)
+		if out != "" || errOut != line || status != 2 {
+			t.Errorf("gadfly %q: out %q, stderr %q, status %d; want %q and 2", args, out, errOut, status, line)
+		}
+	}
+	// The form that is named and the form with no flag are the same lines.
+	plain, _, _ := gadfly(t, deps, "settings")
+	named, errOut, status := gadfly(t, deps, "settings", "--format", "text")
+	if status != 0 || errOut != "" || named != plain || plain == "" {
+		t.Errorf("--format text: status %d, stderr %q, and the lines differ from no flag's:\n%s", status, errOut, named)
 	}
 }
 
