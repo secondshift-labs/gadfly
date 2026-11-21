@@ -1,11 +1,15 @@
 #!/usr/bin/env python3
 """Clone the bench data repository at the commit that bench/source.json pins.
 
-    fetch.py [--source bench/source.json] [--root DIR]
+    fetch.py [--source bench/source.json] [--root DIR] [--state DIR] [--print-dir]
 
 The copy goes to <root>/<sha12>, and the script prints that folder. A copy that is already at the
 pinned commit with a clean tree is reused. Any other copy there is refused, so a fetch never
-overwrites local work.
+overwrites local work. --print-dir prints the folder and fetches nothing.
+
+The copy's bench/evals/.workspace links to the state folder, so the runs and the CRB clone stay
+when a new pin makes a new copy. The case checkouts and that link are the bench's own state,
+not local work.
 """
 import argparse
 import json
@@ -44,13 +48,28 @@ def load_source(path: Path) -> tuple[str, str]:
     return repo, commit
 
 
-def fetch(repo: str, commit: str, root: Path) -> Path:
+WORKSPACE = Path("bench/evals/.workspace")
+BUILT = (str(WORKSPACE), "bench/evals/corpus/checkouts")
+
+
+def link_workspace(out: Path, state: Path) -> None:
+    link = out / WORKSPACE
+    if link.is_symlink() or link.exists():
+        return
+    state.mkdir(parents=True, exist_ok=True)
+    link.parent.mkdir(parents=True, exist_ok=True)
+    link.symlink_to(state, target_is_directory=True)
+
+
+def fetch(repo: str, commit: str, root: Path, state: Path) -> Path:
     out = root / commit[:12]
     if out.exists():
         head = git("rev-parse", "HEAD", cwd=out)
-        dirty = git("status", "--porcelain", "--untracked-files=all", cwd=out)
+        dirty = git("status", "--porcelain", "--untracked-files=all", "--", ".",
+                    *(f":(exclude){path}" for path in BUILT), cwd=out)
         if head != commit or dirty:
             raise Refused(f"{out} holds another commit or local changes; move it away to fetch {commit[:12]}")
+        link_workspace(out, state)
         return out
     root.mkdir(parents=True, exist_ok=True)
     # Clone beside the target and rename, so an interrupted fetch never looks complete.
@@ -61,6 +80,7 @@ def fetch(repo: str, commit: str, root: Path) -> Path:
         (tmp / "repo").rename(out)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
+    link_workspace(out, state)
     return out
 
 
@@ -69,9 +89,13 @@ def main(argv: list[str]) -> int:
     ap.add_argument("--source", type=Path, default=SOURCE)
     ap.add_argument("--root", type=Path, default=Path(os.environ.get("XDG_DATA_HOME")
                                                      or Path.home() / ".local/share") / "gadfly-bench-src")
+    ap.add_argument("--state", type=Path, default=Path(os.environ.get("XDG_STATE_HOME")
+                                                      or Path.home() / ".local/state") / "gadfly-bench" / "workspace")
+    ap.add_argument("--print-dir", action="store_true")
     args = ap.parse_args(argv)
     try:
-        print(fetch(*load_source(args.source), args.root))
+        repo, commit = load_source(args.source)
+        print(args.root / commit[:12] if args.print_dir else fetch(repo, commit, args.root, args.state))
     except Refused as e:
         print(f"fetch.py: {e}", file=sys.stderr)
         return 2
