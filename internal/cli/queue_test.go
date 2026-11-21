@@ -98,8 +98,8 @@ func TestQueueRefusesWrongArgumentsBeforeItAsksGitHub(t *testing.T) {
 		"error: --format takes markdown or json, and got 'JSON'\n":         {"queue", "mine", "--format", "JSON"},
 		"error: unknown flag: --json\n":                                    {"queue", "--json"},
 		// What a run leaves out is one qualifier for each flag, and nothing that could hold a second.
-		"error: --exclude: \"is:draft OR is:open\" is not a search qualifier such as author:app/renovate or label:\"autorelease: pending\", with no dash before it\n": {"queue", "--exclude", "is:draft OR is:open"},
-		"error: unknown command \"extra\" for \"gadfly queue preflight\"\n":                                                                                           {"queue", "preflight", "extra"},
+		"error: --exclude: \"is:draft OR is:open\" is not one search qualifier such as author:app/renovate or label:\"autorelease: pending\", with no dash before it and no comma in it\n": {"queue", "--exclude", "is:draft OR is:open"},
+		"error: unknown command \"extra\" for \"gadfly queue preflight\"\n": {"queue", "preflight", "extra"},
 	} {
 		out, errOut, status := gadfly(t, deps, args...)
 		if out != "" || errOut != line || status != 2 {
@@ -163,6 +163,25 @@ func TestQueueStopsWithOneLineWhenItCannotRun(t *testing.T) {
 	out, errOut, status := gadfly(t, deps, "queue")
 	if out != "" || errOut != "pr-queue: gh api graphql exited with status 1: gh: Bad Gateway (HTTP 502)\n" || status != 1 {
 		t.Errorf("a gh call that fails: out %q, stderr %q, status %d", out, errOut, status)
+	}
+	// A call that fails after the first section was read: the search for the viewer's own. Nothing of the
+	// first section is on stdout, in either form.
+	for _, form := range []string{"markdown", "json"} {
+		d = standin.Only(t)
+		d.Add("gh",
+			standin.Answer{When: []string{"auth", "status"}},
+			standin.Answer{When: []string{"api", "graphql", "-f", "query={viewer{login}}"}, Stdout: "octo-viewer\n"},
+			standin.Answer{When: []string{"api", "graphql"}, Stdout: `{"data":{"search":{"issueCount":0,"nodes":[]}}}`},
+			standin.Answer{When: []string{"api", "graphql"}, Stdout: `{"data":{"search":{"issueCount":0,"nodes":[]}}}`},
+			standin.Answer{When: []string{"api", "graphql"}, Stderr: "gh: Bad Gateway (HTTP 502)\n", Status: 1},
+		)
+		out, errOut, status = gadfly(t, deps, "queue", "all", "--format", form)
+		if out != "" || errOut != "pr-queue: gh api graphql exited with status 1: gh: Bad Gateway (HTTP 502)\n" || status != 1 {
+			t.Errorf("the third search fails, as %s: out %q, stderr %q, status %d", form, out, errOut, status)
+		}
+		if calls := d.Calls("gh"); len(calls) != 5 {
+			t.Errorf("as %s: %d calls, want the login, the viewer and three searches", form, len(calls))
+		}
 	}
 	// No gh at all.
 	standin.Only(t)

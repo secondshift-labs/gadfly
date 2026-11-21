@@ -4,7 +4,7 @@
 
 This package holds gadfly's settings. [keys.go](./keys.go) is the table of keys and the one definition of them. [paths.go](./paths.go) gives the configuration folder and the state folder. [file.go](./file.go) reads and writes `settings.json` and holds the three changes that a person can make to it. [resolve.go](./resolve.go) finds a key's value and says where it came from. `internal/cli/settings.go` is the command.
 
-Two commands read keys for their own work: `gadfly update` reads the ones under `update`, and `gadfly queue`, which the queue skill calls, reads `orgs`. The scripts of the other skills read no file yet. Each later stage reads the keys that it needs.
+Two commands read keys for their own work: `gadfly update` reads the ones under `update`, and `gadfly queue`, which the queue skill calls, reads `orgs` and `queue.exclude`. The scripts of the other skills read no file yet. Each later stage reads the keys that it needs.
 
 ## Interface
 
@@ -31,8 +31,8 @@ Two commands read keys for their own work: `gadfly update` reads the ones under 
 - `GADFLY_FLAVOR` is tried before `GADFLY_OVERLAY`, so it wins when both are set. [keys.go:Keys]
 - **A value is checked wherever it comes from.** A variable's value, the file's and a flavor's each pass through the row's check. A failure is an `*Invalid` that names the key and the source. The built-in value is not checked. [resolve.go:lookup] [resolve.go:checked]
 - A seconds variable is read as the batch script reads it, which is as JavaScript's `Number` reads text, and a bad one keeps the script's own message: `<NAME>=<value> is not a positive number of seconds`. Go's own reading differs for `1_000`, `0x10` and a hexadecimal fraction. [keys.go:scriptSeconds] [keys.go:jsNumber]
-- A `GITHUB_ORGS` that yields no login is an error with the queue script's message, and is never an empty list that would win over the file. The list is the boundary of what the queue searches. [keys.go:orgsVariable]
-- An item of `queue.exclude` is one search qualifier: a name, a colon, and a value that is one word or a text in double quotes. It has no dash before it, no space outside the quotes and no parenthesis, so it cannot hold a second qualifier or an OR. [keys.go:qualifier]
+- A `GITHUB_ORGS` that yields no login is an error with the queue script's message, and is never an empty list that would win over the file. The list is the boundary of what the queue searches. The variable is split as bash splits it, on the space, the tab and the newline, so any other whitespace stays in its login and fails the check of a login. [keys.go:orgsVariable]
+- An item of `queue.exclude` is one search qualifier: a name, a colon, and a value that is one word or a text in double quotes. It has no dash before it, no space outside the quotes and no parenthesis, so it cannot hold a second qualifier or an OR. It holds no backslash: GitHub's search reads a backslash and a quote as a quote that does not end the text, so two items could otherwise pair their quotes and leave a qualifier of their own between them. It holds no comma, which the editor reads as the end of an item, and no separator or control character of Unicode. [keys.go:qualifier]
 - A list holds no empty item, from any source: a variable, the file, a flavor or `Set`. The scripts drop one from a variable. [keys.go:nonEmpty] [resolve.go:fromText] [resolve.go:fromJSON]
 - **Two pairs of keys are held in order.** `sweep.checkSeconds` and `update.checkSeconds` MUST each be below `bot.precheckSeconds`. `Resolve` of any of the three fails when a pair is out of order. The error names the key to mend: the one that somebody set, when the other has its built-in value. `Set` refuses a value that would break a pair, and `Unset` refuses a removal that would. [keys.go:below] [resolve.go:checkOrder] [file.go:orderWithout]
 - A flavor's defaults cannot set `flavor` or `update.version`. [keys.go:Keys] [resolve.go:lookup]

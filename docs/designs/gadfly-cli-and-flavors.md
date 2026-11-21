@@ -711,7 +711,7 @@ Each key's default is the value that the design or the script has today.
 | `cloneRoots` | list of text | none; a relative entry is taken as the script takes it | `GADFLY_CLONE_ROOT`, separated by colons, then `REVIEW_BATCH_CLONE_ROOT` | none |
 | `orgs` | list of text | each matches the login pattern of the queue script | `GITHUB_ORGS`, separated by spaces | none |
 | `lensModels` | object: harness, then tier, then model | harness is `claude` or `pi`; tier is `default` or `second-opinion` | none | none: each harness's own table |
-| `queue.exclude` | list of text | each is one search qualifier, `name:value`, with no dash before it | none | `author:app/dependabot` |
+| `queue.exclude` | list of text | each is one search qualifier, `name:value`, with no dash before it, no backslash and no comma | none | `author:app/dependabot` |
 | `batch.max` | whole number | at least 1 | none | 4 |
 | `batch.reviewCommand` | text | not empty | `REVIEW_BATCH_REVIEW_CMD` | `/gadfly:gadfly-review-pr` |
 | `batch.loupeCommands` | list of text | none | `REVIEW_BATCH_LOUPE_CMDS`, separated by commas | the two forms of the default review command |
@@ -787,7 +787,7 @@ Each is one JSON object. Each but `settings.json` has a `version` key, which is 
 | A prompt line cut inside an emoji | Half a character is printed | The cut falls before the emoji | A Go string holds whole characters |
 | The order of pull requests whose names hold non-ASCII text | Node's locale order | Order by code point | The port follows Node's order for ASCII text only |
 | Messages that quote the runtime's own error text | Node's wording | Go's wording | The text comes from the runtime |
-| The four messages that name `$GITHUB_ORGS` | Say to export the variable | Say to run `gadfly settings set orgs`, or to export the variable | The setting exists |
+| The four messages that name `$GITHUB_ORGS` | Say to export the variable | No list at all: says to run `gadfly settings set orgs`, or to export the variable. A variable that yields no login: the script's text. A login that is not valid: the settings' own message, which names the setting and where its value came from. A search with more than a hundred results: says to narrow the `orgs` setting or the variable, and no longer says to add pagination | The setting exists, and a value has more than one source |
 | A `gh` call that fails in the queue | Differs by call, and was read in the script and never run | `gadfly queue` stops with status 1 and one `pr-queue:` line that holds `gh`'s message | The script's behaviour there is an accident of bash, and cannot be written down as a rule |
 | The message when the sweep's queue fails | Names `PR_QUEUE_BIN` and `pr-queue` | `review-batch: the queue failed: <its line>` | The queue is inside the binary |
 | Two cases of the `env` tests | Test `prQueueBin` | Dropped | The function is gone |
@@ -906,7 +906,7 @@ The table covers the ports of stages 4 and 5. A later stage that changes a porte
 62. **`skills/gadfly-pr-queue/EGM.md`** (Modify). The skill calls `gadfly queue`, and its contract points at `internal/queue`. It says that the script stays for the Node sweep until stage 5.
 63. **`mise.toml`** (no change in this stage). The queue's node tests stay in the check until stage 5.
 64. **`internal/queue/EGM.md`, `internal/jscompat/EGM.md`** (Create), **`EGM.md`, `internal/EGM.md`, `internal/cli/EGM.md`, `internal/ghcli/EGM.md`, `internal/doctor/EGM.md`, `internal/settings/EGM.md`** (Modify). `scripts/EGM.md` and `bench/EGM.md` name nothing that this stage changes, and stay.
-65. **`docs/install.md`, `docs/cli.md`, `README.md`, `internal/doctor/checks.go`** (Modify). The queue's commands. The README's list of skills gains `gadfly-pr-queue`, `gadfly-pr-feedback` and `gadfly-pr-description`. The `node`, `jq` and `bash` rows no longer name the queue skill. A row `orgs` is added: the setting has a value; the queue skill and `bot` need it, and for the batch skill it is a `note`, because only a sweep reads the queue; the fix is `gadfly settings set orgs`.
+65. **`docs/install.md`, `docs/cli.md`, `README.md`, `internal/doctor/checks.go`** (Modify). The queue's commands. The README's list of skills gains `gadfly-pr-queue`, `gadfly-pr-feedback` and `gadfly-pr-description`. The `node`, `jq` and `bash` rows no longer name the queue skill. A row `orgs` is added: the setting has a value; the queue skill and `bot` need it, and for the batch skill it is a `note`, because only a sweep reads the queue; the fix is `gadfly settings set orgs`. Until stage 5, the sweep starts the queue's script, which reads `GITHUB_ORGS` alone. So a list that only the settings file gives is a gap for `bot`, whose fix names the variable, and a note for the batch skill.
 
 **Cases.** Each of the 48 cases of the queue's two test files. Keys keep their order. `<`, `>` and `&` are printed as they are. The number forms of JavaScript. The no-break space and the byte-order mark count as whitespace. A cut by UTF-16 units over plain text, combined characters and an emoji. The same bytes as each recorded file. No organizations set gives the listed message. A `gh` call that fails gives status 1 and the one line. Two names that differ at a hyphen and a `#` come out in Node's order.
 

@@ -135,7 +135,8 @@ func (c Client) Viewer(ctx context.Context) (string, error) {
 		return "", err
 	}
 	login := strings.TrimSpace(string(out))
-	// gh's filter prints the word null for a login that is not there.
+	// gh's filter prints an empty line for a login that is not there. The word null is read the same way,
+	// for a gh that prints it.
 	if login == "null" {
 		return "", nil
 	}

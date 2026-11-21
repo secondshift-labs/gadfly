@@ -37,7 +37,7 @@ For whoever changes this skill, not for the model executing it — SKILL.md is l
 }
 ```
 
-`reviews` is present only for the `reviews` and `all` verbs, `mine` only for `mine` and `all`. The bare JSON verbs are deliberately excluded from `allowed-tools` in SKILL.md so the executor cannot hand-format the queue; they exist for other tooling.
+`reviews` is present only for `gadfly queue requested` and `all`, `mine` only for `mine` and `all`. The command's word for the first section is `requested`, and its key here stays `reviews`. `--format json` prints this shape, and it is deliberately excluded from `allowed-tools` in SKILL.md so the executor cannot hand-format the queue; it exists for other tooling.
 
 There is no `review_anchor` field: the anchor is a pure function of `my_last_decision` and `my_last_review`, and `report.go` derives it (`anchorOf`). It used to be a contract field and drifted out of sync with the two fields it restates — a derived fact MUST NOT travel next to its inputs.
 
