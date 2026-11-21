@@ -108,7 +108,7 @@ done
 
 echo "pilot: ${CANDIDATE_ID} ${CASE} run ${RUN} ($(git -C "${GADFLY_DIR}" rev-parse HEAD))" >&2
 START="$(date +%s)"
-CLAUDE_CONFIG_DIR="${CANDIDATE_CONFIG_DIR}" python3 "${HARNESS}/run_variance.py" \
+CLAUDE_CONFIG_DIR="${CANDIDATE_CONFIG_DIR}" BENCH_PLUGIN_ROOT="${GADFLY_DIR}" python3 "${HARNESS}/run_variance.py" \
     --subjects "${SUBJECTS_TMP}" --subject "${CANDIDATE_ID}" --runs "${RUN}" --workers 1 \
     --manifest "${MANIFEST}" --case "${CASE}" --skip-complete
 END="$(date +%s)"
