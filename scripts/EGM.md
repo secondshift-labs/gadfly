@@ -240,6 +240,6 @@ Constants:
 ## Verification
 
 - Run: `mise run check`
-- That task runs `python3 scripts/check_package.py`, then `python3 -m unittest discover -s tests -p '*_test.py'`, then the node tests of the batch skill. `[mise.toml:tasks.check]`
+- That task runs `python3 scripts/check_package.py`, then `python3 -m unittest discover -s tests -p '*_test.py'`, then the node tests of the batch skill, then those of the queue skill. `[mise.toml:tasks.check]`
 - The tests for this folder are `tests/check_package_test.py`, `tests/check_commit_msg_test.py`, `tests/release_gate_test.py`, and `tests/release_please_test.py`.
 - `scripts/release.sh` and `mise run release` are not verification commands. A run without `--dry-run` pushes to `main` on `origin`, and a dry run still fetches.
