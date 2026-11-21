@@ -6,6 +6,7 @@ package queue
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"time"
 
@@ -22,6 +23,9 @@ type Env struct {
 	Version string
 	// Now is the present time. Nil means time.Now.
 	Now func() time.Time
+	// Exclude holds search qualifiers for pull requests to leave out of this run, beside the ones that the
+	// setting queue.exclude names. Each has the setting's form: name:value, with no dash before it.
+	Exclude []string
 }
 
 func (e Env) gh() ghcli.Client { return ghcli.Client{Run: e.Run} }
@@ -49,10 +53,12 @@ func failure(err error) error {
 	return &Failure{Msg: err.Error()}
 }
 
-// scope is the organizations that the queue searches, and where the list came from.
+// scope is what the searches cover: the organizations, where that list came from, and the qualifiers of the
+// pull requests to leave out.
 type scope struct {
-	orgs   []string
-	source string
+	orgs    []string
+	source  string
+	exclude []string
 }
 
 // ready checks what every verb needs, in the script's order: gh on PATH, a login, and the organizations.
@@ -91,7 +97,19 @@ func (e Env) ready(ctx context.Context) (scope, error) {
 	case strings.HasPrefix(value.Source, "flavor "):
 		source = "the " + value.Source
 	}
-	return scope{orgs: orgs, source: source}, nil
+	exclude, _, err := s.List("queue.exclude")
+	if err != nil {
+		return scope{}, failure(err)
+	}
+	for _, q := range e.Exclude {
+		if err := settings.Qualifier(q); err != nil {
+			return scope{}, &Failure{Msg: "a pull request cannot be left out by " + err.Error()}
+		}
+		if !slices.Contains(exclude, q) {
+			exclude = append(slices.Clone(exclude), q)
+		}
+	}
+	return scope{orgs: orgs, source: source, exclude: exclude}, nil
 }
 
 // build runs one of the three verbs that print the queue: reviews, mine or all.
@@ -110,7 +128,7 @@ func (e Env) build(ctx context.Context, only string) (*Queue, error) {
 	}
 	env := envelope{viewer: viewer, orgs: sc.orgs, only: only}
 	if only == "reviews" || only == "all" {
-		keys, err := e.reviewKeys(ctx, sc.orgs)
+		keys, err := e.reviewKeys(ctx, sc)
 		if err != nil {
 			return nil, failure(err)
 		}
@@ -119,7 +137,7 @@ func (e Env) build(ctx context.Context, only string) (*Queue, error) {
 		}
 	}
 	if only == "mine" || only == "all" {
-		keys, err := e.mineKeys(ctx, sc.orgs)
+		keys, err := e.mineKeys(ctx, sc)
 		if err != nil {
 			return nil, failure(err)
 		}

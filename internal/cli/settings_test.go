@@ -43,6 +43,7 @@ const settingsExample = `flavor                        -                        
 cloneRoots                    ["/home/octo/code"]                               variable
 orgs                          ["acme"]                                          file
 lensModels                    -                                                 built-in
+queue.exclude                 ["author:app/dependabot"]                         built-in
 batch.max                     2                                                 file
 batch.reviewCommand           /gadfly:gadfly-review-pr                          built-in
 batch.loupeCommands           ["/gadfly:gadfly-review-pr","/gadfly-review-pr"]  built-in

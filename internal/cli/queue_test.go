@@ -91,13 +91,15 @@ func TestQueueRefusesWrongArgumentsBeforeItAsksGitHub(t *testing.T) {
 		"error: queue takes requested, mine or all, and got 'everything'\n": {"queue", "everything"},
 		"error: queue takes requested, mine or all, and got 'report'\n":     {"queue", "report"},
 		// The script's word for the first section is the JSON's key, and no word of the command.
-		"error: queue takes requested, mine or all, and got 'reviews'\n":    {"queue", "reviews"},
-		"error: queue takes requested, mine or all, and got ''\n":           {"queue", ""},
-		"error: queue takes one word, requested, mine or all, and got 2\n":  {"queue", "requested", "mine"},
-		"error: --format takes markdown or json, and got 'yaml'\n":          {"queue", "--format", "yaml"},
-		"error: --format takes markdown or json, and got 'JSON'\n":          {"queue", "mine", "--format", "JSON"},
-		"error: unknown flag: --json\n":                                     {"queue", "--json"},
-		"error: unknown command \"extra\" for \"gadfly queue preflight\"\n": {"queue", "preflight", "extra"},
+		"error: queue takes requested, mine or all, and got 'reviews'\n":   {"queue", "reviews"},
+		"error: queue takes requested, mine or all, and got ''\n":          {"queue", ""},
+		"error: queue takes one word, requested, mine or all, and got 2\n": {"queue", "requested", "mine"},
+		"error: --format takes markdown or json, and got 'yaml'\n":         {"queue", "--format", "yaml"},
+		"error: --format takes markdown or json, and got 'JSON'\n":         {"queue", "mine", "--format", "JSON"},
+		"error: unknown flag: --json\n":                                    {"queue", "--json"},
+		// What a run leaves out is one qualifier for each flag, and nothing that could hold a second.
+		"error: --exclude: \"is:draft OR is:open\" is not a search qualifier such as author:app/renovate or label:\"autorelease: pending\", with no dash before it\n": {"queue", "--exclude", "is:draft OR is:open"},
+		"error: unknown command \"extra\" for \"gadfly queue preflight\"\n":                                                                                           {"queue", "preflight", "extra"},
 	} {
 		out, errOut, status := gadfly(t, deps, args...)
 		if out != "" || errOut != line || status != 2 {
@@ -111,6 +113,25 @@ func TestQueueRefusesWrongArgumentsBeforeItAsksGitHub(t *testing.T) {
 	out, errOut, status := gadfly(t, deps, "queue", "--help")
 	if status != 0 || errOut != "" || !strings.Contains(out, "gadfly queue [requested|mine|all] [flags]") || !strings.Contains(out, "--format string") || !strings.Contains(out, "preflight") {
 		t.Errorf("the help: status %d, stderr %q\n%s", status, errOut, out)
+	}
+}
+
+func TestQueueExcludeLeavesOutMoreForOneRun(t *testing.T) {
+	d := standin.Only(t)
+	d.Add("gh",
+		standin.Answer{When: []string{"auth", "status"}},
+		standin.Answer{When: []string{"api", "graphql", "-f", "query={viewer{login}}"}, Stdout: "octo-viewer\n"},
+		standin.Answer{When: []string{"api", "graphql"}, Stdout: `{"data":{"search":{"issueCount":0,"nodes":[]}}}`},
+	)
+	deps := settingsMachine(t, "", map[string]string{"GITHUB_ORGS": "acme"})
+	out, errOut, status := gadfly(t, deps, "queue", "mine", "--exclude", "is:draft", "--exclude=author:app/renovate")
+	if status != 0 || errOut != "" || out != "nothing needs you on your own PRs\n" {
+		t.Fatalf("out %q, stderr %q, status %d", out, errOut, status)
+	}
+	calls := d.Calls("gh")
+	want := "q=is:pr state:open archived:false -author:app/dependabot -is:draft -author:app/renovate org:acme author:@me"
+	if last := calls[len(calls)-1]; last[len(last)-1] != want {
+		t.Errorf("the search = %q, want %q", last[len(last)-1], want)
 	}
 }
 

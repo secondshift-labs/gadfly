@@ -15,9 +15,21 @@ import (
 // Two filters, and not one. Nobody is asked to review a draft, but the viewer's own old, red draft is what
 // needs a nudge, and one filter without drafts would hide it.
 const (
-	reviewFilter = "is:pr state:open archived:false draft:false -author:app/dependabot"
-	mineFilter   = "is:pr state:open archived:false -author:app/dependabot"
+	reviewFilter = "is:pr state:open archived:false draft:false"
+	mineFilter   = "is:pr state:open archived:false"
 )
+
+// excluded writes each qualifier of what the queue leaves out with a dash before it. The list comes from the
+// setting queue.exclude, whose built-in value is the one author that the script left out, so the searches
+// are the script's on a machine that sets nothing. A qualifier is always negated here, so the list can only
+// narrow a search and never widen it past the organizations.
+func excluded(qualifiers []string) string {
+	var b strings.Builder
+	for _, q := range qualifiers {
+		b.WriteString(" -" + q)
+	}
+	return b.String()
+}
 
 // fragment is what a detail call asks of each pull request.
 const fragment = `fragment D on PullRequest {
@@ -82,8 +94,8 @@ func unique(keys []string) []string {
 // reviewKeys finds the pull requests that wait on the viewer's review. A parenthesized OR in a search
 // silently finds nothing: `(review-requested:@me OR reviewed-by:@me)` gave no result where the two halves
 // gave 12 and 11. So the two halves run one after the other, and their results are joined.
-func (e Env) reviewKeys(ctx context.Context, orgs []string) ([]string, error) {
-	query := reviewFilter + orgQualifiers(orgs) + " -author:@me"
+func (e Env) reviewKeys(ctx context.Context, sc scope) ([]string, error) {
+	query := reviewFilter + excluded(sc.exclude) + orgQualifiers(sc.orgs) + " -author:@me"
 	requested, err := e.search(ctx, query+" review-requested:@me")
 	if err != nil {
 		return nil, err
@@ -95,8 +107,8 @@ func (e Env) reviewKeys(ctx context.Context, orgs []string) ([]string, error) {
 	return unique(append(requested, reviewed...)), nil
 }
 
-func (e Env) mineKeys(ctx context.Context, orgs []string) ([]string, error) {
-	keys, err := e.search(ctx, mineFilter+orgQualifiers(orgs)+" author:@me")
+func (e Env) mineKeys(ctx context.Context, sc scope) ([]string, error) {
+	keys, err := e.search(ctx, mineFilter+excluded(sc.exclude)+orgQualifiers(sc.orgs)+" author:@me")
 	if err != nil {
 		return nil, err
 	}

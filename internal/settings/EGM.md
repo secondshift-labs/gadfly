@@ -11,7 +11,7 @@ Two commands read keys for their own work: `gadfly update` reads the ones under 
 - `Env{Lookup, Home}` is what the settings read from the process: the environment variables and the home folder. [paths.go:Env]
 - `ConfigDir`, `StateDir` and `FilePath` give `gadfly` under `XDG_CONFIG_HOME` (or `~/.config`), `gadfly` under `XDG_STATE_HOME` (or `~/.local/state`), and `settings.json` in the first. An XDG variable that is set and empty counts as not set. [paths.go:ConfigDir] [paths.go:StateDir] [paths.go:FilePath]
 - `BatchStateDir` gives `gadfly-review-batch` under `XDG_STATE_HOME` (or `~/.local/state`). It is the folder that the batch script keeps its state and its lock in, so the binary takes the lock that the script takes. [paths.go:BatchStateDir]
-- `Keys` is the table: 45 rows, each with a path, a kind, one sentence of help, its variables, a built-in value and a check. A key that takes only named values lists them in `Choices`. `Find(path)` returns one row. [keys.go:Keys] [keys.go:Find] [keys.go:help]
+- `Keys` is the table: 46 rows, each with a path, a kind, one sentence of help, its variables, a built-in value and a check. A key that takes only named values lists them in `Choices`. `Find(path)` returns one row. [keys.go:Keys] [keys.go:Find] [keys.go:help]
 - `LensHarnesses` and `LensTiers` are the names that a model's path takes, `lensModels.<harness>.<tier>`. [keys.go:LensHarnesses]
 - **Kinds and the Go type of a value.** `Text` is a `string`, `List` a `[]string`, `Whole` an `int`, `Number` a `float64`, `Bool` a `bool`, and `Models` a `map[string]map[string]string`. A key with no value has `nil`. [keys.go:Kind]
 - `Load(env)` reads the file and returns a `*Settings`. `Exists` says whether the file is there, and `Unknown` lists each member of the file that the table lacks. [resolve.go:Load] [resolve.go:Settings]
@@ -22,6 +22,7 @@ Two commands read keys for their own work: `gadfly update` reads the ones under 
 - `Set(env, path, words)` replaces a key's whole value in the file. `Unset(env, path)` removes a key. `Init(env, force)` creates the file from the variables that are set. `IsKey(path)` says whether `Set` takes a path. [file.go:Set] [file.go:Unset] [file.go:Init] [file.go:IsKey]
 - **Errors.** `*Invalid` is a value that fails its check when it is read. `*Refused` is a change that `Set` or `Init` will not make. `*BadUse` is the wrong number of words for a key. Any other error is a fault, such as a file that is not JSON. [resolve.go:Invalid] [file.go:Refused] [file.go:BadUse]
 - `ExpandHome(path, home)` turns a leading `~` into the home folder. [paths.go:ExpandHome]
+- `Qualifier(text)` reports, as an error, that a text is not one search qualifier in the form that `queue.exclude` takes. A caller that takes a qualifier from a flag checks it here, so the setting and the flag hold to one form. [keys.go:Qualifier] [keys.go:qualifier]
 
 ## Invariants
 
@@ -31,6 +32,7 @@ Two commands read keys for their own work: `gadfly update` reads the ones under 
 - **A value is checked wherever it comes from.** A variable's value, the file's and a flavor's each pass through the row's check. A failure is an `*Invalid` that names the key and the source. The built-in value is not checked. [resolve.go:lookup] [resolve.go:checked]
 - A seconds variable is read as the batch script reads it, which is as JavaScript's `Number` reads text, and a bad one keeps the script's own message: `<NAME>=<value> is not a positive number of seconds`. Go's own reading differs for `1_000`, `0x10` and a hexadecimal fraction. [keys.go:scriptSeconds] [keys.go:jsNumber]
 - A `GITHUB_ORGS` that yields no login is an error with the queue script's message, and is never an empty list that would win over the file. The list is the boundary of what the queue searches. [keys.go:orgsVariable]
+- An item of `queue.exclude` is one search qualifier: a name, a colon, and a value that is one word or a text in double quotes. It has no dash before it, no space outside the quotes and no parenthesis, so it cannot hold a second qualifier or an OR. [keys.go:qualifier]
 - A list holds no empty item, from any source: a variable, the file, a flavor or `Set`. The scripts drop one from a variable. [keys.go:nonEmpty] [resolve.go:fromText] [resolve.go:fromJSON]
 - **Two pairs of keys are held in order.** `sweep.checkSeconds` and `update.checkSeconds` MUST each be below `bot.precheckSeconds`. `Resolve` of any of the three fails when a pair is out of order. The error names the key to mend: the one that somebody set, when the other has its built-in value. `Set` refuses a value that would break a pair, and `Unset` refuses a removal that would. [keys.go:below] [resolve.go:checkOrder] [file.go:orderWithout]
 - A flavor's defaults cannot set `flavor` or `update.version`. [keys.go:Keys] [resolve.go:lookup]
