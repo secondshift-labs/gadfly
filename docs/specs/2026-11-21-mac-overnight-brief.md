@@ -49,7 +49,7 @@ Claims to check:
 - Work test-first. Commit each logical change on its own, with `mise run check` passing. Commit subjects follow `AGENTS.md`. Run the `cleanup-comments` skill over each diff before you commit.
 - Before each push, run `codex exec -m gpt-6-astra -s read-only "Use the gadfly-review-local skill on <range>" < /dev/null`. Fix the small, clear findings, and record the rest in the report. Then push only `chore/repeatable-bench` or `feat/bench-agent-containers`. You MUST NOT push `main`, force-push, open a PR, tag or release.
 - When a decision is not covered by the plan or this brief, make the conservative call, record it in the report, and continue with the work that does not depend on it. Stop a stage only when its exit check cannot pass. Then report what you tried.
-- After the stage C push, check whether `secondshift-labs/gadfly-bench` exists (`gh repo view`). If it does, also build stage B steps 5 and 6 on `feat/bench-agent-containers`: `bench/source.json` and the `bench:fetch` task. Point `run.sh` at the fetched copy only behind a variable that defaults to today's behavior, because its content is not reviewed yet.
+- After the stage C push, check whether `secondshift-labs/gadfly-bench` exists (`gh repo view`). If it does, also build stage B step 5 on `feat/bench-agent-containers`: `bench/source.json` and the `bench:fetch` task. Leave step 6 for later, because the engineer has not reviewed that repo's content yet.
 
 ## Report
 

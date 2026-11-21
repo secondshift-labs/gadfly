@@ -15,7 +15,7 @@ Done looks like this:
 
 ## Rules for tonight
 
-- You MUST NOT spend quota. That rules out `bench/run.sh` beyond what runs offline, any `claude -p`, the judge, a dry run and a login.
+- You MUST NOT spend bench quota. That rules out `bench/run.sh` beyond what runs offline, a review or judge call through `bench/launch.py`, a dry run and a login. The pre-push review below is the one exception: it MAY use quota, through Codex or a Claude sub-agent.
 - You MUST NOT change the config folders under `~/.local/state/gadfly-bench/`, the run store, or the harness repo at `~/.local/share/gadfly-bench/`. Work on copies.
 - You MAY push anything to a branch that starts with `wip/`, on gadfly's `origin` and on the new repo. You MUST NOT push any other branch, and you MUST NOT open a PR, merge, tag or release.
 - Before every push, run gadfly's deny-strings check over what you push: `python3 scripts/check_package.py` covers gadfly's own folders, and `scripts/deny-strings.txt` holds the patterns to grep other files with. A hit is scrubbed or dropped, never pushed.
