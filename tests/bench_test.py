@@ -508,7 +508,7 @@ class TestCandidateId(unittest.TestCase):
                             BENCH_MODEL="anthropic/claude-sonnet-5-5")
 
     def test_bad_values_are_refused(self):
-        self.assert_refused("BENCH_ARMS must be", BENCH_ARMS="baseline")
+        self.assert_refused("BENCH_ARMS must be", BENCH_ARMS="judge")
         self.assert_refused("BENCH_PROMPT must be", BENCH_PROMPT="solo")
         self.assert_refused("BENCH_WORKERS must be", BENCH_WORKERS="0")
         for model in ("claude-sonnet-5-5", "Anthropic/claude", "anthropic/claude sonnet", "a/b/c"):
@@ -526,6 +526,21 @@ class TestCandidateId(unittest.TestCase):
                             BENCH_RERUN="gadfly-bench-20260101-000000", BENCH_ARMS="candidate")
         self.assert_refused("BENCH_RERUN must be",
                             BENCH_RERUN="../x", BENCH_ARMS="candidate", BENCH_CASES=str(tmp / "one.txt"))
+
+    def test_a_baseline_build_is_checked(self):
+        self.assert_refused("BENCH_MODEL needs BENCH_ARMS=candidate",
+                            BENCH_ARMS="baseline", BENCH_MODEL="anthropic/claude-sonnet-5-5")
+        self.assert_refused("BENCH_PROMPT=team needs BENCH_ARMS=both or candidate",
+                            BENCH_ARMS="baseline", BENCH_PROMPT="team")
+        self.assert_refused("BENCH_BASELINE_ID needs BENCH_ARMS=baseline",
+                            BENCH_BASELINE_ID=BASE)
+        self.assert_refused("BENCH_BASELINE_ID 'gadfly-baseline-missing' names no entry",
+                            BENCH_ARMS="baseline", BENCH_BASELINE_ID="gadfly-baseline-missing")
+        result = subprocess.run([str(BENCH / "run.sh"), "--judge", "--print-candidate-id"],
+                                env={**{k: v for k, v in os.environ.items() if not k.startswith("BENCH_")},
+                                     "BENCH_ARMS": "baseline"}, capture_output=True, text=True, check=False)
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertIn("BENCH_ARMS=baseline does not judge", result.stderr)
 
     def test_case_subsets_are_checked(self):
         tmp = Path(tempfile.mkdtemp())
@@ -806,6 +821,31 @@ class TestArmSelection(unittest.TestCase):
                 self.assertEqual(self.result.returncode, 2, self.result.stderr)
                 self.assertIn(message, self.result.stderr)
                 self.assertFalse((self.bench / "calls.jsonl").exists())
+
+    def test_a_baseline_build_runs_only_the_baseline_and_prints_the_comparison(self):
+        def two_baselines(registry):
+            base = next(s for s in registry["subjects"] if s["id"] == registry["baseline"])
+            registry["subjects"].append({**base, "id": "gadfly-baseline-new"})
+        arms, calls = self._run(expect_ok=False, subjects=two_baselines, BENCH_ARMS="baseline",
+                                BENCH_BASELINE_ID="gadfly-baseline-new")
+        err = self.result.stderr
+        self.assertEqual(self.result.returncode, 0, err)
+        self.assertEqual([(c["subject"], c["runs"]) for c in calls],
+                         [("gadfly-baseline-new-dryrun", "1")] + [("gadfly-baseline-new", "3")] * 2)
+        for call in calls:
+            self.assertTrue(call["config"].endswith("base-cfg"), call)
+        self.assertIn("BASELINE BUILT", err)
+        self.assertIn(f"--baseline-id {BASE} --candidate-id gadfly-baseline-new", err)
+        self.assertIn("crb_judge.py", err)
+        self.assertIn("pass_rule.py", err)
+        self.assertFalse((self.tmp / "export.json").exists())
+        self.assertFalse((self.tmp / "cand-cfg" / "settings.json").exists())
+        self.assertEqual(self.skill_checks(), ["gadfly-review-local"])
+
+    def test_a_build_of_the_pointer_asks_for_the_arm_to_compare(self):
+        self._run(expect_ok=False, BENCH_ARMS="baseline")
+        self.assertEqual(self.result.returncode, 0, self.result.stderr)
+        self.assertIn(f"--baseline-id {BASE} --candidate-id <the subject to compare>", self.result.stderr)
 
     def test_candidate_only_skips_the_baseline(self):
         arms, calls = self._run(BENCH_ARMS="candidate", BENCH_MODEL="anthropic/claude-sonnet-5-5",
