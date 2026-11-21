@@ -112,14 +112,21 @@ func Execute(deps Deps, args []string) int {
 	return status
 }
 
+// The groups that the first command's help lists the commands under.
+const (
+	setup        = "setup"
+	pullRequests = "pull-requests"
+)
+
 func newRoot(deps Deps) *cobra.Command {
+	// The help lists commands and flags in the order that the code adds them, which is the order to read
+	// them in, and not by the alphabet.
+	cobra.EnableCommandSorting = false
 	root := &cobra.Command{
 		Use:   "gadfly",
 		Short: "The command-line program of the gadfly review skills",
-		Long: `gadfly is the command-line program of the gadfly review skills.
-
-It checks that a machine has what the skills need, keeps the settings, updates itself, and shows the queue of
-pull requests. Run "gadfly doctor" first.`,
+		Long: `Run gadfly doctor first. It says what this machine is missing, and how to mend each gap.
+docs/cli.md in gadfly's repository describes each command at length.`,
 		Version: deps.version(),
 		// Each error is printed once, by Execute, in gadfly's own two lines.
 		SilenceErrors: true,
@@ -133,7 +140,21 @@ pull requests. Run "gadfly doctor" first.`,
 	root.SetOut(deps.Stdout)
 	root.SetErr(deps.Stderr)
 	root.SetVersionTemplate("gadfly {{.Version}}\n")
-	root.AddCommand(newDoctor(deps), newSettings(deps), newUpdate(deps), newQueue(deps))
+	// The first command's help lists every command under the heading of its group.
+	root.AddGroup(&cobra.Group{ID: setup, Title: "Setup:"}, &cobra.Group{ID: pullRequests, Title: "Pull requests:"})
+	for _, group := range []struct {
+		id       string
+		commands []*cobra.Command
+	}{
+		{setup, []*cobra.Command{newDoctor(deps), newSettings(deps), newUpdate(deps)}},
+		{pullRequests, []*cobra.Command{newQueue(deps)}},
+	} {
+		for _, cmd := range group.commands {
+			cmd.GroupID = group.id
+			root.AddCommand(cmd)
+		}
+	}
+	root.SetHelpFunc(func(cmd *cobra.Command, _ []string) { deps.help(cmd) })
 	return root
 }
 

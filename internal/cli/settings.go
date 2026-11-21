@@ -19,16 +19,10 @@ func newSettings(deps Deps) *cobra.Command {
 	var asJSON bool
 	cmd := &cobra.Command{
 		Use:   "settings",
-		Short: "Show the settings, and change one at a time",
-		Long: `settings prints each key, its value and where the value came from.
-
-A value comes from the first of these that has it: an environment variable, the settings file, and the built-in
-value. The source is "variable", "file" or "built-in". A key with no value prints "-".
-
+		Short: "Show each setting, its value and where the value came from",
+		Long: `A value comes from an environment variable, then the settings file, then the built-in value.
 The file is settings.json in the gadfly folder under XDG_CONFIG_HOME, or under ~/.config.
-
-No skill reads the settings file yet: the skills still read the variables. A key takes effect in the release
-whose command first reads it.`,
+A key takes effect in the release whose command first reads it.`,
 		Args: cobra.NoArgs,
 		RunE: run(func(*cobra.Command, []string) error {
 			s, err := loadSettings(deps)
@@ -49,7 +43,7 @@ whose command first reads it.`,
 			return writeSettingsLines(out, values)
 		}),
 	}
-	cmd.Flags().BoolVar(&asJSON, "json", false, "print one JSON object: each key maps to its value and its source")
+	cmd.Flags().BoolVar(&asJSON, "json", false, "Print one JSON object, for another program")
 	cmd.AddCommand(newSettingsInit(deps), newSettingsSet(deps), newSettingsUnset(deps), newSettingsEdit(deps))
 	return cmd
 }
@@ -59,12 +53,8 @@ func newSettingsInit(deps Deps) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "init",
 		Short: "Create the settings file from the variables that are set",
-		Long: `init creates the settings file. It writes the value of each settings variable that is set, so that the file
-holds what the variables hold today. With no variable set, it writes an empty object.
-
-Keep the variables set: no skill reads the settings file yet.
-
-It refuses a file that exists. With --force it replaces the file, and every key that was set by hand goes.`,
+		Long: `With no variable set, it writes an empty object.
+It refuses a file that exists. --force replaces it, and every key that was set by hand goes.`,
 		Args: cobra.NoArgs,
 		RunE: run(func(*cobra.Command, []string) error {
 			path, keys, err := settings.Init(deps.settingsEnv(), force)
@@ -79,7 +69,7 @@ It refuses a file that exists. With --force it replaces the file, and every key 
 			return err
 		}),
 	}
-	cmd.Flags().BoolVar(&force, "force", false, "replace a settings file that exists")
+	cmd.Flags().BoolVar(&force, "force", false, "Replace a settings file that exists")
 	return cmd
 }
 
@@ -87,11 +77,8 @@ func newSettingsSet(deps Deps) *cobra.Command {
 	return &cobra.Command{
 		Use:   "set <key> [value...]",
 		Short: "Set one key in the settings file",
-		Long: `set replaces a key's whole value in the settings file, and creates the file when it is missing.
-
-A list key takes one argument for each item, and no argument gives an empty list. Every other key takes one
-argument. A model for a lens tier is set by the path lensModels.<harness>.<tier>.
-
+		Long: `A list key takes one argument for each item, and none for an empty list.
+A model for a lens tier is set by the path lensModels.<harness>.<tier>.
 It refuses a key that is not a setting, and a value that fails the key's check.`,
 		Args: cobra.MinimumNArgs(1),
 		RunE: run(func(_ *cobra.Command, args []string) error {
@@ -114,8 +101,7 @@ func newSettingsUnset(deps Deps) *cobra.Command {
 	return &cobra.Command{
 		Use:   "unset <key>",
 		Short: "Remove one key from the settings file",
-		Long: `unset removes a key from the settings file. It exits 0 when the key was not set.
-
+		Long: `Exits 0 when the key was not set.
 It also removes a key that this gadfly does not know, such as one that a newer gadfly wrote.`,
 		Args: cobra.ExactArgs(1),
 		RunE: run(func(_ *cobra.Command, args []string) error {
@@ -140,12 +126,10 @@ It also removes a key that this gadfly does not know, such as one that a newer g
 func newSettingsEdit(deps Deps) *cobra.Command {
 	return &cobra.Command{
 		Use:   "edit",
-		Short: "Change the settings in an interactive editor",
-		Long: `edit opens an editor that fills the terminal. It shows the settings as a menu of groups, then the keys of one
-group with each value and its source, and says what the selected line is for. Enter changes the selected key, x
-removes it from the settings file, and / searches every key. Each change is written to the file at once.
-
-It needs a terminal on its input and output. A script or an agent uses "gadfly settings set" and "unset".`,
+		Short: "Change the settings in an editor that fills the terminal",
+		Long: `Enter changes the selected key, x removes it from the file, and / searches every key.
+Each change is written to the file at once.
+It needs a terminal. A script or an agent uses gadfly settings set and unset.`,
 		Args: cobra.NoArgs,
 		RunE: run(func(*cobra.Command, []string) error {
 			if !deps.IsTerminal() {

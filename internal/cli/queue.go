@@ -16,24 +16,16 @@ import (
 // command line is gadfly's own: the script had one verb for each section as JSON and another for the report,
 // and here the section is a word and the form is a flag.
 
-const queueLong = `queue answers two questions about pull requests, from GitHub and fixed rules:
+// queueNotes are the notes of the queue's help. docs/cli.md describes the command at length.
+const queueNotes = `requested lists what waits on your review, and mine lists your own. With no word, both.
+The organizations come from the setting orgs, or from GITHUB_ORGS. With none, queue stops.
+The setting queue.exclude lists what to leave out on every run, such as author:app/renovate.
+A line that starts with NOTE-PENDING marks an entry whose diff is worth a read.
+Exits 0 when it printed the queue, 1 with one pr-queue: line when it could not, and 2 for wrong arguments.`
 
-  1. Which pull requests in your organizations wait on your review, and did anything change since you last
-     looked at each one?
-  2. Which of your own open pull requests need something from you now?
-
-The word says which: requested, for the first, mine, for the second, or all for both, which is what no word
-means. The first holds every pull request that asks for your review, and also each one that you reviewed or
-commented on without being asked. It reads no diff and judges no change.
-
-The organizations come from the setting orgs, or from GITHUB_ORGS. The list is the boundary of the search and
-has no default: with none, queue stops and says how to set one.
-
-It prints markdown, to show as it is. A line that starts with NOTE-PENDING marks an entry whose diff is worth
-a read. --format json prints the same queue for another program.
-
-It needs gh, logged in with the read:org and repo scopes. It exits 0 when it printed the queue, 1 with one
-line that starts with "pr-queue:" when it could not, and 2 for wrong arguments.`
+const queueExamples = `gadfly queue
+gadfly queue requested --format json
+gadfly queue mine --exclude is:draft`
 
 // queueFormats are the forms that the queue prints in, the default first.
 var queueFormats = []string{"markdown", "json"}
@@ -66,9 +58,10 @@ func newQueue(deps Deps) *cobra.Command {
 	var format string
 	var exclude []string
 	cmd := &cobra.Command{
-		Use:   "queue [requested|mine|all]",
-		Short: "Show the pull requests that wait on you, and your own that need you",
-		Long:  queueLong,
+		Use:     "queue [requested|mine|all]",
+		Short:   "Show the pull requests that wait on you, and your own that need you",
+		Long:    queueNotes,
+		Example: queueExamples,
 		Args: func(_ *cobra.Command, args []string) error {
 			if len(args) > 1 {
 				return usage("queue takes one word, requested, mine or all, and got " + fmt.Sprint(len(args)))
@@ -114,15 +107,15 @@ func newQueue(deps Deps) *cobra.Command {
 			return err
 		}),
 	}
-	cmd.Flags().StringVar(&format, "format", queueFormats[0], "the form to print: markdown, to show as it is, or json, for another program")
-	cmd.Flags().StringArrayVar(&exclude, "exclude", nil, "leave out the pull requests that match a search qualifier, such as author:app/renovate, for this run")
+	cmd.Flags().StringVar(&format, "format", queueFormats[0], "Print markdown to show as it is, or JSON for another program")
+	names(cmd.Flags(), "format", "markdown|json")
+	cmd.Flags().StringArrayVar(&exclude, "exclude", nil, "Leave out the pull requests that match a search qualifier, for this run")
+	names(cmd.Flags(), "exclude", "qualifier")
 	cmd.AddCommand(&cobra.Command{
 		Use:   "preflight",
 		Short: "Check gh's login and the organizations that the queue searches",
-		Long: `preflight checks what the queue needs, and prints one line: who gh is logged in as, which gadfly this is, and
-the organizations that the queue searches, with where that list came from. A queue that looks wrong can then
-be traced to its list.`,
-		Args: cobra.NoArgs,
+		Long:  "Prints who gh is logged in as, this gadfly's version, and the organizations, with where that list came from.",
+		Args:  cobra.NoArgs,
 		RunE: run(func(cmd *cobra.Command, _ []string) error {
 			line, err := queue.Preflight(cmd.Context(), deps.queueEnv())
 			if err != nil {

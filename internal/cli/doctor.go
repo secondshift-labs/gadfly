@@ -15,14 +15,11 @@ func newDoctor(deps Deps) *cobra.Command {
 	)
 	cmd := &cobra.Command{
 		Use:   "doctor",
-		Short: "Check what this machine is missing for gadfly",
-		Long: `doctor checks what this machine is missing for gadfly.
-
-It prints one line for each check: ok, gap, skip or note, the check's id and what it looked for. A gap is followed
-by an "error:" line and a "fix:" line. A check is skipped when the check that it depends on has a gap.
-
-It exits 0 when no check has a gap, 1 when one has, 2 for wrong arguments, and 3 when a program that is present
-fails in a way that its check does not expect.`,
+		Short: "Check what this machine is missing for the skills",
+		Long: `Each line is ok, gap, skip or note, then the check and what it looked for.
+A gap is followed by an error line and a fix line.
+--fix needs a terminal.
+Exits 0 with no gap, 1 with a gap, 2 for wrong arguments, and 3 for a fault.`,
 		Args: cobra.NoArgs,
 		RunE: run(func(cmd *cobra.Command, _ []string) error {
 			env := doctor.Env{Run: deps.Run, Version: deps.version(), PluginVersion: deps.pluginVersion(), Settings: deps.settingsEnv()}
@@ -60,7 +57,8 @@ fails in a way that its check does not expect.`,
 			return nil
 		}),
 	}
-	cmd.Flags().BoolVar(&fix, "fix", false, "install loupe when it is missing, then run the checks; needs a terminal")
-	cmd.Flags().StringVar(&target, "for", "", "run only the checks that one skill needs, or the bot")
+	cmd.Flags().BoolVar(&fix, "fix", false, "Install loupe when it is missing, then run the checks")
+	cmd.Flags().StringVar(&target, "for", "", "Run only the checks that one skill needs, or bot")
+	names(cmd.Flags(), "for", "skill")
 	return cmd
 }

@@ -47,7 +47,7 @@ func TestNoCommandPrintsTheHelp(t *testing.T) {
 	if status != 0 || errOut != "" {
 		t.Errorf("status %d, stderr %q", status, errOut)
 	}
-	for _, want := range []string{"gadfly is the command-line program", "doctor", "--version"} {
+	for _, want := range []string{"The command-line program of the gadfly review skills", "doctor", "--version"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("the help lacks %q:\n%s", want, out)
 		}
