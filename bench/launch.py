@@ -22,7 +22,7 @@ still loads, and each run record lists the plugins that its init event names.
 With `BENCH_IMAGE` set, each call runs in its own container of that image, through
 `docker run --rm --init`. The container sees only the working folder (read-write), the arm's
 plugin folder from `BENCH_PLUGIN_ROOT` (read-only), and the config folder (read-write), each at
-its host path. It gets
+its host path, and the arm's gadfly from `BENCH_GADFLY_BIN` (read-only) at `/usr/local/bin/gadfly`. It gets
 `CLAUDE_CONFIG_DIR` and no other host variable. The credential checks run on the host before the
 container starts, and the settings check also reads the managed settings that the image holds.
 Every path that stops the review also runs `docker kill` on the container, so a canceled
@@ -56,6 +56,8 @@ METERED = {
     "CLAUDE_CODE_CLIENT_KEY", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX",
     "CLAUDE_CODE_USE_FOUNDRY",
 }
+# Where a container finds the arm's gadfly: a folder that is on the image's PATH.
+CONTAINER_GADFLY = "/usr/local/bin/gadfly"
 # The only host variable a container gets. Host paths and tools in the rest of the environment do
 # not exist inside it, and account or editor settings there would make machines differ.
 CONTAINER_ENV = ("CLAUDE_CONFIG_DIR",)
@@ -276,6 +278,26 @@ def container_mounts(req, env):
     return mounts
 
 
+def gadfly_binary(req, env):
+    """The gadfly program for a review, from the folder that BENCH_GADFLY_BIN names, or None.
+
+    A skill's file is a stub that loads its guide from the gadfly on PATH, and the guide MUST be the
+    arm's own. So run.sh builds each arm's gadfly from that arm's plugin folder, and this puts it
+    where the review finds it first. A judge call loads no skill and gets none.
+    """
+    folder = env.get("BENCH_GADFLY_BIN")
+    if not folder or req["command"] != "run":
+        return None
+    binary = Path(folder) / "gadfly"
+    if not binary.is_absolute():
+        raise Refused(f"BENCH_GADFLY_BIN is not absolute: {folder}")
+    if not binary.is_file() or not os.access(binary, os.X_OK):
+        raise Refused(f"BENCH_GADFLY_BIN holds no gadfly program: {folder}")
+    if "," in str(binary):
+        raise Refused(f"{binary} holds a comma, which docker --mount cannot take")
+    return binary
+
+
 def image_managed_settings(image, dest):
     """Copy the image's /etc/claude-code to dest, so the settings check reads what the container loads."""
     out = subprocess.run([docker(), "run", "--rm", "--pull", "never", "--network", "none",
@@ -293,12 +315,15 @@ def image_managed_settings(image, dest):
     return managed
 
 
-def container_command(req, image, name, mounts, args, env):
+def container_command(req, image, name, mounts, args, env, gadfly=None):
     cmd = [docker(), "run", "--rm", "--init", "--pull", "never", "--name", name]
     if req["command"] == "ask":
         cmd.append("-i")
     for path, read_only in mounts:
         cmd += ["--mount", f"type=bind,src={path},dst={path}" + (",readonly" if read_only else "")]
+    if gadfly is not None:
+        # The one mount that is not at its host path: the container's PATH does not hold the host's folder.
+        cmd += ["--mount", f"type=bind,src={gadfly},dst={CONTAINER_GADFLY},readonly"]
     for key in CONTAINER_ENV:
         if key in env:
             cmd += ["-e", f"{key}={env[key]}"]
@@ -362,6 +387,11 @@ def main(argv):
 
 def launch(req):
     image = os.environ.get("BENCH_IMAGE") or None
+    try:
+        gadfly = gadfly_binary(req, os.environ)
+    except Refused as e:
+        print(f"bench/launch.py: refused: {e}", file=sys.stderr)
+        return 2
     if image is None:
         refusal = settings_refusal(os.environ, req["cwd"])
     else:
@@ -394,7 +424,11 @@ def launch(req):
     else:
         container = f"gadfly-bench-{run_id}"
         record.update(image=image, container=container)
-        args = container_command(req, image, container, mounts, claude_args(req, "claude"), os.environ)
+        args = container_command(req, image, container, mounts, claude_args(req, "claude"), os.environ, gadfly)
+    child_env = scrubbed(os.environ)
+    if gadfly is not None and image is None:
+        # On the host the review's shell finds the arm's gadfly before any that is installed.
+        child_env["PATH"] = f"{gadfly.parent}{os.pathsep}{child_env.get('PATH', '')}"
 
     # Each event reaches the run store as it arrives, so bench/quota.py can read the weekly
     # quota while the review runs. The file opens before the review starts, so a store that
@@ -405,7 +439,7 @@ def launch(req):
     # signals stay blocked until the handlers can name the child, and the child unblocks them.
     signal.pthread_sigmask(signal.SIG_BLOCK, STOP_SIGNALS)
     try:
-        proc = subprocess.Popen(args, cwd=req["cwd"], env=scrubbed(os.environ),
+        proc = subprocess.Popen(args, cwd=req["cwd"], env=child_env,
                                 stdin=subprocess.PIPE if ask else subprocess.DEVNULL,
                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
                                 start_new_session=True,

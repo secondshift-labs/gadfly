@@ -36,7 +36,7 @@ if argv[:2] == ["image", "rm"]:
 if argv[:2] == ["image", "inspect"]:
     if argv[-1] != "gadfly-bench:test":
         sys.exit(1)
-    print("sha256:feed")
+    print("arm64" if "{{.Architecture}}" in argv else "sha256:feed")
     sys.exit(0)
 if argv[:1] != ["run"]:
     sys.exit(1)

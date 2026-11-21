@@ -170,6 +170,24 @@ class TestContainerRun(ContainerCase):
         self.assertEqual((record["image"], record["container"]),
                          ("gadfly-bench:test", f"gadfly-bench-{envelope['id']}"))
 
+    def test_the_arms_gadfly_mounts_where_the_image_finds_it(self):
+        folder = self.tmp / "gadfly-bin"
+        folder.mkdir()
+        executable(folder / "gadfly", "#!/bin/sh\n")
+        p = self.launch(BENCH_GADFLY_BIN=str(folder))
+        self.assertEqual(p.returncode, 0, p.stderr)
+        # It is the one mount that is not at its host path: the image's PATH holds /usr/local/bin.
+        self.assertEqual(self.mounts(self.review_call())[3:],
+                         [f"type=bind,src={folder / 'gadfly'},dst=/usr/local/bin/gadfly,readonly"])
+
+    def test_a_folder_with_no_gadfly_refuses_before_a_container_starts(self):
+        folder = self.tmp / "empty-bin"
+        folder.mkdir()
+        p = self.launch(BENCH_GADFLY_BIN=str(folder))
+        self.assertEqual(p.returncode, 2, p.stderr)
+        self.assertIn("holds no gadfly program", p.stderr)
+        self.assertEqual([c for c in self.docker_calls() if c[0] == "run"], [])
+
     def test_folders_mount_at_the_paths_the_settings_name(self):
         # On macOS /var is a link to /private/var. The container has no such link, so every path
         # it is given MUST be the one it is mounted at.

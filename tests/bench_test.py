@@ -610,7 +610,8 @@ if __name__ == "__main__":
                               "judge_key_seen": "JUDGE_ANTHROPIC_API_KEY" in os.environ,
                               "registry_keys": sorted(registry), "entry_keys": sorted(entry),
                               "image": os.environ.get("BENCH_IMAGE"),
-                              "plugin_root": os.environ.get("BENCH_PLUGIN_ROOT")}) + "\\n")
+                              "plugin_root": os.environ.get("BENCH_PLUGIN_ROOT"),
+                              "gadfly_bin": os.environ.get("BENCH_GADFLY_BIN")}) + "\\n")
     if os.environ.get("STUB_LOCK_PROBE"):
         # A fresh open file takes its own lock, so it conflicts with the gate's shared one.
         import fcntl
@@ -642,6 +643,29 @@ if __name__ == "__main__":
 """
 
 
+# A stand-in for go. It records how it was called, and writes a file where the build would write gadfly.
+STUB_GO = """#!/usr/bin/env python3
+import json, os, sys
+with open(os.environ["STUB_GO_LOG"], "a") as log:
+    log.write(json.dumps({"argv": sys.argv[1:], "cwd": os.getcwd(), "cgo": os.environ.get("CGO_ENABLED"),
+                          "goos": os.environ.get("GOOS"), "goarch": os.environ.get("GOARCH")}) + "\\n")
+if os.environ.get("STUB_GO_FAIL"):
+    sys.exit(1)
+out = sys.argv[sys.argv.index("-o") + 1]
+open(out, "w").write("#!/bin/sh\\n")
+os.chmod(out, 0o755)
+"""
+
+# A stand-in for skill_call.py. It records how it was called, and can refuse every proof, or the proof of the guide.
+STUB_SKILL_CALL = """
+import json, os, sys
+with open(os.environ["STUB_SKILL_LOG"], "a") as log:
+    log.write(json.dumps(sys.argv[1:]) + "\\n")
+if os.environ.get("STUB_SKILL_FAIL"):
+    sys.exit(1)
+sys.exit(1 if "--guide-line" in sys.argv and os.environ.get("STUB_GUIDE_FAIL") else 0)
+"""
+
 # A stand-in for crb_judge.py that records how run.sh called it.
 STUB_JUDGE = """
 import json, os, sys
@@ -662,7 +686,7 @@ class TestArmSelection(unittest.TestCase):
 
     shell = None
 
-    def _run(self, seed_settings=None, expect_ok=True, rerun_label=None, args=(), subjects=None,
+    def _run(self, seed_settings=None, expect_ok=True, rerun_label=None, args=(), subjects=None, guides=False,
              logged_out=(), prepared=True, agents=None, release_tag=True, first_arms=None,
              first_verdict="RERUN", first_runs_from=None, **env):
         self.base_id = None
@@ -705,10 +729,11 @@ class TestArmSelection(unittest.TestCase):
         if subjects is not None:
             subjects(registry)
         (repo / "bench" / "subjects.json").write_text(json.dumps(registry))
-        (repo / "bench" / "skill_call.py").write_text(
-            "import json, os, sys\n"
-            "open(os.environ['STUB_SKILL_LOG'], 'a').write(json.dumps(sys.argv[1:]) + '\\n')\n"
-            "sys.exit(1 if os.environ.get('STUB_SKILL_FAIL') else 0)\n")
+        if guides:
+            # A plugin whose skills are stubs keeps their guides here, and the bench gives such an arm a gadfly.
+            (repo / "skill-guides").mkdir()
+            (repo / "skill-guides" / "gadfly-review-local.md").write_text("# a guide\n")
+        (repo / "bench" / "skill_call.py").write_text(STUB_SKILL_CALL)
         (repo / "bench" / "export.py").write_text(
             "import json, os, sys\n"
             "open(os.environ['STUB_EXPORT_LOG'], 'w').write(json.dumps(sys.argv[1:]))\n")
@@ -760,9 +785,12 @@ class TestArmSelection(unittest.TestCase):
                 (first.parent / "results-row.json").write_text(json.dumps(
                     {"verdict": first_verdict,
                      "arms": {"baseline": {"subject": base}, "candidate": {"subject": cand}}}))
+        (tmp / "go").write_text(STUB_GO)
+        (tmp / "go").chmod(0o755)
         # A run store or launcher exported in the shell would take the stand-in runs.
         clean = {k: v for k, v in os.environ.items() if not k.startswith(("BENCH_", "GADFLY_BENCH_"))}
         clean.update({"BENCH_DIR": str(bench), "BENCH_HOST": "1", "XDG_STATE_HOME": str(tmp / "state"),
+                      "BENCH_GO": str(tmp / "go"), "STUB_GO_LOG": str(tmp / "go.jsonl"),
                       "BASELINE_CONFIG_DIR": str(tmp / "base-cfg"),
                       "CANDIDATE_CONFIG_DIR": str(tmp / "cand-cfg"),
                       "JUDGE_CONFIG_DIR": str(tmp / "judge-cfg"),
@@ -953,6 +981,101 @@ class TestArmSelection(unittest.TestCase):
         self.assertEqual(self.result.returncode, 1, self.result.stderr)
         self.assertIn("primary Claude config folder", self.result.stderr)
         self.assertEqual(arms, [])
+
+    def gadfly_sha(self):
+        return subprocess.run(["git", "-C", str(self.tmp / "gadfly"), "rev-parse", "--short=12", "HEAD"],
+                              capture_output=True, text=True, check=True).stdout.strip()
+
+    def builds(self):
+        log = self.tmp / "go.jsonl"
+        return [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
+
+    def skill_calls(self):
+        log = self.tmp / "skill.jsonl"
+        return [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
+
+    def test_an_arm_with_an_older_plugin_gets_no_gadfly(self):
+        # The copy's plugin has no skill-guides folder, as a release before the stubs has none.
+        _, calls = self._run()
+        self.assertEqual(self.builds(), [])
+        self.assertTrue(calls)
+        for call in calls:
+            self.assertFalse(call["gadfly_bin"], call)
+        for call in self.skill_calls():
+            self.assertNotIn("--guide-line", call)
+
+    def test_each_arm_with_stubs_gets_the_gadfly_of_its_own_plugin_folder(self):
+        _, calls = self._run(guides=True)
+        head, benched = self.gadfly_sha(), self.benched[:12]
+        state = self.tmp / "state" / "gadfly-bench"
+        # The candidate's is built from the checkout, and the baseline's from the export of the commit that was
+        # benchmarked. Each gadfly is named for the commit of its own plugin folder.
+        sha_of = {str((self.tmp / "gadfly").resolve()): head, str((state / "rev-src" / benched).resolve()): benched}
+        builds = self.builds()
+        # The full run starts with a dry run, which is this script again, so each arm is built more than once.
+        self.assertTrue(builds)
+        roots = set()
+        for build in builds:
+            root = build.pop("cwd")
+            self.assertIn(root, sha_of)
+            roots.add(root)
+            sha = sha_of[root]
+            self.assertEqual(build, {
+                "argv": ["build", "-ldflags",
+                         f"-X github.com/secondshift-labs/gadfly/internal/cli.version=bench-{sha}",
+                         "-o", str(state / "bin" / f"bench-{sha}" / "gadfly"), "./cmd/gadfly"],
+                "cgo": "0", "goos": None, "goarch": None})
+        self.assertEqual(roots, set(sha_of))
+        for sha in (head, benched):
+            self.assertTrue((state / "bin" / f"bench-{sha}" / "gadfly").is_file())
+        # The launcher gets the folder of the arm's own gadfly for every review.
+        self.assertTrue(calls)
+        for call in calls:
+            sha = benched if call["subject"].startswith(self.base_id) else head
+            self.assertEqual(call["gadfly_bin"], str(state / "bin" / f"bench-{sha}"), call)
+        # A headless run denies what needs approval, so the command that loads the guide is allowed.
+        allow = json.loads((self.tmp / "cand-cfg" / "settings.json").read_text())["permissions"]["allow"]
+        self.assertIn("Bash(gadfly skills get gadfly-review-local)", allow)
+        self.assertIn(f"Bash(python3 {self.tmp / 'gadfly'}/core/scripts/route.py:*)", allow)
+
+    def test_the_dry_run_asks_each_arm_for_the_guide_of_its_own_gadfly(self):
+        self._run(guides=True)
+        asked = [c[c.index("--guide-line") + 1] for c in self.skill_calls() if "--guide-line" in c]
+        # One question for each arm of the dry run: the baseline's gadfly is of the commit that was benchmarked,
+        # and the candidate's is of the checkout.
+        line = "<!-- end of the guide gadfly-review-local, from gadfly bench-%s -->"
+        self.assertEqual(asked, [line % self.benched[:12], line % self.gadfly_sha()])
+
+    def test_an_arm_that_read_another_guide_fails_the_dry_run(self):
+        arms, _ = self._run(expect_ok=False, guides=True, args=("--dry-run",), BENCH_ARMS="candidate",
+                            STUB_GUIDE_FAIL="1")
+        self.assertEqual(self.result.returncode, 1, self.result.stderr)
+        self.assertIn("did not read its guide from the gadfly that this run built", self.result.stderr)
+        # The run is set aside, so that no later run takes it for a run of this commit's skill.
+        stored = sorted(p.name.split(".rejected-")[0] + (" (set aside)" if ".rejected-" in p.name else "")
+                        for p in (self.bench / "evals" / ".workspace" / "variance").glob("*/*/delegated/*"))
+        self.assertEqual(stored, ["run-1.md (set aside)"])
+        self.assertIn("was set aside", self.result.stderr)
+
+    def test_a_gadfly_that_does_not_build_starts_no_review(self):
+        _, calls = self._run(expect_ok=False, guides=True, STUB_GO_FAIL="1")
+        self.assertEqual(self.result.returncode, 1, self.result.stderr)
+        self.assertIn("could not build gadfly", self.result.stderr)
+        self.assertEqual(calls, [])
+
+    @NEEDS_THE_IMAGE_USER
+    def test_a_run_in_an_image_builds_gadfly_for_the_images_linux(self):
+        _, calls = self._run(guides=True, BENCH_ARMS="candidate", BENCH_IMAGE="gadfly-bench:test",
+                             GADFLY_BENCH_DOCKER=self.fake_docker())
+        bin_dir = self.tmp / "state" / "gadfly-bench" / "bin" / f"bench-{self.gadfly_sha()}-linux-arm64"
+        builds = self.builds()
+        self.assertTrue(builds)
+        for build in builds:
+            self.assertEqual((build["goos"], build["goarch"], build["argv"][-2]),
+                             ("linux", "arm64", str(bin_dir / "gadfly")), build)
+        self.assertTrue(calls)
+        for call in calls:
+            self.assertEqual(call["gadfly_bin"], str(bin_dir), call)
 
     def test_both_arms_run_by_default(self):
         arms, _ = self._run()
