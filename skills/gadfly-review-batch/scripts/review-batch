@@ -83,10 +83,9 @@ const CLOSE_LOG = join(STATE_DIR, 'close-session.log');
 const CLOSE_GRACE_S = envSeconds('REVIEW_BATCH_CLOSE_GRACE_S', 60);
 const CLOSE_DEADLINE_S = envSeconds('REVIEW_BATCH_CLOSE_DEADLINE_S', 1800);
 const CLOSE_POLL_S = 5;
-// gadfly-review-pr's floor, not this script's: its Step 3.6 reads the last
-// published round back with `show --previous`, which reaches GitHub from
-// 0.12.0. The `list` and `show` reads here need less.
-const LOUPE_MIN_MINOR = 12;
+// gadfly's one floor for loupe, which gadfly-review-pr and `gadfly doctor`
+// state too. The `list` and `show` reads here need less.
+const LOUPE_MIN_MINOR = 26;
 const LOUPE_MIN = `0.${LOUPE_MIN_MINOR}.0`;
 const OPEN_PR_LIMIT = 1000;
 
