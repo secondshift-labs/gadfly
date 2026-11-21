@@ -186,7 +186,7 @@ def join_runs(bench_dir: Path, runs_dir: Path, subjects: list[str], case_ids: li
                     if entry is not None:
                         summary = usage.summarize(entry[2])
                         info.update(cost=summary["api_equiv_cost_usd"], version=summary["claude_code_version"],
-                                    by_model=summary["by_model"])
+                                    by_model=summary["by_model"], image=entry[3] or "host")
                         if info["cost"] is None:
                             info["reason"] = "no-cost-in-events"
                     elif first is not None and written < first:
@@ -229,7 +229,8 @@ def arm_cost(joined: dict, subject: str, case_ids: list[str]) -> dict:
                     t[k] = None if t[k] is None or u.get(k) is None else t[k] + u[k]
         if any(v is None for t in tokens.values() for v in t.values()):
             tokens = None
-    out = {"versions": versions, "tokens_by_model": tokens, "unknown": len(unknown), "runs": len(infos)}
+    out = {"versions": versions, "tokens_by_model": tokens, "unknown": len(unknown), "runs": len(infos),
+           "images": sorted({i["image"] for i in infos if "image" in i})}
     if tokens is None:
         out["tokens_by_model_reason"] = "token-counts-unknown"
     if unknown:
@@ -259,7 +260,7 @@ def arm_row(subject: str, run_f1s, cost: dict, scores: dict | None) -> dict:
     m = MODEL_SUFFIX.search(subject)
     row = {"subject": subject, "model": f"{m.group(1)}/{m.group(2)}" if m else None,
            "prompt": "team" if subject.endswith("_team") else "single", "versions": cost["versions"],
-           "tokens_by_model": cost["tokens_by_model"], "cost": cost["cost"]}
+           "tokens_by_model": cost["tokens_by_model"], "cost": cost["cost"], "images": cost["images"]}
     for key in ("tokens_by_model_reason", "cost_reason"):
         if key in cost:
             row[key] = cost[key]
@@ -314,12 +315,16 @@ def write_row(args, eval_dir: Path, case_ids, cases, joined, baseline, candidate
            "image_id": args.image_id, "gadfly_commit": args.gadfly_commit}
     if args.image_id is None:
         row["image_id_reason"] = "host-run"
+    elif any("host" in fields[arm].get("images", ()) for arm in ("baseline_arm", "candidate_arm")):
+        # A stored host run that the join picked did not run in the image this call names.
+        row["image_id"], row["image_id_reason"] = None, "includes-host-runs"
     if args.gadfly_commit is None:
         row["gadfly_commit_reason"] = "not-given"
     for key in ("threshold", "delta_f1", "delta_cost"):
         row[key] = fields.pop(key, None)
+        reason = fields.pop(f"{key}_reason", "incomplete")
         if row[key] is None:
-            row[f"{key}_reason"] = fields.pop(f"{key}_reason", "incomplete")
+            row[f"{key}_reason"] = reason
     row["lost_findings"] = fields.pop("lost_findings", [])
     row["arms"] = {"baseline": fields.pop("baseline_arm"), "candidate": fields.pop("candidate_arm")}
     row["cases"] = {c: {"baseline": b, "candidate": case_rows(cases, case_ids, candidate, joined)[c]}
@@ -467,7 +472,7 @@ def main() -> int:
         print("It fails only if those runs miss the finding too. From the gadfly checkout at the")
         print("same commit, with the same BENCH_MODEL and BENCH_PROMPT as the first run:")
         print(f"  printf '%s\\n' {names} > /tmp/rerun-cases.txt")
-        print(f"  BENCH_ARMS=candidate BENCH_CASES=/tmp/rerun-cases.txt BENCH_RERUN={label} bench/run.sh --judge")
+        print(f"  BENCH_ARMS=candidate BENCH_CASES=/tmp/rerun-cases.txt BENCH_RERUN={label} mise run bench --judge")
         print("=" * 60)
         write_row(*row_args, "RERUN", threshold=threshold, delta_f1=delta_f1, delta_cost=delta_cost,
                   delta_cost_reason="cost-unknown", lost_findings=lost, **arms)

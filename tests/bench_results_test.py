@@ -122,6 +122,15 @@ class TestRecord(ResultsCase):
         self.assertEqual(p.returncode, 2, p.stderr)
         self.assertIn("image_id is null without image_id_reason", p.stderr)
 
+    def test_a_nested_null_needs_its_reason(self):
+        r = row()
+        del r["arms"]["candidate"]["cost_reason"]
+        f = self.tmp / "row.json"
+        f.write_text(json.dumps(r))
+        p = self.results("record", str(f))
+        self.assertEqual(p.returncode, 2, p.stderr)
+        self.assertIn("arms.candidate.cost is null without cost_reason", p.stderr)
+
     def test_a_wrong_schema_is_refused(self):
         f = self.tmp / "row.json"
         f.write_text(json.dumps(row(schema=2)))
