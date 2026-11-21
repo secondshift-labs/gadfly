@@ -19,8 +19,9 @@ const MinVersion = "0.26.0"
 // Dev is the version that a loupe built from source reports. It carries no number to compare.
 const Dev = "dev"
 
-// Repo is where loupe's releases are.
-const Repo = "secondshift-labs/loupe"
+// Repo is where loupe's releases are. It names the host, so that gh does not take the repository from another
+// host that the user is logged in to, or that GH_HOST names.
+const Repo = "github.com/secondshift-labs/loupe"
 
 // The names that mise knows loupe by. The second is the one from before the repository moved.
 const (
@@ -97,7 +98,8 @@ func numbers(version string) ([3]int, error) {
 // Managed reports whether another tool installed the loupe on PATH, with the path that it resolved and the
 // command of that tool that updates loupe. The rule is loupe's own, from its self-update at v0.26.0: mise keeps
 // each version in its own folder and links the active one, so an installer would act on a copy that mise does
-// not manage. MISE_DATA_DIR moves mise's root, so the tool's own folder name is checked too.
+// not manage. MISE_DATA_DIR moves mise's root, so the tool's own folder name is checked too. A mise shim is
+// one more case, which loupe's rule does not need.
 func (c Client) Managed() (managed bool, path, command string, err error) {
 	found, err := c.Run.LookPath("loupe")
 	if err != nil {
@@ -112,7 +114,10 @@ func (c Client) Managed() (managed bool, path, command string, err error) {
 		return false, "", "", fmt.Errorf("resolve %s: %w", found, err)
 	}
 	old := strings.Contains(path, "-eriksaulnier-loupe/")
-	if !strings.Contains(path, "/mise/installs/") && !strings.Contains(path, "-secondshift-labs-loupe/") && !old {
+	// loupe's rule reads the path of the running loupe. This one reads the entry on PATH, which for a tool that
+	// mise runs through a shim is a link to mise itself.
+	shim := filepath.Base(path) == "mise"
+	if !strings.Contains(path, "/mise/installs/") && !strings.Contains(path, "-secondshift-labs-loupe/") && !old && !shim {
 		return false, path, "", nil
 	}
 	if old {

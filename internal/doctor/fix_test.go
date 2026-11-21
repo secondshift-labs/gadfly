@@ -74,7 +74,7 @@ func TestFixInstallsAMissingLoupe(t *testing.T) {
 		t.Errorf("out = %q", out)
 	}
 	calls := d.Calls("gh")
-	if len(calls) != 1 || strings.Join(calls[0][:4], " ") != "release download --repo secondshift-labs/loupe" {
+	if len(calls) != 1 || strings.Join(calls[0][:4], " ") != "release download --repo github.com/secondshift-labs/loupe" {
 		t.Errorf("gh calls = %q", calls)
 	}
 	if got := strings.Join(calls[0][6:], " "); got != "--clobber --pattern install.sh --pattern checksums.txt" {

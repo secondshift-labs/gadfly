@@ -11,7 +11,7 @@ This package holds the commands of the `gadfly` binary, built with cobra. [root.
 - **Error lines.** A failure prints `error: <message>` on stderr, and `fix: <command>` after it when the error carries a fix. An error with no message prints nothing, because the command has already printed what it found. [errors.go:report]
 - **`gadfly --version`** prints `gadfly <version>`. The version is the package variable `version`, which the build sets and which is `dev` otherwise. `pluginVersion` holds the plugin's version at build time. `Deps.Version` and `Deps.PluginVersion` replace both in a test. [root.go:version] [root.go:pluginVersion] [root.go:newRoot]
 - **`gadfly` with no command** prints the help and exits 0. A first word that names no command, an unknown flag and a stray argument each exit 2. [root.go:newRoot]
-- **`gadfly doctor [--fix] [--for <name>]`** runs the checks of [doctor](../doctor/EGM.md) and prints its lines on stdout. It exits 0 with no gap and 1 with one. `--for` keeps one skill's checks, or the bot's, and any other name exits 2 before anything else runs. `--fix` first runs `doctor.Fix`, whose refusal exits 1 with its two lines. A fault exits 3. [doctor.go:newDoctor]
+- **`gadfly doctor [--fix] [--for <name>]`** runs the checks of [doctor](../doctor/EGM.md) and prints its lines on stdout. It exits 0 with no gap and 1 with one. `--for` keeps one skill's checks, or the bot's, and any other name exits 2 before anything else runs. `--fix` first runs `doctor.Fix`, whose refusal exits 1 with its two lines. A fault exits 3, from `Fix` or from a check, and keeps its `fix:` line. [doctor.go:newDoctor]
 - `docs/cli.md` is the guide for these commands. It holds the same example of `doctor`'s output as `doctorExample` in the tests.
 
 ## Invariants
@@ -21,7 +21,7 @@ This package holds the commands of the `gadfly` binary, built with cobra. [root.
 - cobra prints no error and no usage text of its own. `SilenceErrors` and `SilenceUsage` are set on the root. [root.go:newRoot]
 - The root has no `Args` rule. With none, cobra refuses a first word that names no command; with one, it would print the help and exit 0. [root.go:newRoot]
 - A command reads the process only through `Deps`: the streams, the runner and the terminal test. [root.go:Deps]
-- The plugin's text MUST NOT name a command or a flag that the binary lacks. `plugin_test.go` reads each `skills/*/SKILL.md`, each file in `core/references` and each `harnesses/*/runtime.md` for code that starts with `gadfly `. [plugin_test.go:checkCommandText]
+- The plugin's text MUST NOT name a command or a flag that the binary lacks. `plugin_test.go` reads each `skills/*/SKILL.md`, each skill's `references/*.md`, each file in `core/references`, each agent contract and each `harnesses/*/runtime.md` for code that starts with `gadfly `. [plugin_test.go:checkCommandText]
 
 ## Side Effects
 

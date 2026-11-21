@@ -104,6 +104,9 @@ func TestManaged(t *testing.T) {
 		{"/home/u/.local/share/mise/installs/github-secondshift-labs-loupe/0.26.0/loupe", true, "mise use -g github:secondshift-labs/loupe@latest"},
 		{"/data/tools/github-secondshift-labs-loupe/0.26.0/loupe", true, "mise use -g github:secondshift-labs/loupe@latest"},
 		{"/data/tools/github-eriksaulnier-loupe/0.5.0/loupe", true, "mise unuse -g github:eriksaulnier/loupe, then mise use -g github:secondshift-labs/loupe@latest"},
+		// A mise shim is a link to mise itself.
+		{"/home/u/.local/bin/mise", true, "mise use -g github:secondshift-labs/loupe@latest"},
+		{"/home/u/.local/bin/promise", false, ""},
 	} {
 		cl := Client{Run: proc.OS{}, EvalSymlinks: func(string) (string, error) { return c.resolved, nil }}
 		managed, path, command, err := cl.Managed()

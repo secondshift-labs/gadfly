@@ -11,12 +11,13 @@ This package holds gadfly's calls to the `loupe` command, loupe's minimum versio
 - `Version(ctx)` runs `loupe --version --json` and returns the `loupeVersion` of the answer: three numbers, or `dev` for a loupe built from source. [loupe.go:Version] [loupe.go:Dev]
 - `AtLeast(version, min)` reports whether a version is the minimum or later. `dev` always is. A version that does not start with three numbers is an error. A leading `v` and anything after the third number are ignored. [loupe.go:AtLeast]
 - `Managed()` reports whether another tool installed the loupe on `PATH`. It returns the path that the program resolves to through its links, and the command of that tool that updates loupe. [loupe.go:Managed]
-- `Repo` is `secondshift-labs/loupe`, where loupe's releases are. [loupe.go:Repo]
+- `Repo` is `github.com/secondshift-labs/loupe`, where loupe's releases are. It names the host, so that `gh` does not take the repository from another host that the user is logged in to or that `GH_HOST` names. [loupe.go:Repo]
 
 ## Invariants
 
 - `Version` reads the output whatever the exit status was, as the batch script does. A loupe that runs and names no version is an error: a stale entry on `PATH` ahead of the real one crashes or prints nothing. A missing loupe gives an error that wraps `proc.ErrNotFound`. [loupe.go:Version]
 - The rule of `Managed` is loupe's own, from its self-update at `v0.26.0`. A loupe is managed when its resolved path holds `/mise/installs/`, or the folder name `-secondshift-labs-loupe/`, or the older `-eriksaulnier-loupe/`. The folder names are checked because `MISE_DATA_DIR` moves mise's root. A change to loupe's rule needs the same change here. [loupe.go:Managed]
+- `Managed` adds one case to loupe's rule. loupe reads the path of the running program, and `Managed` reads the entry on `PATH`. For a tool that mise runs through a shim, that entry is a link to mise itself, so a resolved file named `mise` counts as managed. [loupe.go:Managed]
 
 ## Side Effects
 

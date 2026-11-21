@@ -3,6 +3,7 @@
 package doctor
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -205,6 +206,11 @@ func probeOrca(_ context.Context, env Env) (Result, error) {
 
 func probeOrcaRuntime(ctx context.Context, env Env) (Result, error) {
 	status, err := orca.Client{Run: env.Run}.Status(ctx)
+	// Orca refuses the call while its runtime is not ready, which is the gap that this row exists to show.
+	var refusal *orca.Refusal
+	if errors.As(err, &refusal) {
+		return Result{Outcome: Gap, Error: "Orca's runtime did not answer: " + refusal.Message, Fix: "orca open"}, nil
+	}
 	if err != nil {
 		return Result{}, &Fault{Msg: err.Error()}
 	}
@@ -290,16 +296,20 @@ func probePluginVersion(ctx context.Context, env Env) (Result, error) {
 	return Result{Outcome: OK, Detail: strings.Join(at, ", ")}, nil
 }
 
+// claudePluginVersion reads the version of the plugin that the user installed for every project. Claude Code
+// also lists a plugin once for each project that has it, and such an entry depends on a folder, which is not
+// this check's to read.
 func claudePluginVersion(stdout []byte) (string, error) {
 	var plugins []struct {
 		ID      string `json:"id"`
 		Version string `json:"version"`
+		Scope   string `json:"scope"`
 	}
 	if err := json.Unmarshal(stdout, &plugins); err != nil {
 		return "", fmt.Errorf("printed no JSON list: %w", err)
 	}
 	for _, p := range plugins {
-		if p.ID == PluginID {
+		if p.ID == PluginID && (p.Scope == "" || p.Scope == "user") {
 			return p.Version, nil
 		}
 	}
@@ -327,8 +337,10 @@ func codexPluginVersion(stdout []byte) (string, error) {
 var piSource = regexp.MustCompile(`secondshift-labs/gadfly(?:\.git)?@v?(\d+\.\d+\.\d+)\b`)
 
 // piPluginVersion reads the tag from the source that `pi list` prints for the package. A package that was
-// installed from a folder names no tag, and counts as not there.
+// installed from a folder names no tag, and counts as not there. The packages of the working folder's project
+// come after the user's own, under their own heading, and are left out, as loupe's installer leaves them out.
 func piPluginVersion(stdout []byte) (string, error) {
+	stdout, _, _ = bytes.Cut(stdout, []byte("Project packages:"))
 	if m := piSource.FindSubmatch(stdout); m != nil {
 		return string(m[1]), nil
 	}
