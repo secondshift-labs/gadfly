@@ -28,7 +28,9 @@ def rate_event(utilization, resets_at=FUTURE):
 
 class QuotaCase(unittest.TestCase):
     def setUp(self):
-        self.runs = Path(tempfile.mkdtemp())
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.runs = Path(tmp.name)
 
     def events(self, name, *items, age=0):
         path = self.runs / f"{name}.events.jsonl"
@@ -91,7 +93,9 @@ class TestCheck(QuotaCase):
 
 class TestMissing(unittest.TestCase):
     def setUp(self):
-        self.bench = Path(tempfile.mkdtemp())
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.bench = Path(tmp.name)
         harness = self.bench / "evals" / "harness"
         harness.mkdir(parents=True)
         # The real harness counts a run as done by its own rule. This stand-in counts a .json file.
