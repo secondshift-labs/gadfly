@@ -20,9 +20,9 @@ for answers, so a fallback model can never score a run. A plugin that the enviro
 still loads, and each run record lists the plugins that its init event names.
 
 With `BENCH_IMAGE` set, each call runs in its own container of that image, through
-`docker run --rm --init`. The container sees only the working folder (read-write), the plugin
-checkouts that the config folder's settings name in `permissions.additionalDirectories`
-(read-only), and the config folder (read-write), each at its host path. It gets
+`docker run --rm --init`. The container sees only the working folder (read-write), the arm's
+plugin folder from `BENCH_PLUGIN_ROOT` (read-only), and the config folder (read-write), each at
+its host path. It gets
 `CLAUDE_CONFIG_DIR` and no other host variable. The credential checks run on the host before the
 container starts, and the settings check also reads the managed settings that the image holds.
 Every path that stops the review also runs `docker kill` on the container, so a canceled
@@ -217,13 +217,23 @@ def container_mounts(req, env):
         raise Refused("container mode needs CLAUDE_CONFIG_DIR, the config folder for this call")
     config = Path(config)
     plugins = []
-    settings = config / "settings.json"
-    if req["command"] == "run" and settings.is_file():
-        try:
-            data = json.loads(settings.read_text())
-        except json.JSONDecodeError as e:
-            raise Refused(f"{settings}: unreadable settings: {e}") from e
-        plugins = [Path(d) for d in (data.get("permissions") or {}).get("additionalDirectories") or []]
+    # The plugin folder comes from BENCH_PLUGIN_ROOT, which run.sh sets per arm, and never from the settings:
+    # a review can write its config folder, so its settings could otherwise mount any host folder next time.
+    if req["command"] == "run":
+        root = env.get("BENCH_PLUGIN_ROOT")
+        plugins = [Path(root)] if root else []
+        settings = config / "settings.json"
+        named = []
+        if settings.is_file():
+            try:
+                data = json.loads(settings.read_text())
+            except json.JSONDecodeError as e:
+                raise Refused(f"{settings}: unreadable settings: {e}") from e
+            named = [Path(d) for d in (data.get("permissions") or {}).get("additionalDirectories") or []]
+        for d in named:
+            if d not in plugins:
+                raise Refused(f"{settings} names {d}, which is not this arm's plugin folder "
+                              f"(BENCH_PLUGIN_ROOT={root or ''}); bench/config.py writes it whole")
     mounts = [(req["cwd"], False), *[(d, True) for d in plugins], (config, False)]
     for path, _ in mounts:
         if not path.is_absolute():

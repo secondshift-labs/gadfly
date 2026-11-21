@@ -116,7 +116,8 @@ class ContainerCase(unittest.TestCase):
     def env(self, **extra):
         return {"PATH": os.environ["PATH"], "HOME": str(self.tmp), "BENCH_IMAGE": "gadfly-bench:test",
                 "GADFLY_BENCH_DOCKER": str(self.docker), "GADFLY_BENCH_RUNS": str(self.tmp / "runs"),
-                "CLAUDE_CONFIG_DIR": str(self.config), "DOCKER_LOG": str(self.docker_log),
+                "CLAUDE_CONFIG_DIR": str(self.config), "BENCH_PLUGIN_ROOT": str(self.plugin),
+                "DOCKER_LOG": str(self.docker_log),
                 "DOCKER_STATE": str(self.state), "STUB_CLAUDE": str(self.stub), "STUB_LOG": str(self.stub_log),
                 "STUB_EVENTS": events(INIT, RESULT), "HOST_ONLY": "1", **extra}
 
@@ -171,7 +172,7 @@ class TestContainerRun(ContainerCase):
         linked_cfg, linked_plugin = self.tmp / "links" / "cfg", self.tmp / "links" / "gadfly"
         (self.config / "settings.json").write_text(json.dumps(
             {"permissions": {"additionalDirectories": [str(linked_plugin)]}}))
-        p = self.launch(CLAUDE_CONFIG_DIR=str(linked_cfg))
+        p = self.launch(CLAUDE_CONFIG_DIR=str(linked_cfg), BENCH_PLUGIN_ROOT=str(linked_plugin))
         self.assertEqual(p.returncode, 0, p.stderr)
         call = self.review_call()
         self.assertEqual(self.mounts(call)[1:], [
@@ -181,9 +182,31 @@ class TestContainerRun(ContainerCase):
 
     def test_a_relative_plugin_folder_refuses(self):
         (self.config / "settings.json").write_text(json.dumps({"permissions": {"additionalDirectories": ["gadfly"]}}))
-        p = self.launch()
+        p = self.launch(BENCH_PLUGIN_ROOT="gadfly")
         self.assertEqual(p.returncode, 2, p.stderr)
         self.assertIn("is not absolute", p.stderr)
+
+    def test_settings_that_name_another_folder_refuse(self):
+        # The config folder is writable from inside the container, so its settings cannot pick a mount.
+        for named, root in (([str(self.plugin), str(self.tmp)], str(self.plugin)), ([str(self.plugin)], None)):
+            with self.subTest(named=named, root=root):
+                (self.config / "settings.json").write_text(json.dumps({"permissions": {"additionalDirectories": named}}))
+                env = self.env()
+                if root is None:
+                    del env["BENCH_PLUGIN_ROOT"]
+                else:
+                    env["BENCH_PLUGIN_ROOT"] = root
+                p = subprocess.run([sys.executable, str(LAUNCH), *self.argv()], env=env, capture_output=True,
+                                   text=True, timeout=60)
+                self.assertEqual(p.returncode, 2, p.stderr)
+                self.assertIn("not this arm's plugin folder", p.stderr)
+        self.assertEqual(self.docker_calls(), [])
+
+    def test_the_mount_comes_from_the_launcher_environment_not_the_settings(self):
+        (self.config / "settings.json").write_text("{}")
+        p = self.launch()
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertIn(f"type=bind,src={self.plugin},dst={self.plugin},readonly", self.mounts(self.review_call()))
 
     def test_only_the_config_folder_variable_crosses(self):
         p = self.launch(ANTHROPIC_API_KEY="not-a-real-key", CLAUDE_CODE_ENTRYPOINT="cli")

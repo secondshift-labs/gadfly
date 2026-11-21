@@ -105,6 +105,7 @@ class ContainerDockerTest(unittest.TestCase):
 
     def env(self, **extra):
         return {**os.environ, "BENCH_IMAGE": TEST_IMAGE, "CLAUDE_CONFIG_DIR": str(self.config),
+                "BENCH_PLUGIN_ROOT": str(self.plugin),
                 "GADFLY_BENCH_RUNS": str(self.tmp / "runs"), "HOST_ONLY": "1", **extra}
 
     def argv(self, prompt, timeout):
