@@ -674,8 +674,13 @@ print("\n".join(k.rsplit("#", 1)[1] for k in keys))
     else
         SCORE_ARGS=(--eval-dir "${eval_dir}" --cases "${CASES_FILE}")
     fi
-    SCORE_ARGS+=(--bench-dir "${BENCH_DIR}" --baseline-id "${BASELINE_ID}" --candidate-id "${CANDIDATE_ID}")
+    SCORE_ARGS+=(--bench-dir "${BENCH_DIR}" --baseline-id "${BASELINE_ID}" --candidate-id "${CANDIDATE_ID}"
+                 --runs-dir "${GADFLY_BENCH_RUNS}" --gadfly-commit "$(git -C "${GADFLY_DIR}" rev-parse HEAD)"
+                 --json-out "${LABEL_DIR}/results-row.json")
 }
+LABEL_DIR="${BENCH_DIR}/evals/.workspace/crb-run/${RUN_LABEL}"
+# The ledger row is recorded from main in its own commit, because run.sh refuses a dirty tree.
+RECORD_CMD="python3 ${SCRIPT_DIR}/results.py record ${LABEL_DIR}"
 # crb_judge.py names its output folder <model>-batched-<transport>.
 JUDGE_SLUG="${JUDGE_MODEL}-batched-cli"
 EVAL_DIR="${BENCH_DIR}/evals/.workspace/crb-run/${RUN_LABEL}/results/${JUDGE_SLUG}"
@@ -691,6 +696,8 @@ if [[ -z "${RUN_JUDGE:-}" ]]; then
     echo "  cd ${BENCH_DIR} && $(printf '%q ' "${JUDGE_ENV[@]}" "${JUDGE_CMD[@]}")" >&2
     echo "Then score it:" >&2
     echo "  python3 ${SCRIPT_DIR}/pass_rule.py ${SCORE_ARGS[*]}" >&2
+    echo "Then, on main, record it in the ledger:" >&2
+    echo "  ${RECORD_CMD}" >&2
     exit 0
 fi
 echo "=== JUDGE ===" >&2
@@ -698,4 +705,10 @@ echo "Command: $(printf '%q ' "${JUDGE_ENV[@]}" "${JUDGE_CMD[@]}")" >&2
 (cd "${BENCH_DIR}" && env "${JUDGE_ENV[@]}" "${JUDGE_CMD[@]}")
 
 echo "=== SCORE ===" >&2
-python3 "${SCRIPT_DIR}/pass_rule.py" "${SCORE_ARGS[@]}"
+score_rc=0
+python3 "${SCRIPT_DIR}/pass_rule.py" "${SCORE_ARGS[@]}" || score_rc=$?
+if [[ -f "${LABEL_DIR}/results-row.json" ]]; then
+    echo "To record this run in the ledger, on main:" >&2
+    echo "  ${RECORD_CMD}" >&2
+fi
+exit "${score_rc}"
