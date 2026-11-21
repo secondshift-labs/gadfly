@@ -55,6 +55,7 @@ Each entry also names its dry-run check: the skill name that a run MUST call, an
 
 The pointer names `gadfly-candidate-d53295ef1d4d`, the stored runs of gadfly 3.3.0, as a `plugin-at-rev` entry. A label judged against another baseline, such as a seed label judged against `gadfly-baseline-68c6c35`, MUST be scored with `pass_rule.py --baseline-id <that id>`.
 
+## Dry run
 
 Always run the dry run first. It runs one case per arm and verifies that each arm loaded the correct skill. It fails fast with a named cause if the skill did not load.
 
