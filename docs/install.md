@@ -30,7 +30,9 @@
 - Each repository in a batch MUST be an Orca repo.
 - In Claude Code, reviewers run on Opus and verifiers on Sonnet. A team review's Correctness lens asks for Fable, and falls back to Opus where Fable is unavailable. Codex takes its models from `harnesses/codex/models.toml`.
 
-Each skill checks its own prerequisites at its first step, and stops with the missing tool's name. `gadfly-pr-queue` calls the `gadfly` binary, and stops with the command that installs it when it is not on `PATH`. The other skills do not need the binary yet.
+Each skill checks its own prerequisites at its first step, and stops with the missing tool's name.
+
+Each skill loads its guide from the `gadfly` binary: the skill's file in a harness is a stub that tells the agent to run `gadfly skills get <name>`. `gadfly-pr-queue` also calls the binary for the queue, and stops with the command that installs it when it is not on `PATH`. The other skills do not need the binary yet. With none, each one reads the copy of its guide that came with the plugin, and says that gadfly was not found.
 
 ## The `gadfly` binary
 
@@ -107,6 +109,8 @@ pi install git:github.com/secondshift-labs/gadfly@vX.Y.Z
 The skills spawn package agents, so `pi-subagents` MUST be installed. To move to a new tag, run `pi remove` with the old source, then `pi install` with the new one. `gadfly-review-batch` stops at its first step in Pi.
 
 ## Skill and agent names
+
+Every skill's name starts with `gadfly-`. Pi and Codex keep all skills in one list, so the prefix is what tells gadfly's skills from another package's. Three skills had no prefix in the package that they came from: its `pr-queue`, `pr-feedback` and `pr-description` are `gadfly-pr-queue`, `gadfly-pr-feedback` and `gadfly-pr-description` here. The names without the prefix do not load. The batch skill's sweep no longer reads `PR_QUEUE_BIN`: it runs `gadfly queue`, so a hook that sets the variable can drop it.
 
 The skill names differ by harness:
 

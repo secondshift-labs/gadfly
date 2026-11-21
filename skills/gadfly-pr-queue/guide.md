@@ -1,0 +1,76 @@
+---
+name: gadfly-pr-queue
+description: Show the pull requests that wait on your review, and your own that need you
+---
+
+# PR queue
+
+Two questions, one data pull:
+
+1. **Which org PRs are waiting on me?** — and, for the ones I have already reviewed, did anything land since that is worth re-reading?
+2. **Which of my own PRs need something from me?** — approved and mergeable, sitting on a reviewer who never showed up, blocked, red, or conflicted.
+
+The classification is **fully deterministic**. `gadfly queue` emits facts; you read a diff only where the facts are genuinely ambiguous, which it marks with `needs_model_pass`. On a real 23-PR queue that fired on 2 PRs. Do not widen it.
+
+A full `all` run makes six GitHub calls: the viewer lookup, two review searches plus one for your own PRs, and one batched detail fetch per question.
+
+## Prerequisites
+
+- `gh` authenticated, with the `read:org` and `repo` scopes.
+- The organizations to search, as the setting `orgs` or as `GITHUB_ORGS`, a space-separated list of org logins. There is no default. Scope is a boundary, not a filter: with no list, an invalid org token, or a blank list, the queue dies rather than running unscoped across all of GitHub.
+
+```sh
+gadfly queue preflight   # "ok: gh authed as <you>, gadfly <version>, orgs: ... (from the GITHUB_ORGS env var)"
+```
+
+`preflight` names where the scope came from: the variable, the settings file, or a flavor. So a queue that looks wrong can be traced to the org list in one line.
+
+## Which command
+
+| Ask | Command |
+|---|---|
+| "what's waiting on my review" | `gadfly queue requested` |
+| "what do I need to do on my PRs" | `gadfly queue mine` |
+| "morning PR sweep", "the PR rundown" | `gadfly queue` |
+
+Each prints the markdown block you show the user, and carries everything you need to act on it. `--format json` prints the same queue as JSON for other tooling; it is deliberately **not** in `allowed-tools` — hand-formatting the JSON is the failure the markdown exists to prevent.
+
+Run one command, once. Every one re-runs the same searches, so a second call costs a full round trip and tells you nothing new.
+
+```sh
+gadfly queue
+```
+
+An entry suffixed ` · not asked, you commented` is one nobody requested you on — you reviewed or commented there on your own. It is a first-class queue entry, and the model pass below MUST NOT be skipped for it: on a live queue the two such entries were the only two worth summarizing.
+
+## The model pass
+
+The output decides which entries get one: a `NOTE-PENDING` line and nothing else. Read the diff of what landed since your last review and say in one line what changed relative to what you already approved.
+
+`gh pr diff` is deliberately **not** in `allowed-tools`, so it prompts. That is intended: it reads an arbitrary repo.
+
+You MUST NOT re-derive the marker rule yourself, and MUST NOT read a diff for an entry with no marker — an unmarked entry has nothing new worth a read, however its history looks.
+
+## Output format
+
+Run `gadfly queue` (or `gadfly queue requested` / `gadfly queue mine`). **Print its output verbatim.**
+
+Do not re-wrap, re-order, re-bold, re-head or otherwise re-format it, and do not wrap it in a fenced block — a fence kills the links. The layout is gated by exact-string tests of the `gadfly` binary; any change you make to it is a regression, and four earlier rounds of hand-formatting each shipped a new defect.
+
+The one thing you add: every `NOTE-PENDING <owner>/<name>#<number>` line MUST be **replaced** with a single line saying what changed since your last review, read from the diff. **At most 25 words** — the one thing that changed, not an inventory of it. A note that runs to a paragraph buries the entries that needed a decision, which is the whole failure this format exists to prevent.
+
+```sh
+gh pr diff <number> --repo <owner>/<name>
+```
+
+The marker line carries the `owner/name` that command needs — the ref line above it shows the repo with the owner stripped, and `--repo` rejects that. Take both from the marker.
+
+**No `NOTE-PENDING` line may remain in what you print.** Read a diff only for the PRs the marker names, and never for one it does not.
+
+Add nothing else. No recap of what was just listed, no headline of your own, no closing offer.
+
+**The skill reports and stops.** It writes nothing to GitHub, and it MUST NOT route into another skill to act on what it found.
+
+## Maintainer notes
+
+The JSON contract, the bucket and anchor semantics, the deferred limits, and the design rationale live in [references/maintainer-notes.md](references/maintainer-notes.md); the gotchas the code encodes live as comments in the binary's source, at the code they constrain. None of it changes what you print.

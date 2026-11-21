@@ -37,6 +37,15 @@ import (
 // placeholder is the annotation that names a flag's value in the help, as in --for <name>.
 const placeholder = "gadfly_placeholder"
 
+// holdsCommands is the annotation of a command that only holds other commands. It can run, so that a word which
+// names none of them is a usage error, and its help shows it as the commands that it holds.
+const holdsCommands = "gadfly_holds_commands"
+
+// callable reports whether a command does something when it is called with no command under it.
+func callable(cmd *cobra.Command) bool {
+	return cmd.Runnable() && cmd.Annotations[holdsCommands] == ""
+}
+
 // names gives a flag's value a name for the help. A flag with no name there is shown as <value>.
 func names(flags *pflag.FlagSet, flag, value string) {
 	_ = flags.SetAnnotation(flag, placeholder, []string{value})
@@ -78,7 +87,7 @@ func subcommands(cmd *cobra.Command, prefix string) [][2]string {
 			continue
 		}
 		name := prefix + sub.Name()
-		if sub.Runnable() {
+		if callable(sub) {
 			rows = append(rows, [2]string{name, sub.Short})
 		}
 		rows = append(rows, subcommands(sub, name+" ")...)
@@ -91,7 +100,7 @@ func subcommands(cmd *cobra.Command, prefix string) [][2]string {
 func usageLines(cmd *cobra.Command) []string {
 	path := cmd.CommandPath()
 	var lines []string
-	if cmd.Runnable() && cmd.HasParent() {
+	if callable(cmd) && cmd.HasParent() {
 		line := path + strings.TrimPrefix(cmd.Use, cmd.Name())
 		for _, f := range shown(cmd) {
 			form := "[" + flagForm(f) + "]"
@@ -144,7 +153,7 @@ func (d Deps) help(cmd *cobra.Command) {
 				if sub.GroupID != g.ID || !sub.IsAvailableCommand() {
 					continue
 				}
-				if sub.Runnable() {
+				if callable(sub) {
 					rows = append(rows, [2]string{sub.Name(), sub.Short})
 				}
 				rows = append(rows, subcommands(sub, sub.Name()+" ")...)
