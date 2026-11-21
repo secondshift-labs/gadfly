@@ -131,6 +131,49 @@ if [[ -n "${BENCH_RERUN:-}" ]]; then
     CAND_RUNS=6
 fi
 
+SUBJECTS_FILE="${SCRIPT_DIR}/subjects.json"
+# subject_vars PREFIX ID WHAT: set PREFIX_ID, PREFIX_KIND, PREFIX_REV, PREFIX_SKILL and
+# PREFIX_OVERLAY from one subjects.json entry. ID "baseline" reads the pointer. WHAT names the
+# source of ID in an error. A bad entry exits 2 with the field named.
+subject_vars() {
+    local out
+    out="$(python3 - "${SUBJECTS_FILE}" "$@" <<'PYEOF'
+import json, shlex, sys
+path, prefix, want, what = sys.argv[1:]
+data = json.load(open(path))
+
+
+def refuse(message):
+    print(f"run.sh: subjects.json: {message}", file=sys.stderr)
+    sys.exit(2)
+
+
+if want == "baseline":
+    want = data.get("baseline")
+    if not isinstance(want, str) or not want:
+        refuse("has no baseline pointer")
+entry = next((s for s in data.get("subjects", []) if s.get("id") == want), None)
+if entry is None:
+    refuse(f"{what} {want!r} names no entry")
+kind = entry.get("kind")
+if kind not in ("skill-folder", "plugin-at-rev", "plugin-from-checkout"):
+    refuse(f"{want}: kind must be skill-folder, plugin-at-rev or plugin-from-checkout, got {kind!r}")
+rev = entry.get("rev") or ""
+if kind == "plugin-at-rev" and not rev:
+    refuse(f"{want}: kind plugin-at-rev needs a rev")
+dry = entry.get("dry_run") or {}
+if not dry.get("skill") or dry.get("overlay_check") not in (0, 1):
+    refuse(f"{want}: dry_run needs a skill and an overlay_check of 0 or 1")
+for name, value in (("ID", want), ("KIND", kind), ("REV", rev), ("SKILL", dry["skill"]),
+                    ("OVERLAY", dry["overlay_check"])):
+    print(f"{prefix}_{name}={shlex.quote(str(value))}")
+PYEOF
+)" || exit $?
+    eval "${out}"
+}
+subject_vars BASELINE baseline baseline
+subject_vars CANDIDATE gadfly-candidate "the candidate template"
+
 DRY_RUN=0
 PRINT_ID=0
 
@@ -284,7 +327,11 @@ python3 - "${SCRIPT_DIR}/subjects.json" "${GADFLY_DIR}" "${BENCH_DIR}" "${SUBJEC
 import json, sys
 src, gadfly_dir, bench_dir, out, candidate_id, prompt_mode = sys.argv[1:]
 data = json.loads(open(src).read())
+# The pointer, kinds, revs and dry-run checks are run.sh's, so the harness gets the entries without them.
+data.pop("baseline", None)
 for s in data["subjects"]:
+    for key in ("kind", "rev", "dry_run"):
+        s.pop(key, None)
     if s.get("id") == "gadfly-candidate":
         s["id"] = candidate_id
         if prompt_mode == "team":
@@ -370,7 +417,7 @@ run_one_arm() {
 # Quota stop (BENCH_QUOTA_STOP)
 # ---------------------------------------------------------------------------
 ARM_SUBJECTS=("${CANDIDATE_ID}")
-[[ "${BENCH_ARMS}" == "both" ]] && ARM_SUBJECTS=("gadfly-baseline-68c6c35" "${ARM_SUBJECTS[@]}")
+[[ "${BENCH_ARMS}" == "both" ]] && ARM_SUBJECTS=("${BASELINE_ID}" "${ARM_SUBJECTS[@]}")
 
 # stop_runs PID: stop the harness that PID started, and the launchers it started. The harness is
 # frozen first, so it starts no new launcher while they are stopped. Each launcher stops its
@@ -480,7 +527,7 @@ if [ "${DRY_RUN}" = "1" ]; then
     start_quota_watch
     declare -A ARM_START ARM_END
     DRY_ARMS=("${CANDIDATE_ID}:${CANDIDATE_CONFIG_DIR}")
-    [[ "${BENCH_ARMS}" == "both" ]] && DRY_ARMS=("gadfly-baseline-68c6c35:${BASELINE_CONFIG_DIR}" "${DRY_ARMS[@]}")
+    [[ "${BENCH_ARMS}" == "both" ]] && DRY_ARMS=("${BASELINE_ID}:${BASELINE_CONFIG_DIR}" "${DRY_ARMS[@]}")
     for arm_info in "${DRY_ARMS[@]}"; do
         subj="${arm_info%%:*}"
         cfgdir="${arm_info##*:}"
@@ -555,9 +602,9 @@ if [ "${DRY_RUN}" = "1" ]; then
     }
 
     if [[ "${BENCH_ARMS}" == "both" ]]; then
-        verify_dry_run "gadfly-baseline-68c6c35" "gadfly-review-local" "0" || exit 1
+        verify_dry_run "${BASELINE_ID}" "${BASELINE_SKILL}" "${BASELINE_OVERLAY}" || exit 1
     fi
-    verify_dry_run "${CANDIDATE_ID}" "gadfly:gadfly-review-local" "1" "${GADFLY_DIR}" || exit 1
+    verify_dry_run "${CANDIDATE_ID}" "${CANDIDATE_SKILL}" "${CANDIDATE_OVERLAY}" "${GADFLY_DIR}" || exit 1
 
     echo "=== DRY RUN PASSED ===" >&2
     exit 0
@@ -585,7 +632,7 @@ fi
 echo "=== FULL RUN ===" >&2
 start_quota_watch
 if [[ "${BENCH_ARMS}" == "both" ]]; then
-    run_one_arm "gadfly-baseline-68c6c35" "${BASELINE_CONFIG_DIR}" 3
+    run_one_arm "${BASELINE_ID}" "${BASELINE_CONFIG_DIR}" 3
 fi
 run_one_arm "${CANDIDATE_ID}" "${CANDIDATE_CONFIG_DIR}" "${CAND_RUNS}"
 stop_quota_watch
@@ -598,6 +645,7 @@ python3 "${SCRIPT_DIR}/export.py" \
     --bench-dir "${BENCH_DIR}" \
     --gadfly-dir "${GADFLY_DIR}" \
     --label "${RUN_LABEL}" \
+    --baseline-id "${BASELINE_ID}" \
     --candidate-id "${CANDIDATE_ID}" \
     --cases "${CASES_FILE}" \
     ${BENCH_RERUN:+--rerun}
@@ -618,7 +666,7 @@ print("\n".join(k.rsplit("#", 1)[1] for k in keys))
     else
         SCORE_ARGS=(--eval-dir "${eval_dir}" --cases "${CASES_FILE}")
     fi
-    SCORE_ARGS+=(--bench-dir "${BENCH_DIR}" --candidate-id "${CANDIDATE_ID}")
+    SCORE_ARGS+=(--bench-dir "${BENCH_DIR}" --baseline-id "${BASELINE_ID}" --candidate-id "${CANDIDATE_ID}")
 }
 # crb_judge.py names its output folder <model>-batched-<transport>.
 JUDGE_SLUG="${JUDGE_MODEL}-batched-cli"

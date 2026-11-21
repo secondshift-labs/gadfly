@@ -102,8 +102,11 @@ python3 - "${SCRIPT_DIR}/subjects.json" "${GADFLY_DIR}" "${SUBJECTS_TMP}" "${CAN
 import json, sys
 src, gadfly_dir, out, candidate_id, prompt_mode = sys.argv[1:]
 data = json.loads(open(src).read())
+data.pop("baseline", None)
 data["subjects"] = [s for s in data["subjects"] if s["id"] == "gadfly-candidate"]
 s = data["subjects"][0]
+for key in ("kind", "rev", "dry_run"):
+    s.pop(key, None)
 s["id"] = candidate_id
 if prompt_mode == "team":
     s["prompt"] = s["prompt"].rstrip() + " Run an in-depth review with multiple agents."

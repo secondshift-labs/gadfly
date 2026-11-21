@@ -1,7 +1,13 @@
 {
+  "baseline": "gadfly-baseline-68c6c35",
   "subjects": [
     {
       "id": "gadfly-baseline-68c6c35",
+      "kind": "skill-folder",
+      "dry_run": {
+        "skill": "gadfly-review-local",
+        "overlay_check": 0
+      },
       "install": "evals/.workspace/subjects/gadfly-review-local",
       "installed_skill": false,
       "prompt": "Use the project-level gadfly-review-local skill to review my branch against base. Delegate to the reviewer agent as the skill specifies. I am explicitly requesting agent use. Skip the skill retrospective step.",
@@ -10,6 +16,11 @@
     },
     {
       "id": "gadfly-candidate",
+      "kind": "plugin-from-checkout",
+      "dry_run": {
+        "skill": "gadfly:gadfly-review-local",
+        "overlay_check": 1
+      },
       "install": "__GADFLY_DIR__/bench/empty-subject",
       "installed_skill": false,
       "prompt": "/gadfly:gadfly-review-local review my branch against base. Delegate to the reviewer agent as the skill specifies. I am explicitly requesting agent use. Skip the skill retrospective step.",

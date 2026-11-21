@@ -17,7 +17,7 @@ import re
 import sys
 from pathlib import Path
 
-SUBJECTS = ["gadfly-baseline-68c6c35", "gadfly-candidate"]
+SUBJECTS_FILE = Path(__file__).resolve().parent / "subjects.json"
 RUNS = 3
 # A lost finding's rerun: the candidate's runs 4 to 6 of that case.
 RERUN_RUNS = (4, 5, 6)
@@ -97,9 +97,8 @@ def case_key(url: str, case_id: str) -> str:
 
 
 def build_export(cases: list[dict], golden: dict, variance_ws: Path,
-                 subjects: list[str] | None = None, run_numbers=None) -> dict:
+                 subjects: list[str], run_numbers=None) -> dict:
     """Build benchmark_data.json content, one entry per case and one tool per (subject, run)."""
-    subjects = subjects or SUBJECTS
     data: dict[str, dict] = {}
     for case in cases:
         url = case["golden_url"]
@@ -157,12 +156,11 @@ ROUTING_LINE = re.compile(r"routing \(report only\):[^`\n]*|routing: failed[^`\n
 
 
 def collect_routing(cases: list[dict], variance_ws: Path,
-                    subjects: list[str] | None = None, run_numbers=None) -> dict:
+                    subjects: list[str], run_numbers=None) -> dict:
     """The routing line each run recorded in its Coverage, or None, keyed like build_export.
 
     It goes to its own file, so that the judge's input stays as it was.
     """
-    subjects = subjects or SUBJECTS
     out: dict[str, dict] = {}
     for case in cases:
         runs = {}
@@ -181,6 +179,8 @@ def main() -> int:
     ap.add_argument("--gadfly-dir", required=True, type=Path)
     ap.add_argument("--label", required=True)
     ap.add_argument("--cases", required=True, type=Path)
+    ap.add_argument("--baseline-id", default=None,
+                    help="the baseline subject id (default: the pointer in bench/subjects.json)")
     ap.add_argument("--candidate-id", default="gadfly-candidate",
                     help="the candidate subject id, which run.sh keys by commit")
     ap.add_argument("--rerun", action="store_true",
@@ -193,7 +193,8 @@ def main() -> int:
 
     cases = load_cases(args.cases, bench_dir)
     golden = load_golden(cases, bench_dir)
-    subjects = [args.candidate_id] if args.rerun else [SUBJECTS[0], args.candidate_id]
+    baseline = args.baseline_id or json.loads(SUBJECTS_FILE.read_text())["baseline"]
+    subjects = [args.candidate_id] if args.rerun else [baseline, args.candidate_id]
     run_numbers = RERUN_RUNS if args.rerun else None
     data = build_export(cases, golden, variance_ws, subjects, run_numbers)
 
