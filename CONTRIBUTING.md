@@ -35,7 +35,7 @@ mise exec -- lefthook install
 4. Rebase onto `origin/main` and open a pull request against `main`.
 5. A maintainer reviews it and lands it with **Rebase and merge**, the only merge method the repository allows. `main` keeps a linear history with no merge commits.
 
-No CI runs on a pull request, so your local `mise run check` is the check. Say in the pull request what you ran and what you could not verify.
+CI runs `mise run check` on a pull request, the same check that the pre-commit hook runs on your machine. Say in the pull request what else you ran and what you could not verify.
 
 ## Commit messages
 
