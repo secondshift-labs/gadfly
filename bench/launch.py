@@ -206,11 +206,13 @@ def kill(proc, container=None):
             return
     try:
         os.killpg(proc.pid, signal.SIGKILL)
-    except ProcessLookupError:
+    except (ProcessLookupError, PermissionError):
         pass
 
 
 IMAGE_UID = 1000
+# SIGHUP is what a closed terminal sends.
+STOP_SIGNALS = (signal.SIGTERM, signal.SIGINT, signal.SIGHUP)
 
 
 def uid_problem(platform, uid):
@@ -398,18 +400,25 @@ def launch(req):
     # quota while the review runs. The file opens before the review starts, so a store that
     # cannot take it stops the run before it spends anything.
     events_file = (runs / f"{run_id}.events.jsonl").open("w")
-    proc = subprocess.Popen(args, cwd=req["cwd"], env=scrubbed(os.environ),
-                            stdin=subprocess.PIPE if ask else subprocess.DEVNULL,
-                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
-                            start_new_session=True)
     # The child runs in its own session, so a signal to the launcher does not reach it. Stopping
-    # the launcher stops the review too, or a canceled bench keeps spending quota.
-    def on_signal(signum, _frame):
-        kill(proc, container)
-        sys.exit(128 + signum)
+    # the launcher stops the review too, or a canceled bench keeps spending quota. The stop
+    # signals stay blocked until the handlers can name the child, and the child unblocks them.
+    signal.pthread_sigmask(signal.SIG_BLOCK, STOP_SIGNALS)
+    try:
+        proc = subprocess.Popen(args, cwd=req["cwd"], env=scrubbed(os.environ),
+                                stdin=subprocess.PIPE if ask else subprocess.DEVNULL,
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                                start_new_session=True,
+                                preexec_fn=lambda: signal.pthread_sigmask(signal.SIG_UNBLOCK, STOP_SIGNALS))
 
-    signal.signal(signal.SIGTERM, on_signal)
-    signal.signal(signal.SIGINT, on_signal)
+        def on_signal(signum, _frame):
+            kill(proc, container)
+            sys.exit(128 + signum)
+
+        for signum in STOP_SIGNALS:
+            signal.signal(signum, on_signal)
+    finally:
+        signal.pthread_sigmask(signal.SIG_UNBLOCK, STOP_SIGNALS)
     state = {"timed_out": False}
     err = []
     drain = threading.Thread(target=lambda: err.append(proc.stderr.read()), daemon=True)
