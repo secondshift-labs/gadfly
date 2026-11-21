@@ -649,7 +649,8 @@ class TestArmSelection(unittest.TestCase):
         (repo / "bench" / "subjects.json").write_text(json.dumps(registry))
         (repo / "bench" / "skill_call.py").write_text(
             "import json, os, sys\n"
-            "open(os.environ['STUB_SKILL_LOG'], 'a').write(json.dumps(sys.argv[1:]) + '\\n')\n")
+            "open(os.environ['STUB_SKILL_LOG'], 'a').write(json.dumps(sys.argv[1:]) + '\\n')\n"
+            "sys.exit(1 if os.environ.get('STUB_SKILL_FAIL') else 0)\n")
         (repo / "bench" / "export.py").write_text(
             "import json, os, sys\n"
             "open(os.environ['STUB_EXPORT_LOG'], 'w').write(json.dumps(sys.argv[1:]))\n")
@@ -970,6 +971,16 @@ class TestArmSelection(unittest.TestCase):
                   GADFLY_BENCH_DOCKER=self.fake_docker())
         (call,) = self.judge_calls()
         self.assertEqual(call["image"], "gadfly-bench:test")
+
+    def test_a_failed_dry_run_names_the_login_step_for_its_mode(self):
+        self._run(expect_ok=False, args=("--dry-run",), BENCH_ARMS="candidate", STUB_SKILL_FAIL="1")
+        self.assertEqual(self.result.returncode, 1, self.result.stderr)
+        self.assertIn("/plugin install gadfly@gadfly", self.result.stderr)
+        self._run(expect_ok=False, args=("--dry-run",), BENCH_ARMS="candidate", STUB_SKILL_FAIL="1",
+                  BENCH_IMAGE="gadfly-bench:test", GADFLY_BENCH_DOCKER=self.fake_docker())
+        self.assertEqual(self.result.returncode, 1, self.result.stderr)
+        self.assertIn("mise run bench:login candidate", self.result.stderr)
+        self.assertNotIn("/plugin install", self.result.stderr)
 
     def test_a_missing_image_stops_before_any_review(self):
         arms, _ = self._run(expect_ok=False, BENCH_IMAGE="gadfly-bench:absent", GADFLY_BENCH_DOCKER=self.fake_docker())
