@@ -505,7 +505,7 @@ resume_command() {
         return
     fi
     local parts=() v
-    for v in BENCH_DIR BENCH_ARMS BENCH_MODEL BENCH_PROMPT BENCH_WORKERS BENCH_QUOTA_STOP BENCH_RERUN \
+    for v in BENCH_DIR BENCH_ARMS BENCH_BASELINE_ID BENCH_MODEL BENCH_PROMPT BENCH_WORKERS BENCH_QUOTA_STOP BENCH_RERUN \
              BASELINE_CONFIG_DIR CANDIDATE_CONFIG_DIR JUDGE_CONFIG_DIR BASELINE_AGENTS_REPO BASELINE_AGENTS_REV; do
         [[ -n "${!v:-}" ]] && parts+=("${v}=$(printf '%q' "${!v}")")
     done

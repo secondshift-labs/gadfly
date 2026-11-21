@@ -965,6 +965,16 @@ class TestArmSelection(unittest.TestCase):
         self.assertEqual(self.result.returncode, 2, self.result.stderr)
         self.assertIn("no judged label", self.result.stderr)
 
+    def test_a_quota_stop_in_a_baseline_build_resumes_the_same_subject(self):
+        def two_baselines(registry):
+            base = next(s for s in registry["subjects"] if s["id"] == registry["baseline"])
+            registry["subjects"].append({**base, "id": "gadfly-baseline-new"})
+        self._run(expect_ok=False, subjects=two_baselines, BENCH_ARMS="baseline",
+                  BENCH_BASELINE_ID="gadfly-baseline-new", BENCH_QUOTA_STOP="0.85", BENCH_QUOTA_POLL="1",
+                  STUB_HANG="1")
+        self.assertEqual(self.result.returncode, 3, self.result.stderr)
+        self.assertIn("BENCH_BASELINE_ID=gadfly-baseline-new", self.result.stderr)
+
     def test_quota_stop_stops_the_launchers_and_says_how_to_resume(self):
         arms, _ = self._run(expect_ok=False, BENCH_ARMS="candidate", BENCH_QUOTA_STOP="0.85",
                             BENCH_QUOTA_POLL="1", STUB_HANG="1")
