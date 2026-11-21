@@ -18,13 +18,24 @@ working folder, and prints `{"result": <reply text>}`. The bench judge calls it,
 gets the same credential checks as a review. It fails when any model other than the one asked
 for answers, so a fallback model can never score a run. A plugin that the environment injects
 still loads, and each run record lists the plugins that its init event names.
+
+With `BENCH_IMAGE` set, each call runs in its own container of that image, through
+`docker run --rm --init`. The container sees only the working folder (read-write), the plugin
+checkouts that the config folder's settings name in `permissions.additionalDirectories`
+(read-only), and the config folder (read-write), each at its host path. It gets
+`CLAUDE_CONFIG_DIR` and no other host variable. The credential checks run on the host before the
+container starts, and the settings check also reads the managed settings that the image holds.
+Every path that stops the review also runs `docker kill` on the container, so a canceled
+call cannot keep spending quota.
 """
+import io
 import json
 import os
 import re
 import signal
 import subprocess
 import sys
+import tarfile
 import tempfile
 import threading
 import time
@@ -45,6 +56,9 @@ METERED = {
     "CLAUDE_CODE_CLIENT_KEY", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX",
     "CLAUDE_CODE_USE_FOUNDRY",
 }
+# The only host variable a container gets. Host paths and tools in the rest of the environment do
+# not exist inside it, and account or editor settings there would make machines differ.
+CONTAINER_ENV = ("CLAUDE_CONFIG_DIR",)
 VALUE_OPTIONS = {"--harness", "--model", "--cwd", "--prompt", "--prompt-file", "--schema", "--timeout"}
 ASK_OPTIONS = {"--model", "--prompt-file", "--system-prompt", "--timeout"}
 
@@ -169,11 +183,94 @@ def settings_refusal(env, cwd, managed=Path("/etc/claude-code")):
     return None
 
 
-def kill(proc):
+def docker():
+    return os.environ.get("GADFLY_BENCH_DOCKER", "docker")
+
+
+def kill(proc, container=None):
+    """Stop the review. A container outlives its docker client, so it is killed by name first."""
+    if container is not None:
+        out = subprocess.run([docker(), "kill", container], capture_output=True, text=True, timeout=60)
+        if out.returncode != 0:
+            alive = subprocess.run([docker(), "ps", "-q", "--filter", f"name=^/{container}$"],
+                                   capture_output=True, text=True, timeout=60)
+            if alive.returncode != 0 or alive.stdout.strip():
+                print(f"bench/launch.py: could not stop container {container}: {out.stderr.strip()}",
+                      file=sys.stderr)
+        # The client exits with its container. Signaling its unreaped group fails with EPERM on macOS.
+        if proc.poll() is not None:
+            return
     try:
         os.killpg(proc.pid, signal.SIGKILL)
     except ProcessLookupError:
         pass
+
+
+def container_mounts(req, env):
+    """(host path, read-only) for each folder the container sees, at the same path inside it.
+
+    Each folder mounts at the path as written, not as resolved: the container has none of the
+    host's links, and the settings name the plugin folder by the path they hold.
+    """
+    config = env.get("CLAUDE_CONFIG_DIR")
+    if not config:
+        raise Refused("container mode needs CLAUDE_CONFIG_DIR, the config folder for this call")
+    config = Path(config)
+    plugins = []
+    settings = config / "settings.json"
+    if req["command"] == "run" and settings.is_file():
+        try:
+            data = json.loads(settings.read_text())
+        except json.JSONDecodeError as e:
+            raise Refused(f"{settings}: unreadable settings: {e}") from e
+        plugins = [Path(d) for d in (data.get("permissions") or {}).get("additionalDirectories") or []]
+    mounts = [(req["cwd"], False), *[(d, True) for d in plugins], (config, False)]
+    for path, _ in mounts:
+        if not path.is_absolute():
+            raise Refused(f"{path} is not absolute, so it cannot be mounted at the same path")
+        if not path.is_dir():
+            raise Refused(f"{path} is not a folder, so it cannot be mounted")
+        if "," in str(path):
+            raise Refused(f"{path} holds a comma, which docker --mount cannot take")
+    if req["command"] == "run":
+        for flag in ("--git-dir", "--git-common-dir"):
+            out = subprocess.run(["git", "-C", str(req["cwd"]), "rev-parse", "--path-format=absolute", flag],
+                                 capture_output=True, text=True, timeout=30)
+            if out.returncode == 0:
+                git_dir = Path(out.stdout.strip()).resolve()
+                if git_dir != req["cwd"] and req["cwd"] not in git_dir.parents:
+                    raise Refused(f"the working folder's git folder {git_dir} lies outside it, "
+                                  "so the container would not see it")
+    return mounts
+
+
+def image_managed_settings(image, dest):
+    """Copy the image's /etc/claude-code to dest, so the settings check reads what the container loads."""
+    out = subprocess.run([docker(), "run", "--rm", "--pull", "never", "--network", "none",
+                          "--entrypoint", "sh", image, "-c",
+                          "if [ -d /etc/claude-code ]; then tar -C /etc -cf - claude-code; fi"],
+                         capture_output=True, timeout=300)
+    if out.returncode != 0:
+        raise Refused(f"cannot read the managed settings in image {image}: "
+                      f"{out.stderr.decode(errors='replace').strip()[-400:]}")
+    managed = dest / "claude-code"
+    managed.mkdir()
+    if out.stdout:
+        with tarfile.open(fileobj=io.BytesIO(out.stdout)) as tar:
+            tar.extractall(dest, filter="data")
+    return managed
+
+
+def container_command(req, image, name, mounts, args, env):
+    cmd = [docker(), "run", "--rm", "--init", "--pull", "never", "--name", name]
+    if req["command"] == "ask":
+        cmd.append("-i")
+    for path, read_only in mounts:
+        cmd += ["--mount", f"type=bind,src={path},dst={path}" + (",readonly" if read_only else "")]
+    for key in CONTAINER_ENV:
+        if key in env:
+            cmd += ["-e", f"{key}={env[key]}"]
+    return cmd + ["-w", str(req["cwd"]), image, *args]
 
 
 def matches(structured, schema):
@@ -183,8 +280,8 @@ def matches(structured, schema):
     return isinstance(structured, dict) and all(k in structured for k in schema.get("required", []))
 
 
-def claude_args(req):
-    args = [os.environ.get("GADFLY_BENCH_CLAUDE", "claude"), "-p",
+def claude_args(req, binary):
+    args = [binary, "-p",
             "--output-format", "stream-json", "--verbose", "--model", req["model"],
             "--permission-prompts", "none"]
     if req["command"] == "ask":
@@ -232,7 +329,17 @@ def main(argv):
 
 
 def launch(req):
-    refusal = settings_refusal(os.environ, req["cwd"])
+    image = os.environ.get("BENCH_IMAGE") or None
+    if image is None:
+        refusal = settings_refusal(os.environ, req["cwd"])
+    else:
+        try:
+            mounts = container_mounts(req, os.environ)
+            with tempfile.TemporaryDirectory(prefix="gadfly-bench-image-") as tmp:
+                refusal = settings_refusal(os.environ, req["cwd"], managed=image_managed_settings(image, Path(tmp)))
+        except (Refused, OSError, subprocess.TimeoutExpired) as e:
+            print(f"bench/launch.py: refused: {e}", file=sys.stderr)
+            return 2
     if refusal:
         print(f"bench/launch.py: refused, a metered credential could load: {refusal}", file=sys.stderr)
         return 2
@@ -245,8 +352,14 @@ def launch(req):
               "model": req["vendor_model"], "cwd": str(req["cwd"]), "prompt": req["prompt"],
               "startedAt": int(time.time() * 1000)}
 
-    args = claude_args(req)
     ask = req["command"] == "ask"
+    container = None
+    if image is None:
+        args = claude_args(req, os.environ.get("GADFLY_BENCH_CLAUDE", "claude"))
+    else:
+        container = f"gadfly-bench-{run_id}"
+        record.update(image=image, container=container)
+        args = container_command(req, image, container, mounts, claude_args(req, "claude"), os.environ)
 
     # Each event reaches the run store as it arrives, so bench/quota.py can read the weekly
     # quota while the review runs. The file opens before the review starts, so a store that
@@ -259,7 +372,7 @@ def launch(req):
     # The child runs in its own session, so a signal to the launcher does not reach it. Stopping
     # the launcher stops the review too, or a canceled bench keeps spending quota.
     def on_signal(signum, _frame):
-        kill(proc)
+        kill(proc, container)
         sys.exit(128 + signum)
 
     signal.signal(signal.SIGTERM, on_signal)
@@ -280,7 +393,7 @@ def launch(req):
 
     def on_timeout():
         state["timed_out"] = True
-        kill(proc)
+        kill(proc, container)
 
     timer = threading.Timer(req["timeout"], on_timeout)
     # A pending timer must not hold the launcher open after a signal.
@@ -304,15 +417,15 @@ def launch(req):
                 init = event
                 key_source = str(event.get("apiKeySource"))
                 if key_source != "none":
-                    kill(proc)
+                    kill(proc, container)
                     break
                 if ask and event.get("model") != req["model"]:
                     # A judge that is not the pinned model scores a different series.
-                    kill(proc)
+                    kill(proc, container)
                     break
     except BaseException:
         # The review runs in its own session, so a failed write here would otherwise leave it running.
-        kill(proc)
+        kill(proc, container)
         raise
     proc.wait()
     timer.cancel()
