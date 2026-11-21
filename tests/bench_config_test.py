@@ -107,6 +107,7 @@ class TestBuild(ConfigCase):
         self.assertEqual(p.returncode, 2, p.stderr)
         self.assertIn("no login", p.stderr)
         self.assertIn(f"CLAUDE_CONFIG_DIR={d} claude", p.stderr)
+        self.assertIn("mise run bench:login", p.stderr)
         self.assertFalse((d / "settings.json").exists())
 
     def test_the_primary_config_folder_is_refused(self):

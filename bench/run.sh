@@ -661,7 +661,12 @@ if [ "${DRY_RUN}" = "1" ]; then
                 echo "run.sh: DRY RUN FAIL: ${subject_id} did not load the expected skill." >&2
                 echo "  No Skill call to '${expected_skill_marker}' in the launcher run events for this arm." >&2
                 echo "  Config dir was: ${run_config}" >&2
-                if [ -n "${plugin_root}" ]; then
+                if [ -n "${plugin_root}" ] && [ -n "${BENCH_IMAGE:-}" ]; then
+                    local role=baseline
+                    [ "${config_dir}" = "${CANDIDATE_CONFIG_DIR}" ] && role=candidate
+                    echo "  The plugin likely was not installed in ${config_dir}." >&2
+                    echo "  Install it in the image with: mise run bench:login ${role}" >&2
+                elif [ -n "${plugin_root}" ]; then
                     echo "  The plugin likely was not installed in ${config_dir}." >&2
                     echo "  Run an interactive Claude Code session with:" >&2
                     echo "    CLAUDE_CONFIG_DIR=${config_dir} claude" >&2
