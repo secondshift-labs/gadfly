@@ -68,13 +68,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ORIG_ARGS=("$@")
 GADFLY_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
 
-if [[ -z "${BENCH_DIR:-}" ]]; then
-    BENCH_DIR="$(python3 "${SCRIPT_DIR}/fetch.py" --print-dir)/bench"
-    if [[ ! -d "${BENCH_DIR}" ]]; then
-        echo "run.sh: no bench copy at ${BENCH_DIR}. Fetch it with: mise run bench:fetch" >&2
-        exit 2
-    fi
-fi
+BENCH_DIR="${BENCH_DIR:-$(python3 "${SCRIPT_DIR}/fetch.py" --print-dir)/bench}"
 STATE_ROOT="${XDG_STATE_HOME:-${HOME}/.local/state}/gadfly-bench"
 BASELINE_CONFIG_DIR="${BASELINE_CONFIG_DIR:-${STATE_ROOT}/baseline}"
 CANDIDATE_CONFIG_DIR="${CANDIDATE_CONFIG_DIR:-${STATE_ROOT}/candidate}"
@@ -282,6 +276,10 @@ if [ "${PRINT_ID}" = "1" ]; then
     exit 0
 fi
 
+if [[ ! -d "${BENCH_DIR}" ]]; then
+    echo "run.sh: no bench copy at ${BENCH_DIR}. Fetch it with: mise run bench:fetch" >&2
+    exit 2
+fi
 if [[ -z "${BENCH_IMAGE:-}" && "${BENCH_HOST:-}" != "1" ]]; then
     echo "run.sh: set BENCH_IMAGE to run each review in a container, as mise run bench does." >&2
     echo "  A host run sees the whole machine and shares subject IDs with container runs." >&2

@@ -80,6 +80,15 @@ class FetchTest(unittest.TestCase):
         p = self.fetch()
         self.assertEqual((p.returncode, p.stdout.strip()), (0, str(out)), p.stderr)
 
+    def test_a_relative_state_folder_still_links(self):
+        source = self.tmp / "source.json"
+        source.write_text(json.dumps({"repo": self.origin.as_uri(), "commit": self.pinned}))
+        p = subprocess.run([sys.executable, str(FETCH), "--source", str(source), "--root", str(self.root),
+                            "--state", "state"], cwd=self.tmp, capture_output=True, text=True, timeout=60)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        workspace = Path(p.stdout.strip()) / "bench" / "evals" / ".workspace"
+        self.assertEqual(workspace.resolve(), (self.tmp / "state").resolve())
+
     def test_print_dir_names_the_copy_without_fetching(self):
         p = self.fetch("--print-dir")
         self.assertEqual((p.returncode, p.stdout.strip()), (0, str(self.root / self.pinned[:12])), p.stderr)
