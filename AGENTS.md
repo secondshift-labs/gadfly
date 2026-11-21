@@ -17,7 +17,7 @@ Run these once per clone:
 - `harnesses/<name>/runtime.md` maps the skills' Claude Code mechanics onto one harness. Each skill reads it at its first step.
 - `.claude-plugin/`, `.codex-plugin/`, `.agents/plugins/`, and `package.json` are the manifests for Claude Code, Codex, and Pi.
 - `scripts/check_package.py` checks the package. `scripts/release_gate.py` and `scripts/release.sh` run the release. `scripts/check_commit_msg.py` is the commit-msg hook.
-- `bench/` runs the regression check, and `bench/passes.txt` records each pass.
+- `bench/` runs the regression check, and `bench/passes.txt` records each pass. `bench/results.jsonl` is the results ledger, one row per recorded run, and `bench/RESULTS.md` is its generated view.
 - `tests/` holds the tests that `mise run check` runs.
 
 The method is `skills/`, `core/`, `agents/`, `harnesses/`, `package.json`, `.claude-plugin/plugin.json`, and `.codex-plugin/plugin.json`, except `skills/gadfly-review-batch/`, which the bench never runs. A change to the method changes what a review does.
@@ -59,6 +59,7 @@ The release pull request is the one exception. release-please opens it on `relea
 ## Releases and the bench
 
 - A change to the method MUST get a bench run before it is released. Read `bench/README.md` before `mise run bench`, because a full run costs real quota.
+- You MUST NOT change or remove a past row of `bench/results.jsonl`. Add a row only with `bench/results.py record`. `bench/RESULTS.md` is generated from the ledger, so you MUST NOT edit it by hand. `mise run check` fails when it is out of date.
 - You MUST NOT add a line to `bench/passes.txt` unless `pass_rule.py` printed PASS for that commit and the engineer confirmed the manual checks. The release gate trusts that file.
 - You MUST NOT cut a release before a recorded pass covers it. You MUST NOT tag, create a GitHub Release, or edit `.release-please-manifest.json` by hand.
 - You MUST NOT run `mise run release` without the engineer's go. It pushes to `main` and publishes a release.
