@@ -227,6 +227,8 @@ def arm_cost(joined: dict, subject: str, case_ids: list[str]) -> dict:
                 t = tokens.setdefault(model, {"input": 0, "output": 0, "cache_read": 0, "cache_write": 0})
                 for k in t:
                     t[k] = None if t[k] is None or u.get(k) is None else t[k] + u[k]
+        if any(v is None for t in tokens.values() for v in t.values()):
+            tokens = None
     out = {"versions": versions, "tokens_by_model": tokens, "unknown": len(unknown), "runs": len(infos)}
     if tokens is None:
         out["tokens_by_model_reason"] = "token-counts-unknown"
@@ -299,7 +301,11 @@ def write_row(args, eval_dir: Path, case_ids, cases, joined, baseline, candidate
     """Write the schema-1 ledger row to --json-out. A missing value is null with a reason."""
     if args.json_out is None:
         return
+    # The ledger can already hold the first label's RERUN row, and results.py refuses a duplicate label.
     label = eval_dir.parents[1].name
+    if args.rerun_eval_dir is not None:
+        label = args.rerun_eval_dir.expanduser().resolve().parents[1].name
+        fields["first_label"] = eval_dir.parents[1].name
     slug = re.fullmatch(r"(.+)-batched-([a-z]+)", eval_dir.name)
     judge = {"model": slug.group(1), "transport": slug.group(2)} if slug else \
         {"model": eval_dir.name, "transport": None, "transport_reason": "unparsed-results-folder"}
@@ -319,8 +325,6 @@ def write_row(args, eval_dir: Path, case_ids, cases, joined, baseline, candidate
     row["cases"] = {c: {"baseline": b, "candidate": case_rows(cases, case_ids, candidate, joined)[c]}
                     for c, b in case_rows(cases, case_ids, baseline, joined).items()}
     row.update(fields)
-    if args.rerun_eval_dir is not None:
-        row["rerun_label"] = args.rerun_eval_dir.expanduser().resolve().parents[1].name
     args.json_out.parent.mkdir(parents=True, exist_ok=True)
     args.json_out.write_text(json.dumps(row, indent=2, sort_keys=True) + "\n")
 

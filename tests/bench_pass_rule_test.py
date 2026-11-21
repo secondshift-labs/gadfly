@@ -246,6 +246,32 @@ class TestRow(PassRuleCase):
         self.assertEqual(row["lost_findings"][0], {"case": CASES[0], "missing_findings": ["b"]})
         self.assert_recordable(row)
 
+    def test_a_rerun_row_carries_the_rerun_label(self):
+        evals = evaluations(base=(2, 0, 0), cand=(2, 0, 0))
+        for entry in evals.values():
+            for n in (1, 2, 3):
+                entry[f"{BASE}-run{n}"]["true_positives"] = [{"golden_comment": "a"}, {"golden_comment": "b"}]
+                entry[f"{CAND}-run{n}"]["true_positives"] = [{"golden_comment": "a"}]
+        rerun_dir = self.bench / "evals" / ".workspace" / "crb-run" / "gadfly-bench-20261118-010203" / "results" / SLUG
+        rerun_dir.mkdir(parents=True)
+        (rerun_dir / "evaluations.json").write_text(json.dumps(
+            {k: {f"{CAND}-run{n}": scored(2, 0, 0, ("a", "b")) for n in (4, 5, 6)} for k in evals}))
+        code, out = self.main(evals, "--rerun-eval-dir", str(rerun_dir))
+        self.assertEqual(code, 0, out)
+        row = self.row()
+        self.assertEqual((row["label"], row["first_label"], row["date"]),
+                         ("gadfly-bench-20261118-010203", LABEL, "2026-11-18"))
+        self.assert_recordable(row)
+
+    def test_a_missing_token_count_makes_the_tokens_unknown_with_a_reason(self):
+        self.store_all()
+        self.store(CAND, CASES[0], 1, by_model={"claude-opus-5-5": {"inputTokens": 1, "outputTokens": 2}})
+        code, out = self.main(evaluations())
+        cand = self.row()["arms"]["candidate"]
+        self.assertIsNone(cand["tokens_by_model"])
+        self.assertEqual(cand["tokens_by_model_reason"], "token-counts-unknown")
+        self.assert_recordable(self.row())
+
     def test_no_json_out_writes_nothing(self):
         code, out = self.main(evaluations(), json_out=False)
         self.assertEqual(code, 0, out)
