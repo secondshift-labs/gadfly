@@ -143,7 +143,7 @@ class JoinTest(unittest.TestCase):
         idx = usage.index(self.dir)
         self.assertEqual(set(idx), {("gadfly-candidate-abc", "case-1", 2), ("gadfly-candidate-abc", "case-1", 3)})
         self.assertEqual(idx[("gadfly-candidate-abc", "case-1", 2)],
-                         [(100, 0, self.dir / "a.events.jsonl")])
+                         [(100, 0, self.dir / "a.events.jsonl", None)])
 
     def test_pick_leaves_out_a_killed_run_and_takes_the_retry(self):
         self.record("killed", 100, exit_code=7)

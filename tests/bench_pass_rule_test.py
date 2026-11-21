@@ -61,7 +61,7 @@ class PassRuleCase(unittest.TestCase):
         self.cand = CAND
 
     def store(self, subject, case, n, cost=0.5, version="2.1.330", exit_code=0, record=True,
-              by_model=None):
+              by_model=None, image=None):
         """One stored run, with the launcher record that made it, as the harness and launcher leave them."""
         self.clock += 10
         sandbox = self.bench / "evals" / ".workspace" / "variance" / subject / case / "delegated"
@@ -74,20 +74,22 @@ class PassRuleCase(unittest.TestCase):
                                                                      "cacheReadInputTokens": 3,
                                                                      "cacheCreationInputTokens": 4}}}
             (self.runs / f"{name}.events.jsonl").write_text(json.dumps(init) + "\n" + json.dumps(result) + "\n")
-            (self.runs / f"{name}.json").write_text(json.dumps(
-                {"id": name, "command": "run", "cwd": str(sandbox / f"sandbox-{n}"), "exitCode": exit_code,
-                 "finishedAt": int(self.clock * 1000)}))
+            launcher = {"id": name, "command": "run", "cwd": str(sandbox / f"sandbox-{n}"), "exitCode": exit_code,
+                        "finishedAt": int(self.clock * 1000)}
+            if image is not None:
+                launcher.update(image=image, container=f"gadfly-bench-{name}")
+            (self.runs / f"{name}.json").write_text(json.dumps(launcher))
         if exit_code == 0:
             sandbox.mkdir(parents=True, exist_ok=True)
             run_json = sandbox / f"run-{n}.json"
             run_json.write_text("{}")
             os.utime(run_json, (self.clock + 1, self.clock + 1))
 
-    def store_all(self, base_cost=0.5, cand_cost=1.0):
+    def store_all(self, base_cost=0.5, cand_cost=1.0, image=None):
         for case in CASES:
             for n in (1, 2, 3):
-                self.store(BASE, case, n, cost=base_cost, version="2.1.0")
-                self.store(CAND, case, n, cost=cand_cost)
+                self.store(BASE, case, n, cost=base_cost, version="2.1.0", image=image)
+                self.store(CAND, case, n, cost=cand_cost, image=image)
 
     def main(self, evals, *extra, json_out=True):
         (self.eval_dir / "evaluations.json").write_text(json.dumps(evals))
@@ -126,6 +128,43 @@ class TestTotals(PassRuleCase):
         self.assertIn(f"Precision:       {16 / 31:.4f}", out)
 
 
+class TestD5Rule(PassRuleCase):
+    """The D5 arithmetic, on inputs where each wrong reading of the rule gives another answer."""
+
+    def by_run(self, base_runs, cand_runs, base_found=None, cand_found=None):
+        out = {}
+        for case in CASES:
+            entry = {}
+            for n in (1, 2, 3):
+                entry[f"{BASE}-run{n}"] = scored(*base_runs[n - 1], found=(base_found or {}).get((case, n), ()))
+                entry[f"{CAND}-run{n}"] = scored(*cand_runs[n - 1], found=(cand_found or {}).get((case, n), ()))
+            out[f"https://example.com/pr/{case}#{case}"] = entry
+        return out
+
+    def test_f1_is_the_mean_over_cases_not_the_pooled_counts(self):
+        # One case scores F1 1.0 and the other 2/11: their mean is 0.5909, pooled counts give 0.3077.
+        cases = {CASES[0]: {f"{BASE}-run{n}": scored(1, 0, 0) for n in (1, 2, 3)},
+                 CASES[1]: {f"{BASE}-run{n}": scored(1, 9, 0) for n in (1, 2, 3)}}
+        self.assertEqual([round(f, 4) for f in pass_rule.per_run_f1s(cases, list(CASES), BASE)], [0.5909] * 3)
+
+    def test_the_threshold_is_the_baseline_mean_less_one_sd(self):
+        # Baseline runs score 0.6, 0.8 and 1.0: mean 0.8, SD 0.2, threshold 0.6.
+        base = [(3, 2, 2), (4, 1, 1), (5, 0, 0)]
+        for cand, verdict in (((13, 7, 7), "PASS"), ((11, 9, 9), "FAIL")):
+            with self.subTest(candidate_f1=2 * cand[0] / (2 * cand[0] + cand[1] + cand[2])):
+                self.main(self.by_run(base, [cand] * 3))
+                self.assertEqual(self.row()["verdict"], verdict)
+                self.assertAlmostEqual(self.row()["threshold"], 0.6)
+
+    def test_a_finding_is_lost_only_when_every_baseline_run_found_it_and_no_candidate_run_did(self):
+        every = (4, 1, 1)
+        base_found = {(CASES[0], n): ("all-three", "two-runs", "kept-once") if n < 3 else ("all-three", "kept-once")
+                      for n in (1, 2, 3)}
+        cand_found = {(CASES[0], 2): ("kept-once",)}
+        self.main(self.by_run([every] * 3, [every] * 3, base_found, cand_found))
+        self.assertEqual(self.row()["lost_findings"], [{"case": CASES[0], "missing_findings": ["all-three"]}])
+
+
 class TestCostJoin(PassRuleCase):
     def test_costs_and_versions_come_from_the_launcher_records(self):
         self.store_all()
@@ -139,9 +178,28 @@ class TestCostJoin(PassRuleCase):
         row = self.row()
         self.assertEqual(row["arms"]["candidate"]["cost"], {"total": 6.0, "mean_per_run": 2.0, "sd_per_run": 0.0})
         self.assertEqual(row["delta_cost"], 1.0)
+        self.assertNotIn("delta_cost_reason", row)
         self.assertEqual(row["cases"][CASES[0]]["candidate"][0]["cost"], 1.0)
         self.assertEqual(row["arms"]["candidate"]["tokens_by_model"],
                          {"claude-opus-5-5": {"input": 6, "output": 12, "cache_read": 18, "cache_write": 24}})
+
+    def test_container_runs_keep_the_image_id_and_name_their_image(self):
+        self.store_all(image="gadfly-bench:abc")
+        self.main(evaluations(), "--image-id", "sha256:" + "c" * 64)
+        row = self.row()
+        self.assertEqual(row["image_id"], "sha256:" + "c" * 64)
+        self.assertNotIn("image_id_reason", row)
+        self.assertEqual(row["arms"]["baseline"]["images"], ["gadfly-bench:abc"])
+        self.assertEqual(row["arms"]["candidate"]["images"], ["gadfly-bench:abc"])
+
+    def test_a_reused_host_run_voids_the_image_id(self):
+        self.store_all(image="gadfly-bench:abc")
+        # A later host record of the same sandbox is the one the join picks.
+        self.store(BASE, CASES[0], 2, cost=0.5)
+        self.main(evaluations(), "--image-id", "sha256:" + "c" * 64)
+        row = self.row()
+        self.assertEqual((row["image_id"], row["image_id_reason"]), (None, "includes-host-runs"))
+        self.assertEqual(row["arms"]["baseline"]["images"], ["gadfly-bench:abc", "host"])
 
     def test_a_killed_attempt_is_left_out_and_its_retry_counted(self):
         self.store_all()
