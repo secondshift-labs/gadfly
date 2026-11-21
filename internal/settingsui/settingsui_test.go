@@ -175,7 +175,8 @@ func TestEnterEditsAKeyAndWritesTheFile(t *testing.T) {
 	if m.mode != typing || m.input.Value() != "4" {
 		t.Fatalf("mode %d, the input starts with %q, want the present value", m.mode, m.input.Value())
 	}
-	has(t, m.render(), "type the value, Enter save, ESC cancel\n", "  new value: 4\n")
+	// With no color there is no reverse video for a cursor, so a caret marks where the next letter goes.
+	has(t, m.render(), "type the value, Enter save, ESC cancel\n", "  new value: 4▏\n")
 	if strings.Contains(m.render(), "\x1b") {
 		t.Errorf("with color off the view has an escape sequence:\n%q", m.render())
 	}
@@ -316,6 +317,16 @@ func TestXRemovesAKeyFromTheFile(t *testing.T) {
 	if m.note != "" || m.screen != home {
 		t.Errorf("x on the first menu: note %q, screen %d", m.note, m.screen)
 	}
+	// Backspace and delete remove nothing: a removal has no undo, and those two are pressed by habit.
+	if _, _, err := settings.Set(m.env, "batch.max", []string{"2"}); err != nil {
+		t.Fatal(err)
+	}
+	goTo(t, m, "batch.max")
+	press(m, "backspace")
+	m.Update(tea.KeyPressMsg{Code: tea.KeyDelete})
+	if got := resolved(t, m, "batch.max"); got != (settings.Value{V: 2, Source: "file"}) {
+		t.Errorf("batch.max after backspace and delete = %+v", got)
+	}
 }
 
 func TestAModelIsSetAndRemovedOneAtATime(t *testing.T) {
@@ -340,7 +351,7 @@ func TestSearchFindsAKeyInAnyGroup(t *testing.T) {
 	if m.screen != search || len(m.found) != len(m.rows) {
 		t.Fatalf("screen %d, %d found; want the search with every key", m.screen, len(m.found))
 	}
-	has(t, m.render(), "/ \n", "Search: 48 of 48 keys\ntype to search every key, ↑↓ select, Enter edit, ESC clear or go back\n")
+	has(t, m.render(), "/ ▏\n", "Search: 48 of 48 keys\ntype to search every key, ↑↓ select, Enter edit, ESC clear or go back\n")
 
 	// A letter that is a key elsewhere is text here: q does not quit and x removes nothing.
 	press(m, "qx")
@@ -361,7 +372,7 @@ func TestSearchFindsAKeyInAnyGroup(t *testing.T) {
 	if len(m.found) != 1 || m.rows[m.found[0]].path != "sweep.checkParallel" {
 		t.Fatalf("found %d keys for a name, whatever its case", len(m.found))
 	}
-	has(t, m.render(), "/ Parallel\n", "Search: 1 of 48 keys\n", "▶ sweep.checkParallel  6 ", "  How many pull requests the precheck looks up at once.\n")
+	has(t, m.render(), "/ Parallel▏\n", "Search: 1 of 48 keys\n", "▶ sweep.checkParallel  6 ", "  How many pull requests the precheck looks up at once.\n")
 
 	// Enter changes the key that was found, and the search stays open.
 	press(m, "enter", "backspace", "9", "enter")
@@ -557,5 +568,132 @@ func TestCut(t *testing.T) {
 	}
 	if got := cut("a value that is long", 8); got != "a value…" {
 		t.Errorf("cut = %q", got)
+	}
+}
+
+func TestPastedTextSearchesToo(t *testing.T) {
+	m := editor(t, "", nil)
+	press(m, "/")
+	m.Update(tea.PasteMsg{Content: "batch.max"})
+	if m.query.Value() != "batch.max" || len(m.found) != 1 || m.rows[m.found[0]].path != "batch.max" {
+		t.Fatalf("after a paste: query %q, %d found", m.query.Value(), len(m.found))
+	}
+	// Enter changes the key that the pasted text found, and not the key that was selected before it.
+	press(m, "enter", "backspace", "7", "enter")
+	if got := resolved(t, m, "batch.max"); got.V != 7 {
+		t.Errorf("batch.max = %+v", got)
+	}
+	if got := resolved(t, m, "flavor"); got.V != nil {
+		t.Errorf("flavor = %+v, want it untouched", got)
+	}
+}
+
+func TestALongSentenceIsWrappedAndNotCut(t *testing.T) {
+	m := editor(t, "", nil)
+	m.Update(tea.WindowSizeMsg{Width: 60, Height: 40})
+	fits := func(state string) {
+		t.Helper()
+		for _, line := range strings.Split(m.render(), "\n") {
+			if got := len([]rune(line)); got > 60 {
+				t.Errorf("%s: a line is %d columns wide in a terminal of 60: %q", state, got, line)
+			}
+		}
+	}
+	// The first group's description is longer than the terminal is wide.
+	view := m.render()
+	fits("the first menu")
+	has(t, view, "  The flavor, the folders that hold local clones, and the\n  organizations that the queue searches.\n")
+	goTo(t, m, "batch.ticketProjects")
+	fits("a group")
+	has(t, m.render(), "that count as real tickets")
+	// A refusal that names both keys keeps its end.
+	goTo(t, m, "sweep.checkSeconds")
+	press(m, "enter", "0", "enter")
+	fits("a refusal")
+	if flat := strings.Join(strings.Fields(m.render()), " "); !strings.Contains(flat, "sweep.checkSeconds (450) must be below bot.precheckSeconds (60)") {
+		t.Errorf("the refusal lost its end:\n%s", m.render())
+	}
+	// The list still fits with the lines that wrapping added.
+	if lines := strings.Count(m.render(), "\n"); lines > 40 {
+		t.Errorf("the view has %d lines in a terminal of 40", lines)
+	}
+}
+
+func TestAKeyThatFailsForTheOtherKeyOfItsPairShowsItsOwnValue(t *testing.T) {
+	// Only the limit is in the file, and it is too low for the built-in values that it is held against.
+	m := editor(t, `{"bot": {"precheckSeconds": 30}}`, nil)
+	goTo(t, m, "sweep.checkSeconds")
+	has(t, m.render(),
+		"▶ checkSeconds      45 ",
+		"built-in\n",
+		"  not valid: sweep.checkSeconds (45) must be below bot.precheckSeconds (30)\n",
+	)
+	// An edit starts from the value that the key has.
+	press(m, "enter")
+	if m.input.Value() != "45" {
+		t.Errorf("the input starts with %q", m.input.Value())
+	}
+	press(m, "esc")
+	// x says what is true: the key is not in the file.
+	press(m, "x")
+	has(t, m.render(), "  sweep.checkSeconds is not in the file\n")
+	// The key that was set is the one to mend, and mending it clears all three.
+	goTo(t, m, "bot.precheckSeconds")
+	has(t, m.render(), "▶ precheckSeconds  30 ", "file\n")
+	press(m, "enter", "backspace", "backspace", "90", "enter")
+	has(t, m.render(), "1 from the file | 0 from a variable | 47 built-in\n")
+	// Its removal is refused when that would break the order again.
+	if _, _, err := settings.Set(m.env, "sweep.checkSeconds", []string{"80"}); err != nil {
+		t.Fatal(err)
+	}
+	press(m, "x")
+	has(t, m.render(), "bot.precheckSeconds cannot be removed: sweep.checkSeconds (80) must be below bot.precheckSeconds (60)")
+	if got := resolved(t, m, "bot.precheckSeconds"); got.V != 90 {
+		t.Errorf("bot.precheckSeconds = %+v", got)
+	}
+}
+
+func TestAModelsObjectThatIsNotValidCanBeRemovedWhole(t *testing.T) {
+	// A harness that the object cannot hold has no row of its own.
+	m := editor(t, `{"lensModels": {"codex": {"default": "x"}}}`, nil)
+	goTo(t, m, "lensModels")
+	has(t, m.render(),
+		"Lens models\n",
+		"▶ (the whole object)     not valid",
+		"  The whole object of models. It holds a member that is not valid, and x removes all of it.\n",
+		"  not valid: the harness \"codex\" is not one of claude, pi\n",
+	)
+	// Enter cannot change an object, and says what can.
+	press(m, "enter")
+	if m.mode != browsing || !strings.Contains(m.note, "x removes the whole object") {
+		t.Errorf("mode %d, note %q", m.mode, m.note)
+	}
+	press(m, "x")
+	if got := resolved(t, m, "lensModels"); got.V != nil && len(got.V.(map[string]map[string]string)) != 0 {
+		t.Errorf("lensModels = %v", got.V)
+	}
+	// The row goes with the problem, and each model can be set again.
+	view := m.render()
+	if strings.Contains(view, "(the whole object)") || !strings.Contains(view, "0 from the file | 0 from a variable | 48 built-in\n") {
+		t.Errorf("the view after the removal:\n%s", view)
+	}
+	if len(m.rows) != len(settings.Keys)-1+4 {
+		t.Errorf("the editor has %d rows", len(m.rows))
+	}
+}
+
+func TestTheSearchAndTheValueDoNotBothHaveTheCursor(t *testing.T) {
+	m := editor(t, "", nil)
+	press(m, "/", "batch.max", "enter")
+	if !m.input.Focused() || m.query.Focused() {
+		t.Errorf("while a value is typed: input %v, search %v", m.input.Focused(), m.query.Focused())
+	}
+	// One caret in the view, in the value.
+	if view := m.render(); strings.Count(view, caret) != 1 || !strings.Contains(view, "new value: 4"+caret) {
+		t.Errorf("the carets:\n%s", view)
+	}
+	press(m, "esc")
+	if m.input.Focused() || !m.query.Focused() {
+		t.Errorf("after the edit: input %v, search %v", m.input.Focused(), m.query.Focused())
 	}
 }

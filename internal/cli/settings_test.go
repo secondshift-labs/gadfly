@@ -118,8 +118,9 @@ func TestSettingsJSONKeepsTheTablesOrder(t *testing.T) {
 		t.Fatalf("status %d", status)
 	}
 	var decoded map[string]struct {
-		Value  any    `json:"value"`
-		Source string `json:"source"`
+		Value    any    `json:"value"`
+		Source   string `json:"source"`
+		Variable string `json:"variable"`
 	}
 	if err := json.Unmarshal([]byte(out), &decoded); err != nil {
 		t.Fatalf("the output is not JSON: %v\n%s", err, out)
@@ -127,8 +128,15 @@ func TestSettingsJSONKeepsTheTablesOrder(t *testing.T) {
 	if len(decoded) != len(settings.Keys) {
 		t.Errorf("the object has %d keys, want %d", len(decoded), len(settings.Keys))
 	}
-	if got := decoded["orgs"]; got.Source != "file" || len(got.Value.([]any)) != 1 {
+	if got := decoded["orgs"]; got.Source != "file" || len(got.Value.([]any)) != 1 || got.Variable != "" {
 		t.Errorf("orgs = %+v", got)
+	}
+	// A value from a variable names the variable, because a key can have two.
+	if got := decoded["cloneRoots"]; got.Source != "variable" || got.Variable != "GADFLY_CLONE_ROOT" {
+		t.Errorf("cloneRoots = %+v, want the variable's name", got)
+	}
+	if strings.Count(out, `"variable":`) != 1 {
+		t.Errorf("a key whose value is not from a variable has the member:\n%s", out)
 	}
 	if got := decoded["flavor"]; got.Value != nil || got.Source != "built-in" {
 		t.Errorf("flavor = %+v, want null from built-in", got)
@@ -201,6 +209,14 @@ func TestSettingsSetAndUnset(t *testing.T) {
 		{[]string{"set"}, "", "error: requires at least 1 arg(s), only received 0\n", 2},
 		{[]string{"unset", "batch.max"}, "removed batch.max\n", "", 0},
 		{[]string{"unset", "batch.max"}, "batch.max was not set\n", "", 0},
+		{[]string{"unset", "batch.mx"}, "batch.mx was not set, and is not a setting\n", "", 0},
+		{[]string{"unset", "batch"}, "", "error: batch is a group of keys, and unset removes one key\nfix: run `gadfly settings` for the keys\n", 1},
+		{[]string{"set", "bot.precheckSeconds", "100"}, "bot.precheckSeconds = 100\n", "", 0},
+		{[]string{"set", "sweep.checkSeconds", "90"}, "sweep.checkSeconds = 90\n", "", 0},
+		{[]string{"unset", "bot.precheckSeconds"}, "",
+			"error: bot.precheckSeconds cannot be removed: sweep.checkSeconds (90) must be below bot.precheckSeconds (60)\nfix: gadfly settings set sweep.checkSeconds <value>\n", 1},
+		{[]string{"unset", "sweep.checkSeconds"}, "removed sweep.checkSeconds\n", "", 0},
+		{[]string{"unset", "bot.precheckSeconds"}, "removed bot.precheckSeconds\n", "", 0},
 		{[]string{"unset"}, "", "error: accepts 1 arg(s), received 0\n", 2},
 	} {
 		out, errOut, status := gadfly(t, deps, append([]string{"settings"}, c.args...)...)
@@ -226,11 +242,12 @@ func TestSettingsInit(t *testing.T) {
 	deps := settingsMachine(t, "", map[string]string{"GITHUB_ORGS": "acme", "REVIEW_BATCH_CONFIRM_S": "900"})
 	path := settings.FilePath(deps.settingsEnv())
 	out, errOut, status := gadfly(t, deps, "settings", "init")
-	if out != "wrote "+path+" with orgs, batch.confirmSeconds\n" || errOut != "" || status != 0 {
+	if out != "wrote "+path+" with orgs, batch.confirmSeconds\nkeep the variables set: no skill reads the settings file yet\n" || errOut != "" || status != 0 {
 		t.Errorf("out %q, stderr %q, status %d", out, errOut, status)
 	}
 	out, errOut, status = gadfly(t, deps, "settings", "init")
-	if out != "" || errOut != "error: the settings file "+path+" exists\nfix: gadfly settings init --force\n" || status != 1 {
+	wantErr := "error: the settings file " + path + " exists, and `gadfly settings init --force` would replace all of it\nfix: gadfly settings set <key> <value>\n"
+	if out != "" || errOut != wantErr || status != 1 {
 		t.Errorf("a second init: out %q, stderr %q, status %d", out, errOut, status)
 	}
 	if _, _, status = gadfly(t, deps, "settings", "init", "--force"); status != 0 {

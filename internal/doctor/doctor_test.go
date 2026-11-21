@@ -451,6 +451,9 @@ func TestTheSettingsRow(t *testing.T) {
 			"error: the settings file @FILE@ holds a key that this gadfly does not know: batch.later, futureKey\nfix: gadfly settings unset batch.later\n"},
 		"a value that fails its check": {`{"batch": {"max": 0}}`, nil,
 			"error: the setting batch.max from the settings file @FILE@ is not valid: must be at least 1\nfix: gadfly settings set batch.max <value>, or gadfly settings unset batch.max\n"},
+		// The key to mend is the one that was set, and the fix names it.
+		"a limit that is too low for the built-in values": {`{"bot": {"precheckSeconds": 30}}`, nil,
+			"error: the setting bot.precheckSeconds from the settings file @FILE@ is not valid: sweep.checkSeconds (45) must be below bot.precheckSeconds (30)\nfix: gadfly settings set bot.precheckSeconds <value>, or gadfly settings unset bot.precheckSeconds\n"},
 		"a variable that fails its check": {"", map[string]string{"GITHUB_ORGS": "bad/org"},
 			"error: the setting orgs from the variable GITHUB_ORGS is not valid: \"bad/org\" is not letters, digits and dashes only\nfix: give the variable GITHUB_ORGS a valid value, or unset it\n"},
 	} {

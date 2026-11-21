@@ -144,3 +144,17 @@ func TestThePaintFunctionsChangeOnlyTheColor(t *testing.T) {
 		}
 	}
 }
+
+func TestAWarningOnATerminalHasAColoredLabel(t *testing.T) {
+	plain := settingsMachine(t, `{"futureKey": 1}`, nil)
+	_, plainErr, _ := gadfly(t, plain, "settings")
+	if !strings.HasPrefix(plainErr, "warning: the settings file ") || hasColor(plainErr) {
+		t.Fatalf("stderr %q", plainErr)
+	}
+	colored := settingsMachine(t, `{"futureKey": 1}`, map[string]string{"TERM": "xterm-256color"})
+	colored.StderrIsTerminal = onTerminal
+	_, errOut, status := gadfly(t, colored, "settings")
+	if status != 0 || !hasColor(errOut) || !strings.HasPrefix(style.Strip(errOut), "warning: the settings file ") {
+		t.Errorf("status %d, stderr %q", status, errOut)
+	}
+}

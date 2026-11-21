@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -53,6 +54,12 @@ func flatten(raw map[string]any) (known map[string]any, unknown []string) {
 	walk = func(obj map[string]any, prefix string) {
 		for name, value := range obj {
 			path := prefix + name
+			// A member whose own name holds a dot is not a key, even when the name spells one: a key with a
+			// dot is a nested object, and `set` and `unset` write it that way.
+			if strings.Contains(name, ".") {
+				unknown = append(unknown, path)
+				continue
+			}
 			if _, ok := Find(path); ok {
 				known[path] = value
 				continue
@@ -101,6 +108,11 @@ func put(raw map[string]any, path string, value any) error {
 // remove deletes the member that a dotted path names, and each object that the removal leaves empty. It
 // reports whether the member was there.
 func remove(raw map[string]any, path string) bool {
+	// A member that is named by the whole path, dots and all, goes first. A hand-written file can hold one.
+	if _, literal := raw[path]; literal {
+		delete(raw, path)
+		return true
+	}
 	name, rest, nested := strings.Cut(path, ".")
 	if !nested {
 		_, ok := raw[name]
@@ -129,6 +141,9 @@ func writeWith(path string, raw map[string]any, rename func(from, to string) err
 	if err != nil {
 		return err
 	}
+	// A settings file that is a link, such as one into a folder of dotfiles, stays a link: the file that it
+	// points to is the one that is replaced.
+	path = throughLink(path)
 	dir := filepath.Dir(path)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return fmt.Errorf("make the settings folder: %w", err)
@@ -159,6 +174,26 @@ func writeWith(path string, raw map[string]any, rename func(from, to string) err
 	}
 	done = true
 	return nil
+}
+
+// throughLink follows a path that is a symbolic link to the file that it names, through up to eight links. The
+// last file need not exist. Any other path comes back as it is.
+func throughLink(path string) string {
+	for range 8 {
+		info, err := os.Lstat(path)
+		if err != nil || info.Mode()&os.ModeSymlink == 0 {
+			return path
+		}
+		target, err := os.Readlink(path)
+		if err != nil {
+			return path
+		}
+		if !filepath.IsAbs(target) {
+			target = filepath.Join(filepath.Dir(path), target)
+		}
+		path = target
+	}
+	return path
 }
 
 // Refused is a change that the settings will not make. Fix, when it has text, is the command to run instead.
@@ -203,7 +238,7 @@ func Set(env Env, path string, words []string) (written any, overriddenBy string
 	}
 	value, err := fromText(key, words)
 	if err == nil {
-		value, err = s.checked(key, value)
+		value, err = s.checked(key, absolute(key, value))
 	}
 	if err != nil {
 		return nil, "", &Refused{Msg: "the value for " + path + " is not valid: " + err.Error()}
@@ -222,6 +257,20 @@ func Set(env Env, path string, words []string) (written any, overriddenBy string
 		overriddenBy = name
 	}
 	return value, overriddenBy, nil
+}
+
+// IsKey reports whether a path is one that `set` takes: a key of the table, or one model of the lensModels
+// object.
+func IsKey(path string) bool {
+	if _, ok := Find(path); ok {
+		return true
+	}
+	rest, ok := strings.CutPrefix(path, modelsKey+".")
+	if !ok {
+		return false
+	}
+	harness, tier, ok := strings.Cut(rest, ".")
+	return ok && slices.Contains(LensHarnesses, harness) && slices.Contains(LensTiers, tier)
 }
 
 // setModel sets one model of the lensModels object. rest is the path after the key: a harness and a tier.
@@ -249,11 +298,37 @@ func Unset(env Env, path string) (removed bool, err error) {
 	if err != nil {
 		return false, err
 	}
+	// The first part of some keys' paths names many keys, and one command removes one.
+	if _, key := Find(path); !key && isGroup(path) && !slices.Contains(s.Unknown, path) {
+		return false, &Refused{Msg: path + " is a group of keys, and unset removes one key", Fix: "run `gadfly settings` for the keys"}
+	}
 	err = s.change(func(raw map[string]any) (bool, error) {
-		removed = remove(raw, path)
-		return removed, nil
+		if !remove(raw, path) {
+			return false, nil
+		}
+		if err := s.orderWithout(raw, path); err != nil {
+			return false, err
+		}
+		removed = true
+		return true, nil
 	})
 	return removed, err
+}
+
+// orderWithout refuses the removal of a key that would leave a pair of the order table out of order: the key
+// would fall back to a value that the other key's value does not allow. raw is the file after the removal.
+func (s *Settings) orderWithout(raw map[string]any, path string) error {
+	if !slices.ContainsFunc(below, func(pair [2]string) bool { return pair[0] == path || pair[1] == path }) {
+		return nil
+	}
+	known, _ := flatten(raw)
+	after := &Settings{env: s.env, Path: s.Path, file: known, world: s.world, FlavorDefaults: s.FlavorDefaults}
+	_, err := after.Resolve(path)
+	var invalid *Invalid
+	if errors.As(err, &invalid) {
+		return &Refused{Msg: path + " cannot be removed: " + invalid.Reason, Fix: "gadfly settings set " + invalid.Key + " <value>"}
+	}
+	return err
 }
 
 // change reads the file as it is written, applies edit, and writes the file back when edit says that it
@@ -276,7 +351,9 @@ func (s *Settings) change(edit func(raw map[string]any) (changed bool, err error
 func Init(env Env, force bool) (path string, keys []string, err error) {
 	path = FilePath(env)
 	if _, err := os.Stat(path); err == nil && !force {
-		return path, nil, &Refused{Msg: "the settings file " + path + " exists", Fix: "gadfly settings init --force"}
+		// The fix is not --force, which replaces every key that was set by hand.
+		return path, nil, &Refused{Msg: "the settings file " + path + " exists, and `gadfly settings init --force` would replace all of it",
+			Fix: "gadfly settings set <key> <value>"}
 	}
 	fromVars := &Settings{env: env, Path: path, file: map[string]any{}, world: newWorld(env)}
 	raw := map[string]any{}
@@ -289,6 +366,7 @@ func Init(env Env, force bool) (path string, keys []string, err error) {
 		if !ok || (key.Path == "flavor" && value == "") {
 			continue
 		}
+		value = absolute(key, value)
 		if err := put(raw, key.Path, value); err != nil {
 			return path, nil, err
 		}

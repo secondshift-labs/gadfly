@@ -181,6 +181,8 @@ func TestAValueThatFailsItsCheckNamesTheKeyAndTheSource(t *testing.T) {
 			`the setting flavor from the variable GADFLY_OVERLAY is not valid: "/no/such/folder" is not a folder`},
 		{"a seconds variable keeps the script's message", "", map[string]string{"REVIEW_BATCH_CONFIRM_S": "soon"}, "batch.confirmSeconds",
 			"REVIEW_BATCH_CONFIRM_S=soon is not a positive number of seconds"},
+		{"a blank orgs variable keeps the script's message, and does not hide the file", `{"orgs": ["from-file"]}`, map[string]string{"GITHUB_ORGS": "   "}, "orgs",
+			"$GITHUB_ORGS is set but yields no org login — give a space-separated list of org logins"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			env := machine(t, c.file, c.set)
@@ -324,5 +326,53 @@ func TestVariableNamesTheOneThatWins(t *testing.T) {
 		if name != want || ok != (want != "") {
 			t.Errorf("Variable(%s) = %q, %v; want %q", path, name, ok, want)
 		}
+	}
+}
+
+func TestAFlavorsValueIsCheckedAsEveryOtherIs(t *testing.T) {
+	for name, c := range map[string]struct {
+		raw  any
+		want string
+	}{
+		"a value that fails its check": {0, "the setting batch.max from the flavor acme is not valid: must be at least 1"},
+		"a value of the wrong type":    {"four", "the setting batch.max from the flavor acme is not valid: must be a whole number"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := load(t, machine(t, "", nil))
+			s.FlavorDefaults = func(key string) (any, string, bool) { return c.raw, "acme", key == "batch.max" }
+			_, err := s.Resolve("batch.max")
+			var invalid *Invalid
+			if !errors.As(err, &invalid) || err.Error() != c.want {
+				t.Errorf("err = %v, want %q", err, c.want)
+			}
+		})
+	}
+}
+
+func TestTheOrderIsBlamedOnTheKeyThatWasSet(t *testing.T) {
+	// The limit was lowered in the file. Both keys of the pair are not valid, and both name the one to mend.
+	env := machine(t, `{"bot": {"precheckSeconds": 30}}`, nil)
+	s := load(t, env)
+	for _, path := range []string{"sweep.checkSeconds", "bot.precheckSeconds", "update.checkSeconds"} {
+		_, err := s.Resolve(path)
+		var invalid *Invalid
+		if !errors.As(err, &invalid) {
+			t.Fatalf("%s: err = %v", path, err)
+		}
+		if invalid.Key != "bot.precheckSeconds" || invalid.From != "the settings file "+FilePath(env) {
+			t.Errorf("%s blames %s from %s, want bot.precheckSeconds from the file", path, invalid.Key, invalid.From)
+		}
+	}
+	// With both set, each is named for itself.
+	s = load(t, machine(t, `{"sweep": {"checkSeconds": 90}, "bot": {"precheckSeconds": 80}}`, nil))
+	for _, path := range []string{"sweep.checkSeconds", "bot.precheckSeconds"} {
+		_, err := s.Resolve(path)
+		var invalid *Invalid
+		if !errors.As(err, &invalid) || invalid.Key != path {
+			t.Errorf("%s: err = %v, want it to name itself", path, err)
+		}
+	}
+	if !s.InFile("sweep.checkSeconds") || s.InFile("batch.max") {
+		t.Error("InFile is wrong about what the file holds")
 	}
 }

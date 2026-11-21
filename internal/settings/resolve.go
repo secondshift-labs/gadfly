@@ -17,6 +17,9 @@ const (
 	FromBuiltIn  = "built-in"
 )
 
+// builtInFrom is how an error names a value that no source set.
+const builtInFrom = "the built-in value"
+
 // Value is a key's value and where it came from: variable, file, "flavor <name>" or built-in. V is nil for a key
 // that has no value.
 type Value struct {
@@ -127,7 +130,7 @@ func (s *Settings) lookup(key Key) (value Value, from string, err error) {
 			return Value{V: v, Source: "flavor " + flavor}, from, nil
 		}
 	}
-	return Value{V: key.Default, Source: FromBuiltIn}, "the built-in value", nil
+	return Value{V: key.Default, Source: FromBuiltIn}, builtInFrom, nil
 }
 
 // fromVariable returns the value that the key's variables give, with the name of the one that gave it. The
@@ -190,7 +193,7 @@ func (s *Settings) checkOrder(key Key, v any, from string) error {
 			continue
 		}
 		otherKey, _ := Find(other)
-		otherValue, _, err := s.lookup(otherKey)
+		otherValue, otherFrom, err := s.lookup(otherKey)
 		if err != nil {
 			return err
 		}
@@ -199,7 +202,13 @@ func (s *Settings) checkOrder(key Key, v any, from string) error {
 			low, high = high, low
 		}
 		if low >= high {
-			return &Invalid{Key: key.Path, From: from,
+			// The key to mend is the one that somebody set. When this key has its built-in value and the other
+			// one does not, the other one is named, with where its value came from.
+			blamed, blamedFrom := key.Path, from
+			if from == builtInFrom && otherFrom != builtInFrom {
+				blamed, blamedFrom = other, otherFrom
+			}
+			return &Invalid{Key: blamed, From: blamedFrom,
 				Reason: fmt.Sprintf("%s (%d) must be below %s (%d)", pair[0], low, pair[1], high)}
 		}
 	}
@@ -209,7 +218,7 @@ func (s *Settings) checkOrder(key Key, v any, from string) error {
 // fromText reads a value from words, as `gadfly settings set` and a plain variable give it.
 func fromText(key Key, words []string) (any, error) {
 	if key.Kind == List {
-		return nonEmptyKeep(words), nil
+		return nonEmpty(words), nil
 	}
 	if len(words) != 1 {
 		return nil, fmt.Errorf("takes one value, and got %d", len(words))
@@ -240,11 +249,6 @@ func fromText(key Key, words []string) (any, error) {
 		return nil, fmt.Errorf("%q is not true or false", word)
 	}
 	return nil, fmt.Errorf("is set one value at a time, as %s.<harness>.<tier>", key.Path)
-}
-
-// nonEmptyKeep copies a list, and never returns nil.
-func nonEmptyKeep(words []string) []string {
-	return append([]string{}, words...)
 }
 
 // fromJSON reads a value as the settings file or a flavor's defaults hold it.
@@ -280,7 +284,8 @@ func fromJSON(key Key, raw any) (any, error) {
 			}
 			out = append(out, s)
 		}
-		return out, nil
+		// An empty item is dropped from every source, as the scripts drop it from a variable.
+		return nonEmpty(out), nil
 	case Models:
 		harnesses, ok := raw.(map[string]any)
 		if !ok {
@@ -336,6 +341,23 @@ func (s *Settings) Variable(path string) (name string, ok bool) {
 		return "", false
 	}
 	return name, ok
+}
+
+// Own returns a key's value as its own row checks it, without the order that it is held in with another key.
+// It is for showing a key that Resolve refuses because of the other key's value.
+func (s *Settings) Own(path string) (Value, error) {
+	key, ok := Find(path)
+	if !ok {
+		return Value{}, fmt.Errorf("%s is not a setting", path)
+	}
+	value, _, err := s.lookup(key)
+	return value, err
+}
+
+// InFile reports whether the settings file gives a key of the table a value.
+func (s *Settings) InFile(path string) bool {
+	_, ok := s.file[path]
+	return ok
 }
 
 // Format prints a value for a person: text as it is, a list or an object as JSON, and - for no value.

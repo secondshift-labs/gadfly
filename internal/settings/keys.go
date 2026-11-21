@@ -3,6 +3,7 @@ package settings
 import (
 	"fmt"
 	"math"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strconv"
@@ -52,6 +53,8 @@ type Key struct {
 	Default any
 	// NoFlavor says that a flavor's defaults cannot set the key.
 	NoFlavor bool
+	// Folder says that the value names a folder, or that each item of a list does.
+	Folder bool
 	// normalize changes a value into the form that is kept, before the check.
 	normalize func(v any) any
 	// check returns what is wrong with a value, or nil.
@@ -85,12 +88,12 @@ var (
 // Keys is the table of settings, and the one definition of them. The Settings table of docs/install.md holds
 // the same keys, and a test compares the two.
 var Keys = []Key{
-	{Path: "flavor", Kind: Text, NoFlavor: true, check: flavorCheck,
+	{Path: "flavor", Kind: Text, NoFlavor: true, Folder: true, check: flavorCheck,
 		Vars: []Var{{Name: "GADFLY_FLAVOR", EmptyIsValue: true}, {Name: "GADFLY_OVERLAY", EmptyIsValue: true}}},
 	{Path: "cloneRoots", Kind: List,
 		Vars: []Var{{Name: "GADFLY_CLONE_ROOT", EmptyIsValue: true, parse: splitOn(":")}, {Name: "REVIEW_BATCH_CLONE_ROOT", parse: splitOn(":")}}},
 	{Path: "orgs", Kind: List, check: each(matches(orgLogin, "letters, digits and dashes only")),
-		Vars: []Var{{Name: "GITHUB_ORGS", parse: fields}}},
+		Vars: []Var{{Name: "GITHUB_ORGS", parse: orgsVariable}}},
 	{Path: "lensModels", Kind: Models, check: modelsCheck},
 
 	{Path: "batch.max", Kind: Whole, Default: 4, check: atLeast(1)},
@@ -116,13 +119,13 @@ var Keys = []Key{
 
 	{Path: "bot.name", Kind: Text, Default: "Gadfly Reviewer", check: notEmpty},
 	{Path: "bot.project", Kind: Text, Default: "code-reviews", check: notEmpty},
-	{Path: "bot.projectFolder", Kind: Text, Default: "~/orca/projects", check: folder},
+	{Path: "bot.projectFolder", Kind: Text, Default: "~/orca/projects", Folder: true, check: folder},
 	{Path: "bot.sweepName", Kind: Text, Default: "gadfly review sweep", check: notEmpty},
 	{Path: "bot.dailyName", Kind: Text, Default: "gadfly daily update", check: notEmpty},
 	{Path: "bot.sweepSchedule", Kind: Text, Default: "0 9-17 * * 1-5", check: cron},
 	{Path: "bot.dailySchedule", Kind: Text, Default: "30 8 * * 1-5", check: cron},
 	{Path: "bot.precheckSeconds", Kind: Whole, Default: 60, check: atLeast(1)},
-	{Path: "bot.precheckPath", Kind: List, check: each(folder)},
+	{Path: "bot.precheckPath", Kind: List, Folder: true, check: each(folder)},
 	{Path: "bot.statusRuns", Kind: Whole, Default: 50, check: atLeast(1)},
 
 	{Path: "update.version", Kind: Text, NoFlavor: true, check: matches(release, "X.Y.Z, with or without a leading v")},
@@ -215,6 +218,35 @@ func Find(path string) (Key, bool) {
 	return Keys[i], true
 }
 
+// absolute turns a folder that is given from the working folder into its full path, for a value that is about
+// to be written to the file: the file is read from every folder, and the working folder of that moment would
+// give the value another meaning. A value that starts with ~, an extension's name and no value stay as they are.
+func absolute(key Key, v any) any {
+	if !key.Folder {
+		return v
+	}
+	one := func(s string) string {
+		if s == "" || filepath.IsAbs(s) || strings.HasPrefix(s, "~") || strings.HasPrefix(s, "extension:") {
+			return s
+		}
+		if abs, err := filepath.Abs(s); err == nil {
+			return abs
+		}
+		return s
+	}
+	switch t := v.(type) {
+	case string:
+		return one(t)
+	case []string:
+		out := make([]string, len(t))
+		for i, item := range t {
+			out[i] = one(item)
+		}
+		return out
+	}
+	return v
+}
+
 // seconds makes the row of a time limit that the batch script has: a number above 0, which can be a fraction.
 func seconds(path string, def float64, variable string) Key {
 	k := Key{Path: path, Kind: Number, Default: def, check: positive}
@@ -226,11 +258,34 @@ func seconds(path string, def float64, variable string) Key {
 
 // scriptSeconds reads a seconds variable as the batch script does, and keeps the script's own message.
 func scriptSeconds(name, raw string) (any, error) {
-	n, err := strconv.ParseFloat(strings.TrimSpace(raw), 64)
-	if err != nil || math.IsNaN(n) || math.IsInf(n, 0) || n <= 0 {
+	n, ok := jsNumber(raw)
+	if !ok || math.IsInf(n, 0) || n <= 0 {
 		return nil, &scriptMessage{fmt.Sprintf("%s=%s is not a positive number of seconds", name, raw)}
 	}
 	return n, nil
+}
+
+var (
+	jsDecimal = regexp.MustCompile(`^[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?$`)
+	jsInteger = regexp.MustCompile(`^0([xX][0-9a-fA-F]+|[oO][0-7]+|[bB][01]+)$`)
+)
+
+// jsNumber reads text as JavaScript's Number does, for the forms that a seconds variable can take: a decimal
+// number, or a whole number with a 0x, 0o or 0b prefix and no sign. The script reads its variables that way.
+// Go's own reading differs: it takes 1_000 and a hexadecimal fraction, and refuses 0x10.
+func jsNumber(raw string) (float64, bool) {
+	text := strings.TrimSpace(raw)
+	switch {
+	case jsDecimal.MatchString(text):
+		n, err := strconv.ParseFloat(text, 64)
+		return n, err == nil
+	case jsInteger.MatchString(text):
+		n, err := strconv.ParseUint(text, 0, 64)
+		return float64(n), err == nil
+	case text == "Infinity" || text == "+Infinity":
+		return math.Inf(1), true
+	}
+	return 0, false
 }
 
 // scriptMessage is an error whose text is a script's own message, which is printed as it is.
@@ -242,7 +297,16 @@ func splitOn(sep string) func(string, string) (any, error) {
 	return func(_, raw string) (any, error) { return nonEmpty(strings.Split(raw, sep)), nil }
 }
 
-func fields(_, raw string) (any, error) { return nonEmpty(strings.Fields(raw)), nil }
+// orgsVariable reads GITHUB_ORGS as the queue script does: logins with spaces between them. The list is the
+// boundary of what the queue searches, so a value that yields no login is refused, with the script's message,
+// and never read as an empty list that would win over the file.
+func orgsVariable(name, raw string) (any, error) {
+	logins := nonEmpty(strings.Fields(raw))
+	if len(logins) == 0 {
+		return nil, &scriptMessage{"$" + name + " is set but yields no org login — give a space-separated list of org logins"}
+	}
+	return logins, nil
+}
 
 func commaList(_, raw string) (any, error) {
 	parts := strings.Split(raw, ",")
