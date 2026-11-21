@@ -1,0 +1,336 @@
+// Package doctor checks what a machine is missing for gadfly, prints the fix for each gap, and installs loupe on
+// request.
+package doctor
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"regexp"
+	"strings"
+
+	"github.com/secondshift-labs/gadfly/internal/ghcli"
+	"github.com/secondshift-labs/gadfly/internal/loupe"
+	"github.com/secondshift-labs/gadfly/internal/orca"
+	"github.com/secondshift-labs/gadfly/internal/proc"
+)
+
+// The names that --for takes: each skill, and the bot.
+const (
+	Local       = "gadfly-review-local"
+	PR          = "gadfly-review-pr"
+	Repo        = "gadfly-review-repo"
+	Batch       = "gadfly-review-batch"
+	Queue       = "gadfly-pr-queue"
+	Feedback    = "gadfly-pr-feedback"
+	Description = "gadfly-pr-description"
+	Bot         = "bot"
+)
+
+// Skills lists the skills, in the order that the guide names them.
+var Skills = []string{Local, PR, Repo, Batch, Queue, Feedback, Description}
+
+// Targets lists every name that --for takes.
+var Targets = append(append([]string{}, Skills...), Bot)
+
+// Outcome is the word that a row prints.
+type Outcome string
+
+// The four outcomes of a row.
+const (
+	OK   Outcome = "ok"
+	Gap  Outcome = "gap"
+	Skip Outcome = "skip"
+	Note Outcome = "note"
+)
+
+// Result is what a probe found.
+type Result struct {
+	Outcome Outcome
+	// Detail is printed after the summary, such as a version.
+	Detail string
+	// Error and Fix are the two lines of a gap.
+	Error string
+	Fix   string
+}
+
+// Env is what a probe works with.
+type Env struct {
+	Run proc.Runner
+	// Version is the binary's version, and PluginVersion is the plugin's version at build time.
+	Version       string
+	PluginVersion string
+}
+
+// Check is one row of the checks table.
+type Check struct {
+	ID      string
+	Summary string
+	// Needs names the skills that need the row, and the bot.
+	Needs []string
+	// After names the row that this one depends on. When that row has a gap, this one is skipped.
+	After string
+	// Probe looks at the machine. Its error is a fault: a program that is present failed in a way that the row
+	// does not expect.
+	Probe func(ctx context.Context, env Env) (Result, error)
+}
+
+// Fault is a probe's error, with the fix to print when there is one.
+type Fault struct {
+	Msg string
+	Fix string
+}
+
+func (f *Fault) Error() string { return f.Msg }
+
+var (
+	ghSkills   = []string{PR, Batch, Queue, Feedback, Description}
+	orcaSkills = []string{Batch, Bot}
+)
+
+// Checks is the table. The Requirements table of docs/install.md holds the same ids, and a test compares the
+// two. A stage that changes a row here changes that table in the same commit.
+var Checks = []Check{
+	{ID: "git", Summary: "git runs", Needs: []string{Local, PR, Repo, Batch, Feedback, Description},
+		Probe: runs("git", "install git", "--version")},
+	{ID: "python3", Summary: "python3 runs", Needs: []string{Local, PR, Repo},
+		Probe: runs("python3", "install Python 3", "--version")},
+	{ID: "jq", Summary: "jq runs", Needs: []string{Local, PR, Repo, Batch, Queue},
+		Probe: runs("jq", "install jq", "--version")},
+	{ID: "bash", Summary: "bash runs", Needs: []string{Batch, Queue},
+		Probe: runs("bash", "install bash", "--version")},
+	{ID: "gh", Summary: "the GitHub CLI runs", Needs: ghSkills,
+		Probe: runs("gh", "install the GitHub CLI from https://cli.github.com", "--version")},
+	{ID: "gh-login", Summary: "gh is logged in with the repo and read:org scopes", Needs: ghSkills, After: "gh",
+		Probe: probeLogin},
+	{ID: "loupe", Summary: "loupe is " + loupe.MinVersion + " or later", Needs: []string{PR, Batch},
+		Probe: probeLoupe},
+	{ID: "node", Summary: "node runs", Needs: []string{Batch, Queue},
+		Probe: runs("node", "install Node", "--version")},
+	{ID: "zsh", Summary: "zsh runs", Needs: []string{Batch},
+		Probe: runs("zsh", "install zsh", "--version")},
+	{ID: "lsof", Summary: "lsof runs", Needs: []string{Batch},
+		Probe: runs("lsof", "install lsof", "-v")},
+	{ID: "mise", Summary: "mise, which marks an untrusted pull request's config", Needs: []string{Batch},
+		Probe: probeMise},
+	{ID: "claude", Summary: "Claude Code runs", Needs: []string{Batch},
+		Probe: runs("claude", "install Claude Code", "--version")},
+	{ID: "orca", Summary: "orca is on PATH", Needs: orcaSkills,
+		Probe: probeOrca},
+	{ID: "orca-runtime", Summary: "Orca's runtime is reachable", Needs: orcaSkills, After: "orca",
+		Probe: probeOrcaRuntime},
+	{ID: "orca-schema", Summary: "Orca has the commands and flags that gadfly uses", Needs: orcaSkills, After: "orca",
+		Probe: probeOrcaSchema},
+	{ID: "plugin-version", Summary: "the gadfly plugin in each harness is at this binary's version", Needs: Skills,
+		Probe: probePluginVersion},
+}
+
+// runs makes the probe of a row that asks only that a program runs.
+func runs(name, fix string, args ...string) func(context.Context, Env) (Result, error) {
+	return func(ctx context.Context, env Env) (Result, error) {
+		res, err := env.Run.Capture(ctx, proc.Cmd{Name: name, Args: args})
+		if errors.Is(err, proc.ErrNotFound) {
+			return Result{Outcome: Gap, Error: name + " is not on PATH", Fix: fix}, nil
+		}
+		call := name + " " + strings.Join(args, " ")
+		if err != nil {
+			return Result{}, &Fault{Msg: "`" + call + "` failed: " + err.Error()}
+		}
+		if res.Status != 0 {
+			return Result{}, &Fault{Msg: fmt.Sprintf("`%s` exited with status %d", call, res.Status)}
+		}
+		return Result{Outcome: OK}, nil
+	}
+}
+
+func probeLogin(ctx context.Context, env Env) (Result, error) {
+	auth, err := ghcli.Client{Run: env.Run}.AuthStatus(ctx)
+	if err != nil {
+		return Result{}, &Fault{Msg: err.Error(), Fix: "update the GitHub CLI, then run `gh auth status`"}
+	}
+	if !auth.LoggedIn {
+		return Result{Outcome: Gap, Error: "gh has no working login", Fix: "gh auth login"}, nil
+	}
+	// A token that reports no scopes, such as a fine-grained one, cannot be judged here.
+	if len(auth.Scopes) == 0 {
+		return Result{Outcome: OK, Detail: auth.Login + ", with a token that reports no scopes"}, nil
+	}
+	var lacks []string
+	for _, scope := range []string{"repo", "read:org"} {
+		if !auth.HasScope(scope) {
+			lacks = append(lacks, scope)
+		}
+	}
+	if len(lacks) > 0 {
+		return Result{Outcome: Gap,
+			Error: "the gh login " + auth.Login + " lacks the scope " + strings.Join(lacks, " and "),
+			Fix:   "gh auth refresh -s repo,read:org"}, nil
+	}
+	return Result{Outcome: OK, Detail: auth.Login}, nil
+}
+
+func probeLoupe(ctx context.Context, env Env) (Result, error) {
+	version, err := loupe.Client{Run: env.Run}.Version(ctx)
+	if errors.Is(err, proc.ErrNotFound) {
+		return Result{Outcome: Gap, Error: "loupe is not on PATH", Fix: "gadfly doctor --fix"}, nil
+	}
+	stale := "run `which -a loupe` and remove the stale entry ahead of loupe " + loupe.MinVersion + " or later on PATH"
+	if err != nil {
+		return Result{}, &Fault{Msg: err.Error(), Fix: stale}
+	}
+	ok, err := loupe.AtLeast(version, loupe.MinVersion)
+	if err != nil {
+		return Result{}, &Fault{Msg: err.Error(), Fix: stale}
+	}
+	if !ok {
+		return Result{Outcome: Gap, Error: "loupe " + version + " is older than " + loupe.MinVersion, Fix: "loupe update"}, nil
+	}
+	return Result{Outcome: OK, Detail: version}, nil
+}
+
+func probeMise(_ context.Context, env Env) (Result, error) {
+	if _, err := env.Run.LookPath("mise"); err != nil {
+		return Result{Outcome: Note, Detail: "absent"}, nil
+	}
+	return Result{Outcome: Note, Detail: "present"}, nil
+}
+
+func probeOrca(_ context.Context, env Env) (Result, error) {
+	if _, err := env.Run.LookPath("orca"); err != nil {
+		return Result{Outcome: Gap, Error: "orca is not on PATH", Fix: "install Orca and put its CLI on PATH"}, nil
+	}
+	return Result{Outcome: OK}, nil
+}
+
+func probeOrcaRuntime(ctx context.Context, env Env) (Result, error) {
+	status, err := orca.Client{Run: env.Run}.Status(ctx)
+	if err != nil {
+		return Result{}, &Fault{Msg: err.Error()}
+	}
+	if !status.Reachable {
+		state := status.State
+		if state == "" {
+			state = "not reachable"
+		}
+		return Result{Outcome: Gap, Error: "Orca's runtime is " + state, Fix: "orca open"}, nil
+	}
+	return Result{Outcome: OK}, nil
+}
+
+func probeOrcaSchema(ctx context.Context, env Env) (Result, error) {
+	schema, err := orca.Client{Run: env.Run}.AgentContext(ctx)
+	if err != nil {
+		return Result{}, &Fault{Msg: err.Error()}
+	}
+	if gone := orca.Compare(schema); len(gone) > 0 {
+		return Result{Outcome: Gap, Error: "this Orca no longer has " + strings.Join(gone, ", "), Fix: "update gadfly"}, nil
+	}
+	return Result{Outcome: OK}, nil
+}
+
+// PluginID is the name that Claude Code and Codex list the gadfly plugin by.
+const PluginID = "gadfly@gadfly"
+
+var releasePattern = regexp.MustCompile(`^\d+\.\d+\.\d+$`)
+
+// IsRelease reports whether a version is three numbers and nothing else. The build task stamps what git describe
+// prints, which starts with v, so a build from a clone is never taken for a release.
+func IsRelease(version string) bool { return releasePattern.MatchString(version) }
+
+// harnesses lists, for each harness, the call that lists its plugins and how to read the gadfly plugin's
+// version from the answer. An empty version means that the harness does not have the plugin.
+var harnesses = []struct {
+	name    string
+	args    []string
+	version func(stdout []byte) (string, error)
+}{
+	{"claude", []string{"plugin", "list", "--json"}, claudePluginVersion},
+	{"codex", []string{"plugin", "list", "--json"}, codexPluginVersion},
+	{"pi", []string{"list"}, piPluginVersion},
+}
+
+func probePluginVersion(ctx context.Context, env Env) (Result, error) {
+	if !IsRelease(env.Version) {
+		return Result{Outcome: Skip, Detail: "this build is not a release"}, nil
+	}
+	fix := "install the plugin at v" + env.Version + " with the harness's own command from docs/install.md"
+	var at, differ []string
+	for _, h := range harnesses {
+		if _, err := env.Run.LookPath(h.name); err != nil {
+			continue
+		}
+		call := h.name + " " + strings.Join(h.args, " ")
+		res, err := env.Run.Capture(ctx, proc.Cmd{Name: h.name, Args: h.args})
+		if err != nil {
+			return Result{}, &Fault{Msg: "`" + call + "` failed: " + err.Error()}
+		}
+		if res.Status != 0 {
+			return Result{}, &Fault{Msg: fmt.Sprintf("`%s` exited with status %d", call, res.Status)}
+		}
+		version, err := h.version(res.Stdout)
+		if err != nil {
+			return Result{}, &Fault{Msg: "`" + call + "`: " + err.Error()}
+		}
+		switch version {
+		case "":
+			// The harness does not have the plugin, so it is passed over.
+		case env.Version:
+			at = append(at, h.name)
+		default:
+			differ = append(differ, h.name+" has "+version)
+		}
+	}
+	if len(differ) > 0 {
+		return Result{Outcome: Gap, Error: "the gadfly plugin is not at " + env.Version + ": " + strings.Join(differ, ", "), Fix: fix}, nil
+	}
+	if len(at) == 0 {
+		return Result{Outcome: Gap, Error: "no harness on PATH has the gadfly plugin", Fix: fix}, nil
+	}
+	return Result{Outcome: OK, Detail: strings.Join(at, ", ")}, nil
+}
+
+func claudePluginVersion(stdout []byte) (string, error) {
+	var plugins []struct {
+		ID      string `json:"id"`
+		Version string `json:"version"`
+	}
+	if err := json.Unmarshal(stdout, &plugins); err != nil {
+		return "", fmt.Errorf("printed no JSON list: %w", err)
+	}
+	for _, p := range plugins {
+		if p.ID == PluginID {
+			return p.Version, nil
+		}
+	}
+	return "", nil
+}
+
+func codexPluginVersion(stdout []byte) (string, error) {
+	var answer struct {
+		Installed []struct {
+			PluginID string `json:"pluginId"`
+			Version  string `json:"version"`
+		} `json:"installed"`
+	}
+	if err := json.Unmarshal(stdout, &answer); err != nil {
+		return "", fmt.Errorf("printed no JSON object: %w", err)
+	}
+	for _, p := range answer.Installed {
+		if p.PluginID == PluginID {
+			return p.Version, nil
+		}
+	}
+	return "", nil
+}
+
+var piSource = regexp.MustCompile(`secondshift-labs/gadfly(?:\.git)?@v?(\d+\.\d+\.\d+)\b`)
+
+// piPluginVersion reads the tag from the source that `pi list` prints for the package. A package that was
+// installed from a folder names no tag, and counts as not there.
+func piPluginVersion(stdout []byte) (string, error) {
+	if m := piSource.FindSubmatch(stdout); m != nil {
+		return string(m[1]), nil
+	}
+	return "", nil
+}

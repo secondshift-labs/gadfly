@@ -14,4 +14,4 @@ The folder holds no source code of its own. The instructions are markdown, and t
 
 ## Verification
 
-- Run: `mise run check` from the repository root. It runs the package check, which reads every markdown file here, then the Python tests in the root `tests` folder, then the script tests in `scripts/lib`.
+- Run: `mise run check` from the repository root. It runs the package check, which reads every markdown file here, then the Python tests in the root `tests` folder, then the script tests in `scripts/lib`, then the queue skill's script tests and the three Go steps.

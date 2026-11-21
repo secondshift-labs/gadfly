@@ -2,12 +2,43 @@
 
 ## Requirements
 
-- Every skill needs `git`.
-- `gadfly-review-pr` needs `gh`, authenticated with the `repo` and `read:org` scopes, plus `jq` and loupe 0.26.0 or later. Install loupe with `curl -fsSL https://secondshift-labs.github.io/loupe/install.sh | sh`.
-- `gadfly-review-batch` needs Claude Code, Orca with its CLI on `PATH`, `gh`, `node`, and `jq`. Each repository in the batch MUST be an Orca repo.
+`gadfly doctor` checks a machine for each row of this table, and prints the fix for each gap. [The command reference](cli.md) describes it.
+
+| Check | What it looks for | Needed by |
+|---|---|---|
+| `git` | `git` runs | every skill but `gadfly-pr-queue` |
+| `python3` | `python3` runs | `gadfly-review-local` and `gadfly-review-pr`, for the routing script; `gadfly-review-repo` in Codex, where it can start `review-agent.py` |
+| `jq` | `jq` runs | the three review skills, `gadfly-review-batch` and `gadfly-pr-queue` |
+| `bash` | `bash` runs | `gadfly-review-batch`, whose terminal runs a repository's setup with it, and `gadfly-pr-queue` |
+| `gh` | the GitHub CLI runs | `gadfly-review-pr`, `gadfly-review-batch`, `gadfly-pr-queue`, `gadfly-pr-feedback` and `gadfly-pr-description` |
+| `gh-login` | `gh` is logged in with the `repo` and `read:org` scopes | the same five |
+| `loupe` | loupe is 0.26.0 or later | `gadfly-review-pr` and `gadfly-review-batch` |
+| `node` | `node` runs | `gadfly-review-batch` and `gadfly-pr-queue` |
+| `zsh` | `zsh` runs | `gadfly-review-batch` |
+| `lsof` | `lsof` runs | `gadfly-review-batch` |
+| `mise` | reported as present or absent, and never a gap | `gadfly-review-batch`, which marks an untrusted pull request's mise config where mise exists |
+| `claude` | Claude Code runs | `gadfly-review-batch`, which starts `claude` in each terminal |
+| `orca` | Orca's CLI is on `PATH` | `gadfly-review-batch`, and the Orca bot that runs the sweep |
+| `orca-runtime` | Orca's runtime is reachable | the same two |
+| `orca-schema` | Orca still has the commands and flags that gadfly uses | the same two |
+| `plugin-version` | the gadfly plugin in each harness is at the binary's version; skipped for a build that is not a release | every skill |
+
+- Install loupe with `gadfly doctor --fix`, or with `curl -fsSL https://secondshift-labs.github.io/loupe/install.sh | sh`.
+- Each repository in a batch MUST be an Orca repo.
 - In Claude Code, reviewers run on Opus and verifiers on Sonnet. A team review's Correctness lens asks for Fable, and falls back to Opus where Fable is unavailable. Codex takes its models from `harnesses/codex/models.toml`.
 
-Each skill checks its own prerequisites at its first step, and stops with the missing tool's name.
+Each skill checks its own prerequisites at its first step, and stops with the missing tool's name. The skills do not need the `gadfly` binary yet.
+
+## The `gadfly` binary
+
+No release carries the binary yet, so build it from a clone:
+
+```
+mise trust && mise install
+mise run build
+```
+
+The build writes `dist/gadfly`. Inside the clone, mise puts `dist/` first on `PATH`, so `gadfly` is the build of that worktree. To use it elsewhere, copy `dist/gadfly` to a folder on your `PATH`.
 
 ## Access and release tags
 
