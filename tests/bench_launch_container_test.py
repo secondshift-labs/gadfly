@@ -292,19 +292,25 @@ class TestContainerStop(ContainerCase):
         self.assertEqual(p.returncode, 2, p.stderr)
         self.assertEqual(len(self.killed()), 1)
 
-    def test_sigterm_kills_the_container(self):
-        proc = subprocess.Popen([sys.executable, str(LAUNCH), *self.argv()], env=self.env(STUB_SLEEP="30"),
-                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-        deadline = time.time() + 20
-        while not self.stub_log.exists() and time.time() < deadline:
-            time.sleep(0.1)
-        proc.send_signal(signal.SIGTERM)
-        proc.communicate(timeout=30)
-        self.assertEqual(proc.returncode, 128 + signal.SIGTERM)
-        name = self.review_call()[self.review_call().index("--name") + 1]
-        self.assertTrue(self.killed())
-        self.assertEqual({tuple(c) for c in self.killed()}, {("kill", name)})
-        self.assertEqual(list(self.state.iterdir()), [])
+    def test_each_stop_signal_kills_the_container(self):
+        # SIGHUP is what a closed terminal sends.
+        for signum in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+            with self.subTest(signal=signum.name):
+                if self.docker_log.exists():
+                    self.docker_log.unlink()
+                if self.stub_log.exists():
+                    self.stub_log.unlink()
+                proc = subprocess.Popen([sys.executable, str(LAUNCH), *self.argv()], env=self.env(STUB_SLEEP="30"),
+                                        stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+                deadline = time.time() + 20
+                while not self.stub_log.exists() and time.time() < deadline:
+                    time.sleep(0.1)
+                proc.send_signal(signum)
+                proc.communicate(timeout=30)
+                self.assertEqual(proc.returncode, 128 + signum)
+                name = self.review_call()[self.review_call().index("--name") + 1]
+                self.assertEqual({tuple(c) for c in self.killed()}, {("kill", name)})
+                self.assertEqual(list(self.state.iterdir()), [])
 
 
 def _load_launch():
@@ -330,6 +336,18 @@ class TestKillFallback(unittest.TestCase):
             launch.kill(proc, "gadfly-bench-x")
         self.assertEqual(proc.wait(timeout=10), -signal.SIGKILL)
         self.assertIn("could not stop container gadfly-bench-x", err.getvalue())
+
+    def test_a_client_that_exited_unreaped_is_left_alone(self):
+        launch = _load_launch()
+        proc = subprocess.Popen([sys.executable, "-c", "pass"], start_new_session=True)
+        self.addCleanup(proc.wait)
+        from unittest import mock
+
+        def eperm(*_args):
+            raise PermissionError(1, "Operation not permitted")
+        # macOS answers EPERM for an exited, unreaped group, which poll() can race.
+        with mock.patch.object(launch.os, "killpg", eperm):
+            launch.kill(proc, None)
 
 
 class TestHostUser(unittest.TestCase):
