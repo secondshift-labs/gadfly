@@ -26,6 +26,7 @@ This package serves each skill's guide from the binary. A skill has two files in
   - The stub says one thing for a machine with no `gadfly`: read `guide.md` beside the stub, or stop and print the install command. A skill whose guide calls `gadfly queue` MUST stop.
   - A harness fills values into a `SKILL.md` as it loads it, and fills nothing into the output of a program. So each value that a guide names is bound in its stub: the arguments, the root, and the skill's folder. A stub binds no value that its guide does not name. A guide never names the plugin root as a variable.
   - The stub holds no step of the skill, and is at most 280 words.
+- **A skill's name starts with `gadfly-`.** Pi and Codex keep every skill in one list, so the prefix is what tells gadfly's skills from another package's. [skills_test.go:TestTheBinaryCarriesAGuideForEverySkill]
 - **The description is a line of a list:** at most 90 characters, with no full stop at the end. [skills_test.go:TestTheBinaryCarriesAGuideForEverySkill]
 
 ## Side Effects
