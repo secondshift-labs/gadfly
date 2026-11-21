@@ -118,7 +118,11 @@ A value comes from the first of these that has it:
 2. The settings file.
 3. The built-in value.
 
+`gadfly` reads `GADFLY_FLAVOR` before `GADFLY_OVERLAY`. The skills read `GADFLY_OVERLAY` alone until the release that brings flavors, so set `GADFLY_OVERLAY` until then: with both set to different folders, `gadfly settings` names one folder and a review uses the other.
+
 A variable that is set and empty counts as not set, with three exceptions that keep the meaning the scripts give them. An empty `GADFLY_FLAVOR` or `GADFLY_OVERLAY` means no flavor. An empty `REVIEW_BATCH_LOUPE_CMDS` means that no review command writes loupe runs. An empty `GADFLY_CLONE_ROOT` means that no folder comes from the variable, and the older variable is not read.
+
+A `GITHUB_ORGS` that holds only spaces is an error, as it is in the queue's script, and is never read as an empty list.
 
 A value that fails its check is an error that names the key and where the value came from. `gadfly doctor` reports it too.
 
@@ -172,4 +176,6 @@ A value that fails its check is an error that names the key and where the value 
 | `extensions.checksSeconds` | whole number, at least 1 | none | `30` |
 | `extensions.flavorSeconds` | whole number, at least 1 | none | `120` |
 
-A leading `~` in a folder's value is the home folder.
+A leading `~` in a folder's value is the home folder. A folder that `gadfly settings set` is given from the working folder is stored as its full path, because the file is read from every folder. An empty item of a list is dropped.
+
+The settings file can be a link, such as one into a folder of dotfiles. A change is written to the file that the link names.

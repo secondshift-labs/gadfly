@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"fmt"
 	"io"
 	"strings"
 
@@ -15,6 +16,13 @@ import (
 // means that it is not a terminal.
 func (d Deps) styleFor(isTerminal func() bool) style.Style {
 	return style.New(isTerminal != nil && isTerminal(), d.LookupEnv)
+}
+
+// warn prints a `warning:` line on stderr, with its label colored when stderr has color.
+func (d Deps) warn(format string, args ...any) {
+	stderr, flush := painted(d.Stderr, d.styleFor(d.StderrIsTerminal), paintLabel)
+	_, _ = fmt.Fprintf(stderr, "warning: "+format+"\n", args...)
+	flush()
 }
 
 // painted returns a writer that colors each whole line with paint before it reaches w, and a function that

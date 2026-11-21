@@ -25,7 +25,10 @@ func newSettings(deps Deps) *cobra.Command {
 A value comes from the first of these that has it: an environment variable, the settings file, and the built-in
 value. The source is "variable", "file" or "built-in". A key with no value prints "-".
 
-The file is settings.json in the gadfly folder under XDG_CONFIG_HOME, or under ~/.config.`,
+The file is settings.json in the gadfly folder under XDG_CONFIG_HOME, or under ~/.config.
+
+No skill reads the settings file yet: the skills still read the variables. A key takes effect in the release
+whose command first reads it.`,
 		Args: cobra.NoArgs,
 		RunE: run(func(*cobra.Command, []string) error {
 			s, err := loadSettings(deps)
@@ -39,7 +42,7 @@ The file is settings.json in the gadfly folder under XDG_CONFIG_HOME, or under ~
 				}
 			}
 			if asJSON {
-				return writeSettingsJSON(deps.Stdout, values)
+				return writeSettingsJSON(deps.Stdout, s, values)
 			}
 			out, flush := painted(deps.Stdout, deps.styleFor(deps.StdoutIsTerminal), paintSettings)
 			defer flush()
@@ -56,10 +59,12 @@ func newSettingsInit(deps Deps) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "init",
 		Short: "Create the settings file from the variables that are set",
-		Long: `init creates the settings file. It writes the value of each settings variable that is set, so that a machine
-that was set up through variables behaves as before. With no variable set, it writes an empty object.
+		Long: `init creates the settings file. It writes the value of each settings variable that is set, so that the file
+holds what the variables hold today. With no variable set, it writes an empty object.
 
-It refuses a file that exists, unless --force is given.`,
+Keep the variables set: no skill reads the settings file yet.
+
+It refuses a file that exists. With --force it replaces the file, and every key that was set by hand goes.`,
 		Args: cobra.NoArgs,
 		RunE: run(func(*cobra.Command, []string) error {
 			path, keys, err := settings.Init(deps.settingsEnv(), force)
@@ -70,7 +75,7 @@ It refuses a file that exists, unless --force is given.`,
 				_, err = fmt.Fprintf(deps.Stdout, "wrote %s with no key\n", path)
 				return err
 			}
-			_, err = fmt.Fprintf(deps.Stdout, "wrote %s with %s\n", path, strings.Join(keys, ", "))
+			_, err = fmt.Fprintf(deps.Stdout, "wrote %s with %s\nkeep the variables set: no skill reads the settings file yet\n", path, strings.Join(keys, ", "))
 			return err
 		}),
 	}
@@ -98,7 +103,7 @@ It refuses a key that is not a setting, and a value that fails the key's check.`
 				return err
 			}
 			if variable != "" {
-				_, _ = fmt.Fprintf(deps.Stderr, "warning: the variable %s is set and wins over the file\n", variable)
+				deps.warn("the variable %s is set and wins over the file", variable)
 			}
 			return nil
 		}),
@@ -118,10 +123,14 @@ It also removes a key that this gadfly does not know, such as one that a newer g
 			if err != nil {
 				return settingsError(err)
 			}
-			if removed {
+			switch {
+			case removed:
 				_, err = fmt.Fprintf(deps.Stdout, "removed %s\n", args[0])
-			} else {
+			case settings.IsKey(args[0]):
 				_, err = fmt.Fprintf(deps.Stdout, "%s was not set\n", args[0])
+			default:
+				// A mistyped key leaves the key that was meant in the file, so the answer says what it is.
+				_, err = fmt.Fprintf(deps.Stdout, "%s was not set, and is not a setting\n", args[0])
 			}
 			return err
 		}),
@@ -159,7 +168,7 @@ func loadSettings(deps Deps) (*settings.Settings, error) {
 		return nil, err
 	}
 	for _, key := range s.Unknown {
-		_, _ = fmt.Fprintf(deps.Stderr, "warning: the settings file %s holds the key %s, which this gadfly does not know\n", s.Path, key)
+		deps.warn("the settings file %s holds the key %s, which this gadfly does not know", s.Path, key)
 	}
 	return s, nil
 }
@@ -203,9 +212,10 @@ func writeSettingsLines(w io.Writer, values []settings.Value) error {
 	return nil
 }
 
-// writeSettingsJSON prints one object in which each key's path maps to its value and its source. The keys keep
-// the table's order, which the standard encoder would not.
-func writeSettingsJSON(w io.Writer, values []settings.Value) error {
+// writeSettingsJSON prints one object in which each key's path maps to its value and its source. A value from
+// a variable also has the variable's name, because a key can have two. The keys keep the table's order, which
+// the standard encoder would not.
+func writeSettingsJSON(w io.Writer, s *settings.Settings, values []settings.Value) error {
 	var out bytes.Buffer
 	out.WriteString("{\n")
 	for i, key := range settings.Keys {
@@ -213,7 +223,11 @@ func writeSettingsJSON(w io.Writer, values []settings.Value) error {
 		if err != nil {
 			return err
 		}
-		fmt.Fprintf(&out, "  %s: {\"value\": %s, \"source\": %s}", strconv.Quote(key.Path), value, strconv.Quote(values[i].Source))
+		fmt.Fprintf(&out, "  %s: {\"value\": %s, \"source\": %s", strconv.Quote(key.Path), value, strconv.Quote(values[i].Source))
+		if name, ok := s.Variable(key.Path); ok && values[i].Source == settings.FromVariable {
+			fmt.Fprintf(&out, ", \"variable\": %s", strconv.Quote(name))
+		}
+		out.WriteByte('}')
 		if i < len(settings.Keys)-1 {
 			out.WriteByte(',')
 		}

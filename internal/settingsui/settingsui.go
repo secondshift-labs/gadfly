@@ -12,6 +12,8 @@ import (
 
 	"charm.land/bubbles/v2/textinput"
 	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
+	"github.com/charmbracelet/x/ansi"
 
 	"github.com/secondshift-labs/gadfly/internal/settings"
 	"github.com/secondshift-labs/gadfly/internal/style"
@@ -150,9 +152,18 @@ func (m *model) reload() error {
 		value, err := s.Resolve(key.Path)
 		if err != nil {
 			r.value, r.problem = "not valid", reason(err)
-			r.source = settings.FromFile
-			if r.variable != "" {
+			switch {
+			case r.variable != "":
 				r.source = settings.FromVariable
+			case s.InFile(key.Path):
+				r.source = settings.FromFile
+			default:
+				r.source = settings.FromBuiltIn
+			}
+			// A key can fail because of the key that it is held against, while its own value is sound. Then
+			// the row shows that value, and an edit starts from it.
+			if own, ownErr := s.Own(key.Path); ownErr == nil {
+				r.value, r.typed, r.source = settings.Format(own.V), own.V, own.Source
 			}
 		} else {
 			r.value, r.typed, r.source = settings.Format(value.V), value.V, value.Source
@@ -166,19 +177,21 @@ func (m *model) reload() error {
 	for i := range m.rows {
 		g := groupOf(m.rows[i].path)
 		m.rows[i].name = strings.TrimPrefix(m.rows[i].path, m.menu[g].id+".")
+		if m.rows[i].path == m.menu[g].id {
+			m.rows[i].name = "(the whole object)"
+		}
 		m.menu[g].rows = append(m.menu[g].rows, i)
 	}
 	m.find()
 	return nil
 }
 
-// groupOf returns the index of the group that a key belongs to.
+// groupOf returns the index of the group that a key belongs to. A key with no dot belongs to the first group,
+// unless it is itself a group's name, as the lensModels object is.
 func groupOf(path string) int {
-	first, _, dotted := strings.Cut(path, ".")
-	if dotted {
-		if i := slices.IndexFunc(groups, func(g group) bool { return g.id == first }); i > 0 {
-			return i
-		}
+	first, _, _ := strings.Cut(path, ".")
+	if i := slices.IndexFunc(groups, func(g group) bool { return g.id == first }); i > 0 {
+		return i
 	}
 	return 0
 }
@@ -188,6 +201,16 @@ func modelRows(s *settings.Settings, key settings.Key) []row {
 	value, err := s.Resolve(key.Path)
 	models, _ := value.V.(map[string]map[string]string)
 	var rows []row
+	if err != nil {
+		// A member that the object cannot hold, such as another harness, has no row of its own. This row
+		// stands for the whole object, so that x can take it out of the file.
+		rows = append(rows, row{
+			path: key.Path, kind: settings.Models,
+			help:  "The whole object of models. It holds a member that is not valid, and x removes all of it.",
+			def:   "-",
+			value: "not valid", source: settings.FromFile, problem: reason(err),
+		})
+	}
 	for _, harness := range settings.LensHarnesses {
 		for _, tier := range settings.LensTiers {
 			r := row{
@@ -282,13 +305,18 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m.updateBrowsing(msg)
 	}
-	// Anything else is for the input that has the cursor, such as its blink.
+	// Anything else is for the input that has the cursor: its blink, or text that was pasted.
 	var cmd tea.Cmd
 	switch {
 	case m.mode == typing:
 		m.input, cmd = m.input.Update(msg)
 	case m.screen == search:
+		before := m.query.Value()
 		m.query, cmd = m.query.Update(msg)
+		if m.query.Value() != before {
+			m.cursor[search], m.offset = 0, 0
+			m.find()
+		}
 	}
 	return m, cmd
 }
@@ -329,7 +357,8 @@ func (m *model) updateBrowsing(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		if key != "right" && key != "l" {
 			return m, m.startEdit()
 		}
-	case "x", "delete", "backspace":
+	case "x":
+		// One key only, and not backspace or delete: a removal has no undo, and those two are pressed by habit.
 		if m.screen == keys {
 			m.unset()
 		}
@@ -363,20 +392,11 @@ func (m *model) clamp() {
 	m.offset = max(0, min(m.offset, max(0, m.length()-height)))
 }
 
-// listHeight is how many lines of the list fit. Around the list are the title, the frame, the counts, the
-// heading with its keys, three lines about the selected line, the choices of an edit, and the note.
+// listHeight is how many lines of the list fit: what the terminal has, less the lines above the list and the
+// lines under it. Both change with what is selected, because a long sentence is wrapped.
 func (m *model) listHeight() int {
-	around := 13
-	if m.st.Color {
-		around += 2 // the frame's top and bottom
-	}
-	if m.mode == picking || m.mode == marking {
-		around += len(m.selected().choices)
-	}
-	if m.mode == typing {
-		around++
-	}
-	return max(3, min(m.length(), m.height-around))
+	around := strings.Count(m.above(), "\n") + strings.Count(m.under(), "\n")
+	return max(1, min(m.length(), m.height-around))
 }
 
 func (m *model) openSearch() tea.Cmd {
@@ -431,6 +451,8 @@ func (m *model) startEdit() tea.Cmd {
 	r := m.selected()
 	m.note, m.refused = "", false
 	switch {
+	case r.kind == settings.Models:
+		m.note, m.refused = "x removes the whole object, and then each model can be set", true
 	case r.kind == settings.Bool:
 		current, _ := r.typed.(bool)
 		m.save(r.path, []string{fmt.Sprint(!current)})
@@ -448,6 +470,8 @@ func (m *model) startEdit() tea.Cmd {
 		m.input.SetValue(editText(*r))
 		m.input.CursorEnd()
 		m.input.SetWidth(max(10, m.width-16))
+		// One input has the cursor at a time.
+		m.query.Blur()
 		m.clamp()
 		return m.input.Focus()
 	}
@@ -528,6 +552,9 @@ func (m *model) updateChoices(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 func (m *model) stopEdit() {
 	m.mode = browsing
 	m.input.Blur()
+	if m.screen == search {
+		m.query.Focus()
+	}
 	m.clamp()
 }
 
@@ -593,33 +620,57 @@ const (
 )
 
 func (m *model) render() string {
+	var list strings.Builder
+	if m.screen == home {
+		m.renderGroups(&list)
+	} else {
+		m.renderRows(&list)
+	}
+	return m.above() + list.String() + m.under()
+}
+
+// above is the part of the view over the list: the name, the frame, the counts, the heading and the keys.
+func (m *model) above() string {
 	st := m.st
 	var b strings.Builder
 	b.WriteString(st.Paint(st.Brand, "gadfly settings") + "\n")
-
 	// The frame holds the file's path, or the search while one is open.
-	framed := st.Paint(st.Dim, "> "+m.shortPath()+"  (each change is saved at once)")
+	// It is cut to the terminal's width here, because without color there is no frame to cut it.
+	framed := st.Paint(st.Dim, cut("> "+m.shortPath()+"  (each change is saved at once)", max(10, m.width-6)))
 	if m.screen == search {
 		framed = st.Paint(st.Accent, "/ ") + m.field(m.query)
 	}
 	b.WriteString(st.Box(framed, m.width-2) + "\n")
 	b.WriteString(blank + m.counts() + "\n\n")
-
 	b.WriteString(st.Paint(st.Bold, m.heading()) + "\n")
-	b.WriteString(st.Paint(st.Dim, m.hints()) + "\n\n")
+	b.WriteString(m.wrapped(st.Dim, "", m.hints()))
+	b.WriteString("\n")
+	return b.String()
+}
 
-	if m.screen == home {
-		m.renderGroups(&b)
-	} else {
-		m.renderRows(&b)
-	}
+// under is the part of the view below the list: what the selected line is for, the input or the choices
+// while a key is changed, and the note.
+func (m *model) under() string {
+	var b strings.Builder
 	b.WriteString("\n")
 	m.renderAbout(&b)
 	m.renderEdit(&b)
-	if m.refused {
-		b.WriteString(blank + st.Paint(st.Bad, m.note) + "\n")
-	} else {
-		b.WriteString(blank + st.Paint(st.Good, m.note) + "\n")
+	if m.note != "" {
+		role := m.st.Good
+		if m.refused {
+			role = m.st.Bad
+		}
+		b.WriteString(m.wrapped(role, blank, m.note))
+	}
+	return b.String()
+}
+
+// wrapped writes text in a role, indented, on as many lines as the terminal's width asks for. bubbletea cuts
+// a line that is wider than the terminal, so a long sentence would lose its end.
+func (m *model) wrapped(role lipgloss.Style, indent, text string) string {
+	var b strings.Builder
+	for _, line := range strings.Split(ansi.Wrap(text, max(20, m.width-len(indent)-1), ""), "\n") {
+		b.WriteString(indent + m.st.Paint(role, line) + "\n")
 	}
 	return b.String()
 }
@@ -777,32 +828,30 @@ func (m *model) highlight(label, text string) string {
 	return label[:i] + m.st.Paint(m.st.Match, label[i:i+len(text)]) + label[i+len(text):]
 }
 
-// renderAbout writes three lines about the selected line: what it is for, what it takes, and what is wrong
-// with it or what wins over it.
+// renderAbout writes what the selected line is for, what it takes, and what is wrong with it or what wins
+// over it.
 func (m *model) renderAbout(b *strings.Builder) {
 	st := m.st
-	r := m.selected()
+	plain := lipgloss.NewStyle()
 	if m.screen == home {
-		b.WriteString(blank + m.menu[m.cursor[home]].about + "\n\n\n")
+		b.WriteString(m.wrapped(plain, blank, m.menu[m.cursor[home]].about))
 		return
 	}
+	r := m.selected()
 	if r == nil {
-		b.WriteString("\n\n\n")
 		return
 	}
-	b.WriteString(blank + r.help + "\n")
+	b.WriteString(m.wrapped(plain, blank, r.help))
 	about := kindWords(*r) + ", default: " + r.def
 	if len(r.vars) > 0 {
 		about += ", variable: " + strings.Join(r.vars, ", then ")
 	}
-	b.WriteString(blank + st.Paint(st.Dim, about) + "\n")
+	b.WriteString(m.wrapped(st.Dim, blank, about))
 	switch {
 	case r.problem != "":
-		b.WriteString(blank + st.Paint(st.Bad, "not valid: "+r.problem) + "\n")
+		b.WriteString(m.wrapped(st.Bad, blank, "not valid: "+r.problem))
 	case r.variable != "":
-		b.WriteString(blank + st.Paint(st.Warn, "the variable "+r.variable+" is set and wins over the file") + "\n")
-	default:
-		b.WriteString("\n")
+		b.WriteString(m.wrapped(st.Warn, blank, "the variable "+r.variable+" is set and wins over the file"))
 	}
 }
 
@@ -831,13 +880,22 @@ func (m *model) renderEdit(b *strings.Builder) {
 	}
 }
 
-// field draws an input. The input styles its own text and cursor, so with color off its escape sequences are
-// taken out, and the text alone is left.
+// caret marks where the next letter goes in an input, when there is no color to draw a cursor with.
+const caret = "▏"
+
+// field draws an input. With color, the input draws its own cursor, in reverse video. With color off no
+// escape sequence is written, so the text is shown as it is, with a caret where the cursor is, while the
+// input has the cursor.
 func (m *model) field(input textinput.Model) string {
-	if !m.st.Color {
-		return strings.TrimRight(style.Strip(input.View()), " ")
+	if m.st.Color {
+		return input.View()
 	}
-	return input.View()
+	text := []rune(input.Value())
+	if !input.Focused() {
+		return string(text)
+	}
+	at := max(0, min(len(text), input.Position()))
+	return string(text[:at]) + caret + string(text[at:])
 }
 
 // kindWords says what a key takes.
@@ -855,6 +913,8 @@ func kindWords(r row) string {
 		return "a number"
 	case r.kind == settings.Bool:
 		return "true or false"
+	case r.kind == settings.Models:
+		return "an object"
 	}
 	return "text"
 }

@@ -88,6 +88,8 @@ gadfly settings edit
 
 The Settings section of [Install](install.md#settings) lists each key, its type, its variable and its default, and says where the file is.
 
+No skill reads the settings file yet: the skills still read the variables. A key takes effect in the release whose command first reads it, so keep each variable that you use today.
+
 `gadfly settings` prints one line for each key: the key, its value and its source. The source is `variable`, `file` or `built-in`. A key with no value prints `-`. The first lines, on a machine that sets `GADFLY_CLONE_ROOT` and whose file holds two keys:
 
 ```
@@ -101,15 +103,15 @@ batch.max                     2                                                 
 
 | Command or flag | Effect |
 |---|---|
-| `--json` | Print one JSON object. Each key's path maps to an object with `value` and `source`. A key with no value has `null`. |
+| `--json` | Print one JSON object. Each key's path maps to an object with `value` and `source`. A key with no value has `null`. A value from a variable also has `variable`, the variable's name. |
 | `init` | Create the file from the value of each settings variable that is set. With no variable set, it writes an empty object. It refuses a file that exists. |
-| `init --force` | Replace a file that exists. |
+| `init --force` | Replace a file that exists. Every key that was set by hand goes. |
 | `set <key> <value>` | Replace the key's whole value, and create the file when it is missing. A list key takes one argument for each item, and no argument gives an empty list. |
 | `set lensModels.<harness>.<tier> <model>` | Set one model of the `lensModels` object. |
-| `unset <key>` | Remove the key from the file. It also removes a key that this `gadfly` does not know. |
+| `unset <key>` | Remove the key from the file. It also removes a key that this `gadfly` does not know. It refuses the name of a group, such as `bot`, and a removal that would leave `sweep.checkSeconds` or `update.checkSeconds` not below `bot.precheckSeconds`. |
 | `edit` | Open an interactive editor that fills the terminal. |
 
-`set` prints the key and the value that it wrote. When a variable is set and gives the key its value, `set` also prints a `warning:` line, because the file's value has no effect while the variable stays.
+`set` prints the key and the value that it wrote. When a variable is set and gives the key its value, `set` also prints a `warning:` line, because the variable wins over the file for as long as it stays set.
 
 A file can hold a key that this `gadfly` does not know, such as one that a newer `gadfly` wrote. `gadfly settings` ignores it and prints a `warning:` line on stderr, and `gadfly doctor` reports it. `set` leaves such a key in the file, and `unset` removes it.
 
@@ -129,7 +131,9 @@ A file can hold a key that this `gadfly` does not know, such as one that a newer
 | `Esc` | Go back to the menu of groups, or quit from it. |
 | `q` | Quit. `Ctrl+C` quits from anywhere. |
 
-The editor opens when a value in the file fails its check, so that the value can be mended there. Each model of `lensModels` has a line of its own, in the group Lens models.
+The editor opens when a value in the file fails its check, so that the value can be mended there. Each model of `lensModels` has a line of its own, in the group Lens models. When that object holds a member that is not valid, one more line stands for the whole object, and `x` removes it.
+
+A sentence that is wider than the terminal is wrapped. With color off, a `▏` marks where the next letter goes.
 
 It needs a terminal on its input and output. A script or an agent uses `set` and `unset`, and the plain `gadfly settings` never waits for a key.
 
@@ -138,6 +142,6 @@ It needs a terminal on its input and output. A script or an agent uses `set` and
 The commands exit:
 
 - `0` when the command did what was asked. `unset` exits 0 when the key was not set.
-- `1` when `set` refused a key that is not a setting or a value that fails its check, `init` refused a file that exists, or `edit` has no terminal.
+- `1` when `set` refused a key that is not a setting or a value that fails its check, `unset` refused a group's name or a removal that breaks the order of two keys, `init` refused a file that exists, or `edit` has no terminal.
 - `2` for wrong arguments, such as two values for a key that takes one.
 - `3` when the file cannot be read, or a value from a variable or the file fails its check. The error names the key and where the value came from.

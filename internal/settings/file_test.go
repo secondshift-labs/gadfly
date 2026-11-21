@@ -201,7 +201,7 @@ func TestUnset(t *testing.T) {
 		t.Fatalf("removed %v, err %v", removed, err)
 	}
 	before := fileText(t, env)
-	for _, path := range []string{"batch.max", "nope", "orgs.acme", "bot.name"} {
+	for _, path := range []string{"batch.max", "nope", "orgs.acme", "bot.name", "lensModels.claude.default"} {
 		if removed, err := Unset(env, path); err != nil || removed {
 			t.Errorf("%s: removed %v, err %v; want not set and no error", path, removed, err)
 		}
@@ -275,8 +275,12 @@ func TestInitRefusesAFileThatExists(t *testing.T) {
 	env := machine(t, `{"batch": {"max": 2}}`, map[string]string{"GITHUB_ORGS": "acme"})
 	_, _, err := Init(env, false)
 	var refused *Refused
-	if !errors.As(err, &refused) || !strings.HasSuffix(refused.Msg, "settings.json exists") || refused.Fix != "gadfly settings init --force" {
-		t.Fatalf("err = %#v, want a refusal with the fix", err)
+	if !errors.As(err, &refused) || !strings.Contains(refused.Msg, "settings.json exists, and `gadfly settings init --force` would replace all of it") {
+		t.Fatalf("err = %#v, want a refusal that says what --force does", err)
+	}
+	// The fix is never the command that erases what was set by hand.
+	if refused.Fix != "gadfly settings set <key> <value>" {
+		t.Errorf("fix = %q", refused.Fix)
 	}
 	if got := fileText(t, env); !strings.Contains(got, `"max": 2`) {
 		t.Errorf("a refused init changed the file:\n%s", got)
@@ -341,5 +345,228 @@ func TestPutRefusesAMemberThatIsNotAnObject(t *testing.T) {
 	env := machine(t, `{"batch": "oops"}`, nil)
 	if _, _, err := Set(env, "batch.max", []string{"2"}); err == nil || !strings.Contains(err.Error(), "is not an object") {
 		t.Errorf("err = %v", err)
+	}
+}
+
+func TestUnsetRefusesARemovalThatBreaksTheOrder(t *testing.T) {
+	// Without its own value, a key falls back to one that the other key's value does not allow.
+	for name, c := range map[string]struct{ file, path, msg, fix string }{
+		"the limit": {`{"sweep": {"checkSeconds": 90}, "bot": {"precheckSeconds": 100}}`, "bot.precheckSeconds",
+			"bot.precheckSeconds cannot be removed: sweep.checkSeconds (90) must be below bot.precheckSeconds (60)",
+			"gadfly settings set sweep.checkSeconds <value>"},
+		"the precheck": {`{"sweep": {"checkSeconds": 20}, "bot": {"precheckSeconds": 30}}`, "sweep.checkSeconds",
+			"sweep.checkSeconds cannot be removed: sweep.checkSeconds (45) must be below bot.precheckSeconds (30)",
+			"gadfly settings set bot.precheckSeconds <value>"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			env := machine(t, c.file, nil)
+			before := fileText(t, env)
+			removed, err := Unset(env, c.path)
+			var refused *Refused
+			if !errors.As(err, &refused) || removed {
+				t.Fatalf("removed %v, err %v; want a refusal", removed, err)
+			}
+			if refused.Msg != c.msg || refused.Fix != c.fix {
+				t.Errorf("refusal = %+v, want %q with the fix %q", refused, c.msg, c.fix)
+			}
+			if got := fileText(t, env); got != before {
+				t.Errorf("a refused unset changed the file:\n%s", got)
+			}
+		})
+	}
+	// A removal that leaves the pair in order goes through, and so does one of a key outside every pair.
+	env := machine(t, `{"sweep": {"checkSeconds": 20}, "bot": {"precheckSeconds": 100}, "batch": {"max": 2}}`, nil)
+	for _, path := range []string{"bot.precheckSeconds", "batch.max", "sweep.checkSeconds"} {
+		if removed, err := Unset(env, path); err != nil || !removed {
+			t.Errorf("%s: removed %v, err %v", path, removed, err)
+		}
+	}
+}
+
+func TestUnsetRefusesAGroupOfKeys(t *testing.T) {
+	env := machine(t, `{"bot": {"name": "Rev", "statusRuns": 10}}`, nil)
+	before := fileText(t, env)
+	for _, path := range []string{"bot", "batch", "lensModels.claude"} {
+		removed, err := Unset(env, path)
+		var refused *Refused
+		if path == "lensModels.claude" {
+			// Not a group of the table: it was not set, and nothing is removed.
+			if err != nil || removed {
+				t.Errorf("%s: removed %v, err %v", path, removed, err)
+			}
+			continue
+		}
+		if !errors.As(err, &refused) || removed || !strings.Contains(refused.Msg, "is a group of keys") {
+			t.Errorf("%s: removed %v, err %v; want a refusal", path, removed, err)
+		}
+	}
+	if got := fileText(t, env); got != before {
+		t.Errorf("the file changed:\n%s", got)
+	}
+	// A member that the table lacks can still be removed whole, whatever it holds.
+	env = machine(t, `{"sweep": "not an object", "futureGroup": {"a": 1}}`, nil)
+	for _, path := range []string{"sweep", "futureGroup"} {
+		if removed, err := Unset(env, path); err != nil || !removed {
+			t.Errorf("%s: removed %v, err %v", path, removed, err)
+		}
+	}
+}
+
+func TestIsKey(t *testing.T) {
+	for path, want := range map[string]bool{
+		"batch.max": true, "flavor": true, "lensModels": true, "lensModels.claude.default": true, "lensModels.pi.second-opinion": true,
+		"batch": false, "batch.mx": false, "lensModels.codex.default": false, "lensModels.claude": false, "lensModels.claude.third": false, "": false,
+	} {
+		if got := IsKey(path); got != want {
+			t.Errorf("IsKey(%q) = %v, want %v", path, got, want)
+		}
+	}
+}
+
+func TestAMemberWhoseNameHoldsADotIsNotAKey(t *testing.T) {
+	// A hand-written file can name a key in one member. It is not read as the key, and unset takes it out.
+	env := machine(t, `{"batch.max": 3, "batch.later": 1, "batch": {"a.b": 2}}`, nil)
+	s := load(t, env)
+	if want := []string{"batch.a.b", "batch.later", "batch.max"}; !reflect.DeepEqual(s.Unknown, want) {
+		t.Errorf("unknown = %q, want %q", s.Unknown, want)
+	}
+	if got := resolve(t, s, "batch.max"); got != (Value{V: 4, Source: "built-in"}) {
+		t.Errorf("batch.max = %+v, want the built-in value", got)
+	}
+	// set writes the nested form beside it, and the nested form is the one that is read, every time.
+	if _, _, err := Set(env, "batch.max", []string{"7"}); err != nil {
+		t.Fatal(err)
+	}
+	for range 20 {
+		if got := resolve(t, load(t, env), "batch.max"); got.V != 7 {
+			t.Fatalf("batch.max = %+v, want the nested member's value", got)
+		}
+	}
+	for _, path := range []string{"batch.max", "batch.later", "batch.a.b"} {
+		if removed, err := Unset(env, path); err != nil || !removed {
+			t.Errorf("%s: removed %v, err %v", path, removed, err)
+		}
+	}
+	// The first unset of batch.max took the member that is named by the whole path. The nested one is left.
+	s = load(t, env)
+	if len(s.Unknown) != 0 || !s.InFile("batch.max") {
+		t.Errorf("unknown = %q, batch.max in the file: %v", s.Unknown, s.InFile("batch.max"))
+	}
+}
+
+func TestAWriteGoesThroughALink(t *testing.T) {
+	env := machine(t, "", nil)
+	dotfiles := filepath.Join(env.Home, "dotfiles")
+	if err := os.MkdirAll(dotfiles, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	target := filepath.Join(dotfiles, "settings.json")
+	if err := os.WriteFile(target, []byte(`{"batch": {"max": 3}}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(ConfigDir(env), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// A relative link, as a dotfiles tool makes.
+	if err := os.Symlink(filepath.Join("..", "..", "dotfiles", "settings.json"), FilePath(env)); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := Set(env, "batch.max", []string{"5"}); err != nil {
+		t.Fatal(err)
+	}
+	if info, err := os.Lstat(FilePath(env)); err != nil || info.Mode()&os.ModeSymlink == 0 {
+		t.Errorf("the settings file is no longer a link: %v", err)
+	}
+	b, err := os.ReadFile(target)
+	if err != nil || !strings.Contains(string(b), `"max": 5`) {
+		t.Errorf("the file that the link names holds %q, %v", b, err)
+	}
+	// A link to a file that is not there yet is written through too.
+	if err := os.Remove(target); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := Set(env, "batch.max", []string{"6"}); err != nil {
+		t.Fatal(err)
+	}
+	if b, err = os.ReadFile(target); err != nil || !strings.Contains(string(b), `"max": 6`) {
+		t.Errorf("the file that the link names holds %q, %v", b, err)
+	}
+	if got := throughLink(filepath.Join(env.Home, "no-such-file")); got != filepath.Join(env.Home, "no-such-file") {
+		t.Errorf("throughLink changed a path that is not a link: %q", got)
+	}
+}
+
+func TestAFolderGivenFromTheWorkingFolderIsStoredInFull(t *testing.T) {
+	env := machine(t, "", nil)
+	work := t.TempDir()
+	for _, dir := range []string{"overlay", "bin", "projects"} {
+		if err := os.MkdirAll(filepath.Join(work, dir), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Chdir(work)
+	real, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		path  string
+		words []string
+		want  any
+	}{
+		{"flavor", []string{"overlay"}, filepath.Join(real, "overlay")},
+		{"flavor", []string{"."}, real},
+		{"bot.projectFolder", []string{"./projects"}, filepath.Join(real, "projects")},
+		{"bot.precheckPath", []string{"bin", filepath.Join(real, "overlay")}, []string{filepath.Join(real, "bin"), filepath.Join(real, "overlay")}},
+		// These three are not from the working folder, and stay as they are written.
+		{"flavor", []string{"extension:acme"}, "extension:acme"},
+		{"flavor", []string{filepath.Join(real, "overlay")}, filepath.Join(real, "overlay")},
+		{"cloneRoots", []string{"relative/roots"}, []string{"relative/roots"}},
+	} {
+		got, _, err := Set(env, c.path, c.words)
+		if err != nil {
+			t.Errorf("%s %q: %v", c.path, c.words, err)
+			continue
+		}
+		if !reflect.DeepEqual(got, c.want) {
+			t.Errorf("%s %q stored %#v, want %#v", c.path, c.words, got, c.want)
+		}
+	}
+	// From another folder, the stored value still names the folder.
+	t.Chdir(t.TempDir())
+	if _, err := load(t, env).Resolve("bot.precheckPath"); err != nil {
+		t.Errorf("read from another folder: %v", err)
+	}
+	// init stores a relative variable the same way.
+	t.Chdir(work)
+	fresh := machine(t, "", map[string]string{"GADFLY_OVERLAY": "overlay"})
+	if _, _, err := Init(fresh, false); err != nil {
+		t.Fatal(err)
+	}
+	if got := fileText(t, fresh); !strings.Contains(got, `"flavor": "`+filepath.Join(real, "overlay")+`"`) {
+		t.Errorf("init stored:\n%s", got)
+	}
+}
+
+func TestAListHoldsNoEmptyItem(t *testing.T) {
+	env := machine(t, "", nil)
+	for _, c := range []struct {
+		path  string
+		words []string
+		want  []string
+	}{
+		{"cloneRoots", []string{""}, []string{}},
+		{"batch.ticketProjects", []string{"", "abc"}, []string{"ABC"}},
+		{"cloneRoots", []string{"/a", "", "/b"}, []string{"/a", "/b"}},
+	} {
+		got, _, err := Set(env, c.path, c.words)
+		if err != nil || !reflect.DeepEqual(got, c.want) {
+			t.Errorf("%s %q stored %#v, err %v; want %#v", c.path, c.words, got, err, c.want)
+		}
+	}
+	// A hand-written file is read the same way, as the scripts drop an empty item of a variable.
+	s := load(t, machine(t, `{"cloneRoots": ["", "/a", ""]}`, nil))
+	if got := resolve(t, s, "cloneRoots"); !reflect.DeepEqual(got.V, []string{"/a"}) {
+		t.Errorf("cloneRoots = %#v", got.V)
 	}
 }

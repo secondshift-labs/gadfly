@@ -133,13 +133,38 @@ func TestTheVariablesAreReadAsTheScriptsReadThem(t *testing.T) {
 		{"batch.ticketProjects", "REVIEW_BATCH_TICKET_PROJECTS", "abc, def  GHI,", []string{"abc", "def", "GHI"}},
 		{"batch.confirmSeconds", "REVIEW_BATCH_CONFIRM_S", " 1.5 ", 1.5},
 		{"batch.confirmSeconds", "REVIEW_BATCH_CONFIRM_S", "1e3", 1000.0},
+		{"batch.confirmSeconds", "REVIEW_BATCH_CONFIRM_S", "0x10", 16.0},
 	} {
 		if got := read(c.path, c.name, c.raw); !reflect.DeepEqual(got, c.want) {
 			t.Errorf("%s=%q gave %#v, want %#v", c.name, c.raw, got, c.want)
 		}
 	}
+	// A GITHUB_ORGS that yields no login is refused with the queue script's own message, and is never an
+	// empty list. The script dies on it, because the list is the boundary of what the queue searches.
+	orgs, _ := Find("orgs")
+	for _, raw := range []string{"   ", "\t\n"} {
+		_, err := orgs.Vars[0].parse("GITHUB_ORGS", raw)
+		if want := "$GITHUB_ORGS is set but yields no org login — give a space-separated list of org logins"; err == nil || err.Error() != want {
+			t.Errorf("GITHUB_ORGS=%q: err = %v, want the script's message", raw, err)
+		}
+	}
+
+	// The seconds are read as JavaScript's Number reads them, which is how the script reads them.
+	for raw, want := range map[string]float64{
+		"1e3": 1000, ".5": 0.5, "5.": 5, "+5": 5, " 7\n": 7, "0x10": 16, "0X1f": 31, "0o17": 15, "0b101": 5, "1.5e2": 150,
+	} {
+		if got, ok := jsNumber(raw); !ok || got != want {
+			t.Errorf("jsNumber(%q) = %v, %v; want %v", raw, got, ok, want)
+		}
+	}
+	for _, raw := range []string{"1_000", "-0x10", "0x1p-2", "0x", "inf", "nan", "NaN", "1e", "five", "1,5", "", "0x1.8"} {
+		if got, ok := jsNumber(raw); ok {
+			t.Errorf("jsNumber(%q) = %v, want it refused", raw, got)
+		}
+	}
+
 	k, _ := Find("batch.orcaSeconds")
-	for _, raw := range []string{"abc", "0", "-5", "Infinity", "NaN", "5s", "   "} {
+	for _, raw := range []string{"abc", "0", "-5", "Infinity", "NaN", "5s", "   ", "1_000", "0x1p-2", "-0x10"} {
 		_, err := k.Vars[0].parse("REVIEW_BATCH_ORCA_TIMEOUT_S", raw)
 		want := "REVIEW_BATCH_ORCA_TIMEOUT_S=" + raw + " is not a positive number of seconds"
 		if err == nil || err.Error() != want {
