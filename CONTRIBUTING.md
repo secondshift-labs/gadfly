@@ -15,14 +15,15 @@ mise exec -- lefthook install
 
 ## Layout
 
-- `skills/` holds the four skills. A reference that one skill reads stays in that skill's `references/` folder.
+- `skills/` holds the seven skills. A reference that one skill reads stays in that skill's `references/` folder.
 - `core/` holds the shared method: `references/` for the flow steps, `scripts/` for routing, and the slot folders `lenses/`, `checklists/`, and `recon/`. A slot is a folder that a review loads files from by their frontmatter.
 - `agents/` holds the agent contracts. Claude Code loads them as agents. Pi and Codex read them by path.
 - `harnesses/<name>/runtime.md` maps the skills' Claude Code mechanics onto one harness. Each skill reads it at its first step.
 - `.claude-plugin/`, `.codex-plugin/`, `.agents/plugins/`, and `package.json` are the manifests for Claude Code, Codex, and Pi.
 - `scripts/check_package.py` checks the package. `scripts/release_gate.py` and `scripts/release.sh` run the release. `scripts/check_commit_msg.py` is the commit-msg hook.
 - `bench/` runs the regression check, and `bench/passes.txt` records each pass. `bench/results.jsonl` is the results ledger, one row per recorded run, and `bench/RESULTS.md` is its generated view. `bench/experiments/` records one-off measurements of the method, with their result.
-- `tests/` holds the tests that `mise run check` runs.
+- `cmd/gadfly/` holds the entry point of the `gadfly` binary, and `internal/` holds its Go packages, one folder for each area. A Go file that holds logic has its test beside it. `mise run build` writes `dist/gadfly`, and `docs/cli.md` is the reference for the commands.
+- `tests/` holds the Python tests that `mise run check` runs.
 - `docs/` holds the user guides that the README links to, plus `releasing.md`. `assets/` holds the logo and the Slack emoji.
 
 **The method** is `skills/`, `core/`, `agents/`, `harnesses/`, `package.json`, `.claude-plugin/plugin.json`, and `.codex-plugin/plugin.json`, except `skills/gadfly-review-batch/`, which the bench never runs, and the `EGM.md` contract files, which no skill, agent or harness reads. A change to the method changes what a review does.
@@ -51,9 +52,13 @@ Pick the type for what a gadfly user would notice. Use `feat` or `fix` for a cha
 - Skill descriptions MUST name only gadfly skills.
 - You MUST NOT link to a slot file or name its path from another file. Prose MAY name a lens or a checklist as a word.
 - The versions in `package.json`, `.claude-plugin/plugin.json`, `.codex-plugin/plugin.json`, `.release-please-manifest.json`, and every `skills/*/SKILL.md` MUST match. release-please bumps them, so you MUST NOT edit them by hand. A SKILL.md version line MUST end with `# x-release-please-version`, or release-please skips it.
+- Go code MUST start a program only through `internal/proc`, from a list of arguments. It MUST NOT hand a command line to a shell.
+- A fixture or a test MUST NOT name a real organization, repository or login, other than this project's own. Use made-up names.
 - A test that runs git MUST run it in its own temporary repository with `git -C <dir>`. git exports `GIT_DIR` and `GIT_INDEX_FILE` to a hook, so the pre-commit hook unsets them before `mise run check`. A new hook that runs the tests MUST do the same, or the tests write into this repository.
 
 ## Extending gadfly
+
+In this section an extension is material that is added to the package. In the `gadfly` command the word means a registered program.
 
 Each extension MUST add exactly what its line below lists, with that frontmatter. No other file needs an edit. `mise run check` enforces the frontmatter, the links, and the rules above.
 

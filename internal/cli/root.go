@@ -1,0 +1,112 @@
+// Package cli holds gadfly's commands, one file for each, and the rules that they share: how a command is wired
+// to the process, and how an error becomes an exit status.
+package cli
+
+import (
+	"context"
+	"errors"
+	"io"
+	"os"
+
+	"github.com/spf13/cobra"
+	"golang.org/x/term"
+
+	"github.com/secondshift-labs/gadfly/internal/proc"
+)
+
+// version is the binary's version. The build sets it from the tag, and a build that does not set it reports dev.
+var version = "dev"
+
+// pluginVersion is the plugin's version at build time, which the build reads from package.json. It is three
+// numbers in every build that the build task or a release makes. Every comparison of major versions uses it,
+// because version is not three numbers in a build from a clone.
+var pluginVersion = ""
+
+// Deps is what a command needs from the process that runs it. A test supplies its own.
+type Deps struct {
+	Stdin  io.Reader
+	Stdout io.Writer
+	Stderr io.Writer
+	// Run starts every child process.
+	Run proc.Runner
+	// IsTerminal reports whether a person is at both the input and the output.
+	IsTerminal func() bool
+	// Version and PluginVersion, when set, replace the values that the build stamped, so that a test can act as
+	// a release.
+	Version       string
+	PluginVersion string
+}
+
+// Process wires the commands to this process.
+func Process() Deps {
+	return Deps{
+		Stdin:  os.Stdin,
+		Stdout: os.Stdout,
+		Stderr: os.Stderr,
+		Run:    proc.OS{},
+		IsTerminal: func() bool {
+			return term.IsTerminal(int(os.Stdin.Fd())) && term.IsTerminal(int(os.Stdout.Fd()))
+		},
+	}
+}
+
+func (d Deps) version() string {
+	if d.Version != "" {
+		return d.Version
+	}
+	return version
+}
+
+func (d Deps) pluginVersion() string {
+	if d.PluginVersion != "" {
+		return d.PluginVersion
+	}
+	return pluginVersion
+}
+
+// Execute runs the command that args name and returns the exit status: 0 when the command did what was asked,
+// 1 for a failed check or a refusal, 2 for wrong arguments and 3 for a fault.
+func Execute(deps Deps, args []string) int {
+	root := newRoot(deps)
+	root.SetArgs(args)
+	return report(deps.Stderr, root.ExecuteContext(context.Background()))
+}
+
+func newRoot(deps Deps) *cobra.Command {
+	root := &cobra.Command{
+		Use:   "gadfly",
+		Short: "The command-line program of the gadfly review skills",
+		Long: `gadfly is the command-line program of the gadfly review skills.
+
+It checks that a machine has what the skills need. Run "gadfly doctor" first.`,
+		Version: deps.version(),
+		// Each error is printed once, by Execute, in gadfly's own two lines.
+		SilenceErrors: true,
+		SilenceUsage:  true,
+		// No Args rule here: with none, cobra itself refuses a first word that names no command.
+		CompletionOptions: cobra.CompletionOptions{
+			DisableDefaultCmd: true,
+		},
+	}
+	root.SetIn(deps.Stdin)
+	root.SetOut(deps.Stdout)
+	root.SetErr(deps.Stderr)
+	root.SetVersionTemplate("gadfly {{.Version}}\n")
+	root.AddCommand(newDoctor(deps))
+	return root
+}
+
+// run wraps a command's function so that every error it returns has a kind. An error with none is a fault.
+func run(f func(cmd *cobra.Command, args []string) error) func(*cobra.Command, []string) error {
+	return func(cmd *cobra.Command, args []string) error {
+		err := f(cmd, args)
+		if err == nil {
+			return nil
+		}
+		var e *Error
+		if errors.As(err, &e) {
+			return e
+		}
+		return fault(err.Error(), "")
+	}
+}

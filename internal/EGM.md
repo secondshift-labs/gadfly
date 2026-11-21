@@ -1,0 +1,28 @@
+# gadfly's Go packages
+
+## Overview
+
+This folder holds the Go packages of the `gadfly` binary. The module is `github.com/secondshift-labs/gadfly`, and it needs cobra and `golang.org/x/term` outside the standard library. Nothing outside this module can import these packages, because they are under `internal`.
+
+A Go file that holds logic has a test file beside it. The tests run the real commands against stand-in programs, and against the real `git` where a test needs git.
+
+## Subdirectories & Boundaries
+
+- cli: [cli/EGM.md](./cli/EGM.md) - The commands, one file for each, the wiring of a command to the process, and the one place that turns an error into an exit status.
+- doctor: [doctor/EGM.md](./doctor/EGM.md) - The checks table of `gadfly doctor`, the runner that prints one line for each check, and the step that installs loupe.
+- proc: [proc/EGM.md](./proc/EGM.md) - The one package that starts a child process, always from a list of arguments.
+- ghcli: [ghcli/EGM.md](./ghcli/EGM.md) - The calls to GitHub, each through the `gh` command.
+- orca: [orca/EGM.md](./orca/EGM.md) - The calls to Orca's command-line program, and the table of the commands and flags that those calls use.
+- loupe: [loupe/EGM.md](./loupe/EGM.md) - The calls to the `loupe` command, loupe's minimum version, and the rule that tells whether another tool installed loupe.
+- testutil/standin: [testutil/standin/EGM.md](./testutil/standin/EGM.md) - A test helper that writes small `sh` programs to stand in for `gh`, `orca`, `loupe` and other programs.
+
+## Invariants
+
+- Only `proc` starts a process. Every other package goes through a `proc.Runner`. `standin` is the one exception in spirit: it writes programs for a test and starts none. [proc/proc.go:Runner]
+- The packages depend in one direction: `cli` on `doctor`; `doctor` on `ghcli`, `orca`, `loupe` and `proc`; the three wrappers on `proc`. No package imports `cli`. [cli/doctor.go:newDoctor] [doctor/checks.go:Checks]
+- A wrapper returns an ordinary error. `cli` decides the exit status. [cli/errors.go:report]
+
+## Verification
+
+- Run: `mise run check` from the repository root. Its last three steps are `go vet ./...`, `golangci-lint run` and `go test ./...`.
+- `go test ./internal/...` runs these packages' tests alone. They start `sh` programs and need `git` on `PATH`, and they call nothing on the network.

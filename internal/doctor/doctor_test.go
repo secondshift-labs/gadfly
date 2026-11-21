@@ -1,0 +1,362 @@
+package doctor
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/secondshift-labs/gadfly/internal/proc"
+	"github.com/secondshift-labs/gadfly/internal/testutil/standin"
+)
+
+const (
+	loggedIn     = `{"hosts":{"github.com":[{"state":"success","active":true,"host":"github.com","login":"octo","scopes":"gist, read:org, repo"}]}}`
+	orcaReady    = `{"ok":true,"result":{"app":{"running":true},"runtime":{"state":"ready","reachable":true}}}`
+	orcaSchema   = `{"schemaVersion":1,"commands":[{"command":"status","flags":["help","json"]},{"command":"agent-context","flags":["help","json"]}]}`
+	loupeCurrent = `{"loupe":1,"loupeVersion":"0.26.0"}`
+)
+
+// machine gives a test a PATH that holds a working stand-in for every program that the rows probe, except git
+// and the ones that the test leaves out.
+func machine(t *testing.T, without ...string) *standin.Dir {
+	t.Helper()
+	d := standin.Only(t)
+	add := func(name string, answers ...standin.Answer) {
+		if !slices.Contains(without, name) {
+			d.Add(name, answers...)
+		}
+	}
+	// git is never stood in for, so it is missing here. The tests that use this machine leave its row out.
+	for _, name := range []string{"python3", "jq", "bash", "node", "zsh", "lsof", "mise", "claude"} {
+		add(name, standin.Answer{Stdout: name + " 1.0\n"})
+	}
+	add("gh",
+		standin.Answer{When: []string{"--version"}, Stdout: "gh version 2.86.0\n"},
+		standin.Answer{When: []string{"auth", "status"}, Stdout: loggedIn},
+	)
+	add("loupe", standin.Answer{When: []string{"--version", "--json"}, Stdout: loupeCurrent})
+	add("orca",
+		standin.Answer{When: []string{"status"}, Stdout: orcaReady},
+		standin.Answer{When: []string{"agent-context"}, Stdout: orcaSchema},
+	)
+	return d
+}
+
+func env() Env { return Env{Run: proc.OS{}, Version: "v3.1.0-4-gabc1234", PluginVersion: "3.1.0"} }
+
+// withoutGit drops the git row, which needs the real git that the stand-in folder leaves out.
+func withoutGit() []Check {
+	return slices.DeleteFunc(slices.Clone(Checks), func(c Check) bool { return c.ID == "git" })
+}
+
+func doctor(t *testing.T, e Env, target string, checks []Check) (string, int, error) {
+	t.Helper()
+	var out bytes.Buffer
+	gaps, err := run(context.Background(), &out, e, target, checks)
+	return out.String(), gaps, err
+}
+
+func TestAMachineWithEverythingHasNoGap(t *testing.T) {
+	machine(t)
+	out, gaps, err := doctor(t, env(), "", withoutGit())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if gaps != 0 {
+		t.Errorf("gaps = %d, want 0\n%s", gaps, out)
+	}
+	want := `ok    python3         python3 runs
+ok    jq              jq runs
+ok    bash            bash runs
+ok    gh              the GitHub CLI runs
+ok    gh-login        gh is logged in with the repo and read:org scopes (octo)
+ok    loupe           loupe is 0.26.0 or later (0.26.0)
+ok    node            node runs
+ok    zsh             zsh runs
+ok    lsof            lsof runs
+note  mise            mise, which marks an untrusted pull request's config (present)
+ok    claude          Claude Code runs
+ok    orca            orca is on PATH
+ok    orca-runtime    Orca's runtime is reachable
+ok    orca-schema     Orca has the commands and flags that gadfly uses
+skip  plugin-version  the gadfly plugin in each harness is at this binary's version (this build is not a release)
+`
+	if out != want {
+		t.Errorf("output:\n%s\nwant:\n%s", out, want)
+	}
+}
+
+func TestTheRealGitRowRuns(t *testing.T) {
+	standin.Only(t, "git")
+	out, gaps, err := doctor(t, env(), "", Checks[:1])
+	if err != nil || gaps != 0 || out != "ok    git  git runs\n" {
+		t.Errorf("out %q, gaps %d, err %v", out, gaps, err)
+	}
+}
+
+func TestAMissingProgramIsAGapAndItsDependentsAreSkipped(t *testing.T) {
+	machine(t, "gh", "orca", "loupe", "mise")
+	out, gaps, err := doctor(t, env(), "", withoutGit())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if gaps != 3 {
+		t.Errorf("gaps = %d, want 3", gaps)
+	}
+	for _, want := range []string{
+		"gap   gh              the GitHub CLI runs\nerror: gh is not on PATH\nfix: install the GitHub CLI from https://cli.github.com\n",
+		"skip  gh-login        gh is logged in with the repo and read:org scopes (needs gh)\n",
+		"gap   loupe           loupe is 0.26.0 or later\nerror: loupe is not on PATH\nfix: gadfly doctor --fix\n",
+		"note  mise            mise, which marks an untrusted pull request's config (absent)\n",
+		"gap   orca            orca is on PATH\nerror: orca is not on PATH\nfix: install Orca and put its CLI on PATH\n",
+		"skip  orca-runtime    Orca's runtime is reachable (needs orca)\n",
+		"skip  orca-schema     Orca has the commands and flags that gadfly uses (needs orca)\n",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("output lacks %q:\n%s", want, out)
+		}
+	}
+}
+
+func TestAPresentProgramThatFailsIsAFault(t *testing.T) {
+	d := machine(t, "jq")
+	d.Add("jq", standin.Answer{Stderr: "jq: broken\n", Status: 2})
+	out, _, err := doctor(t, env(), "", withoutGit())
+	var fault *Fault
+	if !errors.As(err, &fault) {
+		t.Fatalf("err = %v, want a fault", err)
+	}
+	if fault.Msg != "the check jq failed: `jq --version` exited with status 2" {
+		t.Errorf("fault = %q", fault.Msg)
+	}
+	// The run ends at the row that met the fault.
+	if !strings.HasSuffix(out, "python3 runs\n") {
+		t.Errorf("output goes past the fault:\n%s", out)
+	}
+}
+
+func TestForKeepsOnlyOneSkillsRows(t *testing.T) {
+	machine(t)
+	for target, want := range map[string][]string{
+		Local:       {"python3", "jq", "plugin-version"},
+		PR:          {"python3", "jq", "gh", "gh-login", "loupe", "plugin-version"},
+		Repo:        {"python3", "jq", "plugin-version"},
+		Batch:       {"jq", "bash", "gh", "gh-login", "loupe", "node", "zsh", "lsof", "mise", "claude", "orca", "orca-runtime", "orca-schema", "plugin-version"},
+		Queue:       {"jq", "bash", "gh", "gh-login", "node", "plugin-version"},
+		Feedback:    {"gh", "gh-login", "plugin-version"},
+		Description: {"gh", "gh-login", "plugin-version"},
+		Bot:         {"orca", "orca-runtime", "orca-schema"},
+	} {
+		out, _, err := doctor(t, env(), target, withoutGit())
+		if err != nil {
+			t.Fatalf("%s: %v", target, err)
+		}
+		var got []string
+		for _, line := range strings.Split(strings.TrimSpace(out), "\n") {
+			got = append(got, strings.Fields(line)[1])
+		}
+		if !slices.Equal(got, want) {
+			t.Errorf("--for %s ran %q, want %q", target, got, want)
+		}
+	}
+}
+
+func TestForRefusesAnotherName(t *testing.T) {
+	_, _, err := doctor(t, env(), "gadfly-review", Checks)
+	if !errors.Is(err, ErrUnknownTarget) {
+		t.Fatalf("err = %v, want ErrUnknownTarget", err)
+	}
+	if !strings.Contains(err.Error(), `"gadfly-review"`) || !strings.Contains(err.Error(), "gadfly-pr-queue") {
+		t.Errorf("err = %v, want it to name the value and the names that it takes", err)
+	}
+}
+
+func TestTheLoginRow(t *testing.T) {
+	for name, c := range map[string]struct {
+		answer standin.Answer
+		want   string
+	}{
+		"not logged in": {standin.Answer{Stdout: `{"hosts":{}}`},
+			"error: gh has no working login\nfix: gh auth login\n"},
+		"lacks a scope": {standin.Answer{Stdout: `{"hosts":{"github.com":[{"state":"success","active":true,"login":"octo","scopes":"gist, repo"}]}}`},
+			"error: the gh login octo lacks the scope read:org\nfix: gh auth refresh -s repo,read:org\n"},
+		"lacks both": {standin.Answer{Stdout: `{"hosts":{"github.com":[{"state":"success","active":true,"login":"octo","scopes":"gist"}]}}`},
+			"error: the gh login octo lacks the scope repo and read:org\nfix: gh auth refresh -s repo,read:org\n"},
+		"a wider scope": {standin.Answer{Stdout: `{"hosts":{"github.com":[{"state":"success","active":true,"login":"octo","scopes":"admin:org, repo"}]}}`},
+			"ok    gh-login        gh is logged in with the repo and read:org scopes (octo)\n"},
+		"no scopes reported": {standin.Answer{Stdout: `{"hosts":{"github.com":[{"state":"success","active":true,"login":"octo","scopes":""}]}}`},
+			"ok    gh-login        gh is logged in with the repo and read:org scopes (octo, with a token that reports no scopes)\n"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			d := standin.Only(t)
+			d.Add("gh", standin.Answer{When: []string{"--version"}}, standin.Answer{When: []string{"auth"}, Stdout: c.answer.Stdout})
+			out, _, err := doctor(t, env(), Feedback, Checks)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !strings.Contains(out, c.want) {
+				t.Errorf("output lacks %q:\n%s", c.want, out)
+			}
+		})
+	}
+
+	d := standin.Only(t)
+	d.Add("gh", standin.Answer{When: []string{"--version"}}, standin.Answer{When: []string{"auth"}, Stderr: "unknown flag: --json\n", Status: 1})
+	_, _, err := doctor(t, env(), Feedback, Checks)
+	var fault *Fault
+	if !errors.As(err, &fault) || !strings.Contains(fault.Msg, "unknown flag: --json") || fault.Fix == "" {
+		t.Errorf("err = %v, want a fault with a fix", err)
+	}
+}
+
+func TestTheLoupeRow(t *testing.T) {
+	loupeRow := []Check{Checks[slices.IndexFunc(Checks, func(c Check) bool { return c.ID == "loupe" })]}
+	for name, c := range map[string]struct {
+		stdout string
+		want   string
+	}{
+		"old":  {`{"loupeVersion":"0.12.0"}`, "gap   loupe  loupe is 0.26.0 or later\nerror: loupe 0.12.0 is older than 0.26.0\nfix: loupe update\n"},
+		"dev":  {`{"loupeVersion":"dev"}`, "ok    loupe  loupe is 0.26.0 or later (dev)\n"},
+		"next": {`{"loupeVersion":"1.2.3"}`, "ok    loupe  loupe is 0.26.0 or later (1.2.3)\n"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			d := standin.Only(t)
+			d.Add("loupe", standin.Answer{Stdout: c.stdout})
+			out, _, err := doctor(t, env(), "", loupeRow)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if out != c.want {
+				t.Errorf("output %q, want %q", out, c.want)
+			}
+		})
+	}
+	for name, stdout := range map[string]string{"prints nothing": "", "not three numbers": `{"loupeVersion":"latest"}`} {
+		t.Run(name, func(t *testing.T) {
+			d := standin.Only(t)
+			d.Add("loupe", standin.Answer{Stdout: stdout})
+			_, _, err := doctor(t, env(), "", loupeRow)
+			var fault *Fault
+			if !errors.As(err, &fault) || !strings.Contains(fault.Fix, "which -a loupe") {
+				t.Errorf("err = %v, want a fault whose fix names `which -a loupe`", err)
+			}
+		})
+	}
+}
+
+func TestTheOrcaRows(t *testing.T) {
+	d := standin.Only(t)
+	d.Add("orca",
+		standin.Answer{When: []string{"status"}, Stdout: `{"result":{"runtime":{"state":"stopped","reachable":false}}}`},
+		standin.Answer{When: []string{"agent-context"}, Stdout: `{"commands":[{"command":"status","flags":["help"]}]}`},
+	)
+	out, gaps, err := doctor(t, env(), Bot, Checks)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if gaps != 2 {
+		t.Errorf("gaps = %d, want 2", gaps)
+	}
+	for _, want := range []string{
+		"error: Orca's runtime is stopped\nfix: orca open\n",
+		"error: this Orca no longer has orca status --json, orca agent-context\nfix: update gadfly\n",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("output lacks %q:\n%s", want, out)
+		}
+	}
+
+	d = standin.Only(t)
+	d.Add("orca", standin.Answer{Stdout: `{"result":{}}`})
+	_, _, err = doctor(t, env(), Bot, Checks)
+	var fault *Fault
+	if !errors.As(err, &fault) || !strings.Contains(fault.Msg, "has no field result.runtime") {
+		t.Errorf("err = %v, want a fault that names the field", err)
+	}
+}
+
+func TestThePluginVersionRow(t *testing.T) {
+	row := []Check{Checks[len(Checks)-1]}
+	release := Env{Run: proc.OS{}, Version: "3.2.0", PluginVersion: "3.2.0"}
+	claude := func(version string) standin.Answer {
+		return standin.Answer{When: []string{"plugin", "list", "--json"}, Stdout: `[{"id":"other@market","version":"9.9.9"},{"id":"gadfly@gadfly","version":"` + version + `"}]`}
+	}
+	codex := func(version string) standin.Answer {
+		return standin.Answer{When: []string{"plugin", "list", "--json"}, Stdout: `{"installed":[{"pluginId":"gadfly@gadfly","version":"` + version + `"}],"available":[]}`}
+	}
+	pi := func(source string) standin.Answer {
+		return standin.Answer{When: []string{"list"}, Stdout: "Packages:\n  " + source + "\n"}
+	}
+
+	t.Run("every harness at the version", func(t *testing.T) {
+		d := standin.Only(t)
+		d.Add("claude", claude("3.2.0"))
+		d.Add("codex", codex("3.2.0"))
+		d.Add("pi", pi("git:github.com/secondshift-labs/gadfly@v3.2.0"))
+		out, gaps, err := doctor(t, release, "", row)
+		if err != nil || gaps != 0 || !strings.HasSuffix(out, "(claude, codex, pi)\n") {
+			t.Errorf("out %q, gaps %d, err %v", out, gaps, err)
+		}
+	})
+	t.Run("one harness behind", func(t *testing.T) {
+		d := standin.Only(t)
+		d.Add("claude", claude("3.2.0"))
+		d.Add("pi", pi("git:github.com/secondshift-labs/gadfly@v3.1.0"))
+		out, gaps, err := doctor(t, release, "", row)
+		if err != nil || gaps != 1 {
+			t.Fatalf("gaps %d, err %v", gaps, err)
+		}
+		want := "error: the gadfly plugin is not at 3.2.0: pi has 3.1.0\nfix: install the plugin at v3.2.0 with the harness's own command from docs/install.md\n"
+		if !strings.Contains(out, want) {
+			t.Errorf("output lacks %q:\n%s", want, out)
+		}
+	})
+	t.Run("a harness without the plugin is passed over", func(t *testing.T) {
+		d := standin.Only(t)
+		d.Add("claude", claude("3.2.0"))
+		d.Add("codex", standin.Answer{Stdout: `{"installed":[],"available":[]}`})
+		d.Add("pi", pi("/home/u/gadfly"))
+		out, gaps, err := doctor(t, release, "", row)
+		if err != nil || gaps != 0 || !strings.HasSuffix(out, "(claude)\n") {
+			t.Errorf("out %q, gaps %d, err %v", out, gaps, err)
+		}
+	})
+	t.Run("no harness has the plugin", func(t *testing.T) {
+		d := standin.Only(t)
+		d.Add("claude", standin.Answer{Stdout: `[]`})
+		out, gaps, err := doctor(t, release, "", row)
+		if err != nil || gaps != 1 || !strings.Contains(out, "error: no harness on PATH has the gadfly plugin\n") {
+			t.Errorf("out %q, gaps %d, err %v", out, gaps, err)
+		}
+	})
+	t.Run("a harness that fails is a fault", func(t *testing.T) {
+		d := standin.Only(t)
+		d.Add("claude", standin.Answer{Stderr: "boom\n", Status: 1})
+		_, _, err := doctor(t, release, "", row)
+		var fault *Fault
+		if !errors.As(err, &fault) || !strings.Contains(fault.Msg, "`claude plugin list --json` exited with status 1") {
+			t.Errorf("err = %v", err)
+		}
+	})
+	t.Run("a build from a clone is skipped", func(t *testing.T) {
+		standin.Only(t)
+		out, gaps, err := doctor(t, env(), "", row)
+		if err != nil || gaps != 0 || !strings.HasPrefix(out, "skip  plugin-version") {
+			t.Errorf("out %q, gaps %d, err %v", out, gaps, err)
+		}
+	})
+}
+
+func TestIsRelease(t *testing.T) {
+	for version, want := range map[string]bool{
+		"3.2.0": true, "10.0.12": true,
+		"v3.2.0": false, "v3.1.0-4-gabc1234": false, "3.2.0-dirty": false, "dev": false, "": false, "3.2": false,
+	} {
+		if got := IsRelease(version); got != want {
+			t.Errorf("IsRelease(%q) = %v, want %v", version, got, want)
+		}
+	}
+}

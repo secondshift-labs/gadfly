@@ -1,17 +1,34 @@
 [tools]
+go = "1.27.4"
+golangci-lint = "2"
 lefthook = "2.2.2"
 node = "26"
 "npm:release-please" = "17.11.2"
 python = "3.15.2"
 
+# Inside the repository, gadfly is the build of this worktree and not an installed release.
+[env]
+_.path = ["{{config_root}}/dist"]
+
 [tasks.check]
-description = "Run the package check, its tests, and the batch and queue script tests"
+description = "Run the package check, its tests, the batch and queue script tests, and the Go checks"
 run = [
   "python3 scripts/check_package.py",
   "python3 -m unittest discover -s tests -p '*_test.py'",
   "node --test 'skills/gadfly-review-batch/scripts/lib/*.test.js'",
   "node --test 'skills/gadfly-pr-queue/scripts/lib/*.test.js'",
+  "go vet ./...",
+  "golangci-lint run",
+  "go test ./...",
 ]
+
+# The build stamps two versions. The first is what git describe prints, so a build says what it came from: the
+# tags here are lightweight, and plain `git describe` skips those. The second is the plugin's version.
+[tasks.build]
+description = "Build dist/gadfly from this worktree"
+run = '''
+CGO_ENABLED=0 go build -ldflags "-X github.com/secondshift-labs/gadfly/internal/cli.version=$(git describe --tags --always --dirty) -X github.com/secondshift-labs/gadfly/internal/cli.pluginVersion=$(python3 -c 'import json; print(json.load(open("package.json"))["version"])')" -o dist/gadfly ./cmd/gadfly
+'''
 
 [tasks.bench]
 description = "Run the CRB regression check, each agent in a container (costs real quota; read bench/README.md first)"

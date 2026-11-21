@@ -1,0 +1,41 @@
+# gadfly doctor
+
+## Overview
+
+This package checks what a machine is missing for gadfly. [checks.go](./checks.go) holds the table of checks, [doctor.go](./doctor.go) runs the rows and prints one line for each, and [fix.go](./fix.go) installs loupe on request. `internal/cli/doctor.go` is the command that calls them.
+
+## Interface
+
+- `Checks` is the table. Each row has an id, a summary, the skills that need it (`Needs`), the row that it depends on (`After`), and a probe. [checks.go:Checks] [checks.go:Check]
+- The ids, in order: `git`, `python3`, `jq`, `bash`, `gh`, `gh-login`, `loupe`, `node`, `zsh`, `lsof`, `mise`, `claude`, `orca`, `orca-runtime`, `orca-schema` and `plugin-version`. [checks.go:Checks]
+- `Targets` lists the names that `--for` takes: the seven skills and `bot`. `CheckTarget` returns an error that wraps `ErrUnknownTarget` for any other name. [checks.go:Targets] [doctor.go:CheckTarget]
+- `Run(ctx, w, env, target)` runs the rows that the target selects, or every row for an empty target, and returns how many had a gap. [doctor.go:Run]
+- **A row's line** is the outcome, the id and the summary, with the id padded to the longest one. A detail follows in brackets when the probe gave one. A gap is followed by an `error:` line and a `fix:` line. [doctor.go:run]
+- **Outcomes.** `ok`; `gap`, for something that the machine lacks; `skip`, for a row that depends on a row with a gap or that does not apply; `note`, for a fact that is never a gap. [checks.go:Outcome]
+- `Fix(ctx, w, env, terminal)` installs loupe with loupe's own installer when `loupe` is not on `PATH`. Its error is a `*Refusal` for what it will not do, and any other error is a fault. [fix.go:Fix] [fix.go:Refusal]
+- `IsRelease(version)` reports whether a version is three numbers and nothing else. [checks.go:IsRelease]
+
+## Invariants
+
+- The ids of `Checks` and the ids in the Requirements table of `docs/install.md` are the same set. `docs_test.go` fails when they differ, so a change to a row is a change to both. [docs_test.go:TestTheGuideListsTheSameChecks]
+- A program that is missing is a gap. A program that is present and fails in a way that its row does not expect is a fault: the probe returns a `*Fault`, the run ends at that row, and the command exits 3. [checks.go:runs] [checks.go:Fault] [doctor.go:run]
+- A row whose `After` row had a gap or was skipped is skipped, and its probe does not run. Each row comes after the row that it depends on, and every skill that needs a row also needs the row that it depends on. [doctor.go:run] [checks_test.go:TestARowComesAfterTheRowItDependsOn]
+- The `mise` row only notes whether mise is present. The `orca` row only looks for the program on `PATH`. [checks.go:probeMise] [checks.go:probeOrca]
+- The `gh-login` row asks for the `repo` and `read:org` scopes. A token that reports no scopes passes, with a detail that says so, because its scopes cannot be read. [checks.go:probeLogin]
+- The `loupe` row passes for `MinVersion` or later and for `dev`. An older loupe is a gap whose fix is `loupe update`, and a missing one is a gap whose fix is `gadfly doctor --fix`. [checks.go:probeLoupe]
+- The `plugin-version` row is skipped for a build that is not a release. For a release it asks each harness on `PATH` for the gadfly plugin's version: `claude plugin list --json`, `codex plugin list --json` and `pi list`. A harness without the plugin is passed over. It is a gap when a harness has another version, and when no harness has the plugin. [checks.go:probePluginVersion] [checks.go:harnesses]
+- `Fix` installs nothing when loupe is on `PATH`. A good loupe is left alone, an old one is refused with `loupe update`, and one that mise installed is refused with mise's command. [fix.go:Fix]
+- `Fix` runs only with a terminal on input and output, and it refuses without `gh`. [fix.go:Fix]
+- `Fix` runs the installer only after its SHA-256 matched the line for `install.sh` in the release's `checksums.txt`. A mismatch, a missing file and a missing line are faults. [fix.go:verify]
+
+## Side Effects
+
+- **Processes.** Each probe starts the program that it names with a version flag, or `gh auth status`, `orca status`, `orca agent-context`, or a harness's plugin list. All of them only read. [checks.go:Checks]
+- **`Fix`.** It downloads `install.sh` and `checksums.txt` of loupe's latest release into a temporary folder with `gh release download`, runs `sh` on the installer with this process's input and output, and removes the folder. The installer writes the loupe binary and sets up loupe's plugin in each harness. [fix.go:Fix]
+- **Output.** The rows go to the writer that the caller gives, which is stdout for the command. [doctor.go:run]
+
+## Verification
+
+- Run: `mise run check` from the repository root, or `go test ./internal/doctor/`.
+- The tests use stand-ins for every program but `git`. No test runs loupe's real installer.
+- `gadfly doctor` on a real machine runs the real probes. `gadfly doctor --fix` installs loupe, so run it only when that is intended.
