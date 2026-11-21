@@ -1,0 +1,163 @@
+{
+  "generated_at": "2026-08-28T12:00:00Z",
+  "viewer": "octo-viewer",
+  "orgs": [
+    "acme",
+    "acme-internal"
+  ],
+  "mine": [
+    {
+      "repo": "acme/acme-marketplace",
+      "number": 40,
+      "url": "https://github.com/acme/acme-marketplace/pull/40",
+      "title": "feat(prototypes): add the pr-queue skill",
+      "is_draft": false,
+      "stale_days": 0,
+      "signals": {
+        "ready_to_merge": true,
+        "ci_failing": false,
+        "has_conflicts": false,
+        "reviews_since_last_push": 1,
+        "unresolved_threads": 0,
+        "changes_requested_standing": false,
+        "unresponsive_reviewers": []
+      }
+    },
+    {
+      "repo": "acme-internal/bravo-platform",
+      "number": 47,
+      "url": "https://github.com/acme-internal/bravo-platform/pull/47",
+      "title": "KEEL-406 the widest line this section can produce",
+      "is_draft": false,
+      "stale_days": 120,
+      "signals": {
+        "ready_to_merge": false,
+        "ci_failing": false,
+        "has_conflicts": false,
+        "reviews_since_last_push": 1,
+        "unresolved_threads": 12,
+        "changes_requested_standing": false,
+        "unresponsive_reviewers": [
+          {
+            "reviewer": "osric",
+            "requested_at": "2026-05-02T12:00:00Z",
+            "days": 118
+          },
+          {
+            "reviewer": "team/platform",
+            "requested_at": "2026-05-01T12:00:00Z",
+            "days": 119
+          }
+        ]
+      }
+    },
+    {
+      "repo": "acme/acme-marketplace",
+      "number": 41,
+      "url": "https://github.com/acme/acme-marketplace/pull/41",
+      "title": "KEEL-401 split the ingest worker",
+      "is_draft": false,
+      "stale_days": 5,
+      "signals": {
+        "ready_to_merge": false,
+        "ci_failing": false,
+        "has_conflicts": false,
+        "reviews_since_last_push": 0,
+        "unresolved_threads": 0,
+        "changes_requested_standing": false,
+        "unresponsive_reviewers": [
+          {
+            "reviewer": "osric",
+            "requested_at": "2026-08-23T10:00:00Z",
+            "days": 5
+          }
+        ]
+      }
+    },
+    {
+      "repo": "acme-internal/alpha-platform",
+      "number": 43,
+      "url": "https://github.com/acme-internal/alpha-platform/pull/43",
+      "title": "KEEL-403 bump the base image",
+      "is_draft": false,
+      "stale_days": 0,
+      "signals": {
+        "ready_to_merge": false,
+        "ci_failing": true,
+        "has_conflicts": false,
+        "reviews_since_last_push": 0,
+        "unresolved_threads": 0,
+        "changes_requested_standing": false,
+        "unresponsive_reviewers": []
+      }
+    },
+    {
+      "repo": "acme-internal/alpha-platform",
+      "number": 44,
+      "url": "https://github.com/acme-internal/alpha-platform/pull/44",
+      "title": "KEEL-404 widen the cache key",
+      "is_draft": false,
+      "stale_days": 0,
+      "signals": {
+        "ready_to_merge": false,
+        "ci_failing": false,
+        "has_conflicts": true,
+        "reviews_since_last_push": 0,
+        "unresolved_threads": 0,
+        "changes_requested_standing": false,
+        "unresponsive_reviewers": []
+      }
+    },
+    {
+      "repo": "acme/acme-marketplace",
+      "number": 42,
+      "url": "https://github.com/acme/acme-marketplace/pull/42",
+      "title": "KEEL-402 retire the v1 route",
+      "is_draft": false,
+      "stale_days": 0,
+      "signals": {
+        "ready_to_merge": false,
+        "ci_failing": true,
+        "has_conflicts": false,
+        "reviews_since_last_push": 1,
+        "unresolved_threads": 3,
+        "changes_requested_standing": true,
+        "unresponsive_reviewers": []
+      }
+    },
+    {
+      "repo": "acme-internal/alpha-platform",
+      "number": 46,
+      "url": "https://github.com/acme-internal/alpha-platform/pull/46",
+      "title": "feat(prototypes): a draft that sat",
+      "is_draft": true,
+      "stale_days": 12,
+      "signals": {
+        "ready_to_merge": false,
+        "ci_failing": false,
+        "has_conflicts": false,
+        "reviews_since_last_push": 0,
+        "unresolved_threads": 0,
+        "changes_requested_standing": false,
+        "unresponsive_reviewers": []
+      }
+    },
+    {
+      "repo": "acme-internal/alpha-platform",
+      "number": 45,
+      "url": "https://github.com/acme-internal/alpha-platform/pull/45",
+      "title": "KEEL-405 tidy the fixtures",
+      "is_draft": false,
+      "stale_days": 2,
+      "signals": {
+        "ready_to_merge": false,
+        "ci_failing": false,
+        "has_conflicts": false,
+        "reviews_since_last_push": 0,
+        "unresolved_threads": 0,
+        "changes_requested_standing": false,
+        "unresponsive_reviewers": []
+      }
+    }
+  ]
+}

@@ -143,24 +143,84 @@ func TestHasScope(t *testing.T) {
 
 func TestViewer(t *testing.T) {
 	d := standin.New(t)
-	d.Add("gh", standin.Answer{When: []string{"api", "graphql"}, Stdout: `{"data":{"viewer":{"login":"octo"}}}`})
+	d.Add("gh", standin.Answer{When: []string{"api", "graphql"}, Stdout: "octo\n"})
 	login, err := client().Viewer(context.Background())
 	if err != nil || login != "octo" {
 		t.Fatalf("login = %q, err = %v", login, err)
 	}
-	if got := d.Calls("gh"); !reflect.DeepEqual(got, [][]string{{"api", "graphql", "-f", "query={viewer{login}}"}}) {
+	// What the queue script sent: the query, and gh's own filter for the login.
+	if got := d.Calls("gh"); !reflect.DeepEqual(got, [][]string{{"api", "graphql", "-f", "query={viewer{login}}", "--jq", ".data.viewer.login"}}) {
 		t.Errorf("calls = %q", got)
 	}
 
-	d = standin.New(t)
-	d.Add("gh", standin.Answer{Stdout: `{"data":{"viewer":null}}`})
-	if _, err := client().Viewer(context.Background()); err == nil {
-		t.Error("no error for an answer with no login")
+	// No login is an answer, which the caller reads. gh's filter prints the word null for it.
+	for _, stdout := range []string{"null\n", "", "\n"} {
+		d = standin.New(t)
+		d.Add("gh", standin.Answer{Stdout: stdout})
+		if login, err := client().Viewer(context.Background()); err != nil || login != "" {
+			t.Errorf("an answer of %q: login %q, err %v", stdout, login, err)
+		}
 	}
 	d = standin.New(t)
 	d.Add("gh", standin.Answer{Stderr: "HTTP 401\n", Status: 1})
 	if _, err := client().Viewer(context.Background()); err == nil || !strings.Contains(err.Error(), "HTTP 401") {
 		t.Errorf("err = %v", err)
+	}
+}
+
+func TestGraphQL(t *testing.T) {
+	d := standin.New(t)
+	d.Add("gh", standin.Answer{When: []string{"api", "graphql"}, Stdout: `[1]`})
+	out, err := client().GraphQL(context.Background(), []Field{{"query", "query { a }"}, {"q", "is:pr -author:@me"}}, "[.data[]]")
+	if err != nil || string(out) != "[1]" {
+		t.Fatalf("out %q, err %v", out, err)
+	}
+	if _, err := client().GraphQL(context.Background(), []Field{{"query", "{ b }"}}, ""); err != nil {
+		t.Fatal(err)
+	}
+	// One -f for each field, in their order, and --jq only with a filter. A value is one argument, whatever
+	// it holds.
+	want := [][]string{
+		{"api", "graphql", "-f", "query=query { a }", "-f", "q=is:pr -author:@me", "--jq", "[.data[]]"},
+		{"api", "graphql", "-f", "query={ b }"},
+	}
+	if got := d.Calls("gh"); !reflect.DeepEqual(got, want) {
+		t.Errorf("calls = %q, want %q", got, want)
+	}
+	// gh exits with a status for an answer that holds errors.
+	d = standin.New(t)
+	d.Add("gh", standin.Answer{Stdout: `{"errors":[{"message":"Could not resolve to a Repository"}]}`, Stderr: "gh: Could not resolve to a Repository\n", Status: 1})
+	if _, err := client().GraphQL(context.Background(), nil, ""); err == nil || !strings.Contains(err.Error(), "Could not resolve to a Repository") {
+		t.Errorf("err = %v", err)
+	}
+}
+
+func TestSearch(t *testing.T) {
+	d := standin.New(t)
+	d.Add("gh", standin.Answer{When: []string{"api", "graphql"}, Stdout: `{"data":{"search":{"issueCount":140,"nodes":[
+		{"number":12,"repository":{"nameWithOwner":"acme/alpha"}},
+		{},
+		null,
+		{"number":7,"repository":{"nameWithOwner":"acme/beta-platform"}}]}}}`})
+	found, err := client().Search(context.Background(), "is:pr org:acme review-requested:@me")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The count is of every result, and the keys are of the pull requests on this page. A result that is no
+	// pull request is left out.
+	if found.Count != 140 || !reflect.DeepEqual(found.Keys, []string{"acme/alpha#12", "acme/beta-platform#7"}) {
+		t.Errorf("found = %+v", found)
+	}
+	want := [][]string{{"api", "graphql", "-f", "query=" + searchDocument, "-f", "q=is:pr org:acme review-requested:@me"}}
+	if got := d.Calls("gh"); !reflect.DeepEqual(got, want) {
+		t.Errorf("calls = %q, want %q", got, want)
+	}
+	for name, stdout := range map[string]string{"no JSON": "not json", "no search": `{"data":{}}`} {
+		d = standin.New(t)
+		d.Add("gh", standin.Answer{Stdout: stdout})
+		if _, err := client().Search(context.Background(), "q"); err == nil {
+			t.Errorf("%s: no error", name)
+		}
 	}
 }
 

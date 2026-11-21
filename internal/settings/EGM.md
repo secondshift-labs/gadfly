@@ -4,7 +4,7 @@
 
 This package holds gadfly's settings. [keys.go](./keys.go) is the table of keys and the one definition of them. [paths.go](./paths.go) gives the configuration folder and the state folder. [file.go](./file.go) reads and writes `settings.json` and holds the three changes that a person can make to it. [resolve.go](./resolve.go) finds a key's value and says where it came from. `internal/cli/settings.go` is the command.
 
-No skill or script reads the settings file yet. `gadfly update` is the first command of the binary that reads keys for its own work, the ones under `update`. Each later stage reads the keys that it needs.
+Two commands read keys for their own work: `gadfly update` reads the ones under `update`, and `gadfly queue`, which the queue skill calls, reads `orgs`. The scripts of the other skills read no file yet. Each later stage reads the keys that it needs.
 
 ## Interface
 

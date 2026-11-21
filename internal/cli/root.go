@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io"
 	"os"
+	"time"
 
 	"github.com/spf13/cobra"
 	"golang.org/x/term"
@@ -46,6 +47,8 @@ type Deps struct {
 	// GOOS and GOARCH, when set, replace the platform that this binary was built for, so that a test can
 	// act as another one.
 	GOOS, GOARCH string
+	// Now is the present time. Nil means time.Now. A test supplies its own, for a command that prints a time.
+	Now func() time.Time
 	// EditSettings opens the interactive editor of the settings. Nil means the real one. A test supplies its
 	// own, because the real one needs a terminal.
 	EditSettings func(env settings.Env, st style.Style, in io.Reader, out io.Writer) error
@@ -115,8 +118,8 @@ func newRoot(deps Deps) *cobra.Command {
 		Short: "The command-line program of the gadfly review skills",
 		Long: `gadfly is the command-line program of the gadfly review skills.
 
-It checks that a machine has what the skills need, keeps the settings, and updates itself. Run "gadfly doctor"
-first.`,
+It checks that a machine has what the skills need, keeps the settings, updates itself, and shows the queue of
+pull requests. Run "gadfly doctor" first.`,
 		Version: deps.version(),
 		// Each error is printed once, by Execute, in gadfly's own two lines.
 		SilenceErrors: true,
@@ -130,7 +133,7 @@ first.`,
 	root.SetOut(deps.Stdout)
 	root.SetErr(deps.Stderr)
 	root.SetVersionTemplate("gadfly {{.Version}}\n")
-	root.AddCommand(newDoctor(deps), newSettings(deps), newUpdate(deps))
+	root.AddCommand(newDoctor(deps), newSettings(deps), newUpdate(deps), newQueue(deps))
 	return root
 }
 

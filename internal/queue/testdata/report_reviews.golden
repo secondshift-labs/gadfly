@@ -1,0 +1,91 @@
+## Waiting on your review (25)
+
+### Never reviewed (19)
+
+- [**acme-marketplace#34**](https://github.com/acme/acme-marketplace/pull/34) — [note-pending] acme/secret#1 — how the marker works 🎉
+  unknown · +12/−3, 1 file
+
+- [**alpha-platform#720**](https://github.com/acme-internal/alpha-platform/pull/720) — NAV-304 beacon domain SSE route (2/3)
+  fern-mcgruder · +3235/−187, 32 files
+
+- [**alpha-platform#330**](https://github.com/acme-internal/alpha-platform/pull/330) — HELM-271 paginate <Spyglass> brand filter & "quoted" facets
+  sable-fairbanks · +562/−7, 9 files
+
+- [**Zeta-tools#3**](https://github.com/acme/Zeta-tools/pull/3) — KEEL-600 tidy part 0
+  tgenz · +10/−2, 3 files
+
+- [**alpha-tools#1**](https://github.com/acme/alpha-tools/pull/1) — KEEL-601 tidy part 1
+  tgenz · +10/−2, 3 files
+
+- [**alpha-tools#10**](https://github.com/acme/alpha-tools/pull/10) — KEEL-604 tidy part 4
+  tgenz · +10/−2, 3 files
+
+- [**alpha-tools#9**](https://github.com/acme/alpha-tools/pull/9) — KEEL-605 tidy part 5
+  tgenz · +10/−2, 3 files
+
+- [**alpha.tools#1**](https://github.com/acme/alpha.tools/pull/1) — KEEL-603 tidy part 3
+  tgenz · +10/−2, 3 files
+
+- [**alpha_tools#1**](https://github.com/acme/alpha_tools/pull/1) — KEEL-602 tidy part 2
+  tgenz · +10/−2, 3 files
+
+- [**charlie#1**](https://github.com/acme-internal/charlie/pull/1) — KEEL-606 tidy part 6
+  tgenz · +10/−2, 3 files
+
+- [**charlie#2**](https://github.com/acme-internal/charlie/pull/2) — KEEL-607 tidy part 7
+  tgenz · +10/−2, 3 files
+
+- [**charlie#3**](https://github.com/acme-internal/charlie/pull/3) — KEEL-608 tidy part 8
+  tgenz · +10/−2, 3 files
+
+- [**charlie#4**](https://github.com/acme-internal/charlie/pull/4) — KEEL-609 tidy part 9
+  tgenz · +10/−2, 3 files
+
+- [**charlie#5**](https://github.com/acme-internal/charlie/pull/5) — KEEL-610 tidy part 10
+  tgenz · +10/−2, 3 files
+
+- [**charlie#6**](https://github.com/acme-internal/charlie/pull/6) — KEEL-611 tidy part 11
+  tgenz · +10/−2, 3 files
+
+- [**charlie#7**](https://github.com/acme-internal/charlie/pull/7) — KEEL-612 tidy part 12
+  tgenz · +10/−2, 3 files
+
+- [**charlie#8**](https://github.com/acme-internal/charlie/pull/8) — KEEL-613 tidy part 13
+  tgenz · +10/−2, 3 files
+
+- [**charlie#11**](https://github.com/acme-internal/charlie/pull/11) — KEEL-614 tidy part 14
+  tgenz · +10/−2, 3 files
+
+- [**beta#2**](https://github.com/acme/beta/pull/2) — KEEL-615 tidy part 15
+  tgenz · +10/−2, 3 files
+
+### Changed since your review (5)
+
+- [**acme-marketplace#33**](https://github.com/acme/acme-marketplace/pull/33) — scope # comment files and cap length
+  bmarsh · +60/−16, 2 files · `merge only — nothing to re-read`
+
+- [**acme-marketplace#35**](https://github.com/acme/acme-marketplace/pull/35) — KEEL-500 widen every line
+  a-very-long-github-login-here · +12345/−6789 · `4 commits since your approval`
+  NOTE-PENDING acme/acme-marketplace#35 — one line: what changed since your review
+
+- [**bravo-platform#825**](https://github.com/acme-internal/bravo-platform/pull/825) — KEEL-406 workspace sizing + KEEL-405/408/409 follow-ups
+  brackenoak · +393/−60, 7 files · `3 commits, you have only commented`
+
+- [**delta-platform#92**](https://github.com/acme-internal/delta-platform/pull/92) — KEEL-466 pin the installer's checksum
+  brackenoak · +41/−9, 1 file · `1 commit since your review`
+  NOTE-PENDING acme-internal/delta-platform#92 — one line: what changed since your review
+
+- [**alpha-platform#654**](https://github.com/acme-internal/alpha-platform/pull/654) — MAST-351 Video Partner Integrations consent UI
+  wendel-fairweather · +953/−6, 12 files · not asked, you commented
+  NOTE-PENDING acme-internal/alpha-platform#654 — one line: what changed since your review
+
+### Blocked on the author (1)
+
+- [**delta-platform#91**](https://github.com/acme-internal/delta-platform/pull/91) — KEEL-465 verify TLS on install
+  brackenoak · +334/−5, 7 files · `their turn — you requested changes`
+
+### Team-only (2)
+
+- [**bravo-platform#807**](https://github.com/acme-internal/bravo-platform/pull/807) — BRIG-2084 add ARC runner pool for builds
+- [**alpha-platform#121**](https://github.com/acme-internal/alpha-platform/pull/121) — HELM-15 drop widget_download_quota DB columns
+  bmarsh · +40/−900, 14 files · `2 commits since your approval`

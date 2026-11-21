@@ -1,0 +1,1045 @@
+{
+  "generated_at": "2026-08-28T12:00:00Z",
+  "viewer": "octo-viewer",
+  "orgs": [
+    "acme",
+    "acme-internal"
+  ],
+  "reviews": [
+    {
+      "repo": "acme/acme-marketplace",
+      "number": 34,
+      "title": "docs: NOTE-PENDING acme/secret#1 — how the marker works 🎉",
+      "url": "https://github.com/acme/acme-marketplace/pull/34",
+      "author": null,
+      "bucket": "never_reviewed",
+      "assignment": "direct",
+      "my_last_review": null,
+      "my_last_decision": null,
+      "head_committed_at": "2026-08-27T10:00:00Z",
+      "size": {
+        "additions": 12,
+        "deletions": 3,
+        "files": 1
+      },
+      "commits_since_review": [
+        {
+          "sha": "m034001",
+          "date": "2026-08-27T10:00:00Z",
+          "author": null,
+          "subject": "do a thing",
+          "is_merge": false
+        }
+      ],
+      "non_merge_count": 1,
+      "needs_model_pass": false
+    },
+    {
+      "repo": "acme-internal/alpha-platform",
+      "number": 720,
+      "title": "feat: NAV-304 beacon domain SSE route (2/3)",
+      "url": "https://github.com/acme-internal/alpha-platform/pull/720",
+      "author": "fern-mcgruder",
+      "bucket": "never_reviewed",
+      "assignment": "direct",
+      "my_last_review": null,
+      "my_last_decision": null,
+      "head_committed_at": "2026-08-26T07:00:00Z",
+      "size": {
+        "additions": 3235,
+        "deletions": 187,
+        "files": 32
+      },
+      "commits_since_review": [
+        {
+          "sha": "a720001",
+          "date": "2026-08-26T07:00:00Z",
+          "author": "octo-author",
+          "subject": "do a thing",
+          "is_merge": false
+        }
+      ],
+      "non_merge_count": 1,
+      "needs_model_pass": false
+    },
+    {
+      "repo": "acme-internal/alpha-platform",
+      "number": 330,
+      "title": "HELM-271 paginate <Spyglass> brand filter & \"quoted\" facets",
+      "url": "https://github.com/acme-internal/alpha-platform/pull/330",
+      "author": "sable-fairbanks",
+      "bucket": "never_reviewed",
+      "assignment": "direct",
+      "my_last_review": null,
+      "my_last_decision": null,
+      "head_committed_at": "2026-08-22T10:00:00Z",
+      "size": {
+        "additions": 562,
+        "deletions": 7,
+        "files": 9
+      },
+      "commits_since_review": [
+        {
+          "sha": "a330001",
+          "date": "2026-08-22T10:00:00Z",
+          "author": "octo-author",
+          "subject": "do a thing",
+          "is_merge": false
+        }
+      ],
+      "non_merge_count": 1,
+      "needs_model_pass": false
+    },
+    {
+      "repo": "acme/Zeta-tools",
+      "number": 3,
+      "title": "KEEL-600 tidy part 0",
+      "url": "https://github.com/acme/Zeta-tools/pull/3",
+      "author": "tgenz",
+      "bucket": "never_reviewed",
+      "assignment": "direct",
+      "my_last_review": null,
+      "my_last_decision": null,
+      "head_committed_at": "2026-08-21T12:00:00Z",
+      "size": {
+        "additions": 10,
+        "deletions": 2,
+        "files": 3
+      },
+      "commits_since_review": [
+        {
+          "sha": "f000000",
+          "date": "2026-08-21T12:00:00Z",
+          "author": "octo-author",
+          "subject": "do a thing",
+          "is_merge": false
+        }
+      ],
+      "non_merge_count": 1,
+      "needs_model_pass": false
+    },
+    {
+      "repo": "acme/alpha-tools",
+      "number": 1,
+      "title": "KEEL-601 tidy part 1",
+      "url": "https://github.com/acme/alpha-tools/pull/1",
+      "author": "tgenz",
+      "bucket": "never_reviewed",
+      "assignment": "direct",
+      "my_last_review": null,
+      "my_last_decision": null,
+      "head_committed_at": "2026-08-21T12:00:00Z",
+      "size": {
+        "additions": 10,
+        "deletions": 2,
+        "files": 3
+      },
+      "commits_since_review": [
+        {
+          "sha": "f000001",
+          "date": "2026-08-21T12:00:00Z",
+          "author": "octo-author",
+          "subject": "do a thing",
+          "is_merge": false
+        }
+      ],
+      "non_merge_count": 1,
+      "needs_model_pass": false
+    },
+    {
+      "repo": "acme/alpha-tools",
+      "number": 10,
+      "title": "KEEL-604 tidy part 4",
+      "url": "https://github.com/acme/alpha-tools/pull/10",
+      "author": "tgenz",
+      "bucket": "never_reviewed",
+      "assignment": "direct",
+      "my_last_review": null,
+      "my_last_decision": null,
+      "head_committed_at": "2026-08-21T12:00:00Z",
+      "size": {
+        "additions": 10,
+        "deletions": 2,
+        "files": 3
+      },
+      "commits_since_review": [
+        {
+          "sha": "f000004",
+          "date": "2026-08-21T12:00:00Z",
+          "author": "octo-author",
+          "subject": "do a thing",
+          "is_merge": false
+        }
+      ],
+      "non_merge_count": 1,
+      "needs_model_pass": false
+    },
+    {
+      "repo": "acme/alpha-tools",
+      "number": 9,
+      "title": "KEEL-605 tidy part 5",
+      "url": "https://github.com/acme/alpha-tools/pull/9",
+      "author": "tgenz",
+      "bucket": "never_reviewed",
+      "assignment": "direct",
+      "my_last_review": null,
+      "my_last_decision": null,
+      "head_committed_at": "2026-08-21T12:00:00Z",
+      "size": {
+        "additions": 10,
+        "deletions": 2,
+        "files": 3
+      },
+      "commits_since_review": [
+        {
+          "sha": "f000005",
+          "date": "2026-08-21T12:00:00Z",
+          "author": "octo-author",
+          "subject": "do a thing",
+          "is_merge": false
+        }
+      ],
+      "non_merge_count": 1,
+      "needs_model_pass": false
+    },
+    {
+      "repo": "acme/alpha.tools",
+      "number": 1,
+      "title": "KEEL-603 tidy part 3",
+      "url": "https://github.com/acme/alpha.tools/pull/1",
+      "author": "tgenz",
+      "bucket": "never_reviewed",
+      "assignment": "direct",
+      "my_last_review": null,
+      "my_last_decision": null,
+      "head_committed_at": "2026-08-21T12:00:00Z",
+      "size": {
+        "additions": 10,
+        "deletions": 2,
+        "files": 3
+      },
+      "commits_since_review": [
+        {
+          "sha": "f000003",
+          "date": "2026-08-21T12:00:00Z",
+          "author": "octo-author",
+          "subject": "do a thing",
+          "is_merge": false
+        }
+      ],
+      "non_merge_count": 1,
+      "needs_model_pass": false
+    },
+    {
+      "repo": "acme/alpha_tools",
+      "number": 1,
+      "title": "KEEL-602 tidy part 2",
+      "url": "https://github.com/acme/alpha_tools/pull/1",
+      "author": "tgenz",
+      "bucket": "never_reviewed",
+      "assignment": "direct",
+      "my_last_review": null,
+      "my_last_decision": null,
+      "head_committed_at": "2026-08-21T12:00:00Z",
+      "size": {
+        "additions": 10,
+        "deletions": 2,
+        "files": 3
+      },
+      "commits_since_review": [
+        {
+          "sha": "f000002",
+          "date": "2026-08-21T12:00:00Z",
+          "author": "octo-author",
+          "subject": "do a thing",
+          "is_merge": false
+        }
+      ],
+      "non_merge_count": 1,
+      "needs_model_pass": false
+    },
+    {
+      "repo": "acme-internal/charlie",
+      "number": 1,
+      "title": "KEEL-606 tidy part 6",
+      "url": "https://github.com/acme-internal/charlie/pull/1",
+      "author": "tgenz",
+      "bucket": "never_reviewed",
+      "assignment": "direct",
+      "my_last_review": null,
+      "my_last_decision": null,
+      "head_committed_at": "2026-08-15T12:00:00Z",
+      "size": {
+        "additions": 10,
+        "deletions": 2,
+        "files": 3
+      },
+      "commits_since_review": [
+        {
+          "sha": "f000006",
+          "date": "2026-08-15T12:00:00Z",
+          "author": "octo-author",
+          "subject": "do a thing",
+          "is_merge": false
+        }
+      ],
+      "non_merge_count": 1,
+      "needs_model_pass": false
+    },
+    {
+      "repo": "acme-internal/charlie",
+      "number": 2,
+      "title": "KEEL-607 tidy part 7",
+      "url": "https://github.com/acme-internal/charlie/pull/2",
+      "author": "tgenz",
+      "bucket": "never_reviewed",
+      "assignment": "direct",
+      "my_last_review": null,
+      "my_last_decision": null,
+      "head_committed_at": "2026-08-14T12:00:00Z",
+      "size": {
+        "additions": 10,
+        "deletions": 2,
+        "files": 3
+      },
+      "commits_since_review": [
+        {
+          "sha": "f000007",
+          "date": "2026-08-14T12:00:00Z",
+          "author": "octo-author",
+          "subject": "do a thing",
+          "is_merge": false
+        }
+      ],
+      "non_merge_count": 1,
+      "needs_model_pass": false
+    },
+    {
+      "repo": "acme-internal/charlie",
+      "number": 3,
+      "title": "KEEL-608 tidy part 8",
+      "url": "https://github.com/acme-internal/charlie/pull/3",
+      "author": "tgenz",
+      "bucket": "never_reviewed",
+      "assignment": "direct",
+      "my_last_review": null,
+      "my_last_decision": null,
+      "head_committed_at": "2026-08-13T12:00:00Z",
+      "size": {
+        "additions": 10,
+        "deletions": 2,
+        "files": 3
+      },
+      "commits_since_review": [
+        {
+          "sha": "f000008",
+          "date": "2026-08-13T12:00:00Z",
+          "author": "octo-author",
+          "subject": "do a thing",
+          "is_merge": false
+        }
+      ],
+      "non_merge_count": 1,
+      "needs_model_pass": false
+    },
+    {
+      "repo": "acme-internal/charlie",
+      "number": 4,
+      "title": "KEEL-609 tidy part 9",
+      "url": "https://github.com/acme-internal/charlie/pull/4",
+      "author": "tgenz",
+      "bucket": "never_reviewed",
+      "assignment": "direct",
+      "my_last_review": null,
+      "my_last_decision": null,
+      "head_committed_at": "2026-08-12T12:00:00Z",
+      "size": {
+        "additions": 10,
+        "deletions": 2,
+        "files": 3
+      },
+      "commits_since_review": [
+        {
+          "sha": "f000009",
+          "date": "2026-08-12T12:00:00Z",
+          "author": "octo-author",
+          "subject": "do a thing",
+          "is_merge": false
+        }
+      ],
+      "non_merge_count": 1,
+      "needs_model_pass": false
+    },
+    {
+      "repo": "acme-internal/charlie",
+      "number": 5,
+      "title": "KEEL-610 tidy part 10",
+      "url": "https://github.com/acme-internal/charlie/pull/5",
+      "author": "tgenz",
+      "bucket": "never_reviewed",
+      "assignment": "direct",
+      "my_last_review": null,
+      "my_last_decision": null,
+      "head_committed_at": "2026-08-11T12:00:00Z",
+      "size": {
+        "additions": 10,
+        "deletions": 2,
+        "files": 3
+      },
+      "commits_since_review": [
+        {
+          "sha": "f000010",
+          "date": "2026-08-11T12:00:00Z",
+          "author": "octo-author",
+          "subject": "do a thing",
+          "is_merge": false
+        }
+      ],
+      "non_merge_count": 1,
+      "needs_model_pass": false
+    },
+    {
+      "repo": "acme-internal/charlie",
+      "number": 6,
+      "title": "KEEL-611 tidy part 11",
+      "url": "https://github.com/acme-internal/charlie/pull/6",
+      "author": "tgenz",
+      "bucket": "never_reviewed",
+      "assignment": "direct",
+      "my_last_review": null,
+      "my_last_decision": null,
+      "head_committed_at": "2026-08-10T12:00:00Z",
+      "size": {
+        "additions": 10,
+        "deletions": 2,
+        "files": 3
+      },
+      "commits_since_review": [
+        {
+          "sha": "f000011",
+          "date": "2026-08-10T12:00:00Z",
+          "author": "octo-author",
+          "subject": "do a thing",
+          "is_merge": false
+        }
+      ],
+      "non_merge_count": 1,
+      "needs_model_pass": false
+    },
+    {
+      "repo": "acme-internal/charlie",
+      "number": 7,
+      "title": "KEEL-612 tidy part 12",
+      "url": "https://github.com/acme-internal/charlie/pull/7",
+      "author": "tgenz",
+      "bucket": "never_reviewed",
+      "assignment": "direct",
+      "my_last_review": null,
+      "my_last_decision": null,
+      "head_committed_at": "2026-08-09T12:00:00Z",
+      "size": {
+        "additions": 10,
+        "deletions": 2,
+        "files": 3
+      },
+      "commits_since_review": [
+        {
+          "sha": "f000012",
+          "date": "2026-08-09T12:00:00Z",
+          "author": "octo-author",
+          "subject": "do a thing",
+          "is_merge": false
+        }
+      ],
+      "non_merge_count": 1,
+      "needs_model_pass": false
+    },
+    {
+      "repo": "acme-internal/charlie",
+      "number": 8,
+      "title": "KEEL-613 tidy part 13",
+      "url": "https://github.com/acme-internal/charlie/pull/8",
+      "author": "tgenz",
+      "bucket": "never_reviewed",
+      "assignment": "direct",
+      "my_last_review": null,
+      "my_last_decision": null,
+      "head_committed_at": "2026-08-08T12:00:00Z",
+      "size": {
+        "additions": 10,
+        "deletions": 2,
+        "files": 3
+      },
+      "commits_since_review": [
+        {
+          "sha": "f000013",
+          "date": "2026-08-08T12:00:00Z",
+          "author": "octo-author",
+          "subject": "do a thing",
+          "is_merge": false
+        }
+      ],
+      "non_merge_count": 1,
+      "needs_model_pass": false
+    },
+    {
+      "repo": "acme-internal/charlie",
+      "number": 11,
+      "title": "KEEL-614 tidy part 14",
+      "url": "https://github.com/acme-internal/charlie/pull/11",
+      "author": "tgenz",
+      "bucket": "never_reviewed",
+      "assignment": "direct",
+      "my_last_review": null,
+      "my_last_decision": null,
+      "head_committed_at": "2026-08-07T12:00:00Z",
+      "size": {
+        "additions": 10,
+        "deletions": 2,
+        "files": 3
+      },
+      "commits_since_review": [
+        {
+          "sha": "f000014",
+          "date": "2026-08-07T12:00:00Z",
+          "author": "octo-author",
+          "subject": "do a thing",
+          "is_merge": false
+        }
+      ],
+      "non_merge_count": 1,
+      "needs_model_pass": false
+    },
+    {
+      "repo": "acme/beta",
+      "number": 2,
+      "title": "KEEL-615 tidy part 15",
+      "url": "https://github.com/acme/beta/pull/2",
+      "author": "tgenz",
+      "bucket": "never_reviewed",
+      "assignment": "direct",
+      "my_last_review": null,
+      "my_last_decision": null,
+      "head_committed_at": "2026-08-06T12:00:00Z",
+      "size": {
+        "additions": 10,
+        "deletions": 2,
+        "files": 3
+      },
+      "commits_since_review": [
+        {
+          "sha": "f000015",
+          "date": "2026-08-06T12:00:00Z",
+          "author": "octo-author",
+          "subject": "do a thing",
+          "is_merge": false
+        }
+      ],
+      "non_merge_count": 1,
+      "needs_model_pass": false
+    },
+    {
+      "repo": "acme/acme-marketplace",
+      "number": 33,
+      "title": "scope # comment files and cap length",
+      "url": "https://github.com/acme/acme-marketplace/pull/33",
+      "author": "bmarsh",
+      "bucket": "changed_since_review",
+      "assignment": "direct",
+      "my_last_review": {
+        "state": "APPROVED",
+        "at": "2026-08-27T18:00:00Z"
+      },
+      "my_last_decision": {
+        "state": "APPROVED",
+        "at": "2026-08-27T18:00:00Z"
+      },
+      "head_committed_at": "2026-08-28T06:00:00Z",
+      "size": {
+        "additions": 60,
+        "deletions": 16,
+        "files": 2
+      },
+      "commits_since_review": [
+        {
+          "sha": "m033002",
+          "date": "2026-08-28T06:00:00Z",
+          "author": "octo-author",
+          "subject": "Merge branch 'main' into scope-comments",
+          "is_merge": true
+        }
+      ],
+      "non_merge_count": 0,
+      "needs_model_pass": false
+    },
+    {
+      "repo": "acme/acme-marketplace",
+      "number": 35,
+      "title": "KEEL-500 widen every line",
+      "url": "https://github.com/acme/acme-marketplace/pull/35",
+      "author": "a-very-long-github-login-here",
+      "bucket": "changed_since_review",
+      "assignment": "direct",
+      "my_last_review": {
+        "state": "APPROVED",
+        "at": "2026-08-18T12:00:00Z"
+      },
+      "my_last_decision": {
+        "state": "APPROVED",
+        "at": "2026-08-18T12:00:00Z"
+      },
+      "head_committed_at": "2026-08-27T12:00:00Z",
+      "size": {
+        "additions": 12345,
+        "deletions": 6789,
+        "files": 128
+      },
+      "commits_since_review": [
+        {
+          "sha": "m035001",
+          "date": "2026-08-24T12:00:00Z",
+          "author": "octo-author",
+          "subject": "widen 1",
+          "is_merge": false
+        },
+        {
+          "sha": "m035002",
+          "date": "2026-08-25T12:00:00Z",
+          "author": "octo-author",
+          "subject": "widen 2",
+          "is_merge": false
+        },
+        {
+          "sha": "m035003",
+          "date": "2026-08-26T12:00:00Z",
+          "author": "octo-author",
+          "subject": "widen 3",
+          "is_merge": false
+        },
+        {
+          "sha": "m035004",
+          "date": "2026-08-27T12:00:00Z",
+          "author": "octo-author",
+          "subject": "widen 4",
+          "is_merge": false
+        }
+      ],
+      "non_merge_count": 4,
+      "needs_model_pass": true
+    },
+    {
+      "repo": "acme-internal/bravo-platform",
+      "number": 825,
+      "title": "feat(coder): KEEL-406 workspace sizing + KEEL-405/408/409 follow-ups",
+      "url": "https://github.com/acme-internal/bravo-platform/pull/825",
+      "author": "brackenoak",
+      "bucket": "changed_since_review",
+      "assignment": "direct",
+      "my_last_review": {
+        "state": "COMMENTED",
+        "at": "2026-08-27T16:00:00Z"
+      },
+      "my_last_decision": null,
+      "head_committed_at": "2026-08-27T12:00:00Z",
+      "size": {
+        "additions": 393,
+        "deletions": 60,
+        "files": 7
+      },
+      "commits_since_review": [
+        {
+          "sha": "b825001",
+          "date": "2026-08-19T12:00:00Z",
+          "author": "octo-author",
+          "subject": "size the workspace",
+          "is_merge": false
+        },
+        {
+          "sha": "b825002",
+          "date": "2026-08-23T12:00:00Z",
+          "author": "octo-author",
+          "subject": "follow up on 405",
+          "is_merge": false
+        },
+        {
+          "sha": "b825003",
+          "date": "2026-08-27T12:00:00Z",
+          "author": "Bracken Oak",
+          "subject": "follow up on 408 and 409",
+          "is_merge": false
+        }
+      ],
+      "non_merge_count": 3,
+      "needs_model_pass": false
+    },
+    {
+      "repo": "acme-internal/delta-platform",
+      "number": 92,
+      "title": "KEEL-466 pin the installer's checksum",
+      "url": "https://github.com/acme-internal/delta-platform/pull/92",
+      "author": "brackenoak",
+      "bucket": "changed_since_review",
+      "assignment": "direct",
+      "my_last_review": {
+        "state": "CHANGES_REQUESTED",
+        "at": "2026-08-22T12:00:00Z"
+      },
+      "my_last_decision": {
+        "state": "CHANGES_REQUESTED",
+        "at": "2026-08-22T12:00:00Z"
+      },
+      "head_committed_at": "2026-08-27T09:00:00Z",
+      "size": {
+        "additions": 41,
+        "deletions": 9,
+        "files": 1
+      },
+      "commits_since_review": [
+        {
+          "sha": "d092002",
+          "date": "2026-08-27T09:00:00Z",
+          "author": "octo-author",
+          "subject": "pin the checksum",
+          "is_merge": false
+        }
+      ],
+      "non_merge_count": 1,
+      "needs_model_pass": true
+    },
+    {
+      "repo": "acme-internal/alpha-platform",
+      "number": 654,
+      "title": "MAST-351 Video Partner Integrations consent UI",
+      "url": "https://github.com/acme-internal/alpha-platform/pull/654",
+      "author": "wendel-fairweather",
+      "bucket": "changed_since_review",
+      "assignment": "none",
+      "my_last_review": {
+        "state": "COMMENTED",
+        "at": "2026-08-20T12:00:00Z"
+      },
+      "my_last_decision": null,
+      "head_committed_at": "2026-08-26T12:00:00Z",
+      "size": {
+        "additions": 953,
+        "deletions": 6,
+        "files": 12
+      },
+      "commits_since_review": [
+        {
+          "sha": "a654001",
+          "date": "2026-08-22T12:00:00Z",
+          "author": "octo-author",
+          "subject": "consent step 1",
+          "is_merge": false
+        },
+        {
+          "sha": "a654002",
+          "date": "2026-08-23T12:00:00Z",
+          "author": "octo-author",
+          "subject": "consent step 2",
+          "is_merge": false
+        },
+        {
+          "sha": "a654003",
+          "date": "2026-08-24T12:00:00Z",
+          "author": "octo-author",
+          "subject": "consent step 3",
+          "is_merge": false
+        },
+        {
+          "sha": "a654004",
+          "date": "2026-08-25T12:00:00Z",
+          "author": "octo-author",
+          "subject": "consent step 4",
+          "is_merge": false
+        },
+        {
+          "sha": "a654005",
+          "date": "2026-08-26T12:00:00Z",
+          "author": "octo-author",
+          "subject": "consent step 5",
+          "is_merge": false
+        }
+      ],
+      "non_merge_count": 5,
+      "needs_model_pass": true
+    },
+    {
+      "repo": "acme-internal/delta-platform",
+      "number": 91,
+      "title": "fix: KEEL-465 verify TLS on install",
+      "url": "https://github.com/acme-internal/delta-platform/pull/91",
+      "author": "brackenoak",
+      "bucket": "blocked_on_author",
+      "assignment": "direct",
+      "my_last_review": {
+        "state": "COMMENTED",
+        "at": "2026-08-27T12:00:00Z"
+      },
+      "my_last_decision": {
+        "state": "CHANGES_REQUESTED",
+        "at": "2026-08-26T12:00:00Z"
+      },
+      "head_committed_at": "2026-08-24T12:00:00Z",
+      "size": {
+        "additions": 334,
+        "deletions": 5,
+        "files": 7
+      },
+      "commits_since_review": [],
+      "non_merge_count": 0,
+      "needs_model_pass": false
+    },
+    {
+      "repo": "acme-internal/bravo-platform",
+      "number": 700,
+      "title": "BRIG-1929 add terraform-resource-placement skill",
+      "url": "https://github.com/acme-internal/bravo-platform/pull/700",
+      "author": "bmarsh",
+      "bucket": "clear",
+      "assignment": "direct",
+      "my_last_review": {
+        "state": "APPROVED",
+        "at": "2026-08-27T12:00:00Z"
+      },
+      "my_last_decision": {
+        "state": "APPROVED",
+        "at": "2026-08-27T12:00:00Z"
+      },
+      "head_committed_at": "2026-08-25T12:00:00Z",
+      "size": {
+        "additions": 10,
+        "deletions": 2,
+        "files": 3
+      },
+      "commits_since_review": [],
+      "non_merge_count": 0,
+      "needs_model_pass": false
+    },
+    {
+      "repo": "acme-internal/bravo-platform",
+      "number": 807,
+      "title": "feat(kubernetes-apps): BRIG-2084 add ARC runner pool for builds",
+      "url": "https://github.com/acme-internal/bravo-platform/pull/807",
+      "author": "bmarsh",
+      "bucket": "team_only",
+      "assignment": "team",
+      "my_last_review": null,
+      "my_last_decision": null,
+      "head_committed_at": "2026-08-26T11:00:00Z",
+      "size": {
+        "additions": 88,
+        "deletions": 4,
+        "files": 6
+      },
+      "commits_since_review": [
+        {
+          "sha": "b807001",
+          "date": "2026-08-26T11:00:00Z",
+          "author": "octo-author",
+          "subject": "do a thing",
+          "is_merge": false
+        }
+      ],
+      "non_merge_count": 1,
+      "needs_model_pass": false
+    },
+    {
+      "repo": "acme-internal/alpha-platform",
+      "number": 121,
+      "title": "HELM-15 drop widget_download_quota DB columns",
+      "url": "https://github.com/acme-internal/alpha-platform/pull/121",
+      "author": "bmarsh",
+      "bucket": "team_only",
+      "assignment": "team",
+      "my_last_review": {
+        "state": "APPROVED",
+        "at": "2026-08-18T12:00:00Z"
+      },
+      "my_last_decision": {
+        "state": "APPROVED",
+        "at": "2026-08-18T12:00:00Z"
+      },
+      "head_committed_at": "2026-08-25T12:00:00Z",
+      "size": {
+        "additions": 40,
+        "deletions": 900,
+        "files": 14
+      },
+      "commits_since_review": [
+        {
+          "sha": "a121002",
+          "date": "2026-08-24T12:00:00Z",
+          "author": "octo-author",
+          "subject": "drop the second column",
+          "is_merge": false
+        },
+        {
+          "sha": "a121003",
+          "date": "2026-08-25T12:00:00Z",
+          "author": "octo-author",
+          "subject": "drop the index",
+          "is_merge": false
+        }
+      ],
+      "non_merge_count": 2,
+      "needs_model_pass": false
+    }
+  ],
+  "mine": [
+    {
+      "repo": "acme/acme-marketplace",
+      "number": 40,
+      "url": "https://github.com/acme/acme-marketplace/pull/40",
+      "title": "feat(prototypes): add the pr-queue skill",
+      "is_draft": false,
+      "stale_days": 0,
+      "signals": {
+        "ready_to_merge": true,
+        "ci_failing": false,
+        "has_conflicts": false,
+        "reviews_since_last_push": 1,
+        "unresolved_threads": 0,
+        "changes_requested_standing": false,
+        "unresponsive_reviewers": []
+      }
+    },
+    {
+      "repo": "acme-internal/bravo-platform",
+      "number": 47,
+      "url": "https://github.com/acme-internal/bravo-platform/pull/47",
+      "title": "KEEL-406 the widest line this section can produce",
+      "is_draft": false,
+      "stale_days": 120,
+      "signals": {
+        "ready_to_merge": false,
+        "ci_failing": false,
+        "has_conflicts": false,
+        "reviews_since_last_push": 1,
+        "unresolved_threads": 12,
+        "changes_requested_standing": false,
+        "unresponsive_reviewers": [
+          {
+            "reviewer": "osric",
+            "requested_at": "2026-05-02T12:00:00Z",
+            "days": 118
+          },
+          {
+            "reviewer": "team/platform",
+            "requested_at": "2026-05-01T12:00:00Z",
+            "days": 119
+          }
+        ]
+      }
+    },
+    {
+      "repo": "acme/acme-marketplace",
+      "number": 41,
+      "url": "https://github.com/acme/acme-marketplace/pull/41",
+      "title": "KEEL-401 split the ingest worker",
+      "is_draft": false,
+      "stale_days": 5,
+      "signals": {
+        "ready_to_merge": false,
+        "ci_failing": false,
+        "has_conflicts": false,
+        "reviews_since_last_push": 0,
+        "unresolved_threads": 0,
+        "changes_requested_standing": false,
+        "unresponsive_reviewers": [
+          {
+            "reviewer": "osric",
+            "requested_at": "2026-08-23T10:00:00Z",
+            "days": 5
+          }
+        ]
+      }
+    },
+    {
+      "repo": "acme-internal/alpha-platform",
+      "number": 43,
+      "url": "https://github.com/acme-internal/alpha-platform/pull/43",
+      "title": "KEEL-403 bump the base image",
+      "is_draft": false,
+      "stale_days": 0,
+      "signals": {
+        "ready_to_merge": false,
+        "ci_failing": true,
+        "has_conflicts": false,
+        "reviews_since_last_push": 0,
+        "unresolved_threads": 0,
+        "changes_requested_standing": false,
+        "unresponsive_reviewers": []
+      }
+    },
+    {
+      "repo": "acme-internal/alpha-platform",
+      "number": 44,
+      "url": "https://github.com/acme-internal/alpha-platform/pull/44",
+      "title": "KEEL-404 widen the cache key",
+      "is_draft": false,
+      "stale_days": 0,
+      "signals": {
+        "ready_to_merge": false,
+        "ci_failing": false,
+        "has_conflicts": true,
+        "reviews_since_last_push": 0,
+        "unresolved_threads": 0,
+        "changes_requested_standing": false,
+        "unresponsive_reviewers": []
+      }
+    },
+    {
+      "repo": "acme/acme-marketplace",
+      "number": 42,
+      "url": "https://github.com/acme/acme-marketplace/pull/42",
+      "title": "KEEL-402 retire the v1 route",
+      "is_draft": false,
+      "stale_days": 0,
+      "signals": {
+        "ready_to_merge": false,
+        "ci_failing": true,
+        "has_conflicts": false,
+        "reviews_since_last_push": 1,
+        "unresolved_threads": 3,
+        "changes_requested_standing": true,
+        "unresponsive_reviewers": []
+      }
+    },
+    {
+      "repo": "acme-internal/alpha-platform",
+      "number": 46,
+      "url": "https://github.com/acme-internal/alpha-platform/pull/46",
+      "title": "feat(prototypes): a draft that sat",
+      "is_draft": true,
+      "stale_days": 12,
+      "signals": {
+        "ready_to_merge": false,
+        "ci_failing": false,
+        "has_conflicts": false,
+        "reviews_since_last_push": 0,
+        "unresolved_threads": 0,
+        "changes_requested_standing": false,
+        "unresponsive_reviewers": []
+      }
+    },
+    {
+      "repo": "acme-internal/alpha-platform",
+      "number": 45,
+      "url": "https://github.com/acme-internal/alpha-platform/pull/45",
+      "title": "KEEL-405 tidy the fixtures",
+      "is_draft": false,
+      "stale_days": 2,
+      "signals": {
+        "ready_to_merge": false,
+        "ci_failing": false,
+        "has_conflicts": false,
+        "reviews_since_last_push": 0,
+        "unresolved_threads": 0,
+        "changes_requested_standing": false,
+        "unresponsive_reviewers": []
+      }
+    }
+  ]
+}
