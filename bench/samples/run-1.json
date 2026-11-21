@@ -1,0 +1,76 @@
+{
+  "case": "cal-com-10600",
+  "arm": "delegated",
+  "run": 1,
+  "subject": "gadfly-candidate-2d6ab2a4ae60",
+  "exit": 0,
+  "wall_ms": 380594,
+  "config": "/home/user/.local/state/gadfly-bench/candidate",
+  "model": "anthropic/claude-opus-5-5",
+  "is_error": false,
+  "subtype": "claude-code",
+  "duration_ms": null,
+  "api_ms": null,
+  "cost_usd": null,
+  "turns": null,
+  "models": [],
+  "skill_loaded": true,
+  "chars": 3229,
+  "parse_mode": "manifest",
+  "findings": [
+    {
+      "file": "packages/features/auth/lib/next-auth-options.ts",
+      "line": 131,
+      "label": "issue (blocking)",
+      "text": "Backup-code login skips the password check when any totpCode is also sent (L121 guard only runs if totpCode is empty), so a backup code alone logs in"
+    },
+    {
+      "file": "packages/features/auth/lib/next-auth-options.ts",
+      "line": 149,
+      "label": "issue",
+      "text": "Backup-code consumption is a non-atomic read-modify-write; concurrent logins can reuse a code or bring a used one back"
+    },
+    {
+      "file": "apps/web/pages/api/auth/two-factor/totp/setup.ts",
+      "line": 42,
+      "label": "issue",
+      "text": "Users who already have 2FA get no backup codes and cannot create them; the missing_backup_codes message points to a settings option that doesn't exist"
+    },
+    {
+      "file": "apps/web/components/settings/EnableTwoFactorModal.tsx",
+      "line": 166,
+      "label": "issue",
+      "text": "Esc or an outside click on the backup-codes step closes the dialog without onEnable/resetState, losing the codes for good and leaving them and the blob URL in state"
+    },
+    {
+      "file": "apps/web/components/settings/EnableTwoFactorModal.tsx",
+      "line": 175,
+      "label": "issue",
+      "text": "Explicit type=\"password\" on PasswordField overrides its visibility toggle, so show/hide never reveals the password"
+    },
+    {
+      "file": "apps/web/components/settings/EnableTwoFactorModal.tsx",
+      "line": 278,
+      "label": "issue",
+      "text": "Clipboard write is not awaited or caught; the success toast fires even on failure, and it throws on insecure origins"
+    },
+    {
+      "file": "apps/web/components/settings/EnableTwoFactorModal.tsx",
+      "line": 283,
+      "label": "suggestion",
+      "text": "Download Button nested inside an <a download> is invalid HTML and may not download in some browsers"
+    },
+    {
+      "file": "packages/ui/components/form/inputs/Input.tsx",
+      "line": 49,
+      "label": "suggestion",
+      "text": "tabIndex=-1 on the shared PasswordField toggle removes show/hide password from keyboard navigation across the whole app"
+    },
+    {
+      "file": "apps/web/playwright/login.2fa.e2e.ts",
+      "line": 110,
+      "label": "suggestion",
+      "text": "No test covers backup-code login, single-use/replay, or disabling 2FA with a backup code; the existing enable assertion is always truthy"
+    }
+  ]
+}

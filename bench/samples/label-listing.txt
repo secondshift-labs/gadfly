@@ -1,0 +1,8 @@
+gadfly-bench-20261117-215501
+gadfly-bench-20261117-215501/results
+gadfly-bench-20261117-215501/results/benchmark_data.json
+gadfly-bench-20261117-215501/results/routing.json
+gadfly-bench-20261117-215501/results/claude-opus-4-5-20251101-batched-cli
+gadfly-bench-20261117-215501/results/claude-opus-4-5-20251101-batched-cli/dedup_groups.json
+gadfly-bench-20261117-215501/results/claude-opus-4-5-20251101-batched-cli/evaluations.json
+gadfly-bench-20261117-215501/results/claude-opus-4-5-20251101-batched-cli/candidates.json

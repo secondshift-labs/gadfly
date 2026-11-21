@@ -1,0 +1,13 @@
+{
+  "id": "20261117T215503-a0241c50",
+  "harness": "claude",
+  "route": "claude-code",
+  "command": "run",
+  "model": "anthropic/claude-opus-5-5",
+  "cwd": "/home/user/.local/share/gadfly-bench/bench/evals/.workspace/variance/gadfly-candidate-2d6ab2a4ae60/cal-com-10600/delegated/sandbox-1",
+  "prompt": "/gadfly:gadfly-review-local review my branch against base. Delegate to the reviewer agent as the skill specifies. I am explicitly requesting agent use. Skip the skill retrospective step. Return your final answer as the structured output: `coverage` is your Coverage section and MUST name the skill you used; `findings` lists every finding you reported, with line 0 for a file-level finding. List only findings, not items routed to Needs human judgment, and not hypotheses you checked and refuted. Use an empty array if you found none.",
+  "startedAt": 1794970503944,
+  "exitCode": 0,
+  "error": null,
+  "finishedAt": 1794970895988
+}
