@@ -137,6 +137,26 @@ func TestAListThatIsNotValidIsRefusedWithItsReason(t *testing.T) {
 	if got := failed(t, err); !strings.Contains(got, "letters, digits and dashes only") {
 		t.Errorf("a login from the file that is not valid: %q", got)
 	}
+	// The variable is split as bash splits it: on the space, the tab and the newline. Any other whitespace
+	// stays in its login, and such a login is refused, as the script refuses it.
+	for _, raw := range []string{"acme\r", "acme\u00a0acme-internal", "acme\vacme-internal", "acme\u0085"} {
+		e, d := machine(t, orgs(raw))
+		_, err = All(context.Background(), e)
+		if got := failed(t, err); !strings.Contains(got, "letters, digits and dashes only") {
+			t.Errorf("GITHUB_ORGS=%q: %q", raw, got)
+		}
+		for _, call := range d.Calls("gh") {
+			if strings.Join(call, " ") != "auth status" {
+				t.Errorf("GITHUB_ORGS=%q: gh was called: %q", raw, call)
+			}
+		}
+	}
+	// A tab and a newline do split.
+	e, d := machine(t, orgs("acme\tacme-internal\nacme-third"))
+	d.Add("gh", standin.Answer{When: []string{"api", "graphql"}, Stdout: "octo-viewer\n"})
+	if line, err := Preflight(context.Background(), e); err != nil || !strings.Contains(line, "orgs: acme acme-internal acme-third ") {
+		t.Errorf("a tab and a newline: %q, %v", line, err)
+	}
 	// A settings file that cannot be read stops the queue too.
 	e, _ = machine(t, nil)
 	settingsFile(t, e, `{"orgs": `)
@@ -210,6 +230,93 @@ func TestAGhCallThatFailsStopsTheQueueWithGhsMessage(t *testing.T) {
 				t.Errorf("the report: %q, %v", text, err)
 			}
 		})
+	}
+}
+
+// The three searches of a queue for the organization acme, as gh receives each: its last argument.
+const (
+	requestedQ = "q=is:pr state:open archived:false draft:false -author:app/dependabot org:acme -author:@me review-requested:@me"
+	reviewedQ  = "q=is:pr state:open archived:false draft:false -author:app/dependabot org:acme -author:@me reviewed-by:@me"
+	ownQ       = "q=is:pr state:open archived:false -author:app/dependabot org:acme author:@me"
+)
+
+// found is a search's answer that holds the pull requests of one repository with the numbers.
+func found(repo string, numbers ...int) string {
+	var nodes []string
+	for _, n := range numbers {
+		nodes = append(nodes, `{"number":`+strconv.Itoa(n)+`,"repository":{"nameWithOwner":"`+repo+`"}}`)
+	}
+	return `{"data":{"search":{"issueCount":` + strconv.Itoa(len(numbers)) + `,"nodes":[` + strings.Join(nodes, ",") + `]}}}`
+}
+
+func TestACallThatFailsLateStopsTheQueueToo(t *testing.T) {
+	// Every call after the first search is one that a queue could go on without, and print a part of itself
+	// as if it were the whole. Each of them stops the queue, with gh's message and nothing of the queue.
+	viewerOK := standin.Answer{When: []string{"api", "graphql", "-f", "query={viewer{login}}"}, Stdout: "octo-viewer\n"}
+	search := func(q, stdout string) standin.Answer {
+		return standin.Answer{When: []string{"api", "graphql", "-f", searchArg, "-f", q}, Stdout: stdout}
+	}
+	details := func(stdout string, keys ...string) standin.Answer {
+		return standin.Answer{When: []string{"api", "graphql", "-f", "query=" + document(keys)}, Stdout: stdout}
+	}
+	broken := func(when ...string) standin.Answer {
+		return standin.Answer{When: append([]string{"api", "graphql", "-f"}, when...), Stderr: "gh: Bad Gateway (HTTP 502)\n", Status: 1}
+	}
+	// Twenty-six pull requests wait on the viewer, so their details take two calls.
+	var numbers []int
+	var keys []string
+	for n := 10; n < 36; n++ {
+		numbers = append(numbers, n)
+		keys = append(keys, "acme/alpha#"+strconv.Itoa(n))
+	}
+	for name, c := range map[string]struct {
+		answers []standin.Answer
+		// calls is how many calls the queue makes before it stops, the check of the login among them.
+		calls int
+	}{
+		"the second search": {[]standin.Answer{
+			viewerOK, search(requestedQ, found("acme/alpha", 7)), broken(searchArg, "-f", reviewedQ),
+		}, 4},
+		"the second call for details": {[]standin.Answer{
+			viewerOK, search(requestedQ, found("acme/alpha", numbers...)), search(reviewedQ, found("acme/alpha")),
+			details("[]", keys[:25]...), broken("query=" + document(keys[25:])),
+		}, 6},
+		"the search for the viewer's own": {[]standin.Answer{
+			viewerOK, search(requestedQ, found("acme/alpha", 7)), search(reviewedQ, found("acme/alpha")),
+			details("[]", "acme/alpha#7"), broken(searchArg, "-f", ownQ),
+		}, 6},
+		"the details of the viewer's own": {[]standin.Answer{
+			viewerOK, search(requestedQ, found("acme/alpha", 7)), search(reviewedQ, found("acme/alpha")),
+			details("[]", "acme/alpha#7"), search(ownQ, found("acme/beta", 9)), broken("query=" + document([]string{"acme/beta#9"})),
+		}, 7},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e, d := machine(t, orgs("acme"))
+			d.Add("gh", c.answers...)
+			q, err := All(context.Background(), e)
+			if got := failed(t, err); got != "gh api graphql exited with status 1: gh: Bad Gateway (HTTP 502)" {
+				t.Errorf("failure = %q", got)
+			}
+			if q != nil {
+				t.Errorf("a part of the queue came back: %+v", q)
+			}
+			if calls := d.Calls("gh"); len(calls) != c.calls {
+				t.Errorf("the queue made %d calls before it stopped, want %d", len(calls), c.calls)
+			}
+			// The same answers stop the report, with no text.
+			e, d = machine(t, orgs("acme"))
+			d.Add("gh", c.answers...)
+			if text, err := Report(context.Background(), e, "all"); err == nil || text != "" {
+				t.Errorf("the report: %q, %v", text, err)
+			}
+		})
+	}
+	// Preflight asks for the login, and a call that fails there is a failure, and no line that says ok.
+	e, d := machine(t, orgs("acme"))
+	d.Add("gh", broken("query={viewer{login}}"))
+	line, err := Preflight(context.Background(), e)
+	if got := failed(t, err); got != "gh api graphql exited with status 1: gh: Bad Gateway (HTTP 502)" || line != "" {
+		t.Errorf("preflight: line %q, failure %q", line, got)
 	}
 }
 
@@ -362,6 +469,13 @@ func TestWhatTheQueueLeavesOutCanOnlyNarrowTheSearch(t *testing.T) {
 	for _, bad := range []string{
 		"-author:app/renovate", "author:a OR author:b", "author:a org:elsewhere", "(author:a)", "author:", "renovate",
 		"label:\"a\" org:elsewhere", "",
+		// A backslash before the closing quote leaves the quote open on GitHub's side. Two such items
+		// would pair their quotes, and what stood between them would be read as qualifiers of its own.
+		`label:"zzz\"`, `label:" -org:acme repo:other/x "` + "\\", `author:a\b`, `label:"a\\"`,
+		// A comma joins two values for GitHub, and two items for the settings' editor. Two items say it.
+		"label:bug,wip", `label:"needs review, urgent"`,
+		// A separator or a control character of Unicode is no part of a word.
+		"author:a\u00a0org:elsewhere", "author:a\u2028b", "label:\"a\nb\"", "author:a\u200bb", "author:a\tb",
 	} {
 		t.Run(bad, func(t *testing.T) {
 			// From the settings file, it is the settings' own refusal.
@@ -387,6 +501,40 @@ func TestWhatTheQueueLeavesOutCanOnlyNarrowTheSearch(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestTwoItemsCannotPairTheirQuotes(t *testing.T) {
+	// The pair that reached past the organizations on GitHub: the first item's quote is left open by a
+	// backslash, the second item's first quote closes it, and `-org:acme repo:other/x` stands bare.
+	first, second := `label:"zzz\"`, `label:" -org:acme repo:other/x "`
+	if err := settings.Qualifier(first); err == nil {
+		t.Errorf("%s passed, and its quote stays open", first)
+	}
+	// The second item is a plain quoted text on its own, and stays one qualifier when nothing before it
+	// leaves a quote open.
+	if err := settings.Qualifier(second); err != nil {
+		t.Errorf("%s: %v", second, err)
+	}
+	e, d := machine(t, orgs("acme"))
+	settingsFile(t, e, `{"queue": {"exclude": [`+strconv.Quote(first)+`, `+strconv.Quote(second)+`]}}`)
+	_, err := All(context.Background(), e)
+	if got := failed(t, err); !strings.Contains(got, "queue.exclude") {
+		t.Errorf("the pair from the file: %q", got)
+	}
+	for _, call := range d.Calls("gh") {
+		if strings.Join(call, " ") != "auth status" {
+			t.Errorf("gh was called with the pair: %q", call)
+		}
+	}
+	// What a person does write still passes.
+	for _, ok := range []string{
+		"author:app/renovate", `label:"autorelease: pending"`, "is:draft", "repo:acme/noisy", "head:release-please--branches--main",
+		"created:>2026-01-01", "label:a:b", `label:"café au lait"`, `label:"needs (review)"`, "author:octo-dev",
+	} {
+		if err := settings.Qualifier(ok); err != nil {
+			t.Errorf("%s: %v", ok, err)
+		}
 	}
 }
 

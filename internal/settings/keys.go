@@ -86,11 +86,21 @@ var (
 	// qualifier is one qualifier of GitHub's search, as name:value. The value is one word, or a text in
 	// double quotes. It has no dash before it, no space outside quotes and no parenthesis, so it cannot be
 	// more than one qualifier and cannot hold an OR.
-	qualifier = regexp.MustCompile(`^[a-z][a-z-]*:("[^"]+"|[^\s"()]+)$`)
+	//
+	// It holds no backslash anywhere. GitHub's search reads \" as a quote that does not end the text, so a
+	// value that ended in a backslash would leave its quote open, and the next item's quote would close it:
+	// what stood between the two items' quotes would then be read as qualifiers of its own, an org: among
+	// them. It holds no separator and no control character of Unicode either, inside quotes or out, apart
+	// from the plain space inside quotes.
+	//
+	// It holds no comma. GitHub reads label:a,b as either label, and leaving that out is the same as leaving
+	// out each one, so two items say it. The editor of the settings takes a list as items with commas
+	// between them, and an item with a comma could be set from the command line and never saved there.
+	qualifier = regexp.MustCompile(`^[a-z][a-z-]*:("[^",\\\pC\p{Zl}\p{Zp}]+"|[^\s",()\\\pC\pZ]+)$`)
 )
 
 // qualifierForm says what a search qualifier looks like, for the message of one that is refused.
-const qualifierForm = "a search qualifier such as author:app/renovate or label:\"autorelease: pending\", with no dash before it"
+const qualifierForm = "one search qualifier such as author:app/renovate or label:\"autorelease: pending\", with no dash before it and no comma in it"
 
 // Qualifier reports, as an error, that a text is not one search qualifier in the form that the setting
 // queue.exclude takes. A caller that takes a qualifier from somewhere else, such as a flag, checks it here.
@@ -317,7 +327,9 @@ func splitOn(sep string) func(string, string) (any, error) {
 // boundary of what the queue searches, so a value that yields no login is refused, with the script's message,
 // and never read as an empty list that would win over the file.
 func orgsVariable(name, raw string) (any, error) {
-	logins := nonEmpty(strings.Fields(raw))
+	// The script splits as bash does, on the space, the tab and the newline. Any other whitespace stays in
+	// its login, which then fails the check of a login, as it does in the script.
+	logins := nonEmpty(strings.FieldsFunc(raw, func(r rune) bool { return r == ' ' || r == '\t' || r == '\n' }))
 	if len(logins) == 0 {
 		return nil, &scriptMessage{"$" + name + " is set but yields no org login — give a space-separated list of org logins"}
 	}

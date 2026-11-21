@@ -92,7 +92,7 @@ gadfly settings edit
 
 The Settings section of [Install](install.md#settings) lists each key, its type, its variable and its default, and says where the file is.
 
-A key takes effect in the release whose command first reads it. `gadfly update` reads the keys under `update`, and `gadfly queue` reads `orgs`. The other skills still read the variables, so keep each variable that you use for them.
+A key takes effect in the release whose command first reads it. `gadfly update` reads the keys under `update`, and `gadfly queue` reads `orgs` and `queue.exclude`. The other skills still read the variables, so keep each variable that you use for them.
 
 `gadfly settings` prints one line for each key: the key, its value and its source. The source is `variable`, `file` or `built-in`. A key with no value prints `-`. The first lines, on a machine that sets `GADFLY_CLONE_ROOT` and whose file holds two keys:
 
@@ -122,7 +122,7 @@ A file can hold a key that this `gadfly` does not know, such as one that a newer
 
 ### The editor
 
-`gadfly settings edit` fills the terminal. It opens on a menu of eight groups, such as Batch and Update, with how many keys each has and how many are set. A group shows its keys with each value and its source. Under the list is what the selected line is for, what it takes, its default and its variable. Each change is written to the file at once.
+`gadfly settings edit` fills the terminal. It opens on a menu of nine groups, such as Batch and Update, with how many keys each has and how many are set. A group shows its keys with each value and its source. Under the list is what the selected line is for, what it takes, its default and its variable. Each change is written to the file at once.
 
 | Key | Effect |
 |---|---|
@@ -223,6 +223,7 @@ The setting `queue.exclude` is a list of GitHub search qualifiers. The queue lea
 | To leave out | Add |
 |---|---|
 | a bot's pull requests | `author:app/renovate`, `author:app/github-actions`, one for each bot. GitHub's search has no qualifier for every bot. |
+| either of two labels | `label:bug` and `label:wip`, as two items. An item holds no comma. |
 | release-please's release pull requests | `label:"autorelease: pending"` |
 | drafts among your own | `is:draft`. `requested` never holds a draft. |
 | one repository | `repo:my-org/noisy` |
@@ -231,7 +232,9 @@ The setting `queue.exclude` is a list of GitHub search qualifiers. The queue lea
 gadfly settings set queue.exclude author:app/dependabot author:app/renovate 'label:"autorelease: pending"'
 ```
 
-`set` replaces the whole list, so name Dependabot again to keep leaving it out. `--exclude <qualifier>` adds one for a single run, and can be given more than once. A qualifier is always negated, so the list can only narrow the search: nothing in it can reach past your organizations.
+`set` replaces the whole list, so name Dependabot again to keep leaving it out. `--exclude <qualifier>` adds one for a single run, and can be given more than once.
+
+An item is one qualifier: a name, a colon, and a value that is one word or a text in double quotes. It holds no backslash, no comma and no dash before it. Each item is negated, and no item can hold a second qualifier, so the list can only narrow the search. Should one ever reach further, the queue still drops every pull request from outside your organizations before it prints.
 
 `queue preflight` checks what the queue needs and prints one line: who `gh` is logged in as, which `gadfly` this is, and the organizations, with where that list came from.
 

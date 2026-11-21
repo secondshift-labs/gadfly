@@ -295,6 +295,11 @@ func probePluginVersion(ctx context.Context, env Env) (Result, error) {
 // probeOrgs looks for the organizations that the queue searches. The list is the boundary of the search and
 // has no default, so the queue skill and the bot cannot work without it. The batch skill needs it only for a
 // sweep, which reads the queue, so for that skill a missing list is a note.
+//
+// Two programs read the list today. `gadfly queue`, which the queue skill calls, reads the setting from any
+// source. The sweep still starts the queue's script, and that script reads the variable GITHUB_ORGS alone.
+// So a list that only the settings file gives is a list for the queue skill and none for a sweep, until the
+// sweep is Go.
 func probeOrgs(_ context.Context, env Env) (Result, error) {
 	s, err := settings.Load(env.Settings)
 	if err != nil {
@@ -304,14 +309,24 @@ func probeOrgs(_ context.Context, env Env) (Result, error) {
 	if err != nil {
 		return Result{}, &Fault{Msg: err.Error()}
 	}
-	if len(orgs) > 0 {
-		return Result{Outcome: OK, Detail: strings.Join(orgs, ", ")}, nil
+	if len(orgs) == 0 {
+		if env.Target == Batch {
+			return Result{Outcome: Note, Detail: "none set, and a sweep needs them to read the queue"}, nil
+		}
+		return Result{Outcome: Gap, Error: "the setting orgs has no value, so the queue has no organization to search",
+			Fix: "gadfly settings set orgs <org>..."}, nil
 	}
-	if env.Target == Batch {
-		return Result{Outcome: Note, Detail: "none set, and a sweep needs them to read the queue"}, nil
+	list := strings.Join(orgs, ", ")
+	if _, variable := s.Variable("orgs"); variable || env.Target == Queue {
+		return Result{Outcome: OK, Detail: list}, nil
 	}
-	return Result{Outcome: Gap, Error: "the setting orgs has no value, so the queue has no organization to search",
-		Fix: "gadfly settings set orgs <org>..."}, nil
+	const sweep = "a sweep reads only the variable GITHUB_ORGS, which is not set"
+	if env.Target == Bot {
+		return Result{Outcome: Gap, Error: "the organizations (" + list + ") come from the settings file, and " + sweep,
+			Fix: "export GITHUB_ORGS='" + strings.Join(orgs, " ") + "' where the bot runs"}, nil
+	}
+	// For the batch skill, and for a run of every row, it is a fact to know and no gap: the queue skill works.
+	return Result{Outcome: Note, Detail: list + "; " + sweep}, nil
 }
 
 // probeSweepLock looks at the folder that holds the sweep's lock, which a sweep and an update each take. A
