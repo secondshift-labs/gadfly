@@ -114,6 +114,53 @@ def rule_fails(root, rule):
     return [f for f in failures_for(root) if f[2] == rule]
 
 
+class TestResults(unittest.TestCase):
+    """The bench ledger and its view: no work names, and the view matches the ledger."""
+
+    def _root(self, ledger="", view=None):
+        import shutil
+        r = tmp()
+        repo = Path(__file__).resolve().parent.parent
+        shutil.copy(str(repo / "scripts" / "deny-strings.txt"), str(write(r, "scripts/deny-strings.txt", "")))
+        shutil.copy(str(repo / "bench" / "results.py"), str(write(r, "bench/results.py", "")))
+        write(r, "bench/cases.txt", "cal-com-10600\n")
+        write(r, "bench/results.jsonl", ledger)
+        if view is None:
+            spec = importlib.util.spec_from_file_location("results", r / "bench" / "results.py")
+            results = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(results)
+            view = results.render(results.load_ledger(r / "bench" / "results.jsonl"))
+        write(r, "bench/RESULTS.md", view)
+        return r
+
+    def _fails(self, root):
+        fails = []
+        MOD.check_results(root, fails)
+        return fails
+
+    def test_a_current_view_passes(self):
+        self.assertEqual(self._fails(self._root()), [])
+
+    def test_a_stale_view_fails(self):
+        fails = self._fails(self._root(view="# hand edited\n"))
+        self.assertEqual([f[2] for f in fails], ["results"])
+        self.assertIn("results.py render", fails[0][3])
+
+    def test_a_work_name_in_the_ledger_fails(self):
+        r = self._root()
+        write(r, "bench/results.jsonl", '{"notes": "seen on core-platform"}\n')
+        fails = self._fails(r)
+        self.assertIn(("bench/results.jsonl", 1, "deny"), [f[:3] for f in fails])
+
+    def test_a_work_name_in_the_view_fails(self):
+        r = self._root()
+        write(r, "bench/RESULTS.md", (r / "bench" / "RESULTS.md").read_text() + "traackr\n")
+        self.assertIn("deny", [f[2] for f in self._fails(r)])
+
+    def test_no_ledger_is_no_failure(self):
+        self.assertEqual(self._fails(tmp()), [])
+
+
 # ── rule 1: paths ─────────────────────────────────────────────────────────────
 
 class TestPaths(unittest.TestCase):

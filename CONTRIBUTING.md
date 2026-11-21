@@ -21,7 +21,7 @@ mise exec -- lefthook install
 - `harnesses/<name>/runtime.md` maps the skills' Claude Code mechanics onto one harness. Each skill reads it at its first step.
 - `.claude-plugin/`, `.codex-plugin/`, `.agents/plugins/`, and `package.json` are the manifests for Claude Code, Codex, and Pi.
 - `scripts/check_package.py` checks the package. `scripts/release_gate.py` and `scripts/release.sh` run the release. `scripts/check_commit_msg.py` is the commit-msg hook.
-- `bench/` runs the regression check, and `bench/passes.txt` records each pass. `bench/experiments/` records one-off measurements of the method, with their result.
+- `bench/` runs the regression check, and `bench/passes.txt` records each pass. `bench/results.jsonl` is the results ledger, one row per recorded run, and `bench/RESULTS.md` is its generated view. `bench/experiments/` records one-off measurements of the method, with their result.
 - `tests/` holds the tests that `mise run check` runs.
 - `docs/` holds the user guides that the README links to, plus `releasing.md`. `assets/` holds the logo and the Slack emoji.
 

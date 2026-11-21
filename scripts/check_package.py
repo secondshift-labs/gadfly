@@ -11,6 +11,7 @@ import fnmatch
 import json
 import os
 import re
+import subprocess
 import sys
 import unicodedata
 from pathlib import Path
@@ -982,6 +983,33 @@ def check_skill_rules(root, deny_patterns, failures):
 
 # ── main ──────────────────────────────────────────────────────────────────────
 
+# ── rule 9: results ───────────────────────────────────────────────────────────
+
+RESULT_FILES = ("bench/results.jsonl", "bench/RESULTS.md")
+
+
+def check_results(root, failures):
+    """The bench ledger and its view hold no work names, and the view matches the ledger."""
+    if not (root / RESULT_FILES[0]).is_file():
+        return
+    patterns = load_deny_patterns(root)
+    for rel in RESULT_FILES:
+        f = root / rel
+        if not f.is_file():
+            continue
+        for lineno, line in enumerate(f.read_text(encoding="utf-8").splitlines(), 1):
+            for pat in patterns:
+                if pat.search(line):
+                    failures.append((rel, lineno, "deny", f"matched deny pattern {pat.pattern!r}"))
+                    break
+    out = subprocess.run([sys.executable, str(root / "bench" / "results.py"), "check",
+                          "--ledger", str(root / RESULT_FILES[0]), "--view", str(root / RESULT_FILES[1]),
+                          "--cases", str(root / "bench" / "cases.txt")],
+                         capture_output=True, text=True)
+    if out.returncode != 0:
+        failures.append((RESULT_FILES[1], 0, "results", (out.stderr or out.stdout).strip()))
+
+
 def main():
     ap = argparse.ArgumentParser(description="Gadfly package integrity check")
     ap.add_argument(
@@ -1008,10 +1036,11 @@ def main():
     check_cap(root, failures)
     check_version(root, failures)
     check_skill_rules(root, deny_patterns, failures)
+    check_results(root, failures)
 
     if not failures:
         counts = sum(1 for d in SCAN_DIRS if (root / d).is_dir())
-        print(f"check-package: OK ({counts} scan directories, 8 rules)")
+        print(f"check-package: OK ({counts} scan directories, 9 rules)")
         return 0
 
     # Group by rule for the summary
