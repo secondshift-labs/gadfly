@@ -4,11 +4,12 @@
 
 gadfly is a code-review package for Claude Code, Pi, and Codex. It reviews local changes, pull requests, whole repositories, and batches of PRs. [README.md](./README.md) is the guide for people who install and use it, and [AGENTS.md](./AGENTS.md) holds the rules for changing it.
 
-Most of the package is Markdown that an agent reads: the skills, the shared method in `core`, the agent contracts, and the harness mappings. This file and the contract files it links to cover the executable code only, which sits in five places:
+Most of the package is Markdown that an agent reads: the skills, the shared method in `core`, the agent contracts, and the harness mappings. This file and the contract files it links to cover the executable code only, which sits in six places:
 
 - A routing script that proposes a review depth and a lens list for a change.
 - A fallback launcher that runs one review agent as a read-only Codex job.
 - The scripts of the batch skill, which plan, launch, and tidy up one review agent per pull request in Orca.
+- The script of the queue skill, which reads from GitHub the pull requests that wait on a person and classifies each one.
 - The maintenance scripts: the package check, the commit-msg hook, the release gate, and the release command.
 - The regression bench that a method change must pass before a release.
 
@@ -22,7 +23,7 @@ Each entry below cites its source as `[file:symbol_or_flag]`, with the file path
 - core: [core/EGM.md](./core/EGM.md) - The shared review method. Only its scripts folder holds code: `route.py` proposes a depth (`quick`, `standard`, or `deep`) and a lens list from the rules in `routing.json` and the routing fields in each lens's frontmatter. The lenses, checklists, recon, and references folders are Markdown only.
 - harnesses: [harnesses/EGM.md](./harnesses/EGM.md) - One folder per harness, each with a `runtime.md` that maps the skills' Claude Code mechanics onto that harness. Only the Codex folder holds code: `review-agent.py` runs one agent contract as a `codex exec` job under a fixed read-only permission profile.
 - scripts: [scripts/EGM.md](./scripts/EGM.md) - Maintenance tooling that never runs during a review. `check_package.py` is the nine-rule package check, `check_commit_msg.py` is the commit-msg hook, `release_gate.py` refuses a release whose method has no recorded bench pass, and `release.sh` pushes the release branch's head to `main` on `origin`.
-- skills: [skills/gadfly-review-batch/EGM.md](./skills/gadfly-review-batch/EGM.md) - The four gadfly skills, one folder each. `gadfly-review-local`, `gadfly-review-pr` and `gadfly-review-repo` are Markdown only and have no contract. The batch skill ships two executables, `review-batch` and `launch-tab`, and twelve decision modules. The `skills` folder has no blueprint of its own.
+- skills: [skills/gadfly-review-batch/EGM.md](./skills/gadfly-review-batch/EGM.md) and [skills/gadfly-pr-queue/EGM.md](./skills/gadfly-pr-queue/EGM.md) - The seven skills, one folder each. Two ship code. The batch skill ships two executables, `review-batch` and `launch-tab`, and twelve decision modules. The queue skill ships `pr-queue`, a bash script, and two modules that classify pull requests and render its report. The other five skills are Markdown only and have no contract. The `skills` folder has no blueprint of its own.
 - agents: the agent contracts (`reviewer`, `verifier`, `codebase-reviewer`). Markdown only, no contract file.
 - docs: the user guides and the release procedure. Markdown only, no contract file.
 - assets: the logo and the emoji. No code, no contract file.
@@ -61,6 +62,6 @@ Each entry below cites its source as `[file:symbol_or_flag]`, with the file path
 ## System Verification
 
 - Run: `mise run check`
-- That task runs `python3 scripts/check_package.py`, then `python3 -m unittest discover -s tests -p '*_test.py'`, then `node --test 'skills/gadfly-review-batch/scripts/lib/*.test.js'`. `[mise.toml:tasks.check]`
+- That task runs `python3 scripts/check_package.py`, then `python3 -m unittest discover -s tests -p '*_test.py'`, then `node --test 'skills/gadfly-review-batch/scripts/lib/*.test.js'`, then `node --test 'skills/gadfly-pr-queue/scripts/lib/*.test.js'`. `[mise.toml:tasks.check]`
 - `npm test` runs the node tests only. `[package.json:scripts]`
 - `mise run bench`, the `bench:*` tasks, and `mise run release` are not verification commands. `bench` spends real quota. `bench:fetch` and `bench:prepare` clone from GitHub, `bench:login` writes a login, `bench:image` builds a Docker image, and `bench:clean` deletes sandboxes and images with `--apply`. `release` pushes to `main` on `origin`, after which the release workflow tags and publishes the release. `[mise.toml:tasks.bench]` `[mise.toml:tasks.release]`
