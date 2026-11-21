@@ -55,6 +55,10 @@ Each entry also names its dry-run check: the skill name that a run MUST call, an
 
 The pointer names `gadfly-candidate-d53295ef1d4d`, the stored runs of gadfly 3.3.0, as a `plugin-at-rev` entry. A label judged against another baseline, such as a seed label judged against `gadfly-baseline-68c6c35`, MUST be scored with `pass_rule.py --baseline-id <that id>`.
 
+## Bench data
+
+`bench/source.json` pins the bench data repository, `secondshift-labs/gadfly-bench`, by commit. `mise run bench:fetch` clones it at that commit into `${XDG_DATA_HOME:-~/.local/share}/gadfly-bench-src/<sha12>` and prints the folder. A copy that is already at the pinned commit with a clean tree is reused, and any other copy there is refused. `run.sh` does not read the fetched copy yet: it still reads `BENCH_DIR`.
+
 ## Containers
 
 `mise run bench` runs each review and judge call in its own container of the agent image, so a review sees only its sandbox, the plugin folder and one config folder. The orchestrator (`run.sh`, the harness, the judge driver) stays on the host.
