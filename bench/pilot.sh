@@ -9,7 +9,8 @@
 # <run number>. A run that is already on disk is reused, not repeated. It never runs the judge.
 #
 # It uses the bench/run.sh launcher, run store, candidate config folder and subject prompt.
-# Environment: BENCH_DIR, CANDIDATE_CONFIG_DIR, GADFLY_BENCH_RUNS, as for bench/run.sh.
+# Environment: BENCH_DIR, CANDIDATE_CONFIG_DIR, GADFLY_BENCH_RUNS, as for bench/run.sh. It writes the
+# candidate folder's settings whole, as bench/run.sh does.
 
 set -euo pipefail
 
@@ -74,27 +75,8 @@ if [[ -n "$(git -C "${GADFLY_DIR}" status --porcelain --untracked-files=all)" ]]
     exit 1
 fi
 
-# The same settings bench/run.sh writes for the candidate arm.
-python3 - "${CANDIDATE_CONFIG_DIR}/settings.json" "${GADFLY_DIR}" <<'PYEOF'
-import json, sys, pathlib
-p, gadfly_dir = pathlib.Path(sys.argv[1]), sys.argv[2]
-s = json.loads(p.read_text()) if p.is_file() else {}
-# A stale registration under the old marketplace name would load a second copy of the plugin.
-s.setdefault("extraKnownMarketplaces", {}).pop("gadfly-bench", None)
-s.setdefault("enabledPlugins", {}).pop("gadfly@gadfly-bench", None)
-s["extraKnownMarketplaces"]["gadfly"] = {"source": {"source": "directory", "path": gadfly_dir}}
-s.setdefault("enabledPlugins", {})["gadfly@gadfly"] = True
-perms = s.setdefault("permissions", {})
-dirs = perms.setdefault("additionalDirectories", [])
-if gadfly_dir not in dirs:
-    dirs.append(gadfly_dir)
-allow = perms.setdefault("allow", [])
-route = f"Bash(python3 {gadfly_dir}/core/scripts/route.py:*)"
-if route not in allow:
-    allow.append(route)
-p.parent.mkdir(parents=True, exist_ok=True)
-p.write_text(json.dumps(s, indent=2) + "\n")
-PYEOF
+python3 "${SCRIPT_DIR}/config.py" build --dir "${CANDIDATE_CONFIG_DIR}" --kind plugin-from-checkout \
+    --plugin-root "${GADFLY_DIR}"
 
 SUBJECTS_TMP="$(mktemp "${TMPDIR:-/tmp}/gadfly-pilot-subjects.XXXXXX")"
 trap 'rm -f "${SUBJECTS_TMP}"' EXIT

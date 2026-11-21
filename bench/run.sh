@@ -18,6 +18,8 @@
 #                         (default: ${XDG_STATE_HOME:-~/.local/state}/gadfly-bench/baseline)
 #   CANDIDATE_CONFIG_DIR  config dir for the candidate arm
 #                         (default: ${XDG_STATE_HOME:-~/.local/state}/gadfly-bench/candidate)
+#   JUDGE_CONFIG_DIR      config dir for the judge, which holds a login and no plugin
+#                         (default: ${XDG_STATE_HOME:-~/.local/state}/gadfly-bench/judge)
 #   BENCH_DIR             path to bench copy
 #                         (default: ~/.local/share/gadfly-bench/bench)
 #   BASELINE_AGENTS_REPO  git repository that holds the baseline's agents
@@ -55,12 +57,13 @@ BENCH_DIR="${BENCH_DIR:-${HOME}/.local/share/gadfly-bench/bench}"
 STATE_ROOT="${XDG_STATE_HOME:-${HOME}/.local/state}/gadfly-bench"
 BASELINE_CONFIG_DIR="${BASELINE_CONFIG_DIR:-${STATE_ROOT}/baseline}"
 CANDIDATE_CONFIG_DIR="${CANDIDATE_CONFIG_DIR:-${STATE_ROOT}/candidate}"
+JUDGE_CONFIG_DIR="${JUDGE_CONFIG_DIR:-${STATE_ROOT}/judge}"
 BENCH_WORKERS="${BENCH_WORKERS:-2}"
 # The harness launches each review through BENCH_LAUNCHER. bench/launch.py runs Claude Code
 # and keeps its own run store.
 export BENCH_LAUNCHER="${SCRIPT_DIR}/launch.py"
-# The judge runs on the subscription through `launch.py ask`, in the baseline's config folder,
-# which holds a login and no plugin. The model is pinned: scores from another judge model are
+# The judge runs on the subscription through `launch.py ask`, in its own config folder, which
+# holds a login and no plugin. The model is pinned: scores from another judge model are
 # a different series, so this MUST NOT be overridable from the environment.
 JUDGE_MODEL="claude-opus-4-5-20251101"
 export GADFLY_BENCH_RUNS="${GADFLY_BENCH_RUNS:-${STATE_ROOT}/runs}"
@@ -202,7 +205,7 @@ With BENCH_RERUN set, runs the candidate's runs 4 to 6 of a lost finding's case.
 With BENCH_QUOTA_STOP set, stops at that weekly utilization and exits 3.
 Writes run outputs to the bench variance workspace.
 Writes benchmark_data.json under the bench crb-run workspace.
-The judge step (--judge only) runs in the baseline config folder.
+The judge step (--judge only) runs in the judge config folder.
 EOF
 }
 
@@ -245,75 +248,60 @@ fi
 PRIMARY_CLAUDE="${HOME}/.claude"
 primary_real="$(realpath "${PRIMARY_CLAUDE}" 2>/dev/null || echo "${PRIMARY_CLAUDE}")"
 
-for dir in "${BASELINE_CONFIG_DIR}" "${CANDIDATE_CONFIG_DIR}"; do
+for dir in "${BASELINE_CONFIG_DIR}" "${CANDIDATE_CONFIG_DIR}" "${JUDGE_CONFIG_DIR}"; do
     dir_real="$(realpath "${dir}" 2>/dev/null || echo "${dir}")"
     if [ "${dir_real}" = "${primary_real}" ]; then
         echo "run.sh: ${dir} is the primary Claude config folder." >&2
-        echo "  Set BASELINE_CONFIG_DIR / CANDIDATE_CONFIG_DIR to isolated folders." >&2
+        echo "  Set BASELINE_CONFIG_DIR / CANDIDATE_CONFIG_DIR / JUDGE_CONFIG_DIR to isolated folders." >&2
         exit 1
     fi
 done
 
 # ---------------------------------------------------------------------------
-# Prepare config dirs
+# Write each config folder's settings whole
 # ---------------------------------------------------------------------------
-mkdir -p "${BASELINE_CONFIG_DIR}/agents"
-mkdir -p "${CANDIDATE_CONFIG_DIR}"
-
-# TODO(verify): confirm which three agents gadfly-review-local needs at this
-# commit. reviewer.md is required. verifier.md and codebase-reviewer.md are
-# included as the most likely other two; remove any that cause preflight errors.
 BASELINE_AGENTS_REPO="${BASELINE_AGENTS_REPO:-${HOME}/.dotagents}"
 BASELINE_AGENTS_REV="${BASELINE_AGENTS_REV:-68c6c35}"
-# A candidate-only run never loads these agents.
-if [[ "${BENCH_ARMS}" == "both" ]]; then
-    for agent in reviewer verifier codebase-reviewer; do
-        dest="${BASELINE_CONFIG_DIR}/agents/${agent}.md"
-        # A failed or empty copy stops the run. Otherwise the baseline arm runs without its agents.
-        if ! git -C "${BASELINE_AGENTS_REPO}" show "${BASELINE_AGENTS_REV}:agents/${agent}.md" > "${dest}.tmp" \
-            || [[ ! -s "${dest}.tmp" ]]; then
-            rm -f "${dest}.tmp"
-            echo "run.sh: cannot read ${BASELINE_AGENTS_REV}:agents/${agent}.md from ${BASELINE_AGENTS_REPO}, or it is empty." >&2
-            echo "  Set BASELINE_AGENTS_REPO to a clone that holds commit ${BASELINE_AGENTS_REV}." >&2
-            exit 2
-        fi
-        mv "${dest}.tmp" "${dest}"
-    done
-fi
-
-# ---------------------------------------------------------------------------
-# Write candidate settings.json (merge into existing if present)
-# ---------------------------------------------------------------------------
-CANDIDATE_SETTINGS="${CANDIDATE_CONFIG_DIR}/settings.json"
-python3 - "${CANDIDATE_SETTINGS}" "${GADFLY_DIR}" <<'PYEOF'
-import json, sys
-path, gadfly_dir = sys.argv[1], sys.argv[2]
-import pathlib
-p = pathlib.Path(path)
-existing = json.loads(p.read_text()) if p.is_file() else {}
-existing.setdefault("extraKnownMarketplaces", {})
-# The marketplace was once named gadfly-bench. A stale entry would load a second copy of the plugin.
-existing["extraKnownMarketplaces"].pop("gadfly-bench", None)
-existing["extraKnownMarketplaces"]["gadfly"] = {
-    "source": {"source": "directory", "path": gadfly_dir}
+config_build() {
+    python3 "${SCRIPT_DIR}/config.py" build "$@"
 }
-existing.setdefault("enabledPlugins", {})
-existing["enabledPlugins"].pop("gadfly@gadfly-bench", None)
-existing["enabledPlugins"]["gadfly@gadfly"] = True
-# The plugin loads from gadfly_dir, outside the run's working folder. A headless run
-# denies what needs approval, so without these the skill cannot read its own files.
-# The baseline's skill sits inside the working folder and needs neither.
-perms = existing.setdefault("permissions", {})
-dirs = perms.setdefault("additionalDirectories", [])
-if gadfly_dir not in dirs:
-    dirs.append(gadfly_dir)
-allow = perms.setdefault("allow", [])
-route = f"Bash(python3 {gadfly_dir}/core/scripts/route.py:*)"
-if route not in allow:
-    allow.append(route)
-p.parent.mkdir(parents=True, exist_ok=True)
-p.write_text(json.dumps(existing, indent=2) + "\n")
-PYEOF
+
+BASELINE_PLUGIN_ROOT=""
+if [[ "${BENCH_ARMS}" == "both" ]]; then
+    case "${BASELINE_KIND}" in
+        skill-folder)
+            # TODO(verify): confirm which three agents gadfly-review-local needs at this
+            # commit. reviewer.md is required. verifier.md and codebase-reviewer.md are
+            # included as the most likely other two; remove any that cause preflight errors.
+            AGENTS_SRC="${STATE_ROOT}/baseline-agents-${BASELINE_AGENTS_REV}"
+            mkdir -p "${AGENTS_SRC}"
+            for agent in reviewer verifier codebase-reviewer; do
+                dest="${AGENTS_SRC}/${agent}.md"
+                # A failed or empty copy stops the run. Otherwise the baseline arm runs without its agents.
+                if ! git -C "${BASELINE_AGENTS_REPO}" show "${BASELINE_AGENTS_REV}:agents/${agent}.md" > "${dest}.tmp" \
+                    || [[ ! -s "${dest}.tmp" ]]; then
+                    rm -f "${dest}.tmp" "${dest}"
+                    echo "run.sh: cannot read ${BASELINE_AGENTS_REV}:agents/${agent}.md from ${BASELINE_AGENTS_REPO}, or it is empty." >&2
+                    echo "  Set BASELINE_AGENTS_REPO to a clone that holds commit ${BASELINE_AGENTS_REV}." >&2
+                    exit 2
+                fi
+                mv "${dest}.tmp" "${dest}"
+            done
+            config_build --dir "${BASELINE_CONFIG_DIR}" --kind skill-folder --agents-from "${AGENTS_SRC}"
+            ;;
+        plugin-at-rev)
+            BASELINE_PLUGIN_ROOT="$(python3 "${SCRIPT_DIR}/config.py" export-rev --rev "${BASELINE_REV}" \
+                --gadfly-dir "${GADFLY_DIR}" --out-root "${STATE_ROOT}/rev-src")"
+            config_build --dir "${BASELINE_CONFIG_DIR}" --kind plugin-at-rev --plugin-root "${BASELINE_PLUGIN_ROOT}"
+            ;;
+        plugin-from-checkout)
+            BASELINE_PLUGIN_ROOT="${GADFLY_DIR}"
+            config_build --dir "${BASELINE_CONFIG_DIR}" --kind plugin-from-checkout --plugin-root "${GADFLY_DIR}"
+            ;;
+    esac
+fi
+config_build --dir "${CANDIDATE_CONFIG_DIR}" --kind plugin-from-checkout --plugin-root "${GADFLY_DIR}"
+config_build --dir "${JUDGE_CONFIG_DIR}" --kind judge
 
 # ---------------------------------------------------------------------------
 # Build temp subjects.json with absolute paths
@@ -487,7 +475,7 @@ resume_command() {
     fi
     local parts=() v
     for v in BENCH_DIR BENCH_ARMS BENCH_MODEL BENCH_PROMPT BENCH_WORKERS BENCH_QUOTA_STOP BENCH_RERUN \
-             BASELINE_CONFIG_DIR CANDIDATE_CONFIG_DIR BASELINE_AGENTS_REPO BASELINE_AGENTS_REV; do
+             BASELINE_CONFIG_DIR CANDIDATE_CONFIG_DIR JUDGE_CONFIG_DIR BASELINE_AGENTS_REPO BASELINE_AGENTS_REV; do
         [[ -n "${!v:-}" ]] && parts+=("${v}=$(printf '%q' "${!v}")")
     done
     [[ -n "${BENCH_CASES:-}" ]] && parts+=("BENCH_CASES=$(printf '%q' "${CASES_FILE}")")
@@ -564,7 +552,8 @@ if [ "${DRY_RUN}" = "1" ]; then
         local subject_id="$1"
         local expected_skill_marker="$2"
         local overlay_check="$3"
-        local plugin_root="${4:-}"
+        local config_dir="$4"
+        local plugin_root="${5:-}"
 
         local run_md="${VARIANCE_WS}/${subject_id}/${DRY_CASE}/delegated/run-1.md"
         if [ ! -f "${run_md}" ]; then
@@ -592,11 +581,15 @@ if [ "${DRY_RUN}" = "1" ]; then
                 echo "run.sh: DRY RUN FAIL: ${subject_id} did not load the expected skill." >&2
                 echo "  No Skill call to '${expected_skill_marker}' in the launcher run events for this arm." >&2
                 echo "  Config dir was: ${run_config}" >&2
-                echo "  The plugin likely was not installed in that folder." >&2
-                echo "  Run an interactive Claude Code session with:" >&2
-                echo "    CLAUDE_CONFIG_DIR=${CANDIDATE_CONFIG_DIR} claude" >&2
-                echo "  then: /plugin marketplace add ${GADFLY_DIR}" >&2
-                echo "  then: /plugin install gadfly@gadfly" >&2
+                if [ -n "${plugin_root}" ]; then
+                    echo "  The plugin likely was not installed in ${config_dir}." >&2
+                    echo "  Run an interactive Claude Code session with:" >&2
+                    echo "    CLAUDE_CONFIG_DIR=${config_dir} claude" >&2
+                    echo "  then: /plugin marketplace add ${plugin_root}" >&2
+                    echo "  then: /plugin install gadfly@gadfly" >&2
+                else
+                    echo "  The skill folder in the subject's install path did not load." >&2
+                fi
                 echo "  Then re-run bench/run.sh --dry-run." >&2
             fi
             return 1
@@ -615,9 +608,11 @@ if [ "${DRY_RUN}" = "1" ]; then
     }
 
     if [[ "${BENCH_ARMS}" == "both" ]]; then
-        verify_dry_run "${BASELINE_ID}" "${BASELINE_SKILL}" "${BASELINE_OVERLAY}" || exit 1
+        verify_dry_run "${BASELINE_ID}" "${BASELINE_SKILL}" "${BASELINE_OVERLAY}" "${BASELINE_CONFIG_DIR}" \
+            "${BASELINE_PLUGIN_ROOT}" || exit 1
     fi
-    verify_dry_run "${CANDIDATE_ID}" "${CANDIDATE_SKILL}" "${CANDIDATE_OVERLAY}" "${GADFLY_DIR}" || exit 1
+    verify_dry_run "${CANDIDATE_ID}" "${CANDIDATE_SKILL}" "${CANDIDATE_OVERLAY}" "${CANDIDATE_CONFIG_DIR}" \
+        "${GADFLY_DIR}" || exit 1
 
     echo "=== DRY RUN PASSED ===" >&2
     exit 0
@@ -687,7 +682,7 @@ EVAL_DIR="${BENCH_DIR}/evals/.workspace/crb-run/${RUN_LABEL}/results/${JUDGE_SLU
 set_score_args "${EVAL_DIR}" "${JUDGE_SLUG}"
 
 JUDGE_CMD=(python3 "${HARNESS}/crb_judge.py" --label "${RUN_LABEL}" --transport cli --model "${JUDGE_MODEL}")
-JUDGE_ENV=(CLAUDE_CONFIG_DIR="${BASELINE_CONFIG_DIR}" BENCH_LAUNCHER="${BENCH_LAUNCHER}"
+JUDGE_ENV=(CLAUDE_CONFIG_DIR="${JUDGE_CONFIG_DIR}" BENCH_LAUNCHER="${BENCH_LAUNCHER}"
            GADFLY_BENCH_RUNS="${GADFLY_BENCH_RUNS}")
 # The judge spends weekly quota, so it runs only on an explicit --judge.
 if [[ -z "${RUN_JUDGE:-}" ]]; then
