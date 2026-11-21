@@ -47,6 +47,10 @@
 #                         for a rerun. Runs the candidate's runs 4 to 6 of the
 #                         BENCH_CASES cases, with no dry run, and scores them with
 #                         pass_rule.py --rerun-eval-dir. Needs BENCH_ARMS=candidate.
+#   BENCH_IMAGE           an agent image, such as gadfly-bench:<commit> from
+#                         `mise run bench:image`. When set, bench/launch.py runs each
+#                         review and judge call in its own container of that image,
+#                         and the ledger row records the image ID.
 #   BENCH_QUOTA_STOP      a fraction in (0, 1]. Stop the runs when a fresh weekly
 #                         utilization reading reaches it, list the missing runs,
 #                         print the command that resumes them, and exit 3.
@@ -252,6 +256,16 @@ CANDIDATE_ID="gadfly-candidate-$(git -C "${GADFLY_DIR}" rev-parse --short=12 HEA
 if [ "${PRINT_ID}" = "1" ]; then
     echo "${CANDIDATE_ID}"
     exit 0
+fi
+
+IMAGE_ID=""
+if [[ -n "${BENCH_IMAGE:-}" ]]; then
+    if ! IMAGE_ID="$("${GADFLY_BENCH_DOCKER:-docker}" image inspect --format '{{.Id}}' "${BENCH_IMAGE}" 2>/dev/null)"; then
+        echo "run.sh: BENCH_IMAGE names no local image: ${BENCH_IMAGE}. Build it with: mise run bench:image" >&2
+        exit 2
+    fi
+    export BENCH_IMAGE
+    echo "Each review and judge call runs in a container of ${BENCH_IMAGE} (${IMAGE_ID})." >&2
 fi
 
 # Never bill per token. The judge runs on the subscription and takes no key.
@@ -505,7 +519,7 @@ resume_command() {
         return
     fi
     local parts=() v
-    for v in BENCH_DIR BENCH_ARMS BENCH_BASELINE_ID BENCH_MODEL BENCH_PROMPT BENCH_WORKERS BENCH_QUOTA_STOP BENCH_RERUN \
+    for v in BENCH_DIR BENCH_IMAGE BENCH_ARMS BENCH_BASELINE_ID BENCH_MODEL BENCH_PROMPT BENCH_WORKERS BENCH_QUOTA_STOP BENCH_RERUN \
              BASELINE_CONFIG_DIR CANDIDATE_CONFIG_DIR JUDGE_CONFIG_DIR BASELINE_AGENTS_REPO BASELINE_AGENTS_REV; do
         [[ -n "${!v:-}" ]] && parts+=("${v}=$(printf '%q' "${!v}")")
     done
@@ -715,9 +729,9 @@ if [[ "${BENCH_ARMS}" == "baseline" ]]; then
     echo "run.sh does not judge a baseline build. To score it against another arm, export both:" >&2
     echo "  python3 ${SCRIPT_DIR}/export.py --bench-dir ${BENCH_DIR} --gadfly-dir ${GADFLY_DIR} --label ${RUN_LABEL} --baseline-id ${POINTER_ID} --candidate-id ${compare} --cases ${CASES_FILE}" >&2
     echo "Then judge them, which spends weekly quota:" >&2
-    echo "  cd ${BENCH_DIR} && CLAUDE_CONFIG_DIR=${JUDGE_CONFIG_DIR} BENCH_LAUNCHER=${BENCH_LAUNCHER} GADFLY_BENCH_RUNS=${GADFLY_BENCH_RUNS} python3 ${HARNESS}/crb_judge.py --label ${RUN_LABEL} --transport cli --model ${JUDGE_MODEL}" >&2
+    echo "  cd ${BENCH_DIR} && ${BENCH_IMAGE:+BENCH_IMAGE=${BENCH_IMAGE} }CLAUDE_CONFIG_DIR=${JUDGE_CONFIG_DIR} BENCH_LAUNCHER=${BENCH_LAUNCHER} GADFLY_BENCH_RUNS=${GADFLY_BENCH_RUNS} python3 ${HARNESS}/crb_judge.py --label ${RUN_LABEL} --transport cli --model ${JUDGE_MODEL}" >&2
     echo "Then score them:" >&2
-    echo "  python3 ${SCRIPT_DIR}/pass_rule.py --eval-dir ${eval_dir} --cases ${CASES_FILE} --bench-dir ${BENCH_DIR} --baseline-id ${POINTER_ID} --candidate-id ${compare} --runs-dir ${GADFLY_BENCH_RUNS} --json-out ${BENCH_DIR}/evals/.workspace/crb-run/${RUN_LABEL}/results-row.json" >&2
+    echo "  python3 ${SCRIPT_DIR}/pass_rule.py --eval-dir ${eval_dir} --cases ${CASES_FILE} --bench-dir ${BENCH_DIR} --baseline-id ${POINTER_ID} --candidate-id ${compare} --runs-dir ${GADFLY_BENCH_RUNS} --json-out ${BENCH_DIR}/evals/.workspace/crb-run/${RUN_LABEL}/results-row.json${IMAGE_ID:+ --image-id ${IMAGE_ID}}" >&2
     exit 0
 fi
 
@@ -753,6 +767,8 @@ print("\n".join(k.rsplit("#", 1)[1] for k in keys))
     SCORE_ARGS+=(--bench-dir "${BENCH_DIR}" --baseline-id "${BASELINE_ID}" --candidate-id "${CANDIDATE_ID}"
                  --runs-dir "${GADFLY_BENCH_RUNS}" --gadfly-commit "$(git -C "${GADFLY_DIR}" rev-parse HEAD)"
                  --json-out "${LABEL_DIR}/results-row.json")
+    [[ -n "${IMAGE_ID}" ]] && SCORE_ARGS+=(--image-id "${IMAGE_ID}")
+    return 0
 }
 LABEL_DIR="${BENCH_DIR}/evals/.workspace/crb-run/${RUN_LABEL}"
 # The ledger row is recorded from main in its own commit, because run.sh refuses a dirty tree.
@@ -765,6 +781,7 @@ set_score_args "${EVAL_DIR}" "${JUDGE_SLUG}"
 JUDGE_CMD=(python3 "${HARNESS}/crb_judge.py" --label "${RUN_LABEL}" --transport cli --model "${JUDGE_MODEL}")
 JUDGE_ENV=(CLAUDE_CONFIG_DIR="${JUDGE_CONFIG_DIR}" BENCH_LAUNCHER="${BENCH_LAUNCHER}"
            GADFLY_BENCH_RUNS="${GADFLY_BENCH_RUNS}")
+[[ -n "${BENCH_IMAGE:-}" ]] && JUDGE_ENV+=(BENCH_IMAGE="${BENCH_IMAGE}")
 # The judge spends weekly quota, so it runs only on an explicit --judge.
 if [[ -z "${RUN_JUDGE:-}" ]]; then
     echo "=== STOPPED BEFORE THE JUDGE ===" >&2

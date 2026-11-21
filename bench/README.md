@@ -55,6 +55,18 @@ Each entry also names its dry-run check: the skill name that a run MUST call, an
 
 The pointer names `gadfly-candidate-d53295ef1d4d`, the stored runs of gadfly 3.3.0, as a `plugin-at-rev` entry. A label judged against another baseline, such as a seed label judged against `gadfly-baseline-68c6c35`, MUST be scored with `pass_rule.py --baseline-id <that id>`.
 
+## Containers
+
+`mise run bench` runs each review and judge call in its own container of the agent image, so a review sees only its sandbox, the plugin folder and one config folder. The orchestrator (`run.sh`, the harness, the judge driver) stays on the host.
+
+1. Run `mise run bench:image`. It builds `bench/image/Dockerfile` and tags it `gadfly-bench:<commit>`. The image pins its base by digest and Claude Code by version and checksum, and it turns the autoupdater and claude.ai connectors off.
+2. Run `mise run bench:login <role>` once for each of `baseline`, `candidate` and `judge`. It runs `claude auth login --claudeai` in the image for that folder. For a folder whose arm loads gadfly as a plugin, it then runs `claude plugin marketplace add` and `claude plugin install`, with no interactive step.
+3. Run `mise run bench`, with the same arguments as `bench/run.sh`. It sets `BENCH_IMAGE` to the commit's tag, and `run.sh` refuses to start when that image is not built.
+
+`bench/launch.py` mounts each folder at its host path: the working folder read-write, the arm's plugin folder read-only, and the config folder read-write. The container gets `CLAUDE_CONFIG_DIR` and no other host variable. The credential checks run on the host before the container starts, and they also read the managed settings in the image. A timeout, a signal or a credential stop runs `docker kill` on the container. The ledger row records the image ID.
+
+Whether a headless run sees a plugin installed by command, and whether it reads the plugin from the checkout or from the copy that `claude plugin install` writes under `plugins/cache/`, is not yet tested. The first container dry run answers it.
+
 ## Dry run
 
 Always run the dry run first. It runs one case per arm and verifies that each arm loaded the correct skill. It fails fast with a named cause if the skill did not load.

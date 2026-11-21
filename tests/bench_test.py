@@ -584,7 +584,8 @@ if __name__ == "__main__":
                               "launcher": os.environ.get("BENCH_LAUNCHER"),
                               "runs_store": os.environ.get("GADFLY_BENCH_RUNS"),
                               "judge_key_seen": "JUDGE_ANTHROPIC_API_KEY" in os.environ,
-                              "registry_keys": sorted(registry), "entry_keys": sorted(entry)}) + "\\n")
+                              "registry_keys": sorted(registry), "entry_keys": sorted(entry),
+                              "image": os.environ.get("BENCH_IMAGE")}) + "\\n")
     if os.environ.get("STUB_HANG") and opt("--runs") in ("3", "6"):
         # Stand in for a sweep that reaches the weekly limit. The launcher records the signal that stops it.
         store = Path(os.environ["GADFLY_BENCH_RUNS"])
@@ -613,7 +614,7 @@ from pathlib import Path
 bench = Path(__file__).resolve().parents[2]
 with open(bench / "judge.jsonl", "a") as log:
     log.write(json.dumps({"argv": sys.argv[1:], "launcher": os.environ.get("BENCH_LAUNCHER"),
-                          "config": os.environ.get("CLAUDE_CONFIG_DIR"),
+                          "config": os.environ.get("CLAUDE_CONFIG_DIR"), "image": os.environ.get("BENCH_IMAGE"),
                           "judge_key_seen": "JUDGE_ANTHROPIC_API_KEY" in os.environ}) + "\\n")
 """
 
@@ -983,6 +984,33 @@ class TestArmSelection(unittest.TestCase):
                   STUB_HANG="1")
         self.assertEqual(self.result.returncode, 3, self.result.stderr)
         self.assertIn("BENCH_BASELINE_ID=gadfly-baseline-new", self.result.stderr)
+
+    def fake_docker(self):
+        docker = Path(tempfile.mkdtemp()) / "docker"
+        self.addCleanup(__import__("shutil").rmtree, docker.parent)
+        docker.write_text('#!/bin/sh\n[ "$1 $2" = "image inspect" ] && [ "$5" = gadfly-bench:test ] '
+                          '&& echo sha256:feed && exit 0\nexit 1\n')
+        docker.chmod(0o755)
+        return str(docker)
+
+    def test_an_image_runs_every_call_in_containers_and_is_recorded(self):
+        _, calls = self._run(BENCH_ARMS="candidate", BENCH_IMAGE="gadfly-bench:test",
+                             GADFLY_BENCH_DOCKER=self.fake_docker())
+        self.assertEqual({c["image"] for c in calls}, {"gadfly-bench:test"})
+        self.assertIn("--image-id sha256:feed", self.result.stderr)
+        self.assertIn("BENCH_IMAGE=gadfly-bench:test", self.result.stderr)
+
+    def test_the_judge_runs_in_the_image_too(self):
+        self._run(BENCH_ARMS="candidate", expect_ok=False, args=("--judge",), BENCH_IMAGE="gadfly-bench:test",
+                  GADFLY_BENCH_DOCKER=self.fake_docker())
+        (call,) = self.judge_calls()
+        self.assertEqual(call["image"], "gadfly-bench:test")
+
+    def test_a_missing_image_stops_before_any_review(self):
+        arms, _ = self._run(expect_ok=False, BENCH_IMAGE="gadfly-bench:absent", GADFLY_BENCH_DOCKER=self.fake_docker())
+        self.assertEqual(self.result.returncode, 2, self.result.stderr)
+        self.assertIn("mise run bench:image", self.result.stderr)
+        self.assertEqual(arms, [])
 
     def test_quota_stop_stops_the_launchers_and_says_how_to_resume(self):
         arms, _ = self._run(expect_ok=False, BENCH_ARMS="candidate", BENCH_QUOTA_STOP="0.85",
