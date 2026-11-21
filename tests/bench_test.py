@@ -665,19 +665,24 @@ with open(bench / "judge.jsonl", "a") as log:
 """
 
 
+BASELINE_AGENTS = {"reviewer": "# reviewer\n", "verifier": "# verifier\n", "codebase-reviewer": "# codebase\n"}
+
+
 class TestArmSelection(unittest.TestCase):
     """bench/run.sh end to end against a stub run_variance.py: which arms run, and with what."""
 
-    AGENTS = {"reviewer": "# reviewer\n", "verifier": "# verifier\n", "codebase-reviewer": "# codebase\n"}
-
     def _run(self, seed_settings=None, expect_ok=True, rerun_label=None, args=(), subjects=None,
-             agents=None, **env):
+             logged_out=(), agents=None, **env):
         tmp = Path(tempfile.mkdtemp())
         self.addCleanup(__import__("shutil").rmtree, tmp)
         self.tmp = tmp
+        for cfg in ("base-cfg", "cand-cfg", "judge-cfg"):
+            (tmp / cfg).mkdir()
+            if cfg not in logged_out:
+                (tmp / cfg / ".credentials.json").write_text("{}")
         agents_repo = tmp / "agents-repo"
         (agents_repo / "agents").mkdir(parents=True)
-        for name, text in (self.AGENTS if agents is None else agents).items():
+        for name, text in (BASELINE_AGENTS if agents is None else agents).items():
             (agents_repo / "agents" / f"{name}.md").write_text(text)
         agit = ["git", "-C", str(agents_repo), "-c", "user.name=t", "-c", "user.email=t@t",
                 "-c", "core.hooksPath=/dev/null"]
@@ -687,7 +692,6 @@ class TestArmSelection(unittest.TestCase):
         agents_rev = subprocess.run(agit + ["rev-parse", "HEAD"], check=True,
                                     capture_output=True, text=True).stdout.strip()
         if seed_settings is not None:
-            (tmp / "cand-cfg").mkdir()
             (tmp / "cand-cfg" / "settings.json").write_text(json.dumps(seed_settings))
         repo = tmp / "gadfly"
         __import__("shutil").copytree(BENCH, repo / "bench", ignore=lambda *_: ["__pycache__"])
@@ -729,6 +733,7 @@ class TestArmSelection(unittest.TestCase):
         clean.update({"BENCH_DIR": str(bench), "XDG_STATE_HOME": str(tmp / "state"),
                       "BASELINE_CONFIG_DIR": str(tmp / "base-cfg"),
                       "CANDIDATE_CONFIG_DIR": str(tmp / "cand-cfg"),
+                      "JUDGE_CONFIG_DIR": str(tmp / "judge-cfg"),
                       "BASELINE_AGENTS_REPO": str(agents_repo), "BASELINE_AGENTS_REV": agents_rev,
                       "STUB_EXPORT_LOG": str(tmp / "export.json"),
                       "STUB_SKILL_LOG": str(tmp / "skill.jsonl")}, **env)
@@ -742,45 +747,88 @@ class TestArmSelection(unittest.TestCase):
         calls = [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
         return [(c["subject"].split("-")[1], c["runs"]) for c in calls], calls
 
-    def test_candidate_settings_name_the_gadfly_marketplace(self):
+    def test_each_folder_gets_its_settings_whole(self):
         self._run(seed_settings={
             "extraKnownMarketplaces": {"gadfly-bench": {"source": {"source": "directory", "path": "/old"}},
                                        "other": {"source": {"source": "github", "repo": "o/r"}}},
             "enabledPlugins": {"gadfly@gadfly-bench": True, "x@other": True},
+            "permissions": {"additionalDirectories": ["/old"]},
         })
         settings = json.loads((self.tmp / "cand-cfg" / "settings.json").read_text())
-        self.assertEqual(set(settings["extraKnownMarketplaces"]), {"gadfly", "other"})
-        self.assertEqual(settings["extraKnownMarketplaces"]["gadfly"]["source"],
-                         {"source": "directory", "path": str(self.tmp / "gadfly")})
-        self.assertEqual(settings["enabledPlugins"], {"gadfly@gadfly": True, "x@other": True})
+        gadfly = str(self.tmp / "gadfly")
+        self.assertEqual(settings["extraKnownMarketplaces"],
+                         {"gadfly": {"source": {"source": "directory", "path": gadfly}}})
+        self.assertEqual(settings["enabledPlugins"], {"gadfly@gadfly": True})
+        self.assertEqual(settings["permissions"]["additionalDirectories"], [gadfly])
+        self.assertEqual(json.loads((self.tmp / "judge-cfg" / "settings.json").read_text()), {})
+        self.assertEqual(json.loads((self.tmp / "base-cfg" / "settings.json").read_text()), {})
+
+    def test_a_baseline_at_a_rev_loads_from_its_export(self):
+        def at_rev(registry):
+            base = next(s for s in registry["subjects"] if s["id"] == registry["baseline"])
+            base.update(kind="plugin-at-rev", rev="HEAD",
+                        dry_run={"skill": "gadfly:gadfly-review-local", "overlay_check": 1})
+        self._run(subjects=at_rev)
+        sha = subprocess.run(["git", "-C", str(self.tmp / "gadfly"), "rev-parse", "HEAD"],
+                             capture_output=True, text=True, check=True).stdout.strip()
+        root = self.tmp / "state" / "gadfly-bench" / "rev-src" / sha[:12]
+        self.assertTrue((root / "bench" / "run.sh").is_file())
+        settings = json.loads((self.tmp / "base-cfg" / "settings.json").read_text())
+        self.assertEqual(settings["permissions"]["additionalDirectories"], [str(root)])
+        log = [json.loads(line) for line in (self.tmp / "skill.jsonl").read_text().splitlines()]
+        self.assertEqual(log[0][log[0].index("--plugin-root") + 1], str(root))
+
+    def test_a_folder_with_no_login_stops_the_run(self):
+        for cfg in ("cand-cfg", "judge-cfg"):
+            with self.subTest(cfg=cfg):
+                arms, _ = self._run(expect_ok=False, logged_out=(cfg,))
+                self.assertEqual(self.result.returncode, 2, self.result.stderr)
+                self.assertIn(f"{self.tmp / cfg} has no login", self.result.stderr)
+                self.assertEqual(arms, [])
+
+    def test_the_judge_folder_may_not_be_the_primary_folder(self):
+        home = Path(tempfile.mkdtemp())
+        self.addCleanup(__import__("shutil").rmtree, home)
+        (home / ".claude").mkdir()
+        arms, _ = self._run(expect_ok=False, HOME=str(home), JUDGE_CONFIG_DIR=str(home / ".claude"))
+        self.assertEqual(self.result.returncode, 1, self.result.stderr)
+        self.assertIn("primary Claude config folder", self.result.stderr)
+        self.assertEqual(arms, [])
 
     def test_both_arms_run_by_default(self):
         arms, _ = self._run()
         self.assertEqual(arms, [("baseline", "1"), ("candidate", "1")]
                          + [("baseline", "3")] * 2 + [("candidate", "3")] * 2)
 
+    @staticmethod
+    def skill_folder_baseline(registry):
+        registry["baseline"] = next(s["id"] for s in registry["subjects"] if s.get("kind") == "skill-folder")
+
     def test_baseline_agents_are_copied_into_the_baseline_config(self):
-        self._run()
-        for name, text in self.AGENTS.items():
+        self._run(subjects=self.skill_folder_baseline)
+        for name, text in BASELINE_AGENTS.items():
             self.assertEqual((self.tmp / "base-cfg" / "agents" / f"{name}.md").read_text(), text)
 
     def test_a_missing_baseline_agents_repo_stops_the_run(self):
-        arms, _ = self._run(expect_ok=False, BASELINE_AGENTS_REPO="/nonexistent/agents-repo")
+        arms, _ = self._run(expect_ok=False, subjects=self.skill_folder_baseline,
+                            BASELINE_AGENTS_REPO="/nonexistent/agents-repo")
         self.assertEqual(self.result.returncode, 2, self.result.stderr)
         self.assertIn("cannot read", self.result.stderr)
         self.assertIn("BASELINE_AGENTS_REPO", self.result.stderr)
         self.assertEqual(arms, [])
 
     def test_an_empty_baseline_agent_stops_the_run(self):
-        arms, _ = self._run(expect_ok=False, agents={**self.AGENTS, "verifier": ""})
+        arms, _ = self._run(expect_ok=False, subjects=self.skill_folder_baseline,
+                            agents={**BASELINE_AGENTS, "verifier": ""})
         self.assertEqual(self.result.returncode, 2, self.result.stderr)
         self.assertIn("agents/verifier.md", self.result.stderr)
         self.assertEqual(arms, [])
         self.assertFalse((self.tmp / "base-cfg" / "agents" / "verifier.md").exists())
 
     def test_a_candidate_only_run_needs_no_baseline_agents(self):
-        self._run(BENCH_ARMS="candidate", BASELINE_AGENTS_REPO="/nonexistent/agents-repo")
-        self.assertEqual(list((self.tmp / "base-cfg" / "agents").iterdir()), [])
+        self._run(subjects=self.skill_folder_baseline, BENCH_ARMS="candidate",
+                  BASELINE_AGENTS_REPO="/nonexistent/agents-repo")
+        self.assertFalse((self.tmp / "base-cfg" / "agents").exists())
 
     def skill_checks(self):
         log = self.tmp / "skill.jsonl"
@@ -851,7 +899,7 @@ class TestArmSelection(unittest.TestCase):
         self.assertEqual(argv[argv.index("--transport") + 1], "cli")
         self.assertEqual(argv[argv.index("--model") + 1], "claude-opus-4-5-20251101")
         self.assertTrue(call["launcher"].endswith("/bench/launch.py"), call)
-        self.assertTrue(call["config"].endswith("base-cfg"), call)
+        self.assertTrue(call["config"].endswith("judge-cfg"), call)
         self.assertFalse(call["judge_key_seen"], call)
         self.assertIn("claude-opus-4-5-20251101-batched-cli", self.result.stderr)
         self.assertNotIn("anthropic", " ".join(argv))
