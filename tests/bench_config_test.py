@@ -47,7 +47,8 @@ class TestBuild(ConfigCase):
             "extraKnownMarketplaces": {"gadfly": {"source": {"source": "directory", "path": two}}},
             "enabledPlugins": {"gadfly@gadfly": True},
             "permissions": {"additionalDirectories": [two],
-                            "allow": [f"Bash(python3 {two}/core/scripts/route.py:*)"]},
+                            "allow": [f"Bash(python3 {two}/core/scripts/route.py:*)",
+                                      "Bash(gadfly skills get gadfly-review-local)"]},
         })
 
     def test_settings_are_written_whole(self):

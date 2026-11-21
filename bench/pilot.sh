@@ -83,6 +83,17 @@ fi
 python3 "${SCRIPT_DIR}/config.py" build --dir "${CANDIDATE_CONFIG_DIR}" --kind plugin-from-checkout \
     --plugin-root "${GADFLY_DIR}"
 
+# The candidate's skill is a stub that loads its guide from the gadfly on PATH. Build the checkout's gadfly,
+# as bench/run.sh does, for the host or for the image.
+# shellcheck source=bench/gadfly_bin.sh
+source "${SCRIPT_DIR}/gadfly_bin.sh"
+CANDIDATE_GADFLY_BIN=""
+GUIDE_LINE=""
+if needs_gadfly "${GADFLY_DIR}"; then
+    CANDIDATE_GADFLY_BIN="$(build_gadfly "${GADFLY_DIR}")" || exit 1
+    GUIDE_LINE="$(guide_line "${GADFLY_DIR}")"
+fi
+
 SUBJECTS_TMP="$(mktemp "${TMPDIR:-/tmp}/gadfly-pilot-subjects.XXXXXX")"
 trap 'rm -f "${SUBJECTS_TMP}"' EXIT
 python3 - "${SCRIPT_DIR}/subjects.json" "${GADFLY_DIR}" "${SUBJECTS_TMP}" "${CANDIDATE_ID}" "${BENCH_PROMPT:-single}" <<'PYEOF'
@@ -113,7 +124,8 @@ done
 
 echo "pilot: ${CANDIDATE_ID} ${CASE} run ${RUN} ($(git -C "${GADFLY_DIR}" rev-parse HEAD))" >&2
 START="$(date +%s)"
-CLAUDE_CONFIG_DIR="${CANDIDATE_CONFIG_DIR}" BENCH_PLUGIN_ROOT="${GADFLY_DIR}" python3 "${HARNESS}/run_variance.py" \
+CLAUDE_CONFIG_DIR="${CANDIDATE_CONFIG_DIR}" BENCH_PLUGIN_ROOT="${GADFLY_DIR}" \
+    BENCH_GADFLY_BIN="${CANDIDATE_GADFLY_BIN}" python3 "${HARNESS}/run_variance.py" \
     --subjects "${SUBJECTS_TMP}" --subject "${CANDIDATE_ID}" --runs "${RUN}" --workers 1 \
     --manifest "${MANIFEST}" --case "${CASE}" --skip-complete
 END="$(date +%s)"
@@ -121,6 +133,14 @@ END="$(date +%s)"
 if ! python3 "${SCRIPT_DIR}/skill_call.py" --runs-dir "${GADFLY_BENCH_RUNS}" --since "${START}" \
         --until "$(( END + 5 ))" --skill gadfly:gadfly-review-local --plugin-root "${GADFLY_DIR}" >/dev/null; then
     echo "pilot.sh: no run in this window loaded the gadfly skill from ${GADFLY_DIR}" >&2
+    set_run_aside "${BENCH_DIR}/evals/.workspace/variance/${CANDIDATE_ID}/${CASE}/delegated" "${RUN}"
+    exit 1
+fi
+if ! python3 "${SCRIPT_DIR}/skill_call.py" --runs-dir "${GADFLY_BENCH_RUNS}" --since "${START}" \
+        --until "$(( END + 5 ))" --skill gadfly:gadfly-review-local --plugin-root "${GADFLY_DIR}" \
+        --guide-line "${GUIDE_LINE}" >/dev/null; then
+    echo "pilot.sh: no run in this window read its guide from the gadfly that this script built (${GUIDE_LINE})" >&2
+    set_run_aside "${BENCH_DIR}/evals/.workspace/variance/${CANDIDATE_ID}/${CASE}/delegated" "${RUN}"
     exit 1
 fi
 python3 "${SCRIPT_DIR}/usage.py" --runs-dir "${GADFLY_BENCH_RUNS}" --subject "${CANDIDATE_ID}" --case "${CASE}" \

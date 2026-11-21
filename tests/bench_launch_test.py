@@ -17,6 +17,7 @@ STUB = """#!/usr/bin/env python3
 import json, os, sys, time
 out = os.environ["STUB_LOG"]
 json.dump({"argv": sys.argv[1:], "cwd": os.getcwd(), "env": sorted(os.environ),
+           "path0": os.environ.get("PATH", "").split(os.pathsep)[0],
            "pid": os.getpid(), "stdin": sys.stdin.read()}, open(out, "w"))
 time.sleep(float(os.environ.get("STUB_SLEEP", "0")))
 sys.stdout.write(os.environ.get("STUB_EVENTS", ""))
@@ -69,6 +70,20 @@ class LaunchCase(unittest.TestCase):
 
 
 class TestLaunchSuccess(LaunchCase):
+    def test_the_arms_gadfly_comes_first_on_the_reviews_path(self):
+        folder = self.tmp / "gadfly-bin"
+        folder.mkdir()
+        (folder / "gadfly").write_text("#!/bin/sh\n")
+        (folder / "gadfly").chmod(0o755)
+        result = {"type": "result", "is_error": False, "result": "x",
+                  "structured_output": {"findings": [{"text": "a"}], "coverage": "c"}}
+        proc = self.launch(events_text=events({"type": "system"}, result), env_extra={"BENCH_GADFLY_BIN": str(folder)})
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(json.loads(self.log.read_text())["path0"], str(folder))
+        # Without the variable the review's PATH is the launcher's own.
+        proc = self.launch(events_text=events({"type": "system"}, result))
+        self.assertEqual(json.loads(self.log.read_text())["path0"], os.environ["PATH"].split(os.pathsep)[0])
+
     def test_structured_answer_from_last_result_that_has_one(self):
         first = {"type": "result", "is_error": False, "result": "x",
                  "structured_output": {"findings": [{"text": "a"}], "coverage": "c"}}

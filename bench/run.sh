@@ -11,6 +11,8 @@
 #   - the agent image from `mise run bench:image`, and one login per config folder from
 #     `mise run bench:login <role>` (see docs/bench/runbook.md). bench/launch.py runs each review in it.
 #   - python3 3.12+ on PATH
+#   - go on PATH, at the version in go.mod. `mise run bench` supplies it. An arm whose skills are
+#     stubs loads each guide from a gadfly that this script builds from that arm's plugin folder.
 #   - the bench copy from `mise run bench:fetch`, prepared once with `mise run bench:prepare`
 #
 # Environment (all optional):
@@ -50,6 +52,7 @@
 #                         for a rerun. Runs the candidate's runs 4 to 6 of the
 #                         BENCH_CASES cases, with no dry run, and scores them with
 #                         pass_rule.py --rerun-eval-dir. Needs BENCH_ARMS=candidate.
+#   BENCH_GO              the go program that builds an arm's gadfly (default: go).
 #   BENCH_IMAGE           an agent image, such as gadfly-bench:<commit> from
 #                         `mise run bench:image`. When set, bench/launch.py runs each
 #                         review and judge call in its own container of that image,
@@ -511,6 +514,33 @@ if [[ -n "$(git -C "${GADFLY_DIR}" status --porcelain --untracked-files=all)" ]]
     exit 1
 fi
 
+# An arm whose skills are stubs loads each guide from the gadfly on PATH, so it gets the gadfly of its own
+# plugin folder. An arm with an older plugin, or with a skill folder, needs none.
+# shellcheck source=bench/gadfly_bin.sh
+source "${SCRIPT_DIR}/gadfly_bin.sh"
+BASELINE_GADFLY_BIN=""
+BASELINE_GUIDE_LINE=""
+CANDIDATE_GADFLY_BIN=""
+CANDIDATE_GUIDE_LINE=""
+if [[ "${BENCH_ARMS}" != "candidate" ]] && needs_gadfly "${BASELINE_PLUGIN_ROOT}"; then
+    BASELINE_GADFLY_BIN="$(build_gadfly "${BASELINE_PLUGIN_ROOT}")" || exit 1
+    BASELINE_GUIDE_LINE="$(guide_line "${BASELINE_PLUGIN_ROOT}")"
+fi
+if [[ "${BENCH_ARMS}" != "baseline" ]] && needs_gadfly "${CANDIDATE_PLUGIN_ROOT}"; then
+    CANDIDATE_GADFLY_BIN="$(build_gadfly "${CANDIDATE_PLUGIN_ROOT}")" || exit 1
+    CANDIDATE_GUIDE_LINE="$(guide_line "${CANDIDATE_PLUGIN_ROOT}")"
+fi
+
+# gadfly_bin SUBJECT: the folder that holds the gadfly of that subject's arm, or nothing. bench/launch.py
+# reads it from BENCH_GADFLY_BIN, as it reads the plugin folder from BENCH_PLUGIN_ROOT.
+gadfly_bin() {
+    if [[ "$1" == "${CANDIDATE_ID}" ]]; then
+        echo "${CANDIDATE_GADFLY_BIN}"
+    else
+        echo "${BASELINE_GADFLY_BIN}"
+    fi
+}
+
 SUBJECTS_TMP="$(mktemp "${TMPDIR:-/tmp}/gadfly-bench-subjects.XXXXXX")"
 QUOTA_DIR=""
 WATCH_PID=""
@@ -627,7 +657,7 @@ run_one_arm() {
         quota_stopped && report_quota_stop "${runs}" "${CASES[@]}"
         echo "--- manifest: ${manifest} ---" >&2
         rc=0
-        CLAUDE_CONFIG_DIR="${config_dir}" BENCH_PLUGIN_ROOT="$(plugin_root "${subject_id}")" \
+        CLAUDE_CONFIG_DIR="${config_dir}" BENCH_PLUGIN_ROOT="$(plugin_root "${subject_id}")" BENCH_GADFLY_BIN="$(gadfly_bin "${subject_id}")" \
             python3 "${HARNESS}/run_variance.py" \
             --subjects "${SUBJECTS_TMP}" \
             --subject "${subject_id}" \
@@ -770,7 +800,7 @@ if [ "${DRY_RUN}" = "1" ]; then
         quota_stopped && report_quota_stop 1 "${DRY_CASE}"
         echo "--- dry run: ${subj} ---" >&2
         arm_start="$(date +%s)"
-        if ! CLAUDE_CONFIG_DIR="${cfgdir}" BENCH_PLUGIN_ROOT="$(plugin_root "${subj}")" \
+        if ! CLAUDE_CONFIG_DIR="${cfgdir}" BENCH_PLUGIN_ROOT="$(plugin_root "${subj}")" BENCH_GADFLY_BIN="$(gadfly_bin "${subj}")" \
                 python3 "${HARNESS}/run_variance.py" \
                 --subjects "${SUBJECTS_TMP}" \
                 --subject "${subj}" \
@@ -805,6 +835,7 @@ if [ "${DRY_RUN}" = "1" ]; then
         local overlay_check="$3"
         local config_dir="$4"
         local plugin_root="${5:-}"
+        local guide_line="${6:-}"
 
         local run_md="${VARIANCE_WS}/${subject_id}/${DRY_CASE}/delegated/run-1.md"
         if [ ! -f "${run_md}" ]; then
@@ -855,6 +886,19 @@ if [ "${DRY_RUN}" = "1" ]; then
             return 1
         fi
 
+        # The skill's file is a stub. The guide that the run followed MUST be the one that this arm's build of
+        # gadfly printed, and the last line of that guide names the build.
+        if [ -n "${guide_line}" ] && ! python3 "${SCRIPT_DIR}/skill_call.py" --runs-dir "${GADFLY_BENCH_RUNS}" \
+                --since "${since}" --until "$(( ended + 5 ))" --skill "${expected_skill_marker}" \
+                ${root_args[@]+"${root_args[@]}"} --guide-line "${guide_line}" >/dev/null; then
+            echo "run.sh: DRY RUN FAIL: ${subject_id} did not read its guide from the gadfly that this run built." >&2
+            echo "  No tool result in the run holds the line: ${guide_line}" >&2
+            echo "  Either the run found no gadfly, and stopped at the skill's stub," >&2
+            echo "  or another gadfly comes before $(gadfly_bin "${subject_id}") on the PATH of the agent's shell." >&2
+            echo "  On the host, a shell profile that puts a folder with gadfly in front of PATH does the second." >&2
+            return 1
+        fi
+
         if [ "${overlay_check}" = "1" ]; then
             # The skill usually writes "overlay:", but one stored run of 48 wrote "The overlay is not resolved".
             if ! grep -qiwE "overlay" "${run_md}"; then
@@ -868,16 +912,22 @@ if [ "${DRY_RUN}" = "1" ]; then
         return 0
     }
 
+    # An arm that fails has its run set aside. A later run with BENCH_RERUN starts with no dry run and skips the
+    # runs that are stored, and pilot.sh reports a stored run with no check, so the run must not stay.
+    reject_dry_run() {
+        set_run_aside "${VARIANCE_WS}/$1/${DRY_CASE}/delegated" 1
+        exit 1
+    }
     if [[ "${BENCH_ARMS}" == "both" ]]; then
         verify_dry_run "${BASELINE_ID}-dryrun" "${BASELINE_SKILL}" "${BASELINE_OVERLAY}" "${BASELINE_CONFIG_DIR}" \
-            "${BASELINE_PLUGIN_ROOT}" || exit 1
+            "${BASELINE_PLUGIN_ROOT}" "${BASELINE_GUIDE_LINE}" || reject_dry_run "${BASELINE_ID}-dryrun"
     fi
     if [[ "${BENCH_ARMS}" == "baseline" ]]; then
         verify_dry_run "${BASELINE_ID}-dryrun" "${BASELINE_SKILL}" "${BASELINE_OVERLAY}" "${BASELINE_CONFIG_DIR}" \
-            "${BASELINE_PLUGIN_ROOT}" || exit 1
+            "${BASELINE_PLUGIN_ROOT}" "${BASELINE_GUIDE_LINE}" || reject_dry_run "${BASELINE_ID}-dryrun"
     else
         verify_dry_run "${CANDIDATE_ID}" "${CANDIDATE_SKILL}" "${CANDIDATE_OVERLAY}" "${CANDIDATE_CONFIG_DIR}" \
-            "${CANDIDATE_PLUGIN_ROOT}" || exit 1
+            "${CANDIDATE_PLUGIN_ROOT}" "${CANDIDATE_GUIDE_LINE}" || reject_dry_run "${CANDIDATE_ID}"
     fi
 
     echo "=== DRY RUN PASSED ===" >&2

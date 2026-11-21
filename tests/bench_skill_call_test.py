@@ -1,4 +1,6 @@
+import contextlib
 import importlib.util
+import io
 import json
 import tempfile
 import unittest
@@ -22,6 +24,88 @@ def init(plugin_path):
 
 def tool_use(name, **inp):
     return {"type": "assistant", "message": {"content": [{"type": "tool_use", "name": name, "input": inp}]}}
+
+
+def tool_result(content):
+    return {"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "t1", "content": content}]}}
+
+
+GUIDE_LINE = "<!-- end of the guide gadfly-review-local, from gadfly bench-0123456789ab -->"
+GUIDE = "# Code Review\n\nStep 1.\n\n" + GUIDE_LINE + "\n"
+
+
+class GuideLineTest(unittest.TestCase):
+    """--guide-line: a run counts only when a tool result holds the last line of the guide that it loaded."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.runs = Path(self.tmp.name)
+        self.skill = "gadfly:gadfly-review-local"
+
+    def find(self, **kw):
+        return skill_call.find(self.runs, 0, 2_000, self.skill, guide_line=GUIDE_LINE, **kw)
+
+    def test_a_tool_result_that_holds_the_line_counts(self):
+        write_run(self.runs, "A", 1_000, [tool_use("Skill", skill=self.skill),
+                                          tool_use("Bash", command="gadfly skills get gadfly-review-local"),
+                                          tool_result(GUIDE)])
+        # The harness writes a result as text or as a list of parts.
+        write_run(self.runs, "B", 1_000, [tool_use("Skill", skill=self.skill),
+                                          tool_result([{"type": "text", "text": GUIDE}])])
+        self.assertEqual(self.find(), ["A", "B"])
+
+    def test_a_run_that_read_no_guide_does_not_count(self):
+        write_run(self.runs, "A", 1_000, [tool_use("Skill", skill=self.skill), tool_result("no guide here\n")])
+        self.assertEqual(self.find(), [])
+        # Without the option the same run counts, as before.
+        self.assertEqual(skill_call.find(self.runs, 0, 2_000, self.skill), ["A"])
+
+    def test_the_guide_of_another_gadfly_does_not_count(self):
+        other = GUIDE.replace("bench-0123456789ab", "3.4.0")
+        write_run(self.runs, "A", 1_000, [tool_use("Skill", skill=self.skill), tool_result(other)])
+        self.assertEqual(self.find(), [])
+
+    def test_the_line_counts_only_in_a_tool_result_and_on_a_line_of_its_own(self):
+        # A prompt, a command and the model's own words can all hold the line, and none of them is the guide.
+        write_run(self.runs, "A", 1_000, [
+            tool_use("Skill", skill=self.skill),
+            tool_use("Bash", command="echo '" + GUIDE_LINE + "'"),
+            {"type": "assistant", "message": {"content": [{"type": "text", "text": GUIDE_LINE}]}},
+            {"type": "user", "message": {"content": [{"type": "text", "text": GUIDE_LINE}]}},
+            tool_result("the guide ends with " + GUIDE_LINE + " as its last line\n"),
+        ], prompt=GUIDE_LINE)
+        self.assertEqual(self.find(), [])
+
+    def test_a_guide_read_back_from_a_file_counts(self):
+        # A guide too long for a command's output is kept in a file, and the Read tool numbers each line.
+        numbered = "".join(f"{n:>6}\t{line}\n" for n, line in enumerate(GUIDE.splitlines(), 1))
+        write_run(self.runs, "A", 1_000, [tool_use("Skill", skill=self.skill), tool_result(numbered)])
+        arrow = "".join(f"{n:>6}\u2192{line}\n" for n, line in enumerate(GUIDE.splitlines(), 1))
+        write_run(self.runs, "B", 1_000, [tool_use("Skill", skill=self.skill), tool_result(arrow)])
+        # A number is not a licence for other text before the line.
+        write_run(self.runs, "C", 1_000, [tool_use("Skill", skill=self.skill),
+                                          tool_result("     7\tsee " + GUIDE_LINE + "\n     8\t7 " + GUIDE_LINE + "\n")])
+        self.assertEqual(self.find(), ["A", "B"])
+
+    def test_the_skill_must_have_loaded_too(self):
+        write_run(self.runs, "A", 1_000, [tool_result(GUIDE)])
+        self.assertEqual(self.find(), [])
+        # With the plugin root, a tool call under it is the evidence that the skill loaded.
+        # With the plugin root, a tool call under it is the evidence that the skill loaded, in a run whose
+        # init event names that folder as the plugin's.
+        write_run(self.runs, "B", 1_000, [init("/w/gadfly"),
+                                          tool_use("Read", file_path="/w/gadfly/harnesses/claude/runtime.md"),
+                                          tool_result(GUIDE)], prompt="/gadfly:gadfly-review-local")
+        self.assertEqual(self.find(plugin_root="/w/gadfly"), ["B"])
+
+    def test_the_command_line_takes_the_line(self):
+        write_run(self.runs, "A", 1_000, [tool_use("Skill", skill=self.skill), tool_result(GUIDE)])
+        argv = ["--runs-dir", str(self.runs), "--since", "0", "--until", "2000", "--skill", self.skill]
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(skill_call.main(argv + ["--guide-line", GUIDE_LINE]), 0)
+            self.assertEqual(skill_call.main(argv + ["--guide-line", GUIDE_LINE.replace("ab -->", "cd -->")]), 1)
+        self.assertEqual(out.getvalue(), "A\n")
 
 
 class SkillCallTest(unittest.TestCase):

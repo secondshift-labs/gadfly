@@ -37,7 +37,9 @@ def settings_for(kind: str, plugin_root: str | None) -> dict:
         # The plugin loads from outside the run's working folder, and a headless run denies what
         # needs approval, so without these the skill cannot read its own files.
         "permissions": {"additionalDirectories": [plugin_root],
-                        "allow": [f"Bash(python3 {plugin_root}/core/scripts/route.py:*)"]},
+                        "allow": [f"Bash(python3 {plugin_root}/core/scripts/route.py:*)",
+                                  # A skill's file is a stub, and this is the command that loads its guide.
+                                  "Bash(gadfly skills get gadfly-review-local)"]},
     }
 
 
