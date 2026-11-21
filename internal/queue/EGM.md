@@ -10,7 +10,7 @@ The script stays in the queue skill's folder for now, because the batch skill's 
 
 ## Interface
 
-- `Env{Run, Settings, Version, Now}` is what the queue reads from the process. [queue.go:Env]
+- `Env{Run, Settings, Version, Now, Exclude}` is what the queue reads from the process. `Exclude` holds search qualifiers for pull requests to leave out of one run, beside the setting's. [queue.go:Env]
 - `Reviews(ctx, env)`, `Mine(ctx, env)` and `All(ctx, env)` return a `*Queue` with the pull requests that wait on the viewer's review, the viewer's own, or both. [queue.go:Reviews] [queue.go:Mine] [queue.go:All]
 - `Report(ctx, env, which)` returns the queue as markdown with a newline at the end. `which` is `reviews`, `mine` or `all`. [queue.go:Report]
 - `Preflight(ctx, env)` returns one line: `ok: gh authed as <login>, gadfly <version>, orgs: <list> (from <source>)`. The source is `the GITHUB_ORGS env var`, `the settings file` or `the flavor <name>`. [queue.go:Preflight] [queue.go:ready]
@@ -29,6 +29,8 @@ The script stays in the queue skill's folder for now, because the batch skill's 
 - **The boundary is checked twice.** The classifier drops a pull request whose owner is not in the list, and refuses a queue with an empty list. [classify.go:withinOrgs] [classify.go:classify]
 - **What a verb checks first, in order:** `gh` is on `PATH`, `gh auth status` succeeds, and the setting `orgs` has a value that passes its check. [queue.go:ready]
 - **Two searches for the reviews, joined here.** A parenthesized OR in a search finds nothing, so `review-requested:@me` and `reviewed-by:@me` run one after the other. [search.go:reviewKeys]
+- **What the queue leaves out is the setting `queue.exclude`:** a list of search qualifiers, each written with a dash before it in both searches, in the list's order. Its built-in value is `author:app/dependabot`, the one author that the script left out, so a machine that sets nothing sends the script's searches. An empty list leaves nothing out. [search.go:excluded] [queue.go:ready] [queue_test.go:TestTheQueueLeavesOutWhatTheSettingNames]
+- **That list can only narrow a search.** An item is one qualifier, `name:value`, with no dash, no second qualifier and no parenthesis, and it is always negated. So nothing in it can reach past the organizations. An item for one run is held to the same form, and one that fails it stops the verb before any search. [queue.go:ready] [queue_test.go:TestWhatTheQueueLeavesOutCanOnlyNarrowTheSearch]
 - **Two filters.** The reviews leave out drafts. The viewer's own keep them, because the viewer's own old draft is what needs a nudge. [search.go:reviewFilter] [search.go:mineFilter]
 - **A search reads one page of a hundred.** A search that reports more is a failure, and never a queue that is cut short. [search.go:search] [queue_test.go:TestASearchWithMoreThanAHundredResultsIsRefused]
 - **The details are asked for 25 pull requests to a call,** each under an alias from `p0` up, with gh's own filter. One call for each pull request took more than two minutes on a queue of 23. [search.go:details] [search.go:document] [queue_test.go:TestTheDetailCallsHoldTwentyFivePullRequestsEach]

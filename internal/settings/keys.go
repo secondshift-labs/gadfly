@@ -83,7 +83,20 @@ var (
 	release    = regexp.MustCompile(`^v?\d+\.\d+\.\d+$`)
 	cronField  = regexp.MustCompile(`^[0-9A-Za-z*,/-]+$`)
 	spaceComma = regexp.MustCompile(`[\s,]+`)
+	// qualifier is one qualifier of GitHub's search, as name:value. The value is one word, or a text in
+	// double quotes. It has no dash before it, no space outside quotes and no parenthesis, so it cannot be
+	// more than one qualifier and cannot hold an OR.
+	qualifier = regexp.MustCompile(`^[a-z][a-z-]*:("[^"]+"|[^\s"()]+)$`)
 )
+
+// qualifierForm says what a search qualifier looks like, for the message of one that is refused.
+const qualifierForm = "a search qualifier such as author:app/renovate or label:\"autorelease: pending\", with no dash before it"
+
+// Qualifier reports, as an error, that a text is not one search qualifier in the form that the setting
+// queue.exclude takes. A caller that takes a qualifier from somewhere else, such as a flag, checks it here.
+func Qualifier(text string) error {
+	return matches(qualifier, qualifierForm)(world{}, text)
+}
 
 // Keys is the table of settings, and the one definition of them. The Settings table of docs/install.md holds
 // the same keys, and a test compares the two.
@@ -95,6 +108,8 @@ var Keys = []Key{
 	{Path: "orgs", Kind: List, check: each(matches(orgLogin, "letters, digits and dashes only")),
 		Vars: []Var{{Name: "GITHUB_ORGS", parse: orgsVariable}}},
 	{Path: "lensModels", Kind: Models, check: modelsCheck},
+
+	{Path: "queue.exclude", Kind: List, Default: []string{"author:app/dependabot"}, check: each(matches(qualifier, qualifierForm))},
 
 	{Path: "batch.max", Kind: Whole, Default: 4, check: atLeast(1)},
 	{Path: "batch.reviewCommand", Kind: Text, Default: "/gadfly:gadfly-review-pr", check: notEmpty,
@@ -153,6 +168,7 @@ var help = map[string]string{
 	"cloneRoots":                   "The folders that hold local clones of the repositories under review.",
 	"orgs":                         "The organizations whose pull requests the queue searches.",
 	"lensModels":                   "The model that a lens tier runs on, for each harness.",
+	"queue.exclude":                "Search qualifiers for pull requests that the queue leaves out, each with no dash before it.",
 	"batch.max":                    "How many reviews a batch runs at once.",
 	"batch.reviewCommand":          "The command that each review agent is started with.",
 	"batch.loupeCommands":          "The review commands that write loupe runs.",

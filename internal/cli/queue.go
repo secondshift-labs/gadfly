@@ -9,6 +9,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/secondshift-labs/gadfly/internal/queue"
+	"github.com/secondshift-labs/gadfly/internal/settings"
 )
 
 // The queue is a port of the queue skill's script. What it prints is the script's, byte for byte. Its
@@ -63,6 +64,7 @@ func (d Deps) queueEnv() queue.Env {
 
 func newQueue(deps Deps) *cobra.Command {
 	var format string
+	var exclude []string
 	cmd := &cobra.Command{
 		Use:   "queue [requested|mine|all]",
 		Short: "Show the pull requests that wait on you, and your own that need you",
@@ -86,7 +88,13 @@ func newQueue(deps Deps) *cobra.Command {
 			if !slices.Contains(queueFormats, format) {
 				return usage("--format takes markdown or json, and got '" + format + "'")
 			}
+			for _, q := range exclude {
+				if err := settings.Qualifier(q); err != nil {
+					return usage("--exclude: " + err.Error())
+				}
+			}
 			env := deps.queueEnv()
+			env.Exclude = exclude
 			if format == "markdown" {
 				text, err := queue.Report(cmd.Context(), env, section)
 				if err != nil {
@@ -107,6 +115,7 @@ func newQueue(deps Deps) *cobra.Command {
 		}),
 	}
 	cmd.Flags().StringVar(&format, "format", queueFormats[0], "the form to print: markdown, to show as it is, or json, for another program")
+	cmd.Flags().StringArrayVar(&exclude, "exclude", nil, "leave out the pull requests that match a search qualifier, such as author:app/renovate, for this run")
 	cmd.AddCommand(&cobra.Command{
 		Use:   "preflight",
 		Short: "Check gh's login and the organizations that the queue searches",

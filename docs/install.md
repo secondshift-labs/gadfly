@@ -162,6 +162,7 @@ A value that fails its check is an error that names the key and where the value 
 | `cloneRoots` | list of text | `GADFLY_CLONE_ROOT`, separated by colons, then `REVIEW_BATCH_CLONE_ROOT` | none |
 | `orgs` | list of text: organization logins | `GITHUB_ORGS`, separated by spaces | none |
 | `lensModels` | object: harness (`claude` or `pi`), then tier (`default` or `second-opinion`), then model | none | none: each harness's own table |
+| `queue.exclude` | list of text: search qualifiers for pull requests that the queue leaves out, each with no dash before it | none | `author:app/dependabot` |
 | `batch.max` | whole number, at least 1 | none | `4` |
 | `batch.reviewCommand` | text | `REVIEW_BATCH_REVIEW_CMD` | `/gadfly:gadfly-review-pr` |
 | `batch.loupeCommands` | list of text | `REVIEW_BATCH_LOUPE_CMDS`, separated by commas | `/gadfly:gadfly-review-pr` and `/gadfly-review-pr` |

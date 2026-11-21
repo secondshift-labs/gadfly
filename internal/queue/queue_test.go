@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -293,6 +294,99 @@ func TestEachVerbAsksOnlyForItsOwnSection(t *testing.T) {
 	}
 	if calls := d.Calls("gh"); len(calls) != 5 {
 		t.Errorf("an empty queue made %d calls, want the login, the viewer and three searches", len(calls))
+	}
+}
+
+func TestTheQueueLeavesOutWhatTheSettingNames(t *testing.T) {
+	empty := `{"data":{"search":{"issueCount":0,"nodes":[]}}}`
+	// searches runs the whole queue and returns the three searches that it made.
+	searches := func(t *testing.T, e Env, d *standin.Dir) []string {
+		t.Helper()
+		d.Add("gh",
+			standin.Answer{When: []string{"api", "graphql", "-f", "query={viewer{login}}"}, Stdout: "octo-viewer\n"},
+			standin.Answer{When: []string{"api", "graphql"}, Stdout: empty},
+		)
+		if _, err := All(context.Background(), e); err != nil {
+			t.Fatal(err)
+		}
+		var qs []string
+		for _, call := range d.Calls("gh") {
+			if len(call) == 6 && strings.HasPrefix(call[5], "q=") {
+				qs = append(qs, strings.TrimPrefix(call[5], "q="))
+			}
+		}
+		if len(qs) != 3 {
+			t.Fatalf("the queue made %d searches, want 3", len(qs))
+		}
+		return qs
+	}
+	const scope = " org:acme"
+	want := func(left string) []string {
+		return []string{
+			"is:pr state:open archived:false draft:false" + left + scope + " -author:@me review-requested:@me",
+			"is:pr state:open archived:false draft:false" + left + scope + " -author:@me reviewed-by:@me",
+			"is:pr state:open archived:false" + left + scope + " author:@me",
+		}
+	}
+	same := func(t *testing.T, got, want []string) {
+		t.Helper()
+		if strings.Join(got, "\n") != strings.Join(want, "\n") {
+			t.Errorf("the searches:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+		}
+	}
+
+	// With nothing set, the searches are the script's: they leave out Dependabot's and nothing else.
+	e, d := machine(t, orgs("acme"))
+	same(t, searches(t, e, d), want(" -author:app/dependabot"))
+
+	// Each qualifier of the setting is negated, in the setting's order, in all three searches. A value in
+	// quotes stays one qualifier.
+	e, d = machine(t, orgs("acme"))
+	settingsFile(t, e, `{"queue": {"exclude": ["author:app/renovate", "label:\"autorelease: pending\"", "is:draft"]}}`)
+	same(t, searches(t, e, d), want(` -author:app/renovate -label:"autorelease: pending" -is:draft`))
+
+	// An empty list leaves nothing out, Dependabot's included.
+	e, d = machine(t, orgs("acme"))
+	settingsFile(t, e, `{"queue": {"exclude": []}}`)
+	same(t, searches(t, e, d), want(""))
+
+	// One run can leave out more. What it adds comes after the setting's, once.
+	e, d = machine(t, orgs("acme"))
+	e.Exclude = []string{"head:release-please--branches--main", "author:app/dependabot"}
+	same(t, searches(t, e, d), want(" -author:app/dependabot -head:release-please--branches--main"))
+}
+
+func TestWhatTheQueueLeavesOutCanOnlyNarrowTheSearch(t *testing.T) {
+	// A qualifier is one name and one value. Anything that could hold a second qualifier, an OR, or a dash
+	// of its own is refused, so no item can widen a search past the organizations.
+	for _, bad := range []string{
+		"-author:app/renovate", "author:a OR author:b", "author:a org:elsewhere", "(author:a)", "author:", "renovate",
+		"label:\"a\" org:elsewhere", "",
+	} {
+		t.Run(bad, func(t *testing.T) {
+			// From the settings file, it is the settings' own refusal.
+			e, _ := machine(t, orgs("acme"))
+			settingsFile(t, e, `{"queue": {"exclude": [`+strconv.Quote(bad)+`]}}`)
+			if bad != "" {
+				_, err := All(context.Background(), e)
+				if got := failed(t, err); !strings.Contains(got, "queue.exclude") {
+					t.Errorf("from the file: %q", got)
+				}
+			}
+			// For one run, it is the queue's.
+			e, d := machine(t, orgs("acme"))
+			e.Exclude = []string{bad}
+			_, err := All(context.Background(), e)
+			if got := failed(t, err); !strings.HasPrefix(got, "a pull request cannot be left out by ") {
+				t.Errorf("for one run: %q", got)
+			}
+			// Nothing is searched with a qualifier that was refused.
+			for _, call := range d.Calls("gh") {
+				if strings.Join(call, " ") != "auth status" {
+					t.Errorf("gh was called: %q", call)
+				}
+			}
+		})
 	}
 }
 

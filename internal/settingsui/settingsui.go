@@ -65,6 +65,7 @@ type group struct {
 var groups = []group{
 	{id: "", name: "General", about: "The flavor, the folders that hold local clones, and the organizations that the queue searches."},
 	{id: "lensModels", name: "Lens models", about: "The model that a lens tier runs on, for each harness."},
+	{id: "queue", name: "Queue", about: "The pull requests that the queue leaves out."},
 	{id: "batch", name: "Batch", about: "How many reviews run at once, the review command, and the batch's time limits."},
 	{id: "sweep", name: "Sweep", about: "When the hourly precheck gives up, and how it looks for work."},
 	{id: "bot", name: "Bot", about: "The Orca bot's name, its project, its two schedules, and what a precheck gets."},

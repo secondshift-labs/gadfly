@@ -98,6 +98,7 @@ flavor                        -                                                 
 cloneRoots                    ["/home/octo/code"]                               variable
 orgs                          ["acme"]                                          file
 lensModels                    -                                                 built-in
+queue.exclude                 ["author:app/dependabot"]                         built-in
 batch.max                     2                                                 file
 ```
 
@@ -191,7 +192,7 @@ At most once in `update.noticeHours`, 24 by default, a command looks for a newer
 ## `gadfly queue`
 
 ```
-gadfly queue [requested|mine|all] [--format markdown|json]
+gadfly queue [requested|mine|all] [--format markdown|json] [--exclude <qualifier>]...
 gadfly queue preflight
 ```
 
@@ -210,6 +211,23 @@ The organizations come from the setting `orgs`, or from `GITHUB_ORGS`. The list 
 ```
 gadfly settings set orgs my-org my-other-org
 ```
+
+### Leaving pull requests out
+
+The setting `queue.exclude` is a list of GitHub search qualifiers. The queue leaves out every pull request that matches one of them, in both sections. Write each as `name:value`, with no dash before it. Its built-in value leaves out Dependabot's pull requests.
+
+| To leave out | Add |
+|---|---|
+| a bot's pull requests | `author:app/renovate`, `author:app/github-actions`, one for each bot. GitHub's search has no qualifier for every bot. |
+| release-please's release pull requests | `label:"autorelease: pending"` |
+| drafts among your own | `is:draft`. `requested` never holds a draft. |
+| one repository | `repo:my-org/noisy` |
+
+```
+gadfly settings set queue.exclude author:app/dependabot author:app/renovate 'label:"autorelease: pending"'
+```
+
+`set` replaces the whole list, so name Dependabot again to keep leaving it out. `--exclude <qualifier>` adds one for a single run, and can be given more than once. A qualifier is always negated, so the list can only narrow the search: nothing in it can reach past your organizations.
 
 `queue preflight` checks what the queue needs and prints one line: who `gh` is logged in as, which `gadfly` this is, and the organizations, with where that list came from.
 
