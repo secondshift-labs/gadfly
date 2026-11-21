@@ -21,7 +21,10 @@ def _load(name: str, path: Path):
 
 export = _load("export", BENCH / "export.py")
 pass_rule = _load("pass_rule", BENCH / "pass_rule.py")
-BASE = json.loads((BENCH / "subjects.json").read_text())["baseline"]
+REGISTRY = json.loads((BENCH / "subjects.json").read_text())
+BASE = REGISTRY["baseline"]
+BASE_SKILL = next(s for s in REGISTRY["subjects"] if s["id"] == BASE)["dry_run"]["skill"]
+BASE_KIND = next(s for s in REGISTRY["subjects"] if s["id"] == BASE)["kind"]
 CAND = "gadfly-candidate"
 
 
@@ -646,10 +649,14 @@ class TestArmSelection(unittest.TestCase):
         repo = tmp / "gadfly"
         __import__("shutil").copytree(BENCH, repo / "bench", ignore=lambda *_: ["__pycache__"])
         (repo / "bench" / "empty-subject" / ".keep").write_text("")
+        registry = json.loads((repo / "bench" / "subjects.json").read_text())
+        # The pinned rev is absent from this one-commit copy, so it points at HEAD instead.
+        for entry in registry["subjects"]:
+            if entry.get("kind") == "plugin-at-rev":
+                entry["rev"] = "HEAD"
         if subjects is not None:
-            registry = json.loads((repo / "bench" / "subjects.json").read_text())
             subjects(registry)
-            (repo / "bench" / "subjects.json").write_text(json.dumps(registry))
+        (repo / "bench" / "subjects.json").write_text(json.dumps(registry))
         (repo / "bench" / "skill_call.py").write_text(
             "import json, os, sys\n"
             "open(os.environ['STUB_SKILL_LOG'], 'a').write(json.dumps(sys.argv[1:]) + '\\n')\n")
@@ -695,7 +702,9 @@ class TestArmSelection(unittest.TestCase):
             self.assertIn("STOPPED BEFORE THE JUDGE", result.stderr)
         log = bench / "calls.jsonl"
         calls = [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
-        return [(c["subject"].split("-")[1], c["runs"]) for c in calls], calls
+        base = registry["baseline"]
+        role = lambda subject: "baseline" if subject in (base, f"{base}-dryrun") else "candidate"
+        return [(role(c["subject"]), c["runs"]) for c in calls], calls
 
     def test_each_folder_gets_its_settings_whole(self):
         self._run(seed_settings={
@@ -711,7 +720,13 @@ class TestArmSelection(unittest.TestCase):
         self.assertEqual(settings["enabledPlugins"], {"gadfly@gadfly": True})
         self.assertEqual(settings["permissions"]["additionalDirectories"], [gadfly])
         self.assertEqual(json.loads((self.tmp / "judge-cfg" / "settings.json").read_text()), {})
-        self.assertEqual(json.loads((self.tmp / "base-cfg" / "settings.json").read_text()), {})
+        base = json.loads((self.tmp / "base-cfg" / "settings.json").read_text())
+        dirs = base.get("permissions", {}).get("additionalDirectories", [])
+        if BASE_KIND == "skill-folder":
+            self.assertEqual(base, {})
+        else:
+            self.assertEqual(len(dirs), 1)
+            self.assertEqual(Path(dirs[0]).parent, self.tmp / "state" / "gadfly-bench" / "rev-src")
 
     def test_a_baseline_at_a_rev_loads_from_its_export(self):
         def at_rev(registry):
@@ -840,7 +855,7 @@ class TestArmSelection(unittest.TestCase):
         self.assertIn("pass_rule.py", err)
         self.assertFalse((self.tmp / "export.json").exists())
         self.assertFalse((self.tmp / "cand-cfg" / "settings.json").exists())
-        self.assertEqual(self.skill_checks(), ["gadfly-review-local"])
+        self.assertEqual(self.skill_checks(), [BASE_SKILL])
 
     def test_a_build_of_the_pointer_asks_for_the_arm_to_compare(self):
         self._run(expect_ok=False, BENCH_ARMS="baseline")

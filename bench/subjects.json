@@ -1,5 +1,5 @@
 {
-  "baseline": "gadfly-baseline-68c6c35",
+  "baseline": "gadfly-candidate-d53295ef1d4d",
   "subjects": [
     {
       "id": "gadfly-baseline-68c6c35",
@@ -13,6 +13,20 @@
       "prompt": "Use the project-level gadfly-review-local skill to review my branch against base. Delegate to the reviewer agent as the skill specifies. I am explicitly requesting agent use. Skip the skill retrospective step.",
       "ready_marker": "gadfly-review-local",
       "note": "Baseline: gadfly-review-local 1.42.0 from dotclaude 68c6c35, materialized at evals/.workspace/subjects/gadfly-review-local. install is relative to the bench repo root and is resolved there. run.sh writes the absolute path into the temp subjects file it passes to run_variance.py."
+    },
+    {
+      "id": "gadfly-candidate-d53295ef1d4d",
+      "kind": "plugin-at-rev",
+      "rev": "d53295ef1d4d",
+      "dry_run": {
+        "skill": "gadfly:gadfly-review-local",
+        "overlay_check": 1
+      },
+      "install": "__GADFLY_DIR__/bench/empty-subject",
+      "installed_skill": false,
+      "prompt": "/gadfly:gadfly-review-local review my branch against base. Delegate to the reviewer agent as the skill specifies. I am explicitly requesting agent use. Skip the skill retrospective step.",
+      "ready_marker": "gadfly-review-local",
+      "note": "Baseline: gadfly 3.3.0 at d53295ef1d4d. Its stored runs are the 2026-11-06 candidate runs of that commit. A new run loads the plugin from a git archive of the rev, which config.py export-rev writes."
     },
     {
       "id": "gadfly-candidate",
