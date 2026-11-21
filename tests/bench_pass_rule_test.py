@@ -1,0 +1,256 @@
+"""bench/pass_rule.py: the cost and version join, the totals, and the ledger row."""
+import contextlib
+import importlib.util
+import io
+import json
+import os
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parents[1]
+BENCH = REPO / "bench"
+
+
+def _load(name):
+    spec = importlib.util.spec_from_file_location(name, BENCH / f"{name}.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+pass_rule = _load("pass_rule")
+results = _load("results")
+BASE = json.loads((BENCH / "subjects.json").read_text())["baseline"]
+CAND = "gadfly-candidate-0123456789ab"
+CASES = ("cal-com-10600", "grafana-79265")
+LABEL = "gadfly-bench-20261117-215501"
+SLUG = "claude-opus-4-5-20251101-batched-cli"
+
+
+def scored(tp, fp, fn, found=()):
+    return {"skipped": False, "tp": tp, "fp": fp, "fn": fn,
+            "true_positives": [{"golden_comment": g} for g in found]}
+
+
+def evaluations(base=(4, 1, 1), cand=(4, 1, 1)):
+    out = {}
+    for case in CASES:
+        entry = {}
+        for n in (1, 2, 3):
+            entry[f"{BASE}-run{n}"] = scored(*base)
+            entry[f"{CAND}-run{n}"] = scored(*cand)
+        out[f"https://example.com/pr/{case}#{case}"] = entry
+    return out
+
+
+class PassRuleCase(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.tmp = Path(tmp.name)
+        self.bench = self.tmp / "bench"
+        self.runs = self.tmp / "runs"
+        self.runs.mkdir()
+        self.eval_dir = self.bench / "evals" / ".workspace" / "crb-run" / LABEL / "results" / SLUG
+        self.eval_dir.mkdir(parents=True)
+        self.cases = self.tmp / "cases.txt"
+        self.cases.write_text("\n".join(CASES) + "\n")
+        self.clock = 1_700_000_000.0
+        self.cand = CAND
+
+    def store(self, subject, case, n, cost=0.5, version="2.1.330", exit_code=0, record=True,
+              by_model=None):
+        """One stored run, with the launcher record that made it, as the harness and launcher leave them."""
+        self.clock += 10
+        sandbox = self.bench / "evals" / ".workspace" / "variance" / subject / case / "delegated"
+        name = f"r{self.clock:.0f}-{subject[-4:]}-{case}-{n}-{exit_code}"
+        if record:
+            init = {"type": "system", "subtype": "init", "cwd": str(sandbox / f"sandbox-{n}"),
+                    "claude_code_version": version, "apiKeySource": "none"}
+            result = {"type": "result", "subtype": "success", "is_error": False, "total_cost_usd": cost,
+                      "modelUsage": by_model or {"claude-opus-5-5": {"inputTokens": 1, "outputTokens": 2,
+                                                                     "cacheReadInputTokens": 3,
+                                                                     "cacheCreationInputTokens": 4}}}
+            (self.runs / f"{name}.events.jsonl").write_text(json.dumps(init) + "\n" + json.dumps(result) + "\n")
+            (self.runs / f"{name}.json").write_text(json.dumps(
+                {"id": name, "command": "run", "cwd": str(sandbox / f"sandbox-{n}"), "exitCode": exit_code,
+                 "finishedAt": int(self.clock * 1000)}))
+        if exit_code == 0:
+            sandbox.mkdir(parents=True, exist_ok=True)
+            run_json = sandbox / f"run-{n}.json"
+            run_json.write_text("{}")
+            os.utime(run_json, (self.clock + 1, self.clock + 1))
+
+    def store_all(self, base_cost=0.5, cand_cost=1.0):
+        for case in CASES:
+            for n in (1, 2, 3):
+                self.store(BASE, case, n, cost=base_cost, version="2.1.0")
+                self.store(CAND, case, n, cost=cand_cost)
+
+    def main(self, evals, *extra, json_out=True):
+        (self.eval_dir / "evaluations.json").write_text(json.dumps(evals))
+        argv = ["pass_rule.py", "--eval-dir", str(self.eval_dir), "--bench-dir", str(self.bench),
+                "--cases", str(self.cases), "--baseline-id", BASE, "--candidate-id", self.cand,
+                "--runs-dir", str(self.runs), *extra]
+        self.row_path = self.tmp / "row.json"
+        if json_out:
+            argv += ["--json-out", str(self.row_path)]
+        old, sys.argv = sys.argv, argv
+        out = io.StringIO()
+        try:
+            with contextlib.redirect_stdout(out):
+                code = pass_rule.main()
+        finally:
+            sys.argv = old
+        return code, out.getvalue()
+
+    def row(self):
+        return json.loads(self.row_path.read_text())
+
+    def line(self, out, prefix, nth=0):
+        return [ln.strip() for ln in out.splitlines() if ln.strip().startswith(prefix)][nth]
+
+
+class TestTotals(PassRuleCase):
+    def test_precision_recall_and_findings_are_totals_over_runs(self):
+        evals = evaluations(cand=(2, 3, 2))
+        evals[f"https://example.com/pr/{CASES[0]}#{CASES[0]}"][f"{CAND}-run1"] = scored(6, 0, 0)
+        code, out = self.main(evals)
+        cand = self.row()["arms"]["candidate"]
+        # tp 2*5+6 = 16, fp 3*5 = 15, fn 2*5 = 10, over 6 runs.
+        self.assertAlmostEqual(cand["precision"], 16 / 31)
+        self.assertAlmostEqual(cand["recall"], 16 / 26)
+        self.assertAlmostEqual(cand["findings_per_run"], 31 / 6)
+        self.assertIn(f"Precision:       {16 / 31:.4f}", out)
+
+
+class TestCostJoin(PassRuleCase):
+    def test_costs_and_versions_come_from_the_launcher_records(self):
+        self.store_all()
+        code, out = self.main(evaluations())
+        self.assertEqual(code, 0, out)
+        self.assertEqual(self.line(out, "Cost:"), "Cost:            $3.00 total, $1.00 per run (SD $0.00)")
+        self.assertEqual(self.line(out, "Cost:", 1), "Cost:            $6.00 total, $2.00 per run (SD $0.00)")
+        self.assertEqual(self.line(out, "Claude Code:"), "Claude Code:     2.1.0")
+        self.assertEqual(self.line(out, "Claude Code:", 1), "Claude Code:     2.1.330")
+        self.assertEqual(self.line(out, "Δcost:"), "Δcost:           +$1.00 per run (SD $0.00 baseline, $0.00 candidate)")
+        row = self.row()
+        self.assertEqual(row["arms"]["candidate"]["cost"], {"total": 6.0, "mean_per_run": 2.0, "sd_per_run": 0.0})
+        self.assertEqual(row["delta_cost"], 1.0)
+        self.assertEqual(row["cases"][CASES[0]]["candidate"][0]["cost"], 1.0)
+        self.assertEqual(row["arms"]["candidate"]["tokens_by_model"],
+                         {"claude-opus-5-5": {"input": 6, "output": 12, "cache_read": 18, "cache_write": 24}})
+
+    def test_a_killed_attempt_is_left_out_and_its_retry_counted(self):
+        self.store_all()
+        # Run 2 of one case was killed, then retried, and the retry wrote run-2.json.
+        self.store(CAND, CASES[0], 2, cost=9.0, exit_code=7)
+        self.store(CAND, CASES[0], 2, cost=3.0)
+        code, out = self.main(evaluations())
+        self.assertEqual(self.row()["cases"][CASES[0]]["candidate"][1]["cost"], 3.0)
+        self.assertEqual(self.row()["arms"]["candidate"]["cost"]["total"], 8.0)
+
+    def test_a_run_with_no_record_makes_the_arm_cost_unknown_not_zero(self):
+        self.store_all()
+        for f in self.runs.glob(f"*-{CAND[-4:]}-{CASES[1]}-3-0.*"):
+            f.unlink()
+        code, out = self.main(evaluations())
+        self.assertEqual(code, 0, out)
+        self.assertEqual(self.line(out, "Cost:", 1), "Cost:            cost-unknown (1 of 6 runs: no-launcher-record)")
+        self.assertEqual(self.line(out, "Δcost:"), "Δcost:           cost-unknown")
+        row = self.row()
+        self.assertIsNone(row["arms"]["candidate"]["cost"])
+        self.assertEqual(row["arms"]["candidate"]["cost_reason"], "no-launcher-record")
+        self.assertIsNone(row["delta_cost"])
+        self.assertEqual(row["cases"][CASES[1]]["candidate"][2]["cost_reason"], "no-launcher-record")
+        self.assertNotIn("$0.00 total", out)
+
+    def test_runs_older_than_the_store_predate_it(self):
+        self.store_all()
+        for case in CASES:
+            for n in (1, 2, 3):
+                p = self.bench / "evals" / ".workspace" / "variance" / BASE / case / "delegated" / f"run-{n}.json"
+                os.utime(p, (1000, 1000))
+        code, out = self.main(evaluations())
+        row = self.row()
+        self.assertEqual(row["arms"]["baseline"]["cost_reason"], "predates-run-store")
+        self.assertEqual(row["arms"]["baseline"]["versions"], ["unknown"])
+        self.assertIn("Claude Code:     unknown", out)
+        self.assertEqual(row["arms"]["candidate"]["cost"]["total"], 6.0)
+
+    def test_cost_never_changes_the_verdict(self):
+        code, out = self.main(evaluations(base=(4, 0, 0), cand=(1, 3, 3)))
+        self.assertEqual(code, 1, out)
+        self.assertEqual(self.row()["verdict"], "FAIL")
+        self.assertEqual(self.row()["arms"]["baseline"]["cost_reason"], "no-run-record")
+
+
+class TestRow(PassRuleCase):
+    def assert_recordable(self, row):
+        results.validate(row, set(CASES))
+
+    def test_a_pass_writes_a_row_the_ledger_accepts(self):
+        self.store_all()
+        code, out = self.main(evaluations(), "--gadfly-commit", "a" * 40)
+        self.assertEqual(code, 0, out)
+        row = self.row()
+        self.assert_recordable(row)
+        self.assertEqual((row["schema"], row["label"], row["date"], row["verdict"]), (1, LABEL, "2026-11-17", "PASS"))
+        self.assertEqual(row["judge"], {"model": "claude-opus-4-5-20251101", "transport": "cli"})
+        self.assertEqual((row["cases_file"], row["case_count"]), ("cases.txt", 2))
+        self.assertEqual(row["gadfly_commit"], "a" * 40)
+        self.assertEqual((row["image_id"], row["image_id_reason"]), (None, "host-run"))
+        self.assertEqual(row["arms"]["baseline"]["subject"], BASE)
+        self.assertEqual(row["arms"]["candidate"]["prompt"], "single")
+        self.assertAlmostEqual(row["delta_f1"], 0.0)
+        self.assertEqual(row["cases"][CASES[0]]["baseline"][0]["tp"], 4)
+
+    def test_an_image_and_a_model_are_named(self):
+        cand = "gadfly-candidate-0123456789ab_anthropic_claude-sonnet-5-5_team"
+        evals = {k: {key.replace(CAND, cand): v for key, v in entry.items()}
+                 for k, entry in evaluations().items()}
+        self.cand = cand
+        code, out = self.main(evals, "--image-id", "sha256:" + "b" * 64)
+        row = self.row()
+        self.assertEqual(row["image_id"], "sha256:" + "b" * 64)
+        self.assertNotIn("image_id_reason", row)
+        self.assertEqual(row["arms"]["candidate"]["model"], "anthropic/claude-sonnet-5-5")
+        self.assertEqual(row["arms"]["candidate"]["prompt"], "team")
+        self.assertEqual((row["gadfly_commit"], row["gadfly_commit_reason"]), (None, "not-given"))
+        self.assert_recordable(row)
+
+    def test_an_incomplete_run_still_writes_a_row(self):
+        evals = evaluations()
+        del evals[f"https://example.com/pr/{CASES[1]}#{CASES[1]}"][f"{BASE}-run2"]
+        code, out = self.main(evals)
+        self.assertEqual(code, 2, out)
+        row = self.row()
+        self.assertEqual(row["verdict"], "INCOMPLETE")
+        self.assertIn(f"{CASES[1]}: no scored result for {BASE}-run2", row["problems"])
+        self.assertIsNone(row["delta_f1"])
+        self.assertEqual(row["cases"][CASES[1]]["baseline"][1]["unscored_reason"], "not-scored")
+        self.assert_recordable(row)
+
+    def test_a_rerun_request_writes_a_row(self):
+        evals = evaluations(base=(2, 0, 0), cand=(2, 0, 0))
+        for entry in evals.values():
+            for n in (1, 2, 3):
+                entry[f"{BASE}-run{n}"]["true_positives"] = [{"golden_comment": "a"}, {"golden_comment": "b"}]
+                entry[f"{CAND}-run{n}"]["true_positives"] = [{"golden_comment": "a"}]
+        code, out = self.main(evals)
+        self.assertEqual(code, 3, out)
+        row = self.row()
+        self.assertEqual(row["verdict"], "RERUN")
+        self.assertEqual(row["lost_findings"][0], {"case": CASES[0], "missing_findings": ["b"]})
+        self.assert_recordable(row)
+
+    def test_no_json_out_writes_nothing(self):
+        code, out = self.main(evaluations(), json_out=False)
+        self.assertEqual(code, 0, out)
+        self.assertFalse(self.row_path.exists())
+
+
+if __name__ == "__main__":
+    unittest.main()
