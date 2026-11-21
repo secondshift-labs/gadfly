@@ -54,7 +54,8 @@ def build(folder: Path, kind: str, plugin_root: str | None, agents_from: Path | 
     if folder.resolve() == primary:
         raise Refused(f"{folder} is the primary Claude config folder; use an isolated folder")
     if not (folder / ".credentials.json").is_file():
-        raise Refused(f"{folder} has no login. Log in once with: CLAUDE_CONFIG_DIR={folder} claude, "
+        raise Refused(f"{folder} has no login. For container runs, log in once with "
+                      f"mise run bench:login <role>. For host runs: CLAUDE_CONFIG_DIR={folder} claude, "
                       "then /login")
     agents = folder / "agents"
     if agents.exists():
