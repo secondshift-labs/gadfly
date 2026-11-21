@@ -26,10 +26,18 @@ jobs:
           config-file: release-please-config.json
           manifest-file: .release-please-manifest.json
 
+  # The check of ci.yml, on the release commit, before anything is built. It is a job of its own, with a token
+  # that only reads and with no environment: the tests, and the tools that mise installs for them, never run on
+  # the runner that holds the signing keys.
+  check:
+    needs: release-please
+    if: needs.release-please.outputs.release_created == 'true'
+    uses: ./.github/workflows/ci.yml
+
   # release-please cuts the tag and a draft release with GITHUB_TOKEN, and a tag made with that token triggers no other
   # workflow, so goreleaser runs here, gated on it. It builds the archives, adds them to the draft and publishes it.
   goreleaser:
-    needs: release-please
+    needs: [release-please, check]
     if: needs.release-please.outputs.release_created == 'true'
     runs-on: ubuntu-latest
     # The signing secrets belong to this environment, which only deployments from main can use. As repository secrets, a
@@ -41,8 +49,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
+          # goreleaser gets the token in its own step. Left in git's config, every step of the job could read it.
+          persist-credentials: false
       # goreleaser creates and publishes a release of its own when it finds no draft by this name, which an immutable
-      # release would make permanent.
+      # release would make permanent. docs/releasing.md says how to turn immutable releases on.
       - env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ needs.release-please.outputs.tag_name }}
@@ -65,12 +75,16 @@ jobs:
           for name in MACOS_SIGN_P12 MACOS_SIGN_PASSWORD MACOS_NOTARY_ISSUER_ID MACOS_NOTARY_KEY_ID MACOS_NOTARY_KEY; do
             [ -n "${!name}" ] || { echo "::error::$name is empty, so this release would not ship signed and notarized"; exit 1; }
           done
-      # The tests start zsh, jq and lsof, and the runner's image does not promise all three.
-      - run: sudo apt-get update && sudo apt-get install -y zsh jq lsof
-      - uses: jdx/mise-action@90f833d396d0cc3674b631d2d225e306476c303a # v5.2.10
-      - run: mise run check
+      # This job installs Go and goreleaser and nothing else. The version of Go is the one in go.mod, and no cache is
+      # restored, because a cache is written by other runs.
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
       # goreleaser is pinned by exact version: this step holds the signing and notary keys, which outlive the run.
-      # Nothing bumps that version, so move it deliberately and run a snapshot build first.
+      # Nothing bumps that version. mise.toml pins the same one, so that a snapshot build and `goreleaser check` on a
+      # developer's machine run what the release runs, and tests/release_tools_test.py holds the two together. Move
+      # both deliberately, and run a snapshot build first.
       - uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
         with:
           distribution: goreleaser

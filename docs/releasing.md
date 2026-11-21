@@ -8,8 +8,11 @@ release-please cuts every release from `main`, in `.github/workflows/release.yml
 2. Run the regression check on a commit on `main` with the method you will release, normally `main`'s head. A rebase merge gives each commit a new SHA, so a pass recorded on a feature branch's commit fails the release gate's ancestor check. `bench/README.md` says how, and what it costs. On a pass, add its line to `bench/passes.txt`, as [Recording a pass](bench/reference.md#recording-a-pass) describes, and land that commit on `main` through a pull request. The workflow then refreshes the release pull request, so the line reaches the release branch.
 3. Run `mise run release -- --dry-run`, then `mise run release`. The task fetches `main` and the release branch, checks that the branch contains `main`, runs the release gate and the package check on the branch's head, and pushes that head to `main` as a fast-forward. GitHub marks the release pull request as merged.
 4. That push runs `release.yml` again. release-please tags `vX.Y.Z` at the release commit and creates the GitHub Release as a draft, with the changelog section as its notes.
-5. The `goreleaser` job of the same run then builds the `gadfly` binary for Linux and macOS on `amd64` and `arm64`, signs and notarizes the macOS binaries, adds the four archives, `checksums.txt` and `install.sh` to the draft, and publishes it. The job runs `mise run check` first. `.goreleaser.yaml` holds its config.
-6. When the release changed the method, the bench's baseline moves to the commit of the PASS line that covers it, because its pointer reads `bench/passes.txt` (see [The baseline](bench/reference.md#the-baseline)). Nothing needs an edit, but the first gate after that builds the new baseline's runs. A release that left the method alone keeps the baseline.
+5. The `check` job of the same run runs `mise run check` on the release commit. It is the workflow `ci.yml`, called from `release.yml`, with a token that only reads.
+6. The `goreleaser` job then builds the `gadfly` binary for Linux and macOS on `amd64` and `arm64`, signs and notarizes the macOS binaries, adds the four archives, `checksums.txt` and `install.sh` to the draft, and publishes it. `.goreleaser.yaml` holds its config. This job holds the signing keys, so it runs no test and installs only Go and goreleaser.
+7. When the release changed the method, the bench's baseline moves to the commit of the PASS line that covers it, because its pointer reads `bench/passes.txt` (see [The baseline](bench/reference.md#the-baseline)). Nothing needs an edit, but the first gate after that builds the new baseline's runs. A release that left the method alone keeps the baseline.
+
+The release is public only after step 6. Until then `gh release view` and the download URLs give the release before it, so `gadfly update`, its notice and `install.sh` never see a release with no archives.
 
 Daily work lands through pull requests with **Rebase and merge**, as [CONTRIBUTING.md](../CONTRIBUTING.md) describes. The release pull request is the exception: you MUST merge it with `mise run release`. A merge with GitHub's button skips the gate, and nothing else stops the tag.
 
@@ -37,6 +40,8 @@ So a release that changes only docs, the bench, scripts, or tests reuses the las
 
 `mise exec -- goreleaser release --snapshot --clean` builds the four archives into `dist/` and publishes nothing. The macOS binaries of a snapshot are not signed, because the signing secrets exist only in the `release` environment.
 
+`mise run check` runs `goreleaser check`, which reads `.goreleaser.yaml` and builds nothing. `mise.toml` pins the goreleaser that `release.yml` runs, and a test fails when the two versions differ. To move to a new goreleaser, change both, and run a snapshot build.
+
 ## One-time setup
 
 The owner runs these steps once.
@@ -44,13 +49,18 @@ The owner runs these steps once.
 1. In the repository settings, open Actions, then General. Under Workflow permissions, select "Allow GitHub Actions to create and approve pull requests". release-please opens its pull request with `GITHUB_TOKEN` and fails without it.
 2. In each clone, run `mise install` and `mise exec -- lefthook install`.
 3. In the repository settings, open Environments and create one named `release`. Under Deployment branches and tags, allow `main` alone. The `goreleaser` job runs in it, so a workflow on another branch cannot read its secrets.
-4. In that environment, set five secrets. They are gadfly's own, and not the ones of another project: revoking one project's credentials then leaves the other's releases alone.
-   - `MACOS_SIGN_P12`: a Developer ID Application certificate with its private key, exported as a `.p12` file and encoded in base64.
+4. In that environment, set five secrets. They are gadfly's own, and not the ones of another project: revoking one project's credentials then leaves the other's releases alone. The forms are the ones that loupe's release uses.
+   - `MACOS_SIGN_P12`: the base64 of a `.p12` file that holds a Developer ID Application certificate, its private key, and the full chain up to Apple Root CA.
    - `MACOS_SIGN_PASSWORD`: the password of that file.
-   - `MACOS_NOTARY_KEY`: the private key of an App Store Connect API key, the contents of its `.p8` file.
-   - `MACOS_NOTARY_KEY_ID` and `MACOS_NOTARY_ISSUER_ID`: that key's id and its issuer's id.
+   - `MACOS_NOTARY_KEY`: the base64 of an App Store Connect API key, which is a `.p8` file.
+   - `MACOS_NOTARY_KEY_ID`: that key's id.
+   - `MACOS_NOTARY_ISSUER_ID`: the issuer id that the App Store Connect keys page shows.
 
-   The job stops before it builds anything when one of the five is empty. The certificate MUST belong to the same Apple team for every release: `gadfly update` refuses a new binary whose team differs from the running one's.
+   The `.p12` MUST include Apple Root CA. Without it the signature names no Apple root, `codesign --verify` rejects the binary, and macOS stops it when it starts. Export the file with `openssl pkcs12 -export -legacy` from OpenSSL 3. The `openssl` that macOS ships is LibreSSL, which rejects `-legacy`.
+
+   The secrets MUST be secrets of the environment, and MUST NOT be secrets of the repository, which a workflow on any branch can read. The job stops before it builds anything when one of the five is empty. The certificate MUST belong to the same Apple team for every release: `gadfly update` refuses a new binary that the running one's team did not sign.
+5. Once this flow is on `main`, turn on immutable releases: in the repository settings, go to the Releases section and select Enable release immutability. A published release then takes no new file and its tag cannot move, so nobody who can write to the repository can replace an archive and `checksums.txt` together. It applies to releases that are published afterward. It MUST NOT be turned on before `"draft": true` is on `main`, because without the draft a release is published before its archives exist.
+6. After the first release that carries the binary, check it: `gh release view vX.Y.Z --json isDraft,isImmutable,assets --jq '{isDraft, isImmutable, assets: [.assets[].name]}'` MUST show `isDraft: false`, `isImmutable: true`, four archives, `checksums.txt` and `install.sh`.
 
 A pull request opened with `GITHUB_TOKEN` starts no workflow, so the release pull request shows no checks. `mise run release` is its check.
 
@@ -58,6 +68,7 @@ A pull request opened with `GITHUB_TOKEN` starts no workflow, so the release pul
 
 - **The gate refused.** `main` has not moved. Record a pass that covers the release, land it on `main`, wait for the release pull request to refresh, and run `mise run release` again. If the method changed since the last pass, bench `main`'s head first.
 - **`mise run release` says the branch is behind `main`.** The workflow has not refreshed the release pull request yet. Wait for the run on `main`'s newest push, then try again.
-- **The `goreleaser` job failed.** The release is still a draft, and nobody can install it. Mend the cause and run the job again from the workflow run's page: it adds to the same draft, and replaces a file that an earlier attempt uploaded.
+- **The `check` job or the `goreleaser` job failed, and the cause is outside the commit,** such as a secret that is empty or a service that was down. The release is still a draft, and `gadfly update` and `install.sh` do not see a draft. Mend the cause and re-run the failed jobs from the workflow run's page. goreleaser adds to the same draft, and replaces a file that an earlier attempt uploaded.
+- **One of those jobs failed, and the cause is in the commit,** such as a test, `.goreleaser.yaml` or the workflow. A re-run uses the same commit and the same workflow file, so it fails the same way. Fix forward: land the fix on `main` with a `fix:` subject, or follow it with an empty `fix:` commit, so that release-please opens the next patch release, and release that one. The draft of the failed version stays a draft. You MUST NOT publish it by hand: it has no archives, so `gadfly update` would find a release that it cannot install, every day. You MAY delete that draft once the next release is published. Its tag stays where it is.
 - **A release went out wrong.** You MUST NOT move or delete its tag. Fix forward and cut the next patch release. `gadfly update` skips a release whose binary failed on a machine, and installs the next one.
 - **A commit with no recognized type reached `main`.** It gets no changelog entry and no bump. If it should have bumped the version, a maintainer pushes an empty commit with the right subject straight to `main`, such as `git commit --allow-empty -m "fix: <summary>"`. A rebase merge drops an empty commit, so this fix cannot go through a pull request.

@@ -60,6 +60,7 @@ The split is deliberate: `plan` writes facts and launches nothing, so a plan can
 
 ## Invariants
 
+- **The `gadfly` binary takes the same lock.** `gadfly update` takes `sweep.lock` in `STATE_DIR` for the install of a binary and of a plugin, through `internal/lock/lock.go`, which writes the text that `takeSweepLock` writes and takes over a dead holder through the same `.takeover` folder. The folder comes from `BatchStateDir` in `internal/settings/paths.go`. A change here to the lock's folder, its file name or its text MUST be made there too, or a sweep and an update stop keeping each other out. [review-batch:takeSweepLock] [review-batch:LOCK_PATH]
 - `plan` launches nothing. Only `launch` starts agents, and only through `launch-tab`. [review-batch:plan] [review-batch:launch]
 - An unknown argument that starts with `-` dies. It never becomes a PR reference. [review-batch:opts]
 - A seconds value from the environment must be a finite number above zero. The four values are read when the script loads, so a bad value stops every verb. [review-batch:envSeconds]
@@ -113,5 +114,5 @@ The split is deliberate: `plan` writes facts and launches nothing, so a plan can
 
 ## Verification
 
-- Run: `node --test 'skills/gadfly-review-batch/scripts/lib/*.test.js'` from the repository root. `npm test` in the root `package.json` runs it together with the queue skill's tests, and it is one of the nine steps of `mise run check`.
+- Run: `node --test 'skills/gadfly-review-batch/scripts/lib/*.test.js'` from the repository root. `npm test` in the root `package.json` runs it together with the queue skill's tests, and it is one of the ten steps of `mise run check`.
 - Do not run `review-batch` or `launch-tab` against a real plan to verify a change: `launch` starts agents, and `sweep` closes tabs and removes worktrees.
