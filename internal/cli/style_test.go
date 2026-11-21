@@ -68,8 +68,8 @@ func TestSettingsOnATerminalPrintsTheSameTextWithColor(t *testing.T) {
 		t.Errorf("without its color the output differs from the plain one:\n%s", got)
 	}
 	// The JSON form never has color.
-	if out, _, _ := gadfly(t, deps, "settings", "--json"); hasColor(out) {
-		t.Error("--json printed color")
+	if out, _, _ := gadfly(t, deps, "settings", "--format", "json"); hasColor(out) {
+		t.Error("--format json printed color")
 	}
 }
 

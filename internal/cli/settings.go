@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -15,8 +16,11 @@ import (
 	"github.com/secondshift-labs/gadfly/internal/settingsui"
 )
 
+// settingsFormats are the forms that the settings print in, the default first.
+var settingsFormats = []string{"text", "json"}
+
 func newSettings(deps Deps) *cobra.Command {
-	var asJSON bool
+	var format string
 	cmd := &cobra.Command{
 		Use:   "settings",
 		Short: "Show each setting, its value and where the value came from",
@@ -25,6 +29,9 @@ The file is settings.json in the gadfly folder under XDG_CONFIG_HOME, or under ~
 A key takes effect in the release whose command first reads it.`,
 		Args: cobra.NoArgs,
 		RunE: run(func(*cobra.Command, []string) error {
+			if !slices.Contains(settingsFormats, format) {
+				return usage("--format takes text or json, and got '" + format + "'")
+			}
 			s, err := loadSettings(deps)
 			if err != nil {
 				return err
@@ -35,7 +42,7 @@ A key takes effect in the release whose command first reads it.`,
 					return settingsError(err)
 				}
 			}
-			if asJSON {
+			if format == "json" {
 				return writeSettingsJSON(deps.Stdout, s, values)
 			}
 			out, flush := painted(deps.Stdout, deps.styleFor(deps.StdoutIsTerminal), paintSettings)
@@ -43,7 +50,8 @@ A key takes effect in the release whose command first reads it.`,
 			return writeSettingsLines(out, values)
 		}),
 	}
-	cmd.Flags().BoolVar(&asJSON, "json", false, "Print one JSON object, for another program")
+	cmd.Flags().StringVar(&format, "format", settingsFormats[0], "Print text to read, or JSON for another program")
+	names(cmd.Flags(), "format", "text|json")
 	cmd.AddCommand(newSettingsInit(deps), newSettingsSet(deps), newSettingsUnset(deps), newSettingsEdit(deps))
 	return cmd
 }

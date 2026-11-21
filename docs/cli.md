@@ -83,7 +83,7 @@ ok    settings        the settings can be read and every key is known (no file)
 ## `gadfly settings`
 
 ```
-gadfly settings [--json]
+gadfly settings [--format text|json]
 gadfly settings init [--force]
 gadfly settings set <key> [value...]
 gadfly settings unset <key>
@@ -108,7 +108,7 @@ batch.max                     2                                                 
 
 | Command or flag | Effect |
 |---|---|
-| `--json` | Print one JSON object. Each key's path maps to an object with `value` and `source`. A key with no value has `null`. A value from a variable also has `variable`, the variable's name. |
+| `--format json` | Print one JSON object. Each key's path maps to an object with `value` and `source`. A key with no value has `null`. A value from a variable also has `variable`, the variable's name. |
 | `init` | Create the file from the value of each settings variable that is set. With no variable set, it writes an empty object. It refuses a file that exists. |
 | `init --force` | Replace a file that exists. Every key that was set by hand goes. |
 | `set <key> <value>` | Replace the key's whole value, and create the file when it is missing. A list key takes one argument for each item, and no argument gives an empty list. |
