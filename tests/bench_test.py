@@ -668,12 +668,16 @@ with open(bench / "judge.jsonl", "a") as log:
 class TestArmSelection(unittest.TestCase):
     """bench/run.sh end to end against a stub run_variance.py: which arms run, and with what."""
 
-    def _run(self, seed_settings=None, expect_ok=True, rerun_label=None, args=(), subjects=None, **env):
+    def _run(self, seed_settings=None, expect_ok=True, rerun_label=None, args=(), subjects=None,
+             logged_out=(), **env):
         tmp = Path(tempfile.mkdtemp())
         self.addCleanup(__import__("shutil").rmtree, tmp)
         self.tmp = tmp
+        for cfg in ("base-cfg", "cand-cfg", "judge-cfg"):
+            (tmp / cfg).mkdir()
+            if cfg not in logged_out:
+                (tmp / cfg / ".credentials.json").write_text("{}")
         if seed_settings is not None:
-            (tmp / "cand-cfg").mkdir()
             (tmp / "cand-cfg" / "settings.json").write_text(json.dumps(seed_settings))
         repo = tmp / "gadfly"
         __import__("shutil").copytree(BENCH, repo / "bench", ignore=lambda *_: ["__pycache__"])
@@ -715,6 +719,7 @@ class TestArmSelection(unittest.TestCase):
         clean.update({"BENCH_DIR": str(bench), "XDG_STATE_HOME": str(tmp / "state"),
                       "BASELINE_CONFIG_DIR": str(tmp / "base-cfg"),
                       "CANDIDATE_CONFIG_DIR": str(tmp / "cand-cfg"),
+                      "JUDGE_CONFIG_DIR": str(tmp / "judge-cfg"),
                       "STUB_EXPORT_LOG": str(tmp / "export.json"),
                       "STUB_SKILL_LOG": str(tmp / "skill.jsonl")}, **env)
         result = subprocess.run([str(repo / "bench" / "run.sh"), *args], env=clean,
@@ -727,17 +732,53 @@ class TestArmSelection(unittest.TestCase):
         calls = [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
         return [(c["subject"].split("-")[1], c["runs"]) for c in calls], calls
 
-    def test_candidate_settings_name_the_gadfly_marketplace(self):
+    def test_each_folder_gets_its_settings_whole(self):
         self._run(seed_settings={
             "extraKnownMarketplaces": {"gadfly-bench": {"source": {"source": "directory", "path": "/old"}},
                                        "other": {"source": {"source": "github", "repo": "o/r"}}},
             "enabledPlugins": {"gadfly@gadfly-bench": True, "x@other": True},
+            "permissions": {"additionalDirectories": ["/old"]},
         })
         settings = json.loads((self.tmp / "cand-cfg" / "settings.json").read_text())
-        self.assertEqual(set(settings["extraKnownMarketplaces"]), {"gadfly", "other"})
-        self.assertEqual(settings["extraKnownMarketplaces"]["gadfly"]["source"],
-                         {"source": "directory", "path": str(self.tmp / "gadfly")})
-        self.assertEqual(settings["enabledPlugins"], {"gadfly@gadfly": True, "x@other": True})
+        gadfly = str(self.tmp / "gadfly")
+        self.assertEqual(settings["extraKnownMarketplaces"],
+                         {"gadfly": {"source": {"source": "directory", "path": gadfly}}})
+        self.assertEqual(settings["enabledPlugins"], {"gadfly@gadfly": True})
+        self.assertEqual(settings["permissions"]["additionalDirectories"], [gadfly])
+        self.assertEqual(json.loads((self.tmp / "judge-cfg" / "settings.json").read_text()), {})
+        self.assertEqual(json.loads((self.tmp / "base-cfg" / "settings.json").read_text()), {})
+
+    def test_a_baseline_at_a_rev_loads_from_its_export(self):
+        def at_rev(registry):
+            base = next(s for s in registry["subjects"] if s["id"] == registry["baseline"])
+            base.update(kind="plugin-at-rev", rev="HEAD",
+                        dry_run={"skill": "gadfly:gadfly-review-local", "overlay_check": 1})
+        self._run(subjects=at_rev)
+        sha = subprocess.run(["git", "-C", str(self.tmp / "gadfly"), "rev-parse", "HEAD"],
+                             capture_output=True, text=True, check=True).stdout.strip()
+        root = self.tmp / "state" / "gadfly-bench" / "rev-src" / sha[:12]
+        self.assertTrue((root / "bench" / "run.sh").is_file())
+        settings = json.loads((self.tmp / "base-cfg" / "settings.json").read_text())
+        self.assertEqual(settings["permissions"]["additionalDirectories"], [str(root)])
+        log = [json.loads(line) for line in (self.tmp / "skill.jsonl").read_text().splitlines()]
+        self.assertEqual(log[0][log[0].index("--plugin-root") + 1], str(root))
+
+    def test_a_folder_with_no_login_stops_the_run(self):
+        for cfg in ("cand-cfg", "judge-cfg"):
+            with self.subTest(cfg=cfg):
+                arms, _ = self._run(expect_ok=False, logged_out=(cfg,))
+                self.assertEqual(self.result.returncode, 2, self.result.stderr)
+                self.assertIn(f"{self.tmp / cfg} has no login", self.result.stderr)
+                self.assertEqual(arms, [])
+
+    def test_the_judge_folder_may_not_be_the_primary_folder(self):
+        home = Path(tempfile.mkdtemp())
+        self.addCleanup(__import__("shutil").rmtree, home)
+        (home / ".claude").mkdir()
+        arms, _ = self._run(expect_ok=False, HOME=str(home), JUDGE_CONFIG_DIR=str(home / ".claude"))
+        self.assertEqual(self.result.returncode, 1, self.result.stderr)
+        self.assertIn("primary Claude config folder", self.result.stderr)
+        self.assertEqual(arms, [])
 
     def test_both_arms_run_by_default(self):
         arms, _ = self._run()
@@ -813,7 +854,7 @@ class TestArmSelection(unittest.TestCase):
         self.assertEqual(argv[argv.index("--transport") + 1], "cli")
         self.assertEqual(argv[argv.index("--model") + 1], "claude-opus-4-5-20251101")
         self.assertTrue(call["launcher"].endswith("/bench/launch.py"), call)
-        self.assertTrue(call["config"].endswith("base-cfg"), call)
+        self.assertTrue(call["config"].endswith("judge-cfg"), call)
         self.assertFalse(call["judge_key_seen"], call)
         self.assertIn("claude-opus-4-5-20251101-batched-cli", self.result.stderr)
         self.assertNotIn("anthropic", " ".join(argv))
