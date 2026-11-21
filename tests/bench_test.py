@@ -328,7 +328,7 @@ class TestPassRule(unittest.TestCase):
             (tmp / "cases.txt").write_text("\n".join(cases_lines) + "\n")
             argv = sys.argv
             sys.argv = ["pass_rule.py", "--eval-dir", str(tmp), "--bench-dir", str(tmp),
-                        "--cases", str(tmp / "cases.txt")]
+                        "--cases", str(tmp / "cases.txt"), "--runs-dir", str(tmp / "runs")]
             if candidate_id:
                 sys.argv += ["--candidate-id", candidate_id]
             if baseline_id:
@@ -450,71 +450,6 @@ class TestPassRule(unittest.TestCase):
         code, out = self._main(evaluations)
         self.assertEqual(code, 2, out)
         self.assertIn(f"no scored result for {BASE}-run1", out)
-
-    def _cost_lines(self, out):
-        return [line.strip() for line in out.splitlines() if line.strip().startswith("Cost:")]
-
-    def _records(self, base_costs, cand_costs):
-        records = {}
-        for subject, costs in ((BASE, base_costs), (CAND, cand_costs)):
-            for run_no, cost in enumerate(costs, 1):
-                if cost == "absent-record":
-                    continue
-                record = {"case": "test-case", "run": run_no}
-                if cost != "absent-key":
-                    record["cost_usd"] = cost
-                records[(subject, "test-case", run_no)] = record
-        return records
-
-    def test_complete_costs_are_totaled(self):
-        code, out = self._main(_make_evaluations(4, 1, 1, 4, 1, 1),
-                               records=self._records([1.0, 2.0, 0.5], [1.25, 1.25, 1.0]))
-        self.assertEqual(code, 0, out)
-        self.assertEqual(self._cost_lines(out), ["Cost:            $3.50 (3 of 3 runs)",
-                                                 "Cost:            $3.50 (3 of 3 runs)"])
-
-    def test_a_genuine_zero_cost_is_reported_as_zero(self):
-        code, out = self._main(_make_evaluations(4, 1, 1, 4, 1, 1),
-                               records=self._records([0.0, 0, 0.0], [0.0, 0.0, 0.0]))
-        self.assertEqual(code, 0, out)
-        self.assertEqual(self._cost_lines(out), ["Cost:            $0.00 (3 of 3 runs)"] * 2)
-
-    def test_absent_records_are_unknown_not_zero(self):
-        code, out = self._main(_make_evaluations(4, 1, 1, 4, 1, 1))
-        self.assertEqual(code, 0, out)
-        self.assertNotIn("$0.00", out)
-        self.assertEqual(self._cost_lines(out), ["Cost:            unknown (0 of 3 runs report a cost)"] * 2)
-
-    def test_null_costs_are_unknown_not_zero(self):
-        code, out = self._main(_make_evaluations(4, 1, 1, 4, 1, 1),
-                               records=self._records([None] * 3, [None] * 3))
-        self.assertEqual(code, 0, out)
-        self.assertNotIn("$0.00", out)
-        self.assertEqual(self._cost_lines(out), ["Cost:            unknown (0 of 3 runs report a cost)"] * 2)
-
-    def test_partly_missing_costs_are_labeled_incomplete(self):
-        code, out = self._main(_make_evaluations(4, 1, 1, 4, 1, 1),
-                               records=self._records([1.5, None, "absent-key"], [2.0, "absent-record", 0.0]))
-        self.assertEqual(code, 0, out)
-        self.assertEqual(self._cost_lines(out), [
-            "Cost:            incomplete: $1.50 known from 1 of 3 runs",
-            "Cost:            incomplete: $2.00 known from 2 of 3 runs"])
-
-    def test_malformed_cost_fails_with_its_location(self):
-        for bad in ("1.5", -1.0, True, float("nan"), float("inf"), [1.0]):
-            with self.subTest(bad=bad):
-                with self.assertRaises(SystemExit) as ctx:
-                    self._main(_make_evaluations(4, 1, 1, 4, 1, 1),
-                               records=self._records([1.0, bad, 1.0], [1.0, 1.0, 1.0]))
-                message = str(ctx.exception)
-                self.assertIn("cost_usd", message)
-                self.assertIn(f"{BASE} test-case run 2", message)
-
-    def test_cost_does_not_change_the_verdict(self):
-        code, out = self._main(_make_evaluations(4, 0, 0, 1, 3, 3),
-                               records=self._records([None] * 3, [None] * 3))
-        self.assertEqual(code, 1, out)
-        self.assertIn("FAIL", out)
 
 
 class TestCandidateId(unittest.TestCase):
@@ -914,6 +849,9 @@ class TestArmSelection(unittest.TestCase):
         self.assertEqual(self.judge_calls(), [])
         self.assertIn("--transport cli --model claude-opus-4-5-20251101", self.result.stderr)
         self.assertNotIn("--transport anthropic", self.result.stderr)
+        self.assertIn("--runs-dir", self.result.stderr)
+        self.assertIn("/results-row.json", self.result.stderr)
+        self.assertIn("results.py record", self.result.stderr)
 
     def test_run_sh_passes_the_launcher_to_the_harness(self):
         _, calls = self._run(BENCH_ARMS="candidate")

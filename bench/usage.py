@@ -137,6 +137,43 @@ def select(runs_dir: Path, subject: str, case: str | None) -> list[Path]:
     return picked
 
 
+def index(runs_dir: Path) -> dict:
+    """Launcher records keyed by (subject, case, run), from each record's sandbox path.
+
+    Each value lists (finished_ms, exit_code, events_path) for every record of that sandbox,
+    including aborted attempts and retries. A record without a finish time is left out.
+    """
+    out: dict[tuple, list] = defaultdict(list)
+    for p in sorted(runs_dir.glob("*.json")):
+        try:
+            record = json.loads(p.read_text())
+        except (OSError, json.JSONDecodeError):
+            continue
+        if not isinstance(record, dict) or record.get("finishedAt") is None:
+            continue
+        parts = Path(record.get("cwd") or "").parts
+        try:
+            i = parts.index("variance")
+            subject, case, arm, sandbox = parts[i + 1:i + 5]
+        except ValueError:
+            continue
+        if arm != "delegated" or not sandbox.startswith("sandbox-") or not sandbox[8:].isdigit():
+            continue
+        out[(subject, case, int(sandbox[8:]))].append(
+            (record["finishedAt"], record.get("exitCode"), p.with_name(p.name[:-5] + ".events.jsonl")))
+    return dict(out)
+
+
+def pick(entries: list, before_ms: float):
+    """The newest exit-0 entry that finished at or before before_ms, or None.
+
+    The harness writes run-N.json after the launcher returns, so that file's time bounds the
+    record that produced it.
+    """
+    ok = [e for e in entries if e[1] == 0 and e[0] <= before_ms]
+    return max(ok, key=lambda e: e[0]) if ok else None
+
+
 def main(argv):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("events", nargs="*", type=Path)

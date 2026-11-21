@@ -120,5 +120,48 @@ class UsageTest(unittest.TestCase):
         self.assertEqual(len(usage.select(self.dir, "gadfly-candidate-abc", None)), 2)
 
 
+class JoinTest(unittest.TestCase):
+    """index and pick: which launcher record belongs to a stored run."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.dir = Path(self.tmp.name)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def record(self, name, finished, exit_code=0, cwd=CWD, command="run"):
+        (self.dir / f"{name}.json").write_text(json.dumps(
+            {"id": name, "command": command, "cwd": cwd, "exitCode": exit_code, "finishedAt": finished}))
+
+    def test_index_keys_each_record_by_subject_case_and_sandbox(self):
+        self.record("a", 100)
+        self.record("b", 200, cwd=CWD.replace("sandbox-2", "sandbox-3"))
+        self.record("ask", 300, cwd="/tmp/gadfly-bench-ask-x", command="ask")
+        self.record("other", 400, cwd="/somewhere/else")
+        (self.dir / "half.json").write_text(json.dumps({"cwd": CWD}))
+        idx = usage.index(self.dir)
+        self.assertEqual(set(idx), {("gadfly-candidate-abc", "case-1", 2), ("gadfly-candidate-abc", "case-1", 3)})
+        self.assertEqual(idx[("gadfly-candidate-abc", "case-1", 2)],
+                         [(100, 0, self.dir / "a.events.jsonl")])
+
+    def test_pick_leaves_out_a_killed_run_and_takes_the_retry(self):
+        self.record("killed", 100, exit_code=7)
+        self.record("retry", 200)
+        entries = usage.index(self.dir)[("gadfly-candidate-abc", "case-1", 2)]
+        self.assertEqual(usage.pick(entries, 250)[2].name, "retry.events.jsonl")
+        self.assertIsNone(usage.pick(entries, 150))
+
+    def test_pick_keeps_the_dry_run_only_when_it_is_the_stored_run(self):
+        self.record("dry", 100)
+        self.record("full", 200)
+        entries = usage.index(self.dir)[("gadfly-candidate-abc", "case-1", 2)]
+        self.assertEqual(usage.pick(entries, 150)[2].name, "dry.events.jsonl")
+        self.assertEqual(usage.pick(entries, 200)[2].name, "full.events.jsonl")
+
+    def test_pick_of_nothing_is_none(self):
+        self.assertIsNone(usage.pick([], 100))
+
+
 if __name__ == "__main__":
     unittest.main()
