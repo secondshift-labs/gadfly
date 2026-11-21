@@ -46,6 +46,10 @@ func TestTheBinaryCarriesAGuideForEverySkill(t *testing.T) {
 		t.Errorf("the guides are %q, and the skills are %q", names, folders)
 	}
 	for _, g := range guides {
+		// Pi and Codex keep every skill in one list, so the prefix is what marks a skill as gadfly's.
+		if !strings.HasPrefix(g.Name, "gadfly-") {
+			t.Errorf("%s: a skill's name starts with gadfly-", g.Name)
+		}
 		// The description is one line of a list: a sentence with no full stop, short enough to stay on one line
 		// beside the longest name.
 		if g.Description == "" || len(g.Description) > 90 || strings.HasSuffix(g.Description, ".") {

@@ -2,7 +2,7 @@
 
 ## Overview
 
-This folder holds the one executable that the gadfly-pr-queue skill runs. It has no file extension.
+This folder holds the one executable that the gadfly-pr-queue skill ran before `gadfly queue`. It has no file extension.
 
 - [pr-queue](./pr-queue) is a bash script. It checks its prerequisites, reads the organization scope from `GITHUB_ORGS`, asks GitHub's GraphQL API through `gh` for the open PRs that wait on the viewer's review and for the viewer's own open PRs, and wraps the raw answers in one JSON envelope. It pipes that envelope through the two filters in [lib](./lib/EGM.md), and prints the classified queue as JSON or as markdown.
 
