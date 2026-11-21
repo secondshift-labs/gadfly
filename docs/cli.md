@@ -156,17 +156,19 @@ gadfly update [--check | --plugins]
 
 It takes these steps, and stops at the first that fails:
 
-1. It takes the sweep's lock, and waits for a running sweep for as long as `update.lockWaitSeconds` gives, 60 seconds by default.
+1. It takes the sweep's lock, and waits for a running sweep or another update for as long as `update.lockWaitSeconds` gives, 60 seconds by default. After a wait it looks again: when another update has replaced the binary meanwhile, it installs nothing and says so.
 2. It downloads the release's archive and `checksums.txt` beside the binary, with `gh`.
-3. It makes three checks. The archive matches `checksums.txt`. On macOS, the new binary carries the same Developer ID as the running one. When GitHub lists an attestation for the archive, `gh attestation verify` passes.
+3. It makes three checks. The archive matches `checksums.txt`. On macOS, the new binary carries a valid signature of the Developer ID team that signed the running one, which `codesign --verify` checks. When GitHub lists an attestation for the archive, `gh attestation verify` passes.
 4. It runs the new binary twice, with `--version` and with `update --check`.
 5. It keeps the present binary as `gadfly.previous` in the same folder, and puts the new one in its place.
 6. It runs the binary where it now is. When that fails, it puts the previous binary back, and skips that release from then on.
 7. It starts the new binary, which installs the plugin in each harness.
 
-A release has no attestation while the repository is private. Once a machine has installed a release that had one, it refuses a later release that has none. `update.attestation` set to `required` refuses such a release from the start. A release that `update.version` names is never refused for having none.
+A release has no attestation while the repository is private. Once a machine has installed a release that had one, it installs only a release that has one, and no setting turns that off: a release with none, after releases that had one, is what a release that somebody tampered with looks like. `update.version` can still name a release from before the first one that passed on that machine, so that a machine can go back. `update.attestation` set to `required` asks for an attestation from the start, and a release that `update.version` names is installed all the same. When GitHub cannot be asked, a machine that needs an attestation refuses and says that the question failed.
 
-For the plugin, `update` acts on each harness on `PATH`, or on the ones that `update.harnesses` names. It leaves alone a plugin that was installed from a local folder. Restart running sessions to load a plugin that it installed.
+A running binary that no Developer ID signed asks nothing of the new binary's signer, and `update` says so. Every release for macOS is signed, so this is a binary that was signed again by hand.
+
+For the plugin, `update` acts on each harness on `PATH`, or on the ones that `update.harnesses` names. It holds the sweep's lock while it does, because it removes a harness's marketplace before it adds it again. It leaves alone a plugin that somebody set up by hand: one from a local folder, from another repository, or from the older marketplace `gadfly-bench`. Restart running sessions to load a plugin that it installed.
 
 | Flag | Effect |
 |---|---|
@@ -178,7 +180,7 @@ For the plugin, `update` acts on each harness on `PATH`, or on the ones that `up
 `update` exits:
 
 - `0` when it installed a release, or had nothing newer to install.
-- `1` when it refused, when the sweep held its lock past the wait, or when the plugin was not installed in a harness. The binary stays in that last case.
+- `1` when it refused, when a sweep or another update held the lock past the wait, or when the plugin was not installed in a harness. The binary stays in that last case.
 - `2` for wrong arguments.
 - `3` for a fault, such as a download that failed, or a new binary that failed where it was installed.
 

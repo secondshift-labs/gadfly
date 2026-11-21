@@ -131,7 +131,9 @@ func (e Env) target() (string, error) {
 	switch {
 	case strings.Contains(path, "/mise/installs/"):
 		return "", &Refusal{Msg: "gadfly at " + path + " was installed by mise", Fix: "mise use -g github:secondshift-labs/gadfly@latest"}
-	case strings.Contains(path, "/Cellar/") || strings.Contains(path, "/homebrew/") || strings.Contains(path, "/linuxbrew/"):
+	// Homebrew keeps what it installs in its Cellar, and the path is resolved through the link in its bin
+	// folder. A binary that somebody put into Homebrew's bin folder by hand is not Homebrew's.
+	case strings.Contains(path, "/Cellar/"):
 		return "", &Refusal{Msg: "gadfly at " + path + " was installed by Homebrew", Fix: "brew upgrade gadfly"}
 	}
 	if err := unix.Access(filepath.Dir(path), unix.W_OK); err != nil {
@@ -147,13 +149,44 @@ type Result struct {
 	From, To string
 	// Installed says that the binary was replaced. The new binary has then done the steps that follow.
 	Installed bool
+	// Replaced says that another update replaced the binary while this one waited for the lock. This one
+	// then installed nothing, and the other one did the steps that follow.
+	Replaced bool
+}
+
+// takeLock takes the sweep's lock, and waits for it as long as the setting update.lockWaitSeconds gives. A
+// sweep and an update keep each other out: a sweep that starts agents while the binary or a plugin is being
+// replaced would start them with half of each. again is the command to run once the holder has ended.
+func (e Env) takeLock(ctx context.Context, s *settings.Settings, again string) (*lock.Lock, error) {
+	wait, err := s.Int("update.lockWaitSeconds")
+	if err != nil {
+		return nil, err
+	}
+	every := e.LockEvery
+	if every == 0 {
+		every = time.Second
+	}
+	held, err := lock.Wait(ctx, filepath.Join(settings.BatchStateDir(e.Settings), lock.Name), time.Duration(wait)*time.Second, every, e.Lock)
+	if err == nil {
+		return held, nil
+	}
+	var holder *lock.Held
+	if errors.As(err, &holder) {
+		return nil, &Refusal{Msg: fmt.Sprintf("a sweep or another update (pid %d, started %s) holds the lock, and this one waited %d seconds for it", holder.Pid, holder.StartedAt, wait),
+			Fix: "run `" + again + "` again when that one has ended"}
+	}
+	var busy *lock.Busy
+	if errors.As(err, &busy) {
+		return nil, &Refusal{Msg: busy.Reason, Fix: busy.Fix}
+	}
+	return nil, err
 }
 
 // Install installs the release that this machine should be at, when it differs from the one that runs. The
-// steps, in order: take the sweep's lock, download beside the binary, make the three checks, run the new
-// binary, keep the present one as gadfly.previous, put the new one in its place, run it there, and start it
-// to do the steps that follow. A release whose binary fails in its place is taken out again, and is skipped
-// from then on.
+// steps, in order: take the sweep's lock, look again at what the wait may have changed, download beside the
+// binary, make the three checks, run the new binary, keep the present one as gadfly.previous, put the new one
+// in its place, run it there, and start it to do the steps that follow. A release whose binary fails in its
+// place is taken out again, and is skipped from then on.
 //
 // The error is a *Refusal for what update will not do, an *Exit for a step that printed its own lines, and a
 // fault otherwise.
@@ -177,35 +210,30 @@ func Install(ctx context.Context, e Env) (Result, error) {
 	if err != nil {
 		return result, err
 	}
-	wait, err := s.Int("update.lockWaitSeconds")
-	if err != nil {
-		return result, err
-	}
 	mode, err := s.Text("update.attestation")
 	if err != nil {
 		return result, err
 	}
-
-	// The sweep and an update keep each other out: a sweep that starts agents with a binary that is being
-	// replaced would start them with half of each.
-	every := e.LockEvery
-	if every == 0 {
-		every = time.Second
-	}
-	held, err := lock.Wait(ctx, filepath.Join(settings.BatchStateDir(e.Settings), lock.Name), time.Duration(wait)*time.Second, every, e.Lock)
+	held, err := e.takeLock(ctx, s, "gadfly update")
 	if err != nil {
-		var holder *lock.Held
-		if errors.As(err, &holder) {
-			return result, &Refusal{Msg: fmt.Sprintf("a sweep (pid %d, started %s) holds the lock, and update waited %d seconds for it", holder.Pid, holder.StartedAt, wait),
-				Fix: "run `gadfly update` again when the sweep has ended"}
-		}
-		var busy *lock.Busy
-		if errors.As(err, &busy) {
-			return result, &Refusal{Msg: busy.Reason, Fix: busy.Fix}
-		}
 		return result, err
 	}
 	defer func() { _ = held.Release() }()
+
+	// What was true before the wait may not be true after it. Another update that held the lock has put a
+	// new binary at this path, or has taken one out and recorded its release as one to skip. Going on would
+	// install the same release again, with that release kept as the way back.
+	if e.reports(ctx, target, e.Version) != nil {
+		result.Replaced = true
+		return result, nil
+	}
+	st, err := ReadState(e.Settings)
+	if err != nil {
+		return result, err
+	}
+	if st.bad(due.Tag) {
+		return result, nil
+	}
 
 	version := versionOf(due.Tag)
 	// Beside the binary, so that the rename into place stays inside one file system.
@@ -229,10 +257,6 @@ func Install(ctx context.Context, e Env) (Result, error) {
 		return result, err
 	}
 	if err := sameSigner(ctx, e, fresh, target); err != nil {
-		return result, err
-	}
-	st, err := ReadState(e.Settings)
-	if err != nil {
 		return result, err
 	}
 	if err := attestation(ctx, e, e.gh(), &st, mode, due.Pinned, due.Tag, archive, digest); err != nil {
@@ -275,7 +299,10 @@ func Install(ctx context.Context, e Env) (Result, error) {
 	e.say("installed gadfly %s over %s; the previous binary is %s", version, e.Version, previous)
 
 	// The new binary does the rest, with the new release's text and tag. The lock goes first, because that
-	// binary is another process.
+	// binary is another process, and it takes the lock again for the steps that need it. The hand-over is
+	// this command and nothing else, in every release: an older binary starts a newer one with it, so a
+	// later release MUST keep `update --finish` and MUST NOT need anything more from the process that
+	// starts it.
 	_ = held.Release()
 	status, err := e.Run.Pass(ctx, proc.Cmd{Name: target, Args: []string{"update", "--finish"}})
 	if err != nil {

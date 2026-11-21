@@ -11,6 +11,9 @@ import (
 // update.harnesses names, or into each one on PATH when the setting has no value. It prints one line for each
 // harness, and that running sessions must be restarted. One harness that fails does not stop the others: it
 // is named with the command that failed, and failed counts it.
+//
+// It holds the sweep's lock while it changes a harness. An install removes the plugin's marketplace before
+// it adds it again, and a sweep that started agents in between would start them with no plugin.
 func Plugins(ctx context.Context, e Env) (failed int, err error) {
 	if !isRelease(e.Version) {
 		return 0, &Refusal{Msg: "this gadfly is a build from a clone (" + e.Version + "), and the plugin is installed at a release's tag", Fix: installCommand}
@@ -34,6 +37,11 @@ func Plugins(ctx context.Context, e Env) (failed int, err error) {
 		e.say("no harness to install the plugin into")
 		return 0, nil
 	}
+	held, err := e.takeLock(ctx, s, "gadfly update --plugins")
+	if err != nil {
+		return 0, err
+	}
+	defer func() { _ = held.Release() }()
 	installed := false
 	for _, name := range names {
 		h, _ := harness.Named(name)

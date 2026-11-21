@@ -22,9 +22,10 @@ const Repo = "github.com/secondshift-labs/gadfly"
 type State struct {
 	// Version is the file's own version, which is 1.
 	Version int `json:"version"`
-	// Attested says that this machine has installed a release whose attestation passed. From then on it
-	// refuses a release that has none.
-	Attested bool `json:"attested"`
+	// AttestedFrom is the lowest version whose attestation passed on this machine. It has no text until one
+	// has. From then on the machine refuses a release that has none, except one from before that version
+	// that the pin names.
+	AttestedFrom string `json:"attestedFrom,omitempty"`
 	// BadTags lists each release whose binary failed after it was installed. Later runs skip them.
 	BadTags []string `json:"badTags"`
 	// CheckedAt is when the notice last looked for a newer release, and Latest is the tag that it saw.

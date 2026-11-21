@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/secondshift-labs/gadfly/internal/proc"
 )
@@ -140,6 +141,10 @@ func (c Client) Viewer(ctx context.Context) (string, error) {
 	return answer.Data.Viewer.Login, nil
 }
 
+// downloadLimit is how long a download of a release's files may take. The default limit of a call is for an
+// answer, and an archive over a slow line needs more.
+const downloadLimit = 5 * time.Minute
+
 // ReleaseDownload saves a release's files that match the patterns into dir. An empty tag means the latest
 // release.
 func (c Client) ReleaseDownload(ctx context.Context, repo, tag string, patterns []string, dir string) error {
@@ -151,7 +156,7 @@ func (c Client) ReleaseDownload(ctx context.Context, repo, tag string, patterns 
 	for _, p := range patterns {
 		args = append(args, "--pattern", p)
 	}
-	res, err := c.Run.Capture(ctx, proc.Cmd{Name: "gh", Args: args})
+	res, err := c.Run.Capture(ctx, proc.Cmd{Name: "gh", Args: args, Limit: downloadLimit})
 	if err != nil {
 		return err
 	}
@@ -161,11 +166,41 @@ func (c Client) ReleaseDownload(ctx context.Context, repo, tag string, patterns 
 	return nil
 }
 
+// split takes a repository apart into its host and its owner/name. A repository that names no host has none.
+func split(repo string) (host, path string) {
+	if strings.Count(repo, "/") < 2 {
+		return "", repo
+	}
+	host, path, _ = strings.Cut(repo, "/")
+	return host, path
+}
+
+// canRead reports, as an error, that the login cannot read a repository. GitHub answers "not found" for a
+// private repository that the login cannot see, so a missing release and a missing login look alike without
+// this question.
+func (c Client) canRead(ctx context.Context, repo string) error {
+	host, path := split(repo)
+	args := []string{"api"}
+	if host != "" {
+		args = append(args, "--hostname", host)
+	}
+	args = append(args, "repos/"+path, "--jq", ".full_name")
+	res, err := c.Run.Capture(ctx, proc.Cmd{Name: "gh", Args: args})
+	if err != nil {
+		return err
+	}
+	if res.Status != 0 {
+		return fmt.Errorf("gh cannot read %s, so its releases cannot be seen: check `gh auth status`, and that the account can read the repository: %w", repo, failed("gh api repos/"+path, res))
+	}
+	return nil
+}
+
 // ErrNoRelease reports that the repository has no release, or none with the tag that was asked for.
 var ErrNoRelease = errors.New("no such release")
 
 // Release returns the tag of a release of a repository: the latest one for an empty tag, or the one with that
-// tag. The error wraps ErrNoRelease when there is none.
+// tag. The error wraps ErrNoRelease when there is none. A repository that the login cannot read is another
+// error, which says so.
 func (c Client) Release(ctx context.Context, repo, tag string) (string, error) {
 	args := []string{"release", "view"}
 	if tag != "" {
@@ -178,6 +213,9 @@ func (c Client) Release(ctx context.Context, repo, tag string) (string, error) {
 	}
 	if res.Status != 0 {
 		if strings.Contains(string(res.Stderr), "release not found") {
+			if err := c.canRead(ctx, repo); err != nil {
+				return "", err
+			}
 			return "", fmt.Errorf("%s: %w", repo, ErrNoRelease)
 		}
 		return "", failed("gh release view", res)
@@ -223,10 +261,14 @@ func (c Client) Attested(ctx context.Context, repo, digest string) (bool, error)
 }
 
 // AttestationVerify checks a file against its attestation, with `gh attestation verify`. A file that does not
-// pass is an error.
+// pass is an error. It asks the host that repo names, as Attested does, and not the one that gh would pick.
 func (c Client) AttestationVerify(ctx context.Context, repo, file string) error {
-	_, path, _ := strings.Cut(repo, "/")
-	res, err := c.Run.Capture(ctx, proc.Cmd{Name: "gh", Args: []string{"attestation", "verify", file, "--repo", path}})
+	host, path := split(repo)
+	args := []string{"attestation", "verify", file, "--repo", path}
+	if host != "" {
+		args = append(args, "--hostname", host)
+	}
+	res, err := c.Run.Capture(ctx, proc.Cmd{Name: "gh", Args: args})
 	if err != nil {
 		return err
 	}

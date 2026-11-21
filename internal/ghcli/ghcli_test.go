@@ -206,10 +206,31 @@ func TestRelease(t *testing.T) {
 		t.Errorf("calls = %q, want %q", got, want)
 	}
 
+	// "Not found" is a missing release only when the login can read the repository.
 	d = standin.New(t)
-	d.Add("gh", standin.Answer{Stderr: "release not found\n", Status: 1})
+	d.Add("gh",
+		standin.Answer{When: []string{"release", "view"}, Stderr: "release not found\n", Status: 1},
+		standin.Answer{When: []string{"api"}, Stdout: "acme/tool\n"},
+	)
 	if _, err := client().Release(context.Background(), "github.com/acme/tool", ""); !errors.Is(err, ErrNoRelease) {
 		t.Errorf("err = %v, want ErrNoRelease", err)
+	}
+	want = [][]string{
+		{"release", "view", "--repo", "github.com/acme/tool", "--json", "tagName"},
+		{"api", "--hostname", "github.com", "repos/acme/tool", "--jq", ".full_name"},
+	}
+	if got := d.Calls("gh"); !reflect.DeepEqual(got, want) {
+		t.Errorf("calls = %q, want %q", got, want)
+	}
+	// GitHub says the same for a private repository that the login cannot see, which is not a missing release.
+	d = standin.New(t)
+	d.Add("gh",
+		standin.Answer{When: []string{"release", "view"}, Stderr: "release not found\n", Status: 1},
+		standin.Answer{When: []string{"api"}, Stderr: "gh: Not Found (HTTP 404)\n", Status: 1},
+	)
+	_, err := client().Release(context.Background(), "github.com/acme/tool", "")
+	if err == nil || errors.Is(err, ErrNoRelease) || !strings.Contains(err.Error(), "gh cannot read github.com/acme/tool") || !strings.Contains(err.Error(), "gh auth status") {
+		t.Errorf("err = %v, want one that says that the repository cannot be read", err)
 	}
 	d = standin.New(t)
 	d.Add("gh", standin.Answer{Stderr: "HTTP 401: Bad credentials\n", Status: 1})
@@ -262,7 +283,8 @@ func TestAttestationVerify(t *testing.T) {
 	if err := client().AttestationVerify(context.Background(), "github.com/acme/tool", "/tmp/a.tar.gz"); err != nil {
 		t.Fatal(err)
 	}
-	if got := d.Calls("gh"); !reflect.DeepEqual(got, [][]string{{"attestation", "verify", "/tmp/a.tar.gz", "--repo", "acme/tool"}}) {
+	// The host goes with the call, so that gh does not ask another one that GH_HOST names.
+	if got := d.Calls("gh"); !reflect.DeepEqual(got, [][]string{{"attestation", "verify", "/tmp/a.tar.gz", "--repo", "acme/tool", "--hostname", "github.com"}}) {
 		t.Errorf("calls = %q", got)
 	}
 	d = standin.New(t)
