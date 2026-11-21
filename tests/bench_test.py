@@ -604,7 +604,7 @@ if __name__ == "__main__":
     for case in cases:
         out = bench / "evals/.workspace/variance" / subject / case / "delegated"
         out.mkdir(parents=True, exist_ok=True)
-        (out / "run-1.md").write_text("overlay: none\\n")
+        (out / "run-1.md").write_text(os.environ.get("STUB_COVERAGE", "overlay: none") + "\\n")
 """
 
 
@@ -629,7 +629,7 @@ class TestArmSelection(unittest.TestCase):
     shell = None
 
     def _run(self, seed_settings=None, expect_ok=True, rerun_label=None, args=(), subjects=None,
-             logged_out=(), agents=None, **env):
+             logged_out=(), prepared=True, agents=None, **env):
         tmp = Path(tempfile.mkdtemp())
         self.addCleanup(__import__("shutil").rmtree, tmp)
         self.tmp = tmp
@@ -684,6 +684,10 @@ class TestArmSelection(unittest.TestCase):
             json.dumps({"cases": [{"id": c} for c in cases if c not in large]}))
         (bench / "evals" / "corpus" / "crb-large.json").write_text(
             json.dumps({"cases": [{"id": c} for c in large]}))
+        if prepared:
+            (bench / "evals" / ".workspace" / "crb" / ".git").mkdir(parents=True)
+            for c in cases:
+                (bench / "evals" / "corpus" / "checkouts" / c / ".git").mkdir(parents=True)
         self.bench = bench
         if rerun_label:
             first = bench / "evals" / ".workspace" / "crb-run" / rerun_label / "results"
@@ -691,8 +695,9 @@ class TestArmSelection(unittest.TestCase):
             # The first label covered two cases, so the rerun scores those two.
             (first / "benchmark_data.json").write_text(json.dumps(
                 {"https://example.com/pr/1#cal-com-10600": {}, "https://example.com/pr/2#keycloak-33832-pad": {}}))
-        clean = {k: v for k, v in os.environ.items() if not k.startswith("BENCH_")}
-        clean.update({"BENCH_DIR": str(bench), "XDG_STATE_HOME": str(tmp / "state"),
+        # A run store or launcher exported in the shell would take the stand-in runs.
+        clean = {k: v for k, v in os.environ.items() if not k.startswith(("BENCH_", "GADFLY_BENCH_"))}
+        clean.update({"BENCH_DIR": str(bench), "BENCH_HOST": "1", "XDG_STATE_HOME": str(tmp / "state"),
                       "BASELINE_CONFIG_DIR": str(tmp / "base-cfg"),
                       "CANDIDATE_CONFIG_DIR": str(tmp / "cand-cfg"),
                       "JUDGE_CONFIG_DIR": str(tmp / "judge-cfg"),
@@ -754,6 +759,56 @@ class TestArmSelection(unittest.TestCase):
         self.assertEqual(settings["permissions"]["additionalDirectories"], [str(root)])
         log = [json.loads(line) for line in (self.tmp / "skill.jsonl").read_text().splitlines()]
         self.assertEqual(log[0][log[0].index("--plugin-root") + 1], str(root))
+
+    def test_a_candidate_at_a_rev_loads_from_its_export(self):
+        _, calls = self._run(BENCH_ARMS="candidate", BENCH_CANDIDATE_REV="HEAD")
+        sha = subprocess.run(["git", "-C", str(self.tmp / "gadfly"), "rev-parse", "HEAD"],
+                             capture_output=True, text=True, check=True).stdout.strip()
+        root = str(self.tmp / "state" / "gadfly-bench" / "rev-src" / sha[:12])
+        self.assertEqual({(c["subject"], c["plugin_root"]) for c in calls}, {(f"gadfly-candidate-{sha[:12]}", root)})
+        settings = json.loads((self.tmp / "cand-cfg" / "settings.json").read_text())
+        self.assertEqual(settings["permissions"]["additionalDirectories"], [root])
+        self.assertIn(f"--gadfly-commit {sha}", self.result.stderr)
+        log = [json.loads(line) for line in (self.tmp / "skill.jsonl").read_text().splitlines()]
+        self.assertEqual([call[call.index("--plugin-root") + 1] for call in log], [root])
+
+    def test_a_candidate_rev_that_names_no_commit_is_refused(self):
+        for env in ({"BENCH_CANDIDATE_REV": "no-such-rev"},
+                    {"BENCH_CANDIDATE_REV": "HEAD", "BENCH_ARMS": "baseline"}):
+            with self.subTest(env=env):
+                arms, _ = self._run(expect_ok=False, **env)
+                self.assertEqual(self.result.returncode, 2, self.result.stderr)
+                self.assertIn("BENCH_CANDIDATE_REV", self.result.stderr)
+                self.assertEqual(arms, [])
+
+    def test_the_dry_run_needs_the_overlay_named_in_any_form(self):
+        self._run(args=("--dry-run",), expect_ok=False, BENCH_ARMS="candidate",
+                  STUB_COVERAGE="The overlay is not resolved.")
+        self.assertEqual(self.result.returncode, 0, self.result.stderr)
+        self._run(args=("--dry-run",), expect_ok=False, BENCH_ARMS="candidate", STUB_COVERAGE="No gaps.")
+        self.assertEqual(self.result.returncode, 1, self.result.stderr)
+        self.assertIn("names no overlay", self.result.stderr)
+
+    def test_a_review_run_needs_an_image_or_an_explicit_host_run(self):
+        arms, _ = self._run(expect_ok=False, BENCH_HOST="")
+        self.assertEqual(self.result.returncode, 2, self.result.stderr)
+        self.assertIn("BENCH_HOST=1", self.result.stderr)
+        self.assertEqual(arms, [])
+
+    def test_an_unprepared_copy_stops_before_any_review(self):
+        arms, _ = self._run(expect_ok=False, prepared=False)
+        self.assertEqual(self.result.returncode, 2, self.result.stderr)
+        self.assertIn("mise run bench:prepare", self.result.stderr)
+        self.assertIn("the CRB clone", self.result.stderr)
+        self.assertEqual(arms, [])
+
+    def test_a_cases_file_without_a_final_newline_keeps_its_last_case(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        cases = Path(tmp.name) / "two.txt"
+        cases.write_text("cal-com-10600\ngrafana-79265")
+        _, calls = self._run(BENCH_ARMS="candidate", BENCH_CASES=str(cases))
+        self.assertEqual(sorted({c for call in calls for c in call["cases"]}), ["cal-com-10600", "grafana-79265"])
 
     def test_each_arm_names_its_plugin_folder_to_the_launcher(self):
         _, calls = self._run()
@@ -828,8 +883,9 @@ class TestArmSelection(unittest.TestCase):
                                          "dry_run": {"skill": "other-skill", "overlay_check": 0}})
             registry["baseline"] = "gadfly-baseline-other"
         _, calls = self._run(subjects=point_elsewhere)
+        # The dry run goes to the scratch subject, so it never rewrites a stored baseline run.
         self.assertEqual([c["subject"] for c in calls if "baseline" in c["subject"]],
-                         ["gadfly-baseline-other"] * 3)
+                         ["gadfly-baseline-other-dryrun"] + ["gadfly-baseline-other"] * 2)
         self.assertEqual(self.skill_checks(), ["other-skill", "gadfly:gadfly-review-local"])
 
     def test_the_harness_sees_no_registry_fields(self):
