@@ -13,8 +13,12 @@ run = [
 ]
 
 [tasks.bench]
-description = "Run the CRB regression check (costs real money; read bench/README.md first)"
-run = "bench/run.sh"
+description = "Run the CRB regression check, each agent in a container (costs real quota; read bench/README.md first)"
+run = 'BENCH_IMAGE="gadfly-bench:$(git rev-parse --short=12 HEAD)" bench/run.sh'
+
+[tasks."bench:login"]
+description = "Log in one bench config folder in the agent image: baseline, candidate or judge"
+run = "bench/login.sh"
 
 [tasks."bench:image"]
 description = "Build the bench agent image, tagged gadfly-bench:<commit>"
