@@ -140,8 +140,9 @@ def select(runs_dir: Path, subject: str, case: str | None) -> list[Path]:
 def index(runs_dir: Path) -> dict:
     """Launcher records keyed by (subject, case, run), from each record's sandbox path.
 
-    Each value lists (finished_ms, exit_code, events_path) for every record of that sandbox,
-    including aborted attempts and retries. A record without a finish time is left out.
+    Each value lists (finished_ms, exit_code, events_path, image) for every record of that sandbox,
+    including aborted attempts and retries. image is None for a host run. A record without a
+    finish time is left out.
     """
     out: dict[tuple, list] = defaultdict(list)
     for p in sorted(runs_dir.glob("*.json")):
@@ -160,7 +161,8 @@ def index(runs_dir: Path) -> dict:
         if arm != "delegated" or not sandbox.startswith("sandbox-") or not sandbox[8:].isdigit():
             continue
         out[(subject, case, int(sandbox[8:]))].append(
-            (record["finishedAt"], record.get("exitCode"), p.with_name(p.name[:-5] + ".events.jsonl")))
+            (record["finishedAt"], record.get("exitCode"), p.with_name(p.name[:-5] + ".events.jsonl"),
+             record.get("image")))
     return dict(out)
 
 
