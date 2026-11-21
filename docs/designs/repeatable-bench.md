@@ -162,7 +162,7 @@ Rejected by author: a ratio rewards a cheap run with low F1. Two signed deltas b
 
 ### Future Improvements
 
-*   **Docker isolation (the next design):** run each review in a container that holds only gadfly and a pinned Claude Code version. This blocks reads of host skills, settings and other worktrees, and it pins the version for both arms, so a re-baseline happens only when the image changes. It would replace `bench/config.py`. Erik's coworker has a Docker setup for benchmarking that may serve as a model. Gadfly MUST NOT copy work code from it.
+*   **Docker isolation (the next design):** run each review in a container that holds only gadfly and a pinned Claude Code version. This blocks reads of host skills, settings and other worktrees, and it pins the version for both arms, so a re-baseline happens only when the image changes. `bench/config.py` stays, because each container still needs its arm's `settings.json` written whole (stage A of `docs/specs/2026-11-21-automated-bench-plan.md` on `benchmark`). Erik's coworker has a Docker setup for benchmarking that may serve as a model. Gadfly MUST NOT copy work code from it.
 *   **Stage 3:** about five planted simplicity cases in gadfly, as deltas on public CRB cases, each in its own suite. Plant recall is reported as its own column, and Erik reviews each key before its baseline runs.
 *   **Stage 4:** a plain-Claude comparison arm with a negative dry-run check, judged in its own labels. It starts with a one-case smoke run.
 *   **Judge cost:** a per-label working folder for the judge would let its cost join the row. That needs a harness change.

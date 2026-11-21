@@ -10,21 +10,25 @@ You MUST complete these steps once before running the bench.
 
 **Launcher.** The harness launches each review through the program that `BENCH_LAUNCHER` names, and it stops when the variable is unset. `bench/run.sh` sets it to `bench/launch.py`. The launcher runs `claude -p` with stream-json output, the findings schema as `--json-schema`, and `--permission-prompts none`. It removes the variables that route Claude Code to metered billing, and it refuses to start when a settings file the run could load sets `apiKeyHelper` or one of those variables in `env`. So every review runs on the logged-in Claude Code account. The launcher also stops a run as soon as its init event names a key source other than `none`. That stop is best effort: nothing holds the first model call until the launcher reads the event. One path stays open: settings that an organization's server supplies can set `ANTHROPIC_AUTH_TOKEN`, and the run still reports `apiKeySource: "none"`. No local check can see those settings before the run starts. You MUST NOT run the bench from an account whose organization pushes credentials through server-managed settings. Each run leaves a record and its events in `GADFLY_BENCH_RUNS`, which defaults to `~/.local/state/gadfly-bench/runs/`. `claude` MUST be on `PATH` and logged in.
 
-**Config folders.** The bench creates two isolated config folders — one per arm. The defaults are:
+**Config folders.** The bench uses three isolated config folders, one per role. The defaults are:
 
-- Baseline: `${XDG_STATE_HOME:-~/.local/state}/gadfly-bench/baseline`
-- Candidate: `${XDG_STATE_HOME:-~/.local/state}/gadfly-bench/candidate`
+- Baseline: `${XDG_STATE_HOME:-~/.local/state}/gadfly-bench/baseline` (`BASELINE_CONFIG_DIR`)
+- Candidate: `${XDG_STATE_HOME:-~/.local/state}/gadfly-bench/candidate` (`CANDIDATE_CONFIG_DIR`)
+- Judge: `${XDG_STATE_HOME:-~/.local/state}/gadfly-bench/judge` (`JUDGE_CONFIG_DIR`)
 
 You MUST log in to each folder once with the Claude Code subscription:
 
 ```
 CLAUDE_CONFIG_DIR=~/.local/state/gadfly-bench/baseline claude
 CLAUDE_CONFIG_DIR=~/.local/state/gadfly-bench/candidate claude
+CLAUDE_CONFIG_DIR=~/.local/state/gadfly-bench/judge claude
 ```
 
 Run `/login` in each session. Do not use the default `~/.claude` folder. Do not set `EVAL_ANTHROPIC_API_KEY`; the bench uses the subscription route.
 
-**Plugin install (candidate only).** After logging in to the candidate folder, install the plugin:
+Before each run, `bench/config.py` writes each folder's `settings.json` whole, from the arm's kind, so nothing from an earlier run or another checkout stays in it. It refuses a folder with no login (no `.credentials.json`), and it never deletes the login or the plugin install record. The judge folder's settings name no plugin and no folders.
+
+**Plugin install.** Each folder whose arm loads gadfly as a plugin needs the plugin installed once: the candidate folder, and the baseline folder when the baseline's kind is `plugin-at-rev`. After logging in, install it:
 
 ```
 CLAUDE_CONFIG_DIR=~/.local/state/gadfly-bench/candidate claude
@@ -33,13 +37,24 @@ CLAUDE_CONFIG_DIR=~/.local/state/gadfly-bench/candidate claude
 /plugin install gadfly@gadfly
 ```
 
-Then exit. `run.sh` writes `settings.json` before each run, but the plugin MUST be installed interactively once first so Claude Code recognizes it in headless mode. A candidate folder set up before the marketplace was renamed holds `gadfly@gadfly-bench`. `run.sh` removes that entry, so install `gadfly@gadfly` once in that folder.
+Then exit. For a `plugin-at-rev` baseline, the marketplace path is the exported rev, `${XDG_STATE_HOME:-~/.local/state}/gadfly-bench/rev-src/<sha12>`, which `run.sh` creates on its first run. A failed dry run prints the exact commands for the folder that failed. The plugin MUST be installed interactively once so Claude Code recognizes it in headless mode.
 
-**Judge.** The bench's judge, `crb_judge.py`, runs Claude Opus 4.5 (`claude-opus-4-5-20251101`) on the subscription with `--transport cli`. Each judge call goes through `bench/launch.py ask`, so it gets the launcher's credential checks: the scrub, the settings refusal and the key-source stop. The call runs with no tools, no skills, no MCP servers and no settings files, from an empty folder, in the baseline config folder. A plugin that the environment injects still loads: under Orca, each call loads Orca's `orca-agent-view`. Each run record lists the plugins that the call loaded, in `plugins`. The launcher fails a call that any other model answers, and a refusal stops the whole judge. The judge never falls back to another transport or model, and it takes no API key. `run.sh` pins the model. The judge spends weekly quota, so `run.sh` starts it only when you pass `--judge`. Without it, `run.sh` stops after the export and prints the judge command.
+**Judge.** The bench's judge, `crb_judge.py`, runs Claude Opus 4.5 (`claude-opus-4-5-20251101`) on the subscription with `--transport cli`. Each judge call goes through `bench/launch.py ask`, so it gets the launcher's credential checks: the scrub, the settings refusal and the key-source stop. The call runs with no tools, no skills, no MCP servers and no settings files, from an empty folder, in the judge config folder. A plugin that the environment injects still loads: under Orca, each call loads Orca's `orca-agent-view`. Each run record lists the plugins that the call loaded, in `plugins`. The launcher fails a call that any other model answers, and a refusal stops the whole judge. The judge never falls back to another transport or model, and it takes no API key. `run.sh` pins the model. The judge spends weekly quota, so `run.sh` starts it only when you pass `--judge`. Without it, `run.sh` stops after the export and prints the judge command.
 
 The subscription judge is a new series. The API judge ran at temperature 0 with no thinking. `claude -p` sets neither, and its answers can vary from call to call. Scores from a `-batched-anthropic` folder MUST NOT be compared with scores from a `-batched-cli` folder. A gate re-judges the baseline's stored runs in the same label as the candidate, so both arms are scored by the same judge.
 
-## Dry run
+## The baseline
+
+`bench/subjects.json` is the only place that names the baseline. Its top-level `baseline` field points at one entry, and `run.sh`, `export.py` and `pass_rule.py` read it. Changing the baseline is a one-line edit. Each entry has an install `kind`:
+
+- `skill-folder`: a skill folder inside the run's working folder. The 68c6c35 baseline is one.
+- `plugin-at-rev`: the gadfly plugin at the entry's `rev`. `config.py export-rev` writes `git archive <rev>` once under `rev-src/<sha12>`, and the settings point at that folder.
+- `plugin-from-checkout`: the gadfly plugin from this checkout. The candidate is one.
+
+Each entry also names its dry-run check: the skill name that a run MUST call, and whether its output MUST name an overlay.
+
+The pointer names `gadfly-candidate-d53295ef1d4d`, the stored runs of gadfly 3.3.0, as a `plugin-at-rev` entry. A label judged against another baseline, such as a seed label judged against `gadfly-baseline-68c6c35`, MUST be scored with `pass_rule.py --baseline-id <that id>`.
+
 
 Always run the dry run first. It runs one case per arm and verifies that each arm loaded the correct skill. It fails fast with a named cause if the skill did not load.
 
@@ -81,9 +96,15 @@ The run is resumable: `--skip-complete` is passed to run_variance, so a re-run p
 
 Three environment variables change what one run measures. `run.sh` checks each value before it does anything else, and exits 2 on a bad one.
 
-- `BENCH_ARMS=candidate` skips the baseline arm in the dry run and the full run. The default is `both`. The baseline's runs are keyed by its ID and stored in the variance workspace, so the export still reads them, and `pass_rule.py` scores the candidate against them.
+- `BENCH_ARMS=candidate` skips the baseline arm in the dry run and the full run. The default is `both`. `BENCH_ARMS=baseline` builds a baseline, as below. The baseline's runs are keyed by its ID and stored in the variance workspace, so the export still reads them, and `pass_rule.py` scores the candidate against them.
 - `BENCH_MODEL=vendor/model` runs every run on that model. `run_variance.py` reads it, and its default is `anthropic/claude-opus-5-5`. When it is set, the candidate ID gains `_<vendor>_<model>`, such as `gadfly-candidate-<commit>_anthropic_claude-sonnet-5-5`, so `--skip-complete` never reuses a run of another model. Neither part of a model name can hold `_`, so no two configurations share an ID. It MUST be used with `BENCH_ARMS=candidate`, because the baseline ID names no model.
 - `BENCH_PROMPT=team` adds "Run an in-depth review with multiple agents." to the candidate's prompt and `_team` to its ID. The default is `single`. Lenses run only in a team review, so a lens change needs this variant to show up in the scores.
+
+**Baseline builds.** `BENCH_ARMS=baseline` runs only one baseline subject, from `BENCH_BASELINE_ID` or, by default, the pointer. The subject MUST be in `subjects.json`. Its dry run goes to the scratch subject `<id>-dryrun`, so it never rewrites a stored run. `--skip-complete` then runs only the missing runs, which is how a baseline is extended on more cases. A baseline build refuses `--judge`, `BENCH_MODEL`, `BENCH_RERUN` and `BENCH_PROMPT=team`. It does not judge. It prints the export, judge and score commands that compare the build with the pointer.
+
+```bash
+BENCH_ARMS=baseline BENCH_BASELINE_ID=<id> BENCH_CASES=/tmp/cases-small.txt bench/run.sh
+```
 
 `bench/run.sh --print-candidate-id` checks the variables and prints the ID that a run would use. Pass that ID to `pass_rule.py --candidate-id`.
 
@@ -128,6 +149,12 @@ BENCH_ARMS=candidate BENCH_CASES=/tmp/rerun-cases.txt BENCH_RERUN=<first label> 
 
 Run it from the same commit, with the same `BENCH_MODEL` and `BENCH_PROMPT` as the first run. It skips the dry run, which would redo run 1. The case fails only if runs 4 to 6 miss the finding too, which brings the chance of a false fail down to about 3%. The cost is weaker detection of a partial drop: a finding the baseline always makes and the candidate now makes one time in three gets caught 9% of the time, against 30% without the rerun. A finding the skill can no longer make at all is still caught every time.
 
+## Cost, versions and the ledger row
+
+Beside the verdict, `pass_rule.py` prints, for each arm, precision, recall and findings per run as totals over all runs, the Claude Code versions, and the cost: the total, the mean per run and the SD of per-run totals. Then it prints ΔF1 beside the baseline SD, and Δcost beside both arms' SDs. Cost is Claude Code's list-price estimate (`total_cost_usd`), not a bill. It joins each stored run to the launcher record that made it: the newest exit-0 record for that sandbox that finished before `run-N.json` was written. A run with no such record makes the arm's cost `cost-unknown`, never 0. A run from before the run store opened counts as `predates-run-store`, and its version as `unknown`. Cost and versions never change the verdict or the exit code.
+
+With `--json-out`, `pass_rule.py` writes the ledger row for any verdict. `run.sh` writes it to `results-row.json` in the label folder. A value that is not known is `null` beside a `<field>_reason`, such as `image_id_reason: host-run`.
+
 ## Manual checks (also required by D5)
 
 The automated bench does not cover the PR skill or the repo skill. You MUST also:
@@ -148,6 +175,17 @@ The release gate reads `bench/passes.txt`. After `pass_rule.py` prints PASS and 
 After a rerun, the run label is the first label, and the notes name the rerun label.
 
 The sha is the commit in the candidate ID, in full. The run MUST use the configuration that the release ships: the default `BENCH_MODEL` and `BENCH_PROMPT`, plus a `BENCH_PROMPT=team` run when a lens changed. You MUST NOT add a line for a run that printed FAIL or INCOMPLETE. `docs/releasing.md` describes how the gate matches a line to a release.
+
+## Recording a run
+
+Every judged run MAY go in the ledger, whatever its verdict. On `main`, record the label and commit the two files together:
+
+```bash
+python3 bench/results.py record <label folder>
+git add bench/results.jsonl bench/RESULTS.md
+```
+
+`results.py record` refuses a label that is already recorded, a case that `bench/cases.txt` does not list, and a null without its reason. It never rewrites a past row. `bench/RESULTS.md` is generated, and `mise run check` fails when it is out of date. Recording a run is separate from recording a pass: only `bench/passes.txt` gates a release.
 
 ## Failure causes
 
