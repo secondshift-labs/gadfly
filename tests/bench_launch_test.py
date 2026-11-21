@@ -38,7 +38,9 @@ def events(*items, init=INIT):
 
 class LaunchCase(unittest.TestCase):
     def setUp(self):
-        self.tmp = Path(tempfile.mkdtemp())
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.tmp = Path(tmp.name)
         self.stub = self.tmp / "claude"
         self.stub.write_text(STUB)
         self.stub.chmod(self.stub.stat().st_mode | stat.S_IEXEC)
@@ -425,8 +427,11 @@ class TestSettingsCredentials(LaunchCase):
                             env_extra={"CLAUDE_CONFIG_DIR": str(cfg)})
 
     def test_metered_env_in_project_settings_above_cwd(self):
+        # HOME moves away, so only the walk up from cwd reaches this folder.
+        home = self.tmp / "home"
+        home.mkdir()
         self.assert_refused(self.tmp / ".claude" / "settings.local.json",
-                            {"env": {"ANTHROPIC_API_KEY": "k"}})
+                            {"env": {"ANTHROPIC_API_KEY": "k"}}, env_extra={"HOME": str(home)})
 
     def test_provider_switch_newer_than_the_list(self):
         self.assert_refused(self.tmp / ".claude" / "settings.json",
@@ -461,7 +466,9 @@ class TestSettingsPaths(unittest.TestCase):
 
     def setUp(self):
         self.launch = _load_launch()
-        self.tmp = Path(tempfile.mkdtemp())
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.tmp = Path(tmp.name)
         self.managed = self.tmp / "etc"
         self.env = {"HOME": str(self.tmp / "home")}
 
