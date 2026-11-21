@@ -621,6 +621,8 @@ with open(bench / "judge.jsonl", "a") as log:
 class TestArmSelection(unittest.TestCase):
     """bench/run.sh end to end against a stub run_variance.py: which arms run, and with what."""
 
+    shell = None
+
     def _run(self, seed_settings=None, expect_ok=True, rerun_label=None, args=(), subjects=None,
              logged_out=(), **env):
         tmp = Path(tempfile.mkdtemp())
@@ -679,7 +681,14 @@ class TestArmSelection(unittest.TestCase):
                       "JUDGE_CONFIG_DIR": str(tmp / "judge-cfg"),
                       "STUB_EXPORT_LOG": str(tmp / "export.json"),
                       "STUB_SKILL_LOG": str(tmp / "skill.jsonl")}, **env)
-        result = subprocess.run([str(repo / "bench" / "run.sh"), *args], env=clean,
+        command = [str(repo / "bench" / "run.sh"), *args]
+        if self.shell:
+            command.insert(0, self.shell)
+            # A nested call through the shebang would find this bash too, so no step leaves 3.2.
+            (tmp / "bin").mkdir()
+            (tmp / "bin" / "bash").symlink_to(self.shell)
+            clean["PATH"] = f"{tmp / 'bin'}:{clean['PATH']}"
+        result = subprocess.run(command, env=clean,
                                 capture_output=True, text=True, check=False, timeout=120)
         self.result = result
         if expect_ok:
@@ -943,6 +952,21 @@ class TestArmSelection(unittest.TestCase):
         self.assertIn("BENCH_QUOTA_STOP=0.85", err)
         self.assertEqual((self.bench / "launcher-signals").read_text(), "TERM\n")
         self.assertNotIn("EXPORT", err)
+
+
+def _bash_major(path):
+    try:
+        out = subprocess.run([path, "-c", "echo ${BASH_VERSINFO[0]}"], capture_output=True, text=True, timeout=30)
+    except OSError:
+        return None
+    return int(out.stdout.strip()) if out.returncode == 0 and out.stdout.strip().isdigit() else None
+
+
+@unittest.skipUnless(_bash_major("/bin/bash") == 3, "needs the bash 3.2 that macOS ships at /bin/bash")
+class TestArmSelectionOnBash32(TestArmSelection):
+    """The same end-to-end runs under the bash 3.2 that macOS ships."""
+
+    shell = "/bin/bash"
 
 
 class TestJudgeErrors(unittest.TestCase):

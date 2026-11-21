@@ -548,7 +548,10 @@ if [ "${DRY_RUN}" = "1" ]; then
     fi
 
     start_quota_watch
-    declare -A ARM_START ARM_END
+    # Parallel arrays, not an associative one, because macOS ships bash 3.2.
+    DRY_SUBJECTS=()
+    DRY_STARTS=()
+    DRY_ENDS=()
     DRY_ARMS=("${CANDIDATE_ID}:${CANDIDATE_CONFIG_DIR}")
     [[ "${BENCH_ARMS}" == "both" ]] && DRY_ARMS=("${BASELINE_ID}:${BASELINE_CONFIG_DIR}" "${DRY_ARMS[@]}")
     [[ "${BENCH_ARMS}" == "baseline" ]] && DRY_ARMS=("${BASELINE_ID}-dryrun:${BASELINE_CONFIG_DIR}")
@@ -557,7 +560,7 @@ if [ "${DRY_RUN}" = "1" ]; then
         cfgdir="${arm_info##*:}"
         quota_stopped && report_quota_stop 1 "${DRY_CASE}"
         echo "--- dry run: ${subj} ---" >&2
-        ARM_START[${subj}]="$(date +%s)"
+        arm_start="$(date +%s)"
         if ! CLAUDE_CONFIG_DIR="${cfgdir}" python3 "${HARNESS}/run_variance.py" \
                 --subjects "${SUBJECTS_TMP}" \
                 --subject "${subj}" \
@@ -568,8 +571,23 @@ if [ "${DRY_RUN}" = "1" ]; then
             echo "run.sh: DRY RUN FAIL: run_variance.py failed for ${subj}" >&2
             exit 1
         fi
-        ARM_END[${subj}]="$(date +%s)"
+        DRY_SUBJECTS+=("${subj}")
+        DRY_STARTS+=("${arm_start}")
+        DRY_ENDS+=("$(date +%s)")
     done
+
+    # arm_window SUBJECT: print the start and end time of that subject's dry run.
+    arm_window() {
+        local i
+        for i in "${!DRY_SUBJECTS[@]}"; do
+            if [ "${DRY_SUBJECTS[$i]}" = "$1" ]; then
+                echo "${DRY_STARTS[$i]} ${DRY_ENDS[$i]}"
+                return 0
+            fi
+        done
+        echo "run.sh: no dry-run window for $1" >&2
+        return 1
+    }
 
     verify_dry_run() {
         local subject_id="$1"
@@ -586,11 +604,15 @@ if [ "${DRY_RUN}" = "1" ]; then
 
         # Evidence no prompt contains: a Skill tool_use in this arm's launcher runs, or for a
         # slash-command prompt, which makes no Skill call, a tool call under the plugin root.
-        local root_args=()
+        local root_args=() window since ended
         [ -n "${plugin_root}" ] && root_args=(--plugin-root "${plugin_root}")
-        if ! python3 "${SCRIPT_DIR}/skill_call.py" --runs-dir "${GADFLY_BENCH_RUNS}" --since "${ARM_START[${subject_id}]}" \
-                --until "$(( ${ARM_END[${subject_id}]} + 5 ))" --skill "${expected_skill_marker}" \
-                "${root_args[@]}" >/dev/null; then
+        window="$(arm_window "${subject_id}")" || return 1
+        since="${window% *}"
+        ended="${window#* }"
+        # bash 3.2 treats an empty array as unset under set -u, so it expands only when it has items.
+        if ! python3 "${SCRIPT_DIR}/skill_call.py" --runs-dir "${GADFLY_BENCH_RUNS}" --since "${since}" \
+                --until "$(( ended + 5 ))" --skill "${expected_skill_marker}" \
+                ${root_args[@]+"${root_args[@]}"} >/dev/null; then
             # Check whether the run used the default config dir
             local run_json="${run_md%.md}.json"
             local run_config
@@ -656,7 +678,8 @@ else
     echo "Running dry run before full sweep..." >&2
     # A dry run stopped at the quota names this full run as the command to resume.
     dry_rc=0
-    _BENCH_RESUME="$(resume_command)" "${BASH_SOURCE[0]}" --dry-run || dry_rc=$?
+    # The same bash runs the dry run, so a run started under bash 3.2 never switches shells.
+    _BENCH_RESUME="$(resume_command)" "${BASH}" "${BASH_SOURCE[0]}" --dry-run || dry_rc=$?
     if (( dry_rc == 3 )); then
         exit 3
     elif (( dry_rc != 0 )); then
