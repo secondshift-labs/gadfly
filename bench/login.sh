@@ -23,6 +23,11 @@ case "${ROLE}" in
     judge) CONFIG_DIR="${JUDGE_CONFIG_DIR:-${STATE_ROOT}/judge}" ;;
     *) echo "usage: bench/login.sh baseline|candidate|judge" >&2; exit 2 ;;
 esac
+# Docker Desktop maps bind-mount ownership. A Linux host does not, so its user MUST share the image's uid.
+if [[ "$(uname -s)" == "Linux" && "$(id -u)" != "1000" ]]; then
+    echo "login.sh: the host user is uid $(id -u), but the image runs as uid 1000; run it as a uid-1000 user" >&2
+    exit 2
+fi
 if ! "${DOCKER}" image inspect "${IMAGE}" >/dev/null 2>&1; then
     echo "login.sh: no image ${IMAGE}; build it first with: mise run bench:image" >&2
     exit 2

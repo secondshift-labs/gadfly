@@ -65,6 +65,8 @@ The pointer names `gadfly-candidate-d53295ef1d4d`, the stored runs of gadfly 3.3
 
 `bench/launch.py` mounts each folder at its host path: the working folder read-write, the arm's plugin folder read-only, and the config folder read-write. The container gets `CLAUDE_CONFIG_DIR` and no other host variable. The credential checks run on the host before the container starts, and they also read the managed settings in the image. A timeout, a signal or a credential stop runs `docker kill` on the container. The ledger row records the image ID.
 
+The image runs as uid 1000. Docker Desktop on macOS maps bind-mount ownership, but a Linux host does not, so on Linux the bench MUST run as a uid-1000 user. `launch.py` and `login.sh` refuse any other uid there.
+
 Whether a headless run sees a plugin installed by command, and whether it reads the plugin from the checkout or from the copy that `claude plugin install` writes under `plugins/cache/`, is not yet tested. The first container dry run answers it.
 
 ## Dry run

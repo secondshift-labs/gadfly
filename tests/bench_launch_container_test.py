@@ -307,6 +307,39 @@ class TestContainerStop(ContainerCase):
         self.assertEqual(list(self.state.iterdir()), [])
 
 
+def _load_launch():
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("launch_under_test", LAUNCH)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+class TestKillFallback(unittest.TestCase):
+    def test_a_hung_docker_client_still_lets_the_review_stop(self):
+        launch = _load_launch()
+        proc = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"], start_new_session=True)
+        self.addCleanup(proc.kill)
+
+        def hang(*_args, **_kwargs):
+            raise subprocess.TimeoutExpired("docker", 60)
+        import contextlib, io
+        from unittest import mock
+        err = io.StringIO()
+        with mock.patch.object(launch.subprocess, "run", hang), contextlib.redirect_stderr(err):
+            launch.kill(proc, "gadfly-bench-x")
+        self.assertEqual(proc.wait(timeout=10), -signal.SIGKILL)
+        self.assertIn("could not stop container gadfly-bench-x", err.getvalue())
+
+
+class TestHostUser(unittest.TestCase):
+    def test_a_linux_host_needs_the_image_uid(self):
+        launch = _load_launch()
+        self.assertIsNone(launch.uid_problem("linux", 1000))
+        self.assertIsNone(launch.uid_problem("darwin", 501))
+        self.assertIn("uid 1001", launch.uid_problem("linux", 1001))
+
+
 class TestContainerAsk(ContainerCase):
     def test_a_judge_call_mounts_its_scratch_folder_and_config_only(self):
         prompt = self.tmp / "prompt.txt"
