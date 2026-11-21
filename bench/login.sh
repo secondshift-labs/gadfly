@@ -7,7 +7,8 @@
 # bench container reads them.
 #
 # Environment: BENCH_IMAGE (default gadfly-bench:<commit>), and BASELINE_CONFIG_DIR,
-# CANDIDATE_CONFIG_DIR and JUDGE_CONFIG_DIR as for bench/run.sh.
+# CANDIDATE_CONFIG_DIR, JUDGE_CONFIG_DIR, BENCH_BASELINE_ID and BENCH_CANDIDATE_REV as for
+# bench/run.sh. The plugin MUST come from the rev the run mounts.
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -43,12 +44,22 @@ fi
 # The folder that the role's arm loads gadfly from, or nothing for an arm without the plugin.
 PLUGIN_ROOT=""
 case "${ROLE}" in
-    candidate) PLUGIN_ROOT="${GADFLY_DIR}" ;;
+    candidate)
+        PLUGIN_ROOT="${GADFLY_DIR}"
+        if [[ -n "${BENCH_CANDIDATE_REV:-}" ]]; then
+            PLUGIN_ROOT="$(python3 "${SCRIPT_DIR}/config.py" export-rev --rev "${BENCH_CANDIDATE_REV}" \
+                --gadfly-dir "${GADFLY_DIR}" --out-root "${STATE_ROOT}/rev-src")"
+        fi
+        ;;
     baseline)
-        pointer="$(python3 - "${SCRIPT_DIR}/subjects.json" <<'PYEOF'
+        pointer="$(python3 - "${SCRIPT_DIR}/subjects.json" "${BENCH_BASELINE_ID:-}" <<'PYEOF'
 import json, sys
 data = json.load(open(sys.argv[1]))
-entry = next(s for s in data["subjects"] if s["id"] == data["baseline"])
+want = sys.argv[2] or data["baseline"]
+entry = next((s for s in data["subjects"] if s["id"] == want), None)
+if entry is None:
+    print(f"login.sh: BENCH_BASELINE_ID {want!r} names no entry in subjects.json", file=sys.stderr)
+    sys.exit(2)
 print(entry["kind"], entry.get("rev") or "-")
 PYEOF
 )"
