@@ -652,10 +652,23 @@ with open(bench / "judge.jsonl", "a") as log:
 class TestArmSelection(unittest.TestCase):
     """bench/run.sh end to end against a stub run_variance.py: which arms run, and with what."""
 
-    def _run(self, seed_settings=None, expect_ok=True, rerun_label=None, args=(), **env):
+    AGENTS = {"reviewer": "# reviewer\n", "verifier": "# verifier\n", "codebase-reviewer": "# codebase\n"}
+
+    def _run(self, seed_settings=None, expect_ok=True, rerun_label=None, args=(), agents=None, **env):
         tmp = Path(tempfile.mkdtemp())
         self.addCleanup(__import__("shutil").rmtree, tmp)
         self.tmp = tmp
+        agents_repo = tmp / "agents-repo"
+        (agents_repo / "agents").mkdir(parents=True)
+        for name, text in (self.AGENTS if agents is None else agents).items():
+            (agents_repo / "agents" / f"{name}.md").write_text(text)
+        agit = ["git", "-C", str(agents_repo), "-c", "user.name=t", "-c", "user.email=t@t",
+                "-c", "core.hooksPath=/dev/null"]
+        subprocess.run(["git", "init", "-q", str(agents_repo)], check=True)
+        subprocess.run(agit + ["add", "-A"], check=True)
+        subprocess.run(agit + ["commit", "-q", "-m", "agents"], check=True)
+        agents_rev = subprocess.run(agit + ["rev-parse", "HEAD"], check=True,
+                                    capture_output=True, text=True).stdout.strip()
         if seed_settings is not None:
             (tmp / "cand-cfg").mkdir()
             (tmp / "cand-cfg" / "settings.json").write_text(json.dumps(seed_settings))
@@ -693,6 +706,7 @@ class TestArmSelection(unittest.TestCase):
         clean.update({"BENCH_DIR": str(bench), "XDG_STATE_HOME": str(tmp / "state"),
                       "BASELINE_CONFIG_DIR": str(tmp / "base-cfg"),
                       "CANDIDATE_CONFIG_DIR": str(tmp / "cand-cfg"),
+                      "BASELINE_AGENTS_REPO": str(agents_repo), "BASELINE_AGENTS_REV": agents_rev,
                       "STUB_EXPORT_LOG": str(tmp / "export.json")}, **env)
         result = subprocess.run([str(repo / "bench" / "run.sh"), *args], env=clean,
                                 capture_output=True, text=True, check=False, timeout=120)
@@ -720,6 +734,29 @@ class TestArmSelection(unittest.TestCase):
         arms, _ = self._run()
         self.assertEqual(arms, [("baseline", "1"), ("candidate", "1")]
                          + [("baseline", "3")] * 2 + [("candidate", "3")] * 2)
+
+    def test_baseline_agents_are_copied_into_the_baseline_config(self):
+        self._run()
+        for name, text in self.AGENTS.items():
+            self.assertEqual((self.tmp / "base-cfg" / "agents" / f"{name}.md").read_text(), text)
+
+    def test_a_missing_baseline_agents_repo_stops_the_run(self):
+        arms, _ = self._run(expect_ok=False, BASELINE_AGENTS_REPO="/nonexistent/agents-repo")
+        self.assertEqual(self.result.returncode, 2, self.result.stderr)
+        self.assertIn("cannot read", self.result.stderr)
+        self.assertIn("BASELINE_AGENTS_REPO", self.result.stderr)
+        self.assertEqual(arms, [])
+
+    def test_an_empty_baseline_agent_stops_the_run(self):
+        arms, _ = self._run(expect_ok=False, agents={**self.AGENTS, "verifier": ""})
+        self.assertEqual(self.result.returncode, 2, self.result.stderr)
+        self.assertIn("agents/verifier.md", self.result.stderr)
+        self.assertEqual(arms, [])
+        self.assertFalse((self.tmp / "base-cfg" / "agents" / "verifier.md").exists())
+
+    def test_a_candidate_only_run_needs_no_baseline_agents(self):
+        self._run(BENCH_ARMS="candidate", BASELINE_AGENTS_REPO="/nonexistent/agents-repo")
+        self.assertEqual(list((self.tmp / "base-cfg" / "agents").iterdir()), [])
 
     def test_candidate_only_skips_the_baseline(self):
         arms, calls = self._run(BENCH_ARMS="candidate", BENCH_MODEL="anthropic/claude-sonnet-5-5",
@@ -832,6 +869,8 @@ class TestArmSelection(unittest.TestCase):
         self.assertIn("runs missing:", err)
         self.assertIn("BENCH_ARMS=candidate", err)
         self.assertIn("BENCH_QUOTA_STOP=0.85", err)
+        self.assertIn("BASELINE_AGENTS_REPO=", err)
+        self.assertIn("BASELINE_AGENTS_REV=", err)
         self.assertEqual((self.bench / "launcher-signals").read_text(), "TERM\n")
         self.assertNotIn("EXPORT", err)
 

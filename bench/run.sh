@@ -20,6 +20,9 @@
 #                         (default: ${XDG_STATE_HOME:-~/.local/state}/gadfly-bench/candidate)
 #   BENCH_DIR             path to bench copy
 #                         (default: ~/.local/share/gadfly-bench/bench)
+#   BASELINE_AGENTS_REPO  git repository that holds the baseline's agents
+#                         (default: ~/.dotagents)
+#   BASELINE_AGENTS_REV   the commit in it to copy them from (default: 68c6c35)
 #   BENCH_WORKERS         runs in parallel within an arm (default: 2). More
 #                         workers cost no more quota, only reach a usage cap sooner.
 #   BENCH_MODEL           model for every run, as vendor/model (read by
@@ -214,16 +217,26 @@ done
 mkdir -p "${BASELINE_CONFIG_DIR}/agents"
 mkdir -p "${CANDIDATE_CONFIG_DIR}"
 
-# Copy the three dotclaude reviewer agents at 68c6c35 into the baseline config.
 # TODO(verify): confirm which three agents gadfly-review-local needs at this
 # commit. reviewer.md is required. verifier.md and codebase-reviewer.md are
 # included as the most likely other two; remove any that cause preflight errors.
-for agent in reviewer verifier codebase-reviewer; do
-    git -C "${HOME}/.dotclaude" show "68c6c35:agents/${agent}.md" \
-        > "${BASELINE_CONFIG_DIR}/agents/${agent}.md" 2>/dev/null || {
-        echo "run.sh: WARNING: could not read 68c6c35:agents/${agent}.md from ~/.dotclaude" >&2
-    }
-done
+BASELINE_AGENTS_REPO="${BASELINE_AGENTS_REPO:-${HOME}/.dotagents}"
+BASELINE_AGENTS_REV="${BASELINE_AGENTS_REV:-68c6c35}"
+# A candidate-only run never loads these agents.
+if [[ "${BENCH_ARMS}" == "both" ]]; then
+    for agent in reviewer verifier codebase-reviewer; do
+        dest="${BASELINE_CONFIG_DIR}/agents/${agent}.md"
+        # A failed or empty copy stops the run. Otherwise the baseline arm runs without its agents.
+        if ! git -C "${BASELINE_AGENTS_REPO}" show "${BASELINE_AGENTS_REV}:agents/${agent}.md" > "${dest}.tmp" \
+            || [[ ! -s "${dest}.tmp" ]]; then
+            rm -f "${dest}.tmp"
+            echo "run.sh: cannot read ${BASELINE_AGENTS_REV}:agents/${agent}.md from ${BASELINE_AGENTS_REPO}, or it is empty." >&2
+            echo "  Set BASELINE_AGENTS_REPO to a clone that holds commit ${BASELINE_AGENTS_REV}." >&2
+            exit 2
+        fi
+        mv "${dest}.tmp" "${dest}"
+    done
+fi
 
 # ---------------------------------------------------------------------------
 # Write candidate settings.json (merge into existing if present)
@@ -427,7 +440,7 @@ resume_command() {
     fi
     local parts=() v
     for v in BENCH_DIR BENCH_ARMS BENCH_MODEL BENCH_PROMPT BENCH_WORKERS BENCH_QUOTA_STOP BENCH_RERUN \
-             BASELINE_CONFIG_DIR CANDIDATE_CONFIG_DIR; do
+             BASELINE_CONFIG_DIR CANDIDATE_CONFIG_DIR BASELINE_AGENTS_REPO BASELINE_AGENTS_REV; do
         [[ -n "${!v:-}" ]] && parts+=("${v}=$(printf '%q' "${!v}")")
     done
     [[ -n "${BENCH_CASES:-}" ]] && parts+=("BENCH_CASES=$(printf '%q' "${CASES_FILE}")")
