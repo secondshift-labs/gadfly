@@ -68,6 +68,9 @@ type Env struct {
 	PluginVersion string
 	// Settings is what the settings read from the process.
 	Settings settings.Env
+	// Target is the skill, or the bot, that the run is for. It is empty for a run of every row. A row whose
+	// answer depends on who asks reads it.
+	Target string
 }
 
 // Check is one row of the checks table.
@@ -103,9 +106,9 @@ var Checks = []Check{
 		Probe: runs("git", "install git", "--version")},
 	{ID: "python3", Summary: "python3 runs", Needs: []string{Local, PR, Repo},
 		Probe: runs("python3", "install Python 3", "--version")},
-	{ID: "jq", Summary: "jq runs", Needs: []string{Local, PR, Repo, Batch, Queue},
+	{ID: "jq", Summary: "jq runs", Needs: []string{Local, PR, Repo, Batch},
 		Probe: runs("jq", "install jq", "--version")},
-	{ID: "bash", Summary: "bash runs", Needs: []string{Batch, Queue},
+	{ID: "bash", Summary: "bash runs", Needs: []string{Batch},
 		Probe: runs("bash", "install bash", "--version")},
 	{ID: "gh", Summary: "the GitHub CLI runs", Needs: ghSkills,
 		Probe: runs("gh", "install the GitHub CLI from https://cli.github.com", "--version")},
@@ -113,7 +116,7 @@ var Checks = []Check{
 		Probe: probeLogin},
 	{ID: "loupe", Summary: "loupe is " + loupe.MinVersion + " or later", Needs: []string{PR, Batch},
 		Probe: probeLoupe},
-	{ID: "node", Summary: "node runs", Needs: []string{Batch, Queue},
+	{ID: "node", Summary: "node runs", Needs: []string{Batch},
 		Probe: runs("node", "install Node", "--version")},
 	{ID: "zsh", Summary: "zsh runs", Needs: []string{Batch},
 		Probe: runs("zsh", "install zsh", "--version")},
@@ -133,6 +136,8 @@ var Checks = []Check{
 		Probe: probePluginVersion},
 	{ID: "settings", Summary: "the settings can be read and every key is known", Needs: Targets,
 		Probe: probeSettings},
+	{ID: "orgs", Summary: "the queue has organizations to search", Needs: []string{Batch, Queue, Bot}, After: "settings",
+		Probe: probeOrgs},
 	{ID: "sweep-lock", Summary: "the folder of the sweep's lock can be written", Needs: []string{Batch},
 		Probe: probeSweepLock},
 }
@@ -285,6 +290,28 @@ func probePluginVersion(ctx context.Context, env Env) (Result, error) {
 		return Result{Outcome: Gap, Error: "no harness on PATH has the gadfly plugin", Fix: fix}, nil
 	}
 	return Result{Outcome: OK, Detail: strings.Join(at, ", ")}, nil
+}
+
+// probeOrgs looks for the organizations that the queue searches. The list is the boundary of the search and
+// has no default, so the queue skill and the bot cannot work without it. The batch skill needs it only for a
+// sweep, which reads the queue, so for that skill a missing list is a note.
+func probeOrgs(_ context.Context, env Env) (Result, error) {
+	s, err := settings.Load(env.Settings)
+	if err != nil {
+		return Result{}, &Fault{Msg: err.Error()}
+	}
+	orgs, _, err := s.List("orgs")
+	if err != nil {
+		return Result{}, &Fault{Msg: err.Error()}
+	}
+	if len(orgs) > 0 {
+		return Result{Outcome: OK, Detail: strings.Join(orgs, ", ")}, nil
+	}
+	if env.Target == Batch {
+		return Result{Outcome: Note, Detail: "none set, and a sweep needs them to read the queue"}, nil
+	}
+	return Result{Outcome: Gap, Error: "the setting orgs has no value, so the queue has no organization to search",
+		Fix: "gadfly settings set orgs <org>..."}, nil
 }
 
 // probeSweepLock looks at the folder that holds the sweep's lock, which a sweep and an update each take. A

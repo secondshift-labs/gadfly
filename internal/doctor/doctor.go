@@ -37,6 +37,7 @@ func run(ctx context.Context, w io.Writer, env Env, target string, checks []Chec
 		width = max(width, len(c.ID))
 	}
 	gaps := 0
+	env.Target = target
 	// held names each row that had a gap or was skipped, so that a row that depends on it is skipped too.
 	held := map[string]bool{}
 	for _, c := range checks {
