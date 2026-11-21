@@ -1,0 +1,223 @@
+#!/usr/bin/env bash
+#
+# pr-queue — the two pull-request questions you ask every morning, answered from
+# batched GitHub GraphQL calls plus deterministic rules.
+#
+#   1. Which org PRs are waiting on MY review — and did anything actually change
+#      since the last time I looked at each one?
+#   2. Which of MY open PRs need something from me right now?
+#
+# Everything printed here is a fact read from the API and classified by
+# scripts/lib/classify.js. This wrapper never reads a diff and never judges a
+# change; that is the caller's job, and only on the entries where the classifier
+# sets `needs_model_pass`.
+#
+# Scope comes from $GITHUB_ORGS — a space-separated list of org logins. It has
+# no default, so an unset variable dies and names the fix. The list is never
+# DERIVED: `gh api user/orgs` would pull in personal orgs a work sweep has no
+# business reading.
+#
+# Usage:
+#   pr-queue reviews     # PRs awaiting your review, bucketed (JSON)
+#   pr-queue mine        # your own open PRs, with attention signals (JSON)
+#   pr-queue all         # both, in one JSON object
+#   pr-queue report [reviews|mine|all]   # the same queue as markdown to print
+#   pr-queue preflight   # check gh auth, node, jq and the org scope
+#
+# Prereqs: gh (authenticated, scopes read:org + repo), node, jq.
+#   export GITHUB_ORGS='some-org another-org'   # required; there is no default
+#
+# Output is JSON on stdout for reviews/mine/all; the contract is documented in
+# references/maintainer-notes.md. `report` renders that same JSON as the markdown block the caller
+# prints verbatim — the layout is owned by lib/report.js and gated by its test,
+# never re-derived by the caller.
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+CLASSIFY="$SCRIPT_DIR/lib/classify.js"
+REPORT="$SCRIPT_DIR/lib/report.js"
+
+die() { echo "pr-queue: $*" >&2; exit 1; }
+
+require_env() {
+  command -v gh   >/dev/null 2>&1 || die "gh not found — install the GitHub CLI"
+  command -v node >/dev/null 2>&1 || die "node not found — needed to classify the queue"
+  command -v jq   >/dev/null 2>&1 || die "jq not found"
+  gh auth status >/dev/null 2>&1 \
+    || die "gh is not authenticated — run 'gh auth login' (needs the read:org and repo scopes)"
+  parse_orgs
+  [[ -f "$CLASSIFY" ]] || die "missing classifier at $CLASSIFY"
+  [[ -f "$REPORT" ]]   || die "missing formatter at $REPORT"
+}
+
+# @me in a search query is resolved server-side and never comes back in the
+# response, so the classifier needs the login resolved separately.
+viewer_login() { gh api graphql -f query='{viewer{login}}' --jq '.data.viewer.login'; }
+
+# The org list is a SCOPE BOUNDARY, not a convenience filter, so a value that
+# does not yield a usable org login MUST die rather than widen the query.
+# Non-emptiness is not that check: GITHUB_ORGS='   ' splits to nothing, and a
+# search with no org: qualifier returns unrelated personal-repo PRs — verified.
+# gadfly names no organization, so there is no default: an unset or empty
+# GITHUB_ORGS dies too. The pure classifier still refuses an empty boundary, so
+# nothing downstream inherits an assumption from here.
+
+ORGS=()
+ORGS_SOURCE=''
+parse_orgs() {
+  [[ -n "${GITHUB_ORGS:-}" ]] \
+    || die "\$GITHUB_ORGS is not set — export a space-separated list of the org logins to search, such as GITHUB_ORGS='my-org my-other-org'"
+  ORGS_SOURCE='the GITHUB_ORGS env var'
+  # Word-splitting is the point; globbing is not — an unquoted `*` would expand
+  # against the filesystem before validation could reject it.
+  set -f
+  # shellcheck disable=SC2206
+  ORGS=($GITHUB_ORGS)
+  set +f
+  (( ${#ORGS[@]} )) \
+    || die "\$GITHUB_ORGS is set but yields no org login — give a space-separated list of org logins"
+  local org
+  for org in "${ORGS[@]}"; do
+    [[ "$org" =~ ^[A-Za-z0-9][A-Za-z0-9-]*$ ]] \
+      || die "invalid org login '$org' in \$GITHUB_ORGS — expected letters, digits and dashes only"
+  done
+}
+
+org_qualifiers() {
+  local org out=""
+  for org in "${ORGS[@]}"; do out+=" org:$org"; done
+  printf '%s' "$out"
+}
+
+# Two filters, not one. Nobody asks you to review a draft, but your OWN stale
+# red draft is exactly what needs a nudge, and a single draft:false filter
+# hides it.
+REVIEW_FILTER='is:pr state:open archived:false draft:false -author:app/dependabot'
+MINE_FILTER='is:pr state:open archived:false -author:app/dependabot'
+
+read -r -d '' FRAGMENT <<'GQL' || true
+fragment D on PullRequest {
+  number title url createdAt updatedAt additions deletions changedFiles
+  reviewDecision mergeable isDraft
+  repository { nameWithOwner }
+  author { login }
+  commits(last: 100) { nodes { commit {
+    oid committedDate messageHeadline
+    parents { totalCount }
+    authors(first: 1) { nodes { user { login } name } }
+    statusCheckRollup { state }
+  } } }
+  reviews(last: 100) { nodes { author { login } state submittedAt } }
+  reviewRequests(first: 20) { nodes { requestedReviewer {
+    __typename ... on User { login } ... on Team { slug } } } }
+  reviewThreads(last: 100) { nodes { isResolved } }
+  timelineItems(last: 100, itemTypes: [REVIEW_REQUESTED_EVENT]) {
+    nodes { ... on ReviewRequestedEvent { createdAt requestedReviewer {
+      __typename ... on User { login } ... on Team { slug } } } }
+  }
+}
+GQL
+
+# stdout: one "owner/name#number" per line.
+#
+# The node cap is 100 and there is no cursor loop yet, so issueCount is selected
+# to make truncation die naming the count rather than report a partial queue as
+# a complete one.
+# shellcheck disable=SC2016  # $q is a GraphQL variable and MUST NOT be expanded by the shell
+search_prs() {
+  local body count
+  body="$(gh api graphql \
+    -f query='query($q: String!) { search(query: $q, type: ISSUE, first: 100) { issueCount nodes { ... on PullRequest { number repository { nameWithOwner } } } } }' \
+    -f q="$1")"
+  count="$(printf '%s' "$body" | jq -r '.data.search.issueCount')"
+  if [[ "$count" -gt 100 ]]; then
+    die "search returned $count results and this script reads only the first 100 — narrow \$GITHUB_ORGS or add pagination before trusting the queue"
+  fi
+  printf '%s' "$body" | jq -r '.data.search.nodes[] | "\(.repository.nameWithOwner)#\(.number)"'
+}
+
+# stdin: "owner/name#number" lines. stdout: one JSON array of PR objects.
+#
+# This MUST stay batched — one aliased document per chunk. Looping `gh api
+# graphql` once per PR blew a two-minute timeout with zero output on a 23-PR
+# queue.
+fetch_details() {
+  local keys=() key doc repo num i start total out=()
+  while IFS= read -r key; do [[ -n "$key" ]] && keys+=("$key"); done
+  total=${#keys[@]}
+  (( total )) || { echo '[]'; return; }
+
+  start=0
+  while (( start < total )); do
+    doc='query {'
+    i=0
+    while (( i < 25 && start + i < total )); do
+      key="${keys[start + i]}"
+      repo="${key%#*}"; num="${key##*#}"
+      doc+=$'\n'"  p$i: repository(owner: \"${repo%%/*}\", name: \"${repo##*/}\") { pullRequest(number: $num) { ...D } }"
+      i=$((i + 1))
+    done
+    doc+=$'\n}\n'"$FRAGMENT"
+    out+=("$(gh api graphql -f query="$doc" --jq '[.data[] | .pullRequest | select(. != null)]')")
+    start=$((start + i))
+  done
+  printf '%s\n' "${out[@]}" | jq -s 'add // []'
+}
+
+# A parenthesized OR in a GitHub search query silently returns ZERO results —
+# verified live: `(review-requested:@me OR reviewed-by:@me)` gave issueCount 0
+# where the two halves gave 12 and 11. They MUST run separately and be unioned.
+collect_reviews() {
+  local q
+  q="$REVIEW_FILTER$(org_qualifiers) -author:@me"
+  { search_prs "$q review-requested:@me"; search_prs "$q reviewed-by:@me"; } | sort -u
+}
+
+collect_mine() {
+  search_prs "$MINE_FILTER$(org_qualifiers) author:@me" | sort -u
+}
+
+envelope() {
+  local only="$1" viewer orgs_json reviews='[]' mine='[]'
+  viewer="$(viewer_login)"
+  [[ -n "$viewer" ]] || die "could not resolve your GitHub login from 'gh api graphql'"
+  orgs_json="$(printf '%s\n' "${ORGS[@]}" | jq -R . | jq -s .)"
+  if [[ "$only" == reviews || "$only" == all ]]; then reviews="$(collect_reviews | fetch_details)"; fi
+  if [[ "$only" == mine    || "$only" == all ]]; then mine="$(collect_mine | fetch_details)"; fi
+  jq -n \
+    --arg     viewer  "$viewer" \
+    --argjson orgs    "$orgs_json" \
+    --arg     gen     "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+    --argjson reviews "$reviews" \
+    --argjson mine    "$mine" \
+    --arg     only    "$only" \
+    '{viewer: $viewer, orgs: $orgs, generated_at: $gen,
+      reviews_raw: $reviews, mine_raw: $mine, only: $only}'
+}
+
+cmd="${1:-}"; shift || true
+case "$cmd" in
+  reviews|mine|all)
+    [[ $# -eq 0 ]] || die "$cmd takes no arguments"
+    require_env
+    envelope "$cmd" | node "$CLASSIFY" ;;
+  report)
+    # ${1-all}, not ${1:-all}: an explicit empty argument must reach the case
+    # below and die, not silently mean "all".
+    only="${1-all}"; shift || true
+    [[ $# -eq 0 ]] || die "report takes at most one argument"
+    case "$only" in
+      reviews|mine|all) ;;
+      *) die "report takes reviews, mine or all — got '$only'" ;;
+    esac
+    require_env
+    envelope "$only" | node "$CLASSIFY" | node "$REPORT" ;;
+  preflight)
+    require_env
+    echo "ok: gh authed as $(viewer_login), node $(node --version), orgs: ${ORGS[*]} (from $ORGS_SOURCE)" ;;
+  ""|-h|--help|help)
+    # The header comment block above `set -euo pipefail` IS this help text.
+    sed -n '2,/^[^#]/p' "$0" | grep '^#' | sed 's/^# \{0,1\}//' ;;
+  *)
+    die "unknown command '$cmd' (try: pr-queue help)" ;;
+esac

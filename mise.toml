@@ -5,11 +5,12 @@ node = "26"
 python = "3.15.2"
 
 [tasks.check]
-description = "Run the package check, its tests, and the batch script tests"
+description = "Run the package check, its tests, and the batch and queue script tests"
 run = [
   "python3 scripts/check_package.py",
   "python3 -m unittest discover -s tests -p '*_test.py'",
   "node --test 'skills/gadfly-review-batch/scripts/lib/*.test.js'",
+  "node --test 'skills/gadfly-pr-queue/scripts/lib/*.test.js'",
 ]
 
 [tasks.bench]
