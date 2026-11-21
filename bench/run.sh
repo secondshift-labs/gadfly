@@ -31,9 +31,13 @@
 #                         run_variance.py, default anthropic/claude-opus-5-5).
 #                         When set, the candidate ID gains _<vendor>_<model>,
 #                         and BENCH_ARMS MUST be candidate.
-#   BENCH_ARMS            both (default) or candidate. candidate skips the
-#                         baseline arm in the dry run and the full run. The
-#                         export still reads the baseline's stored runs.
+#   BENCH_ARMS            both (default), candidate or baseline. candidate skips
+#                         the baseline arm in the dry run and the full run. The
+#                         export still reads the baseline's stored runs. baseline
+#                         builds or extends one baseline subject and does not judge.
+#   BENCH_BASELINE_ID     the subject that BENCH_ARMS=baseline builds (default: the
+#                         pointer in bench/subjects.json). Its dry run goes to
+#                         <id>-dryrun, so it never rewrites a stored run.
 #   BENCH_PROMPT          single (default) or team. team asks the candidate for
 #                         a multi-agent review and adds _team to its ID.
 #   BENCH_CASES           a cases file that replaces bench/cases.txt for the dry
@@ -73,14 +77,23 @@ if ! [[ "${BENCH_WORKERS}" =~ ^[1-9][0-9]*$ ]]; then
 fi
 BENCH_ARMS="${BENCH_ARMS:-both}"
 case "${BENCH_ARMS}" in
-    both|candidate) ;;
-    *) echo "run.sh: BENCH_ARMS must be both or candidate, got '${BENCH_ARMS}'" >&2; exit 2 ;;
+    both|candidate|baseline) ;;
+    *) echo "run.sh: BENCH_ARMS must be both, candidate or baseline, got '${BENCH_ARMS}'" >&2; exit 2 ;;
 esac
 BENCH_PROMPT="${BENCH_PROMPT:-single}"
 case "${BENCH_PROMPT}" in
     single|team) ;;
     *) echo "run.sh: BENCH_PROMPT must be single or team, got '${BENCH_PROMPT}'" >&2; exit 2 ;;
 esac
+# The team prompt changes only the candidate's prompt and ID, so a baseline build would ignore it.
+if [[ "${BENCH_PROMPT}" == "team" && "${BENCH_ARMS}" == "baseline" ]]; then
+    echo "run.sh: BENCH_PROMPT=team needs BENCH_ARMS=both or candidate, because it changes only the candidate" >&2
+    exit 2
+fi
+if [[ -n "${BENCH_BASELINE_ID:-}" && "${BENCH_ARMS}" != "baseline" ]]; then
+    echo "run.sh: BENCH_BASELINE_ID needs BENCH_ARMS=baseline; a gate always scores against the pointer" >&2
+    exit 2
+fi
 if [[ -n "${BENCH_QUOTA_STOP:-}" ]] && { ! [[ "${BENCH_QUOTA_STOP}" =~ ^(0?\.[0-9]+|1(\.0+)?)$ ]] \
         || [[ "${BENCH_QUOTA_STOP}" =~ ^0?\.0+$ ]]; }; then
     echo "run.sh: BENCH_QUOTA_STOP must be a fraction above 0 and at most 1, such as 0.85, got '${BENCH_QUOTA_STOP}'" >&2
@@ -177,7 +190,12 @@ PYEOF
 )" || exit $?
     eval "${out}"
 }
-subject_vars BASELINE baseline baseline
+subject_vars POINTER baseline baseline
+if [[ -n "${BENCH_BASELINE_ID:-}" ]]; then
+    subject_vars BASELINE "${BENCH_BASELINE_ID}" BENCH_BASELINE_ID
+else
+    subject_vars BASELINE baseline baseline
+fi
 subject_vars CANDIDATE gadfly-candidate "the candidate template"
 
 DRY_RUN=0
@@ -203,6 +221,8 @@ Run the gadfly regression check on the CRB bench.
 Reads cases from bench/cases.txt (16 cases), or from the file BENCH_CASES names.
 With BENCH_RERUN set, runs the candidate's runs 4 to 6 of a lost finding's case.
 With BENCH_QUOTA_STOP set, stops at that weekly utilization and exits 3.
+With BENCH_ARMS=baseline, builds or extends one baseline subject, and prints the
+commands that export, judge and score it instead of running them.
 Writes run outputs to the bench variance workspace.
 Writes benchmark_data.json under the bench crb-run workspace.
 The judge step (--judge only) runs in the judge config folder.
@@ -218,6 +238,10 @@ for arg in "$@"; do
         *) echo "run.sh: unknown argument: $arg" >&2; exit 1 ;;
     esac
 done
+if [[ -n "${RUN_JUDGE:-}" && "${BENCH_ARMS}" == "baseline" ]]; then
+    echo "run.sh: BENCH_ARMS=baseline does not judge; it prints the export, judge and score commands" >&2
+    exit 2
+fi
 
 # The candidate subject is keyed by its commit, model, and prompt, so
 # --skip-complete never reuses a run of another configuration. Neither part of
@@ -267,7 +291,7 @@ config_build() {
 }
 
 BASELINE_PLUGIN_ROOT=""
-if [[ "${BENCH_ARMS}" == "both" ]]; then
+if [[ "${BENCH_ARMS}" != "candidate" ]]; then
     case "${BASELINE_KIND}" in
         skill-folder)
             # TODO(verify): confirm which three agents gadfly-review-local needs at this
@@ -300,7 +324,9 @@ if [[ "${BENCH_ARMS}" == "both" ]]; then
             ;;
     esac
 fi
-config_build --dir "${CANDIDATE_CONFIG_DIR}" --kind plugin-from-checkout --plugin-root "${GADFLY_DIR}"
+if [[ "${BENCH_ARMS}" != "baseline" ]]; then
+    config_build --dir "${CANDIDATE_CONFIG_DIR}" --kind plugin-from-checkout --plugin-root "${GADFLY_DIR}"
+fi
 config_build --dir "${JUDGE_CONFIG_DIR}" --kind judge
 
 # ---------------------------------------------------------------------------
@@ -324,10 +350,14 @@ cleanup() {
 }
 trap cleanup EXIT
 
-python3 - "${SCRIPT_DIR}/subjects.json" "${GADFLY_DIR}" "${BENCH_DIR}" "${SUBJECTS_TMP}" "${CANDIDATE_ID}" "${BENCH_PROMPT}" <<'PYEOF'
+python3 - "${SCRIPT_DIR}/subjects.json" "${GADFLY_DIR}" "${BENCH_DIR}" "${SUBJECTS_TMP}" "${CANDIDATE_ID}" \
+    "${BENCH_PROMPT}" "${BASELINE_ID}" <<'PYEOF'
 import json, sys
-src, gadfly_dir, bench_dir, out, candidate_id, prompt_mode = sys.argv[1:]
+src, gadfly_dir, bench_dir, out, candidate_id, prompt_mode, baseline_id = sys.argv[1:]
 data = json.loads(open(src).read())
+# A baseline build's dry run goes to a scratch subject, so it never rewrites a stored run.
+base = next(s for s in data["subjects"] if s.get("id") == baseline_id)
+data["subjects"].append({**base, "id": f"{baseline_id}-dryrun"})
 # The pointer, kinds, revs and dry-run checks are run.sh's, so the harness gets the entries without them.
 data.pop("baseline", None)
 for s in data["subjects"]:
@@ -419,6 +449,7 @@ run_one_arm() {
 # ---------------------------------------------------------------------------
 ARM_SUBJECTS=("${CANDIDATE_ID}")
 [[ "${BENCH_ARMS}" == "both" ]] && ARM_SUBJECTS=("${BASELINE_ID}" "${ARM_SUBJECTS[@]}")
+[[ "${BENCH_ARMS}" == "baseline" ]] && ARM_SUBJECTS=("${BASELINE_ID}")
 
 # stop_runs PID: stop the harness that PID started, and the launchers it started. The harness is
 # frozen first, so it starts no new launcher while they are stopped. Each launcher stops its
@@ -529,6 +560,7 @@ if [ "${DRY_RUN}" = "1" ]; then
     declare -A ARM_START ARM_END
     DRY_ARMS=("${CANDIDATE_ID}:${CANDIDATE_CONFIG_DIR}")
     [[ "${BENCH_ARMS}" == "both" ]] && DRY_ARMS=("${BASELINE_ID}:${BASELINE_CONFIG_DIR}" "${DRY_ARMS[@]}")
+    [[ "${BENCH_ARMS}" == "baseline" ]] && DRY_ARMS=("${BASELINE_ID}-dryrun:${BASELINE_CONFIG_DIR}")
     for arm_info in "${DRY_ARMS[@]}"; do
         subj="${arm_info%%:*}"
         cfgdir="${arm_info##*:}"
@@ -611,8 +643,13 @@ if [ "${DRY_RUN}" = "1" ]; then
         verify_dry_run "${BASELINE_ID}" "${BASELINE_SKILL}" "${BASELINE_OVERLAY}" "${BASELINE_CONFIG_DIR}" \
             "${BASELINE_PLUGIN_ROOT}" || exit 1
     fi
-    verify_dry_run "${CANDIDATE_ID}" "${CANDIDATE_SKILL}" "${CANDIDATE_OVERLAY}" "${CANDIDATE_CONFIG_DIR}" \
-        "${GADFLY_DIR}" || exit 1
+    if [[ "${BENCH_ARMS}" == "baseline" ]]; then
+        verify_dry_run "${BASELINE_ID}-dryrun" "${BASELINE_SKILL}" "${BASELINE_OVERLAY}" "${BASELINE_CONFIG_DIR}" \
+            "${BASELINE_PLUGIN_ROOT}" || exit 1
+    else
+        verify_dry_run "${CANDIDATE_ID}" "${CANDIDATE_SKILL}" "${CANDIDATE_OVERLAY}" "${CANDIDATE_CONFIG_DIR}" \
+            "${GADFLY_DIR}" || exit 1
+    fi
 
     echo "=== DRY RUN PASSED ===" >&2
     exit 0
@@ -639,11 +676,27 @@ fi
 
 echo "=== FULL RUN ===" >&2
 start_quota_watch
-if [[ "${BENCH_ARMS}" == "both" ]]; then
+if [[ "${BENCH_ARMS}" != "candidate" ]]; then
     run_one_arm "${BASELINE_ID}" "${BASELINE_CONFIG_DIR}" 3
 fi
-run_one_arm "${CANDIDATE_ID}" "${CANDIDATE_CONFIG_DIR}" "${CAND_RUNS}"
+if [[ "${BENCH_ARMS}" != "baseline" ]]; then
+    run_one_arm "${CANDIDATE_ID}" "${CANDIDATE_CONFIG_DIR}" "${CAND_RUNS}"
+fi
 stop_quota_watch
+
+if [[ "${BENCH_ARMS}" == "baseline" ]]; then
+    compare="${BASELINE_ID}"
+    [[ "${BASELINE_ID}" == "${POINTER_ID}" ]] && compare="<the subject to compare>"
+    eval_dir="${BENCH_DIR}/evals/.workspace/crb-run/${RUN_LABEL}/results/${JUDGE_MODEL}-batched-cli"
+    echo "=== BASELINE BUILT: ${BASELINE_ID} ===" >&2
+    echo "run.sh does not judge a baseline build. To score it against another arm, export both:" >&2
+    echo "  python3 ${SCRIPT_DIR}/export.py --bench-dir ${BENCH_DIR} --gadfly-dir ${GADFLY_DIR} --label ${RUN_LABEL} --baseline-id ${POINTER_ID} --candidate-id ${compare} --cases ${CASES_FILE}" >&2
+    echo "Then judge them, which spends weekly quota:" >&2
+    echo "  cd ${BENCH_DIR} && CLAUDE_CONFIG_DIR=${JUDGE_CONFIG_DIR} BENCH_LAUNCHER=${BENCH_LAUNCHER} GADFLY_BENCH_RUNS=${GADFLY_BENCH_RUNS} python3 ${HARNESS}/crb_judge.py --label ${RUN_LABEL} --transport cli --model ${JUDGE_MODEL}" >&2
+    echo "Then score them:" >&2
+    echo "  python3 ${SCRIPT_DIR}/pass_rule.py --eval-dir ${eval_dir} --cases ${CASES_FILE} --bench-dir ${BENCH_DIR} --baseline-id ${POINTER_ID} --candidate-id ${compare} --runs-dir ${GADFLY_BENCH_RUNS} --json-out ${BENCH_DIR}/evals/.workspace/crb-run/${RUN_LABEL}/results-row.json" >&2
+    exit 0
+fi
 
 # ---------------------------------------------------------------------------
 # Export, judge, and score
