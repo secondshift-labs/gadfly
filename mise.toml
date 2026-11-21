@@ -16,6 +16,10 @@ run = [
 description = "Run the CRB regression check (costs real money; read bench/README.md first)"
 run = "bench/run.sh"
 
+[tasks."bench:image"]
+description = "Build the bench agent image, tagged gadfly-bench:<commit>"
+run = "bench/image/build.sh"
+
 [tasks.release]
 description = "Fast-forward main to the release pull request after the release gate passes"
 run = "scripts/release.sh"
