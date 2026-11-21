@@ -7,7 +7,7 @@ This package checks what a machine is missing for gadfly. [checks.go](./checks.g
 ## Interface
 
 - `Checks` is the table. Each row has an id, a summary, the skills that need it (`Needs`), the row that it depends on (`After`), and a probe. [checks.go:Checks] [checks.go:Check]
-- The ids, in order: `git`, `python3`, `jq`, `bash`, `gh`, `gh-login`, `loupe`, `node`, `zsh`, `lsof`, `mise`, `claude`, `orca`, `orca-runtime`, `orca-schema` and `plugin-version`. [checks.go:Checks]
+- The ids, in order: `git`, `python3`, `jq`, `bash`, `gh`, `gh-login`, `loupe`, `node`, `zsh`, `lsof`, `mise`, `claude`, `orca`, `orca-runtime`, `orca-schema`, `plugin-version` and `settings`. [checks.go:Checks]
 - `Targets` lists the names that `--for` takes: the seven skills and `bot`. `CheckTarget` returns an error that wraps `ErrUnknownTarget` for any other name. [checks.go:Targets] [doctor.go:CheckTarget]
 - `Run(ctx, w, env, target)` runs the rows that the target selects, or every row for an empty target, and returns how many had a gap. [doctor.go:Run]
 - **A row's line** is the outcome, the id and the summary, with the id padded to the longest one. A detail follows in brackets when the probe gave one. A gap is followed by an `error:` line and a `fix:` line. [doctor.go:run]
@@ -25,13 +25,14 @@ This package checks what a machine is missing for gadfly. [checks.go](./checks.g
 - The `gh-login` row asks for the `repo` and `read:org` scopes. A token that reports no scopes passes, with a detail that says so, because its scopes cannot be read. The row judges the login on the host that `gh` uses, and a gap names that host when it is not `github.com`. [checks.go:probeLogin]
 - The `loupe` row passes for `MinVersion` or later and for `dev`. An older loupe is a gap whose fix is `loupe update`, and a missing one is a gap whose fix is `gadfly doctor --fix`. [checks.go:probeLoupe]
 - The `plugin-version` row is skipped for a build that is not a release. For a release it asks each harness on `PATH` for the gadfly plugin's version: `claude plugin list --json`, `codex plugin list --json` and `pi list`. A harness without the plugin is passed over. It is a gap when a harness has another version, and when no harness has the plugin. Only the user's own plugins count: an entry of Claude Code whose scope is a project, and a package under Pi's "Project packages:" heading, depend on a folder and are left out. [checks.go:probePluginVersion] [checks.go:harnesses] [checks.go:claudePluginVersion] [checks.go:piPluginVersion]
+- The `settings` row is a gap when the settings file cannot be read, when it holds a key that the table lacks, and when a value from a variable or the file fails its check. Every skill and the bot need it. With no file it passes, with a detail that says so. [checks.go:probeSettings]
 - `Fix` installs nothing when loupe is on `PATH`. A good loupe is left alone, an old one is refused with `loupe update`, and one that mise installed is refused with mise's command. [fix.go:Fix]
 - `Fix` runs only with a terminal on input and output, and it refuses without `gh`. [fix.go:Fix]
 - `Fix` runs the installer only after its SHA-256 matched the line for `install.sh` in the release's `checksums.txt`. A mismatch, a missing file and a missing line are faults. [fix.go:verify]
 
 ## Side Effects
 
-- **Processes.** Each probe starts the program that it names with a version flag, or `gh auth status`, `orca status`, `orca agent-context`, or a harness's plugin list. All of them only read. [checks.go:Checks]
+- **Processes.** Each probe starts the program that it names with a version flag, or `gh auth status`, `orca status`, `orca agent-context`, or a harness's plugin list. All of them only read. The `settings` row starts none: it reads the settings file. [checks.go:Checks]
 - **`Fix`.** It downloads `install.sh` and `checksums.txt` of loupe's latest release into a temporary folder with `gh release download`, runs `sh` on the installer with this process's input and output, and removes the folder. The installer writes the loupe binary and sets up loupe's plugin in each harness. [fix.go:Fix]
 - **Output.** The rows go to the writer that the caller gives, which is stdout for the command. [doctor.go:run]
 

@@ -15,6 +15,7 @@ import (
 	"github.com/secondshift-labs/gadfly/internal/loupe"
 	"github.com/secondshift-labs/gadfly/internal/orca"
 	"github.com/secondshift-labs/gadfly/internal/proc"
+	"github.com/secondshift-labs/gadfly/internal/settings"
 )
 
 // The names that --for takes: each skill, and the bot.
@@ -62,6 +63,8 @@ type Env struct {
 	// Version is the binary's version, and PluginVersion is the plugin's version at build time.
 	Version       string
 	PluginVersion string
+	// Settings is what the settings read from the process.
+	Settings settings.Env
 }
 
 // Check is one row of the checks table.
@@ -125,6 +128,8 @@ var Checks = []Check{
 		Probe: probeOrcaSchema},
 	{ID: "plugin-version", Summary: "the gadfly plugin in each harness is at this binary's version", Needs: Skills,
 		Probe: probePluginVersion},
+	{ID: "settings", Summary: "the settings can be read and every key is known", Needs: Targets,
+		Probe: probeSettings},
 }
 
 // runs makes the probe of a row that asks only that a program runs.
@@ -349,4 +354,36 @@ func piPluginVersion(stdout []byte) (string, error) {
 		return string(m[1]), nil
 	}
 	return "", nil
+}
+
+// probeSettings reads the settings file and resolves every key, so that a file that cannot be read, a key that
+// the table lacks and a value that fails its check each show here before a command meets them.
+func probeSettings(_ context.Context, env Env) (Result, error) {
+	s, err := settings.Load(env.Settings)
+	if err != nil {
+		return Result{Outcome: Gap, Error: err.Error(),
+			Fix: "mend " + settings.FilePath(env.Settings) + ", or move it away and run `gadfly settings init`"}, nil
+	}
+	if len(s.Unknown) > 0 {
+		return Result{Outcome: Gap,
+			Error: "the settings file " + s.Path + " holds a key that this gadfly does not know: " + strings.Join(s.Unknown, ", "),
+			Fix:   "gadfly settings unset " + s.Unknown[0]}, nil
+	}
+	for _, key := range settings.Keys {
+		if _, err := s.Resolve(key.Path); err != nil {
+			var invalid *settings.Invalid
+			if !errors.As(err, &invalid) {
+				return Result{}, &Fault{Msg: err.Error()}
+			}
+			fix := "gadfly settings set " + invalid.Key + " <value>, or gadfly settings unset " + invalid.Key
+			if strings.HasPrefix(invalid.From, "the variable ") {
+				fix = "give " + invalid.From + " a valid value, or unset it"
+			}
+			return Result{Outcome: Gap, Error: err.Error(), Fix: fix}, nil
+		}
+	}
+	if !s.Exists {
+		return Result{Outcome: OK, Detail: "no file"}, nil
+	}
+	return Result{Outcome: OK}, nil
 }

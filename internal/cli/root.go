@@ -12,6 +12,7 @@ import (
 	"golang.org/x/term"
 
 	"github.com/secondshift-labs/gadfly/internal/proc"
+	"github.com/secondshift-labs/gadfly/internal/settings"
 )
 
 // version is the binary's version. The build sets it from the tag, and a build that does not set it reports dev.
@@ -31,6 +32,10 @@ type Deps struct {
 	Run proc.Runner
 	// IsTerminal reports whether a person is at both the input and the output.
 	IsTerminal func() bool
+	// LookupEnv returns an environment variable's value and whether it is set. Nil means that none is set.
+	LookupEnv func(name string) (string, bool)
+	// Home is the user's home folder.
+	Home string
 	// Version and PluginVersion, when set, replace the values that the build stamped, so that a test can act as
 	// a release.
 	Version       string
@@ -39,11 +44,16 @@ type Deps struct {
 
 // Process wires the commands to this process.
 func Process() Deps {
+	// With no home folder, the settings and the state resolve under the working folder, and the commands say
+	// where they looked.
+	home, _ := os.UserHomeDir()
 	return Deps{
-		Stdin:  os.Stdin,
-		Stdout: os.Stdout,
-		Stderr: os.Stderr,
-		Run:    proc.OS{},
+		Stdin:     os.Stdin,
+		Stdout:    os.Stdout,
+		Stderr:    os.Stderr,
+		Run:       proc.OS{},
+		LookupEnv: os.LookupEnv,
+		Home:      home,
 		IsTerminal: func() bool {
 			return term.IsTerminal(int(os.Stdin.Fd())) && term.IsTerminal(int(os.Stdout.Fd()))
 		},
@@ -55,6 +65,11 @@ func (d Deps) version() string {
 		return d.Version
 	}
 	return version
+}
+
+// settingsEnv is what the settings read from the process.
+func (d Deps) settingsEnv() settings.Env {
+	return settings.Env{Lookup: d.LookupEnv, Home: d.Home}
 }
 
 func (d Deps) pluginVersion() string {
@@ -78,7 +93,7 @@ func newRoot(deps Deps) *cobra.Command {
 		Short: "The command-line program of the gadfly review skills",
 		Long: `gadfly is the command-line program of the gadfly review skills.
 
-It checks that a machine has what the skills need. Run "gadfly doctor" first.`,
+It checks that a machine has what the skills need, and it keeps the settings. Run "gadfly doctor" first.`,
 		Version: deps.version(),
 		// Each error is printed once, by Execute, in gadfly's own two lines.
 		SilenceErrors: true,
@@ -92,7 +107,7 @@ It checks that a machine has what the skills need. Run "gadfly doctor" first.`,
 	root.SetOut(deps.Stdout)
 	root.SetErr(deps.Stderr)
 	root.SetVersionTemplate("gadfly {{.Version}}\n")
-	root.AddCommand(newDoctor(deps))
+	root.AddCommand(newDoctor(deps), newSettings(deps))
 	return root
 }
 

@@ -1,0 +1,282 @@
+package settings
+
+import (
+	"errors"
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+)
+
+// machine gives a test a home folder, a settings file with the given text (none when the text is empty) and
+// the given variables.
+func machine(t *testing.T, file string, set map[string]string) Env {
+	t.Helper()
+	home := t.TempDir()
+	all := map[string]string{"XDG_CONFIG_HOME": filepath.Join(home, "config")}
+	for name, value := range set {
+		all[name] = value
+	}
+	env := vars(home, all)
+	if file != "" {
+		if err := os.MkdirAll(ConfigDir(env), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(FilePath(env), []byte(file), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return env
+}
+
+func load(t *testing.T, env Env) *Settings {
+	t.Helper()
+	s, err := Load(env)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s
+}
+
+func resolve(t *testing.T, s *Settings, path string) Value {
+	t.Helper()
+	v, err := s.Resolve(path)
+	if err != nil {
+		t.Fatalf("%s: %v", path, err)
+	}
+	return v
+}
+
+func TestEachSourceWinsInItsOrder(t *testing.T) {
+	file := `{"batch": {"reviewCommand": "/from-file", "max": 2}}`
+	flavor := func(key string) (any, string, bool) {
+		switch key {
+		case "batch.reviewCommand":
+			return "/from-flavor", "acme", true
+		case "batch.max":
+			return 3, "acme", true
+		case "bot.name":
+			return "Acme Reviewer", "acme", true
+		}
+		return nil, "", false
+	}
+
+	s := load(t, machine(t, file, map[string]string{"REVIEW_BATCH_REVIEW_CMD": "/from-variable"}))
+	s.FlavorDefaults = flavor
+	for path, want := range map[string]Value{
+		"batch.reviewCommand": {V: "/from-variable", Source: "variable"},
+		"batch.max":           {V: 2, Source: "file"},
+		"bot.name":            {V: "Acme Reviewer", Source: "flavor acme"},
+		"bot.project":         {V: "code-reviews", Source: "built-in"},
+		"orgs":                {V: nil, Source: "built-in"},
+	} {
+		if got := resolve(t, s, path); !reflect.DeepEqual(got, want) {
+			t.Errorf("%s = %+v, want %+v", path, got, want)
+		}
+	}
+
+	// With no variable, the file wins over the flavor.
+	s = load(t, machine(t, file, nil))
+	s.FlavorDefaults = flavor
+	if got := resolve(t, s, "batch.reviewCommand"); got != (Value{V: "/from-file", Source: "file"}) {
+		t.Errorf("batch.reviewCommand = %+v", got)
+	}
+	// With no file either, the flavor wins over the built-in value.
+	s = load(t, machine(t, "", nil))
+	s.FlavorDefaults = flavor
+	if got := resolve(t, s, "batch.max"); got != (Value{V: 3, Source: "flavor acme"}) {
+		t.Errorf("batch.max = %+v", got)
+	}
+}
+
+func TestAFlavorCannotSetTheFlavorOrTheVersion(t *testing.T) {
+	s := load(t, machine(t, "", nil))
+	s.FlavorDefaults = func(string) (any, string, bool) { return "3.0.0", "acme", true }
+	for _, path := range []string{"flavor", "update.version"} {
+		if got := resolve(t, s, path); got.Source != "built-in" || got.V != nil {
+			t.Errorf("%s = %+v, want no value from the flavor", path, got)
+		}
+	}
+}
+
+func TestAnEmptyVariableIsAValueForThreeAndNotSetForTheRest(t *testing.T) {
+	file := `{
+		"flavor": "` + t.TempDir() + `",
+		"cloneRoots": ["/from-file"],
+		"orgs": ["from-file"],
+		"batch": {"loupeCommands": ["/from-file"], "reviewCommand": "/from-file", "confirmSeconds": 5, "ticketProjects": ["FILE"]}
+	}`
+	s := load(t, machine(t, file, map[string]string{
+		"GADFLY_FLAVOR":                "",
+		"GADFLY_CLONE_ROOT":            "",
+		"REVIEW_BATCH_CLONE_ROOT":      "/older",
+		"REVIEW_BATCH_LOUPE_CMDS":      "",
+		"GITHUB_ORGS":                  "",
+		"REVIEW_BATCH_REVIEW_CMD":      "",
+		"REVIEW_BATCH_CONFIRM_S":       "",
+		"REVIEW_BATCH_TICKET_PROJECTS": "",
+	}))
+	for path, want := range map[string]Value{
+		// A value: the flavor is off, no folder comes from the variable, and no command writes loupe runs.
+		"flavor":              {V: "", Source: "variable"},
+		"cloneRoots":          {V: []string{}, Source: "variable"},
+		"batch.loupeCommands": {V: []string{}, Source: "variable"},
+		// Not set: the file gives the value.
+		"orgs":                 {V: []string{"from-file"}, Source: "file"},
+		"batch.reviewCommand":  {V: "/from-file", Source: "file"},
+		"batch.confirmSeconds": {V: 5.0, Source: "file"},
+		"batch.ticketProjects": {V: []string{"FILE"}, Source: "file"},
+	} {
+		if got := resolve(t, s, path); !reflect.DeepEqual(got, want) {
+			t.Errorf("%s = %+v, want %+v", path, got, want)
+		}
+	}
+
+	// The older clone variable is read only when the newer one is not set, and its empty value is not a value.
+	s = load(t, machine(t, file, map[string]string{"REVIEW_BATCH_CLONE_ROOT": "/older:/also"}))
+	if got := resolve(t, s, "cloneRoots"); !reflect.DeepEqual(got, Value{V: []string{"/older", "/also"}, Source: "variable"}) {
+		t.Errorf("cloneRoots = %+v", got)
+	}
+	s = load(t, machine(t, file, map[string]string{"REVIEW_BATCH_CLONE_ROOT": ""}))
+	if got := resolve(t, s, "cloneRoots"); !reflect.DeepEqual(got, Value{V: []string{"/from-file"}, Source: "file"}) {
+		t.Errorf("cloneRoots = %+v", got)
+	}
+}
+
+func TestTheNewFlavorVariableWinsOverTheOldOne(t *testing.T) {
+	newer, older := t.TempDir(), t.TempDir()
+	s := load(t, machine(t, "", map[string]string{"GADFLY_FLAVOR": newer, "GADFLY_OVERLAY": older}))
+	if got := resolve(t, s, "flavor"); got != (Value{V: newer, Source: "variable"}) {
+		t.Errorf("flavor = %+v, want the value of GADFLY_FLAVOR", got)
+	}
+	s = load(t, machine(t, "", map[string]string{"GADFLY_OVERLAY": older}))
+	if got := resolve(t, s, "flavor"); got != (Value{V: older, Source: "variable"}) {
+		t.Errorf("flavor = %+v, want the value of GADFLY_OVERLAY", got)
+	}
+	// An empty newer variable turns the flavor off, whatever the older one holds.
+	s = load(t, machine(t, "", map[string]string{"GADFLY_FLAVOR": "", "GADFLY_OVERLAY": older}))
+	if got := resolve(t, s, "flavor"); got != (Value{V: "", Source: "variable"}) {
+		t.Errorf("flavor = %+v, want the flavor off", got)
+	}
+}
+
+func TestAValueThatFailsItsCheckNamesTheKeyAndTheSource(t *testing.T) {
+	for _, c := range []struct {
+		name, file string
+		set        map[string]string
+		key, want  string
+	}{
+		{"the file", `{"batch": {"max": 0}}`, nil, "batch.max",
+			"the setting batch.max from the settings file @FILE@ is not valid: must be at least 1"},
+		{"a wrong type in the file", `{"batch": {"max": "four"}}`, nil, "batch.max",
+			"the setting batch.max from the settings file @FILE@ is not valid: must be a whole number"},
+		{"a fraction for a whole number", `{"batch": {"max": 2.5}}`, nil, "batch.max",
+			"the setting batch.max from the settings file @FILE@ is not valid: must be a whole number"},
+		{"a list with a number in it", `{"orgs": ["acme", 7]}`, nil, "orgs",
+			"the setting orgs from the settings file @FILE@ is not valid: must be a list of text"},
+		{"a variable", "", map[string]string{"GITHUB_ORGS": "acme -bad"}, "orgs",
+			`the setting orgs from the variable GITHUB_ORGS is not valid: "-bad" is not letters, digits and dashes only`},
+		{"a flavor folder that is not there", "", map[string]string{"GADFLY_OVERLAY": "/no/such/folder"}, "flavor",
+			`the setting flavor from the variable GADFLY_OVERLAY is not valid: "/no/such/folder" is not a folder`},
+		{"a seconds variable keeps the script's message", "", map[string]string{"REVIEW_BATCH_CONFIRM_S": "soon"}, "batch.confirmSeconds",
+			"REVIEW_BATCH_CONFIRM_S=soon is not a positive number of seconds"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			env := machine(t, c.file, c.set)
+			_, err := load(t, env).Resolve(c.key)
+			var invalid *Invalid
+			if !errors.As(err, &invalid) {
+				t.Fatalf("err = %v, want an Invalid", err)
+			}
+			if want := strings.ReplaceAll(c.want, "@FILE@", FilePath(env)); err.Error() != want {
+				t.Errorf("err = %q, want %q", err, want)
+			}
+			if invalid.Key != c.key {
+				t.Errorf("key = %q", invalid.Key)
+			}
+		})
+	}
+}
+
+func TestAPrecheckEndsBeforeOrcasLimit(t *testing.T) {
+	// Each of the two keys that end a precheck MUST be below the limit that Orca gives it.
+	for name, file := range map[string]string{
+		"the sweep's equals the limit": `{"sweep": {"checkSeconds": 60}}`,
+		"the sweep's is above it":      `{"sweep": {"checkSeconds": 90}}`,
+		"the limit is lowered":         `{"bot": {"precheckSeconds": 45}}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := load(t, machine(t, file, nil))
+			for _, path := range []string{"sweep.checkSeconds", "bot.precheckSeconds"} {
+				_, err := s.Resolve(path)
+				var invalid *Invalid
+				if !errors.As(err, &invalid) || !strings.Contains(invalid.Reason, "must be below bot.precheckSeconds") {
+					t.Errorf("%s: err = %v, want the order to be refused", path, err)
+				}
+			}
+		})
+	}
+	s := load(t, machine(t, `{"update": {"checkSeconds": 61}}`, nil))
+	if _, err := s.Resolve("update.checkSeconds"); err == nil {
+		t.Error("update.checkSeconds above the limit was accepted")
+	}
+	// Raised together, they pass. A key outside the pairs is not touched by a bad pair.
+	s = load(t, machine(t, `{"sweep": {"checkSeconds": 100}, "bot": {"precheckSeconds": 120}}`, nil))
+	if got := resolve(t, s, "sweep.checkSeconds"); got.V != 100 {
+		t.Errorf("sweep.checkSeconds = %+v", got)
+	}
+	if got := resolve(t, s, "bot.precheckSeconds"); got.V != 120 {
+		t.Errorf("bot.precheckSeconds = %+v", got)
+	}
+	s = load(t, machine(t, `{"sweep": {"checkSeconds": 90}}`, nil))
+	if got := resolve(t, s, "batch.max"); got.V != 4 {
+		t.Errorf("batch.max = %+v", got)
+	}
+}
+
+func TestAKeyThatTheTableLacksIsIgnoredAndReported(t *testing.T) {
+	file := `{"batch": {"max": 2, "futureKey": true}, "another": {"deep": 1}, "lensModels": {"claude": {"default": "opus"}}}`
+	s := load(t, machine(t, file, nil))
+	if want := []string{"another", "batch.futureKey"}; !reflect.DeepEqual(s.Unknown, want) {
+		t.Errorf("unknown = %q, want %q", s.Unknown, want)
+	}
+	if got := resolve(t, s, "batch.max"); got.V != 2 {
+		t.Errorf("batch.max = %+v", got)
+	}
+	want := map[string]map[string]string{"claude": {"default": "opus"}}
+	if got := resolve(t, s, "lensModels"); !reflect.DeepEqual(got.V, want) || got.Source != "file" {
+		t.Errorf("lensModels = %+v", got)
+	}
+	if _, err := s.Resolve("batch.futureKey"); err == nil {
+		t.Error("a key that the table lacks was resolved")
+	}
+}
+
+func TestLoad(t *testing.T) {
+	s := load(t, machine(t, "", nil))
+	if s.Exists || len(s.Unknown) != 0 {
+		t.Errorf("no file: exists %v, unknown %q", s.Exists, s.Unknown)
+	}
+	if s = load(t, machine(t, "{}\n", nil)); !s.Exists {
+		t.Error("a file that is there is reported as missing")
+	}
+	for name, file := range map[string]string{
+		"not JSON":    `{"batch": `,
+		"a list":      `["batch"]`,
+		"null":        `null`,
+		"two objects": `{} {}`,
+	} {
+		if _, err := Load(machine(t, file, nil)); err == nil {
+			t.Errorf("%s: no error", name)
+		}
+	}
+	// A value in the file never passed through a shell, so a leading ~ is the home folder.
+	env := machine(t, `{"bot": {"projectFolder": "~/projects"}}`, nil)
+	if err := os.MkdirAll(filepath.Join(env.Home, "projects"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if got := resolve(t, load(t, env), "bot.projectFolder"); got.V != "~/projects" {
+		t.Errorf("bot.projectFolder = %+v, want the value as it is written", got)
+	}
+}

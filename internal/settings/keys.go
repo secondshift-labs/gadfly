@@ -1,0 +1,328 @@
+package settings
+
+import (
+	"fmt"
+	"math"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+)
+
+// Kind is the type of a key's value.
+type Kind int
+
+// The kinds, with the Go type that holds a value of each.
+const (
+	Text   Kind = iota // string
+	List               // []string
+	Whole              // int
+	Number             // float64, which can be a fraction
+	Bool               // bool
+	Models             // map[string]map[string]string: harness, then tier, then model
+)
+
+func (k Kind) String() string {
+	return [...]string{"text", "list of text", "whole number", "number", "true or false", "object"}[k]
+}
+
+// Var is an environment variable that gives a key its value.
+type Var struct {
+	Name string
+	// EmptyIsValue says that the variable, when it is set and empty, gives a value. For every other variable,
+	// set and empty counts as not set. Each keeps the meaning that the script gives it.
+	EmptyIsValue bool
+	// parse reads the variable's text. Nil means the reading of the key's kind.
+	parse func(name, raw string) (any, error)
+}
+
+// Key is one row of the settings table.
+type Key struct {
+	// Path is the key's name: names joined by dots.
+	Path string
+	Kind Kind
+	// Vars lists the variables that give the value, in the order that they are tried.
+	Vars []Var
+	// Default is the built-in value. Nil means that the key has none.
+	Default any
+	// NoFlavor says that a flavor's defaults cannot set the key.
+	NoFlavor bool
+	// normalize changes a value into the form that is kept, before the check.
+	normalize func(v any) any
+	// check returns what is wrong with a value, or nil.
+	check func(w world, v any) error
+}
+
+// world is what a check can ask about the machine.
+type world struct {
+	home  string
+	isDir func(path string) bool
+}
+
+// The values that a list or a text key takes, where the table names them.
+var (
+	Harnesses    = []string{"claude", "codex", "pi"}
+	lensHarness  = []string{"claude", "pi"}
+	lensTiers    = []string{"default", "second-opinion"}
+	syncOn       = []string{"precheck", "sweep", "review"}
+	attestations = []string{"when-present", "required"}
+)
+
+var (
+	// orgLogin is the login pattern of the queue script.
+	orgLogin   = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9-]*$`)
+	release    = regexp.MustCompile(`^v?\d+\.\d+\.\d+$`)
+	cronField  = regexp.MustCompile(`^[0-9A-Za-z*,/-]+$`)
+	spaceComma = regexp.MustCompile(`[\s,]+`)
+)
+
+// Keys is the table of settings, and the one definition of them. The Settings table of docs/install.md holds
+// the same keys, and a test compares the two.
+var Keys = []Key{
+	{Path: "flavor", Kind: Text, NoFlavor: true, check: flavorCheck,
+		Vars: []Var{{Name: "GADFLY_FLAVOR", EmptyIsValue: true}, {Name: "GADFLY_OVERLAY", EmptyIsValue: true}}},
+	{Path: "cloneRoots", Kind: List,
+		Vars: []Var{{Name: "GADFLY_CLONE_ROOT", EmptyIsValue: true, parse: splitOn(":")}, {Name: "REVIEW_BATCH_CLONE_ROOT", parse: splitOn(":")}}},
+	{Path: "orgs", Kind: List, check: each(matches(orgLogin, "letters, digits and dashes only")),
+		Vars: []Var{{Name: "GITHUB_ORGS", parse: fields}}},
+	{Path: "lensModels", Kind: Models, check: modelsCheck},
+
+	{Path: "batch.max", Kind: Whole, Default: 4, check: atLeast(1)},
+	{Path: "batch.reviewCommand", Kind: Text, Default: "/gadfly:gadfly-review-pr", check: notEmpty,
+		Vars: []Var{{Name: "REVIEW_BATCH_REVIEW_CMD"}}},
+	{Path: "batch.loupeCommands", Kind: List, Default: []string{"/gadfly:gadfly-review-pr", "/gadfly-review-pr"},
+		Vars: []Var{{Name: "REVIEW_BATCH_LOUPE_CMDS", EmptyIsValue: true, parse: commaList}}},
+	{Path: "batch.ticketProjects", Kind: List, normalize: upper,
+		Vars: []Var{{Name: "REVIEW_BATCH_TICKET_PROJECTS", parse: spaceCommaList}}},
+	seconds("batch.confirmSeconds", 600, "REVIEW_BATCH_CONFIRM_S"),
+	seconds("batch.orcaSeconds", 60, "REVIEW_BATCH_ORCA_TIMEOUT_S"),
+	seconds("batch.closeGraceSeconds", 60, "REVIEW_BATCH_CLOSE_GRACE_S"),
+	seconds("batch.closeDeadlineSeconds", 1800, "REVIEW_BATCH_CLOSE_DEADLINE_S"),
+	seconds("batch.startGraceSeconds", 180, ""),
+	seconds("batch.deadlineSeconds", 3600, ""),
+	seconds("batch.cleanupIdleSeconds", 3600, ""),
+	seconds("batch.limitHoldSeconds", 18000, ""),
+
+	{Path: "sweep.checkSeconds", Kind: Whole, Default: 45, check: atLeast(1)},
+	{Path: "sweep.checkParallel", Kind: Whole, Default: 6, check: between(1, 16)},
+	{Path: "sweep.checkChangedOnly", Kind: Bool, Default: false},
+	{Path: "sweep.checkLightQuery", Kind: Bool, Default: false},
+
+	{Path: "bot.name", Kind: Text, Default: "Gadfly Reviewer", check: notEmpty},
+	{Path: "bot.project", Kind: Text, Default: "code-reviews", check: notEmpty},
+	{Path: "bot.projectFolder", Kind: Text, Default: "~/orca/projects", check: folder},
+	{Path: "bot.sweepName", Kind: Text, Default: "gadfly review sweep", check: notEmpty},
+	{Path: "bot.dailyName", Kind: Text, Default: "gadfly daily update", check: notEmpty},
+	{Path: "bot.sweepSchedule", Kind: Text, Default: "0 9-17 * * 1-5", check: cron},
+	{Path: "bot.dailySchedule", Kind: Text, Default: "30 8 * * 1-5", check: cron},
+	{Path: "bot.precheckSeconds", Kind: Whole, Default: 60, check: atLeast(1)},
+	{Path: "bot.precheckPath", Kind: List, check: each(folder)},
+	{Path: "bot.statusRuns", Kind: Whole, Default: 50, check: atLeast(1)},
+
+	{Path: "update.version", Kind: Text, NoFlavor: true, check: matches(release, "X.Y.Z, with or without a leading v")},
+	{Path: "update.notice", Kind: Bool, Default: true},
+	{Path: "update.noticeHours", Kind: Whole, Default: 24, check: atLeast(1)},
+	{Path: "update.noticeSeconds", Kind: Whole, Default: 2, check: atLeast(1)},
+	{Path: "update.lockWaitSeconds", Kind: Whole, Default: 60, check: atLeast(0)},
+	{Path: "update.checkSeconds", Kind: Whole, Default: 45, check: atLeast(1)},
+	{Path: "update.harnesses", Kind: List, check: each(oneOf(Harnesses...))},
+	{Path: "update.attestation", Kind: Text, Default: "when-present", check: oneOf(attestations...)},
+
+	{Path: "flavors.keepDays", Kind: Whole, Default: 7, check: atLeast(1)},
+
+	{Path: "extensions.syncOn", Kind: List, Default: []string{"precheck"}, check: each(oneOf(syncOn...))},
+	{Path: "extensions.reviewMaxAgeHours", Kind: Whole, Default: 24, check: atLeast(1)},
+	{Path: "extensions.syncWarnDays", Kind: Whole, Default: 7, check: atLeast(1)},
+	{Path: "extensions.describeSeconds", Kind: Whole, Default: 5, check: atLeast(1)},
+	{Path: "extensions.checksSeconds", Kind: Whole, Default: 30, check: atLeast(1)},
+	{Path: "extensions.flavorSeconds", Kind: Whole, Default: 120, check: atLeast(1)},
+}
+
+// below lists the pairs of keys whose values are held in order: the first MUST be below the second. A precheck
+// that gadfly ends itself has to end before the limit that Orca gives it.
+var below = [][2]string{
+	{"sweep.checkSeconds", "bot.precheckSeconds"},
+	{"update.checkSeconds", "bot.precheckSeconds"},
+}
+
+// Find returns the row for a key's path.
+func Find(path string) (Key, bool) {
+	i := slices.IndexFunc(Keys, func(k Key) bool { return k.Path == path })
+	if i < 0 {
+		return Key{}, false
+	}
+	return Keys[i], true
+}
+
+// seconds makes the row of a time limit that the batch script has: a number above 0, which can be a fraction.
+func seconds(path string, def float64, variable string) Key {
+	k := Key{Path: path, Kind: Number, Default: def, check: positive}
+	if variable != "" {
+		k.Vars = []Var{{Name: variable, parse: scriptSeconds}}
+	}
+	return k
+}
+
+// scriptSeconds reads a seconds variable as the batch script does, and keeps the script's own message.
+func scriptSeconds(name, raw string) (any, error) {
+	n, err := strconv.ParseFloat(strings.TrimSpace(raw), 64)
+	if err != nil || math.IsNaN(n) || math.IsInf(n, 0) || n <= 0 {
+		return nil, &scriptMessage{fmt.Sprintf("%s=%s is not a positive number of seconds", name, raw)}
+	}
+	return n, nil
+}
+
+// scriptMessage is an error whose text is a script's own message, which is printed as it is.
+type scriptMessage struct{ msg string }
+
+func (e *scriptMessage) Error() string { return e.msg }
+
+func splitOn(sep string) func(string, string) (any, error) {
+	return func(_, raw string) (any, error) { return nonEmpty(strings.Split(raw, sep)), nil }
+}
+
+func fields(_, raw string) (any, error) { return nonEmpty(strings.Fields(raw)), nil }
+
+func commaList(_, raw string) (any, error) {
+	parts := strings.Split(raw, ",")
+	for i := range parts {
+		parts[i] = strings.TrimSpace(parts[i])
+	}
+	return nonEmpty(parts), nil
+}
+
+func spaceCommaList(_, raw string) (any, error) { return nonEmpty(spaceComma.Split(raw, -1)), nil }
+
+// nonEmpty drops the empty items, and never returns nil: a list with no item is a value.
+func nonEmpty(items []string) []string {
+	out := []string{}
+	for _, item := range items {
+		if item != "" {
+			out = append(out, item)
+		}
+	}
+	return out
+}
+
+func upper(v any) any {
+	items := slices.Clone(v.([]string))
+	for i := range items {
+		items[i] = strings.ToUpper(items[i])
+	}
+	return items
+}
+
+func atLeast(n int) func(world, any) error {
+	return func(_ world, v any) error {
+		if v.(int) < n {
+			return fmt.Errorf("must be at least %d", n)
+		}
+		return nil
+	}
+}
+
+func between(lo, hi int) func(world, any) error {
+	return func(_ world, v any) error {
+		if n := v.(int); n < lo || n > hi {
+			return fmt.Errorf("must be from %d to %d", lo, hi)
+		}
+		return nil
+	}
+}
+
+func positive(_ world, v any) error {
+	if v.(float64) <= 0 {
+		return fmt.Errorf("must be above 0")
+	}
+	return nil
+}
+
+func notEmpty(_ world, v any) error {
+	if v.(string) == "" {
+		return fmt.Errorf("must not be empty")
+	}
+	return nil
+}
+
+func oneOf(allowed ...string) func(world, any) error {
+	return func(_ world, v any) error {
+		if !slices.Contains(allowed, v.(string)) {
+			return fmt.Errorf("%q is not one of %s", v, strings.Join(allowed, ", "))
+		}
+		return nil
+	}
+}
+
+func matches(re *regexp.Regexp, form string) func(world, any) error {
+	return func(_ world, v any) error {
+		if !re.MatchString(v.(string)) {
+			return fmt.Errorf("%q is not %s", v, form)
+		}
+		return nil
+	}
+}
+
+// each applies a check of one text to every item of a list.
+func each(check func(world, any) error) func(world, any) error {
+	return func(w world, v any) error {
+		for _, item := range v.([]string) {
+			if err := check(w, item); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+}
+
+func folder(w world, v any) error {
+	if path := ExpandHome(v.(string), w.home); !w.isDir(path) {
+		return fmt.Errorf("%q is not a folder", v)
+	}
+	return nil
+}
+
+// cron accepts five fields. Orca reads the schedule, and this only catches a value of the wrong shape.
+func cron(_ world, v any) error {
+	parts := strings.Fields(v.(string))
+	if len(parts) != 5 {
+		return fmt.Errorf("%q is not five cron fields", v)
+	}
+	for _, p := range parts {
+		if !cronField.MatchString(p) {
+			return fmt.Errorf("%q is not five cron fields", v)
+		}
+	}
+	return nil
+}
+
+// flavorCheck accepts no flavor, a folder that exists, or an extension's name.
+func flavorCheck(w world, v any) error {
+	s := v.(string)
+	if s == "" {
+		return nil
+	}
+	if name, ok := strings.CutPrefix(s, "extension:"); ok {
+		if name == "" {
+			return fmt.Errorf("%q names no extension", s)
+		}
+		return nil
+	}
+	return folder(w, v)
+}
+
+func modelsCheck(_ world, v any) error {
+	for harness, tiers := range v.(map[string]map[string]string) {
+		if !slices.Contains(lensHarness, harness) {
+			return fmt.Errorf("the harness %q is not one of %s", harness, strings.Join(lensHarness, ", "))
+		}
+		for tier, model := range tiers {
+			if !slices.Contains(lensTiers, tier) {
+				return fmt.Errorf("the tier %q is not one of %s", tier, strings.Join(lensTiers, ", "))
+			}
+			if model == "" {
+				return fmt.Errorf("the model for %s.%s is empty", harness, tier)
+			}
+		}
+	}
+	return nil
+}

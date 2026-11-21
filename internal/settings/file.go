@@ -1,0 +1,304 @@
+package settings
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+)
+
+// The settings file is one JSON object in which a dotted key is a nested object: the key batch.max is the
+// member max of the member batch.
+
+// readRaw reads the file as it is written. A file that does not exist is an empty object. Numbers stay as
+// json.Number, so that a write puts back exactly what was read.
+func readRaw(path string) (map[string]any, error) {
+	b, err := os.ReadFile(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return map[string]any{}, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("read the settings file: %w", err)
+	}
+	return parseRaw(path, b)
+}
+
+func parseRaw(path string, b []byte) (map[string]any, error) {
+	dec := json.NewDecoder(bytes.NewReader(b))
+	dec.UseNumber()
+	var raw map[string]any
+	if err := dec.Decode(&raw); err != nil {
+		return nil, fmt.Errorf("the settings file %s is not one JSON object: %w", path, err)
+	}
+	if raw == nil {
+		return nil, fmt.Errorf("the settings file %s is not one JSON object: it holds null", path)
+	}
+	if dec.More() {
+		return nil, fmt.Errorf("the settings file %s holds more than one JSON value", path)
+	}
+	return raw, nil
+}
+
+// flatten walks the nested object. It returns the raw value of each key that the table has, by the key's path,
+// and the path of each member that the table lacks. A member that is an object and that holds a known key is
+// walked; any other unknown member is reported whole.
+func flatten(raw map[string]any) (known map[string]any, unknown []string) {
+	known = map[string]any{}
+	var walk func(obj map[string]any, prefix string)
+	walk = func(obj map[string]any, prefix string) {
+		for name, value := range obj {
+			path := prefix + name
+			if _, ok := Find(path); ok {
+				known[path] = value
+				continue
+			}
+			if child, ok := value.(map[string]any); ok && isGroup(path) {
+				walk(child, path+".")
+				continue
+			}
+			unknown = append(unknown, path)
+		}
+	}
+	walk(raw, "")
+	sort.Strings(unknown)
+	return known, unknown
+}
+
+// isGroup reports whether a path is the first part of some key's path, such as batch for batch.max.
+func isGroup(path string) bool {
+	for _, k := range Keys {
+		if strings.HasPrefix(k.Path, path+".") {
+			return true
+		}
+	}
+	return false
+}
+
+// put sets the member that a dotted path names, and makes the objects on the way.
+func put(raw map[string]any, path string, value any) error {
+	parts := strings.Split(path, ".")
+	obj := raw
+	for _, name := range parts[:len(parts)-1] {
+		child, ok := obj[name].(map[string]any)
+		if !ok {
+			if _, exists := obj[name]; exists {
+				return fmt.Errorf("the member %s of the settings file is not an object", name)
+			}
+			child = map[string]any{}
+			obj[name] = child
+		}
+		obj = child
+	}
+	obj[parts[len(parts)-1]] = value
+	return nil
+}
+
+// remove deletes the member that a dotted path names, and each object that the removal leaves empty. It
+// reports whether the member was there.
+func remove(raw map[string]any, path string) bool {
+	name, rest, nested := strings.Cut(path, ".")
+	if !nested {
+		_, ok := raw[name]
+		delete(raw, name)
+		return ok
+	}
+	child, ok := raw[name].(map[string]any)
+	if !ok {
+		return false
+	}
+	removed := remove(child, rest)
+	if removed && len(child) == 0 {
+		delete(raw, name)
+	}
+	return removed
+}
+
+// writeRaw replaces the file. It writes a temporary file beside it and then renames that one, so a reader sees
+// the old file or the new one, and never half of either.
+func writeRaw(path string, raw map[string]any) error {
+	return writeWith(path, raw, os.Rename)
+}
+
+func writeWith(path string, raw map[string]any, rename func(from, to string) error) error {
+	b, err := json.MarshalIndent(raw, "", "  ")
+	if err != nil {
+		return err
+	}
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return fmt.Errorf("make the settings folder: %w", err)
+	}
+	tmp, err := os.CreateTemp(dir, ".settings-*.json")
+	if err != nil {
+		return fmt.Errorf("write the settings file: %w", err)
+	}
+	// On any failure below, the temporary file goes and the old file stays whole.
+	done := false
+	defer func() {
+		if !done {
+			_ = tmp.Close()
+			_ = os.Remove(tmp.Name())
+		}
+	}()
+	if _, err := tmp.Write(append(b, '\n')); err != nil {
+		return fmt.Errorf("write the settings file: %w", err)
+	}
+	if err := tmp.Chmod(0o644); err != nil {
+		return fmt.Errorf("write the settings file: %w", err)
+	}
+	if err := tmp.Close(); err != nil {
+		return fmt.Errorf("write the settings file: %w", err)
+	}
+	if err := rename(tmp.Name(), path); err != nil {
+		return fmt.Errorf("write the settings file: %w", err)
+	}
+	done = true
+	return nil
+}
+
+// Refused is a change that the settings will not make. Fix, when it has text, is the command to run instead.
+type Refused struct {
+	Msg string
+	Fix string
+}
+
+func (e *Refused) Error() string { return e.Msg }
+
+// BadUse reports arguments that do not fit the key.
+type BadUse struct{ Msg string }
+
+func (e *BadUse) Error() string { return e.Msg }
+
+const modelsKey = "lensModels"
+
+// Set replaces a key's whole value in the settings file, and creates the file when it is missing. A list key
+// takes one word for each item, and no word gives an empty list. Every other key takes one word. A value of
+// the lensModels object is set one at a time, by the path lensModels.<harness>.<tier>.
+//
+// It returns the value that it wrote. overriddenBy names a variable that is set and gives the key its value, so
+// that the file's value has no effect while the variable stays.
+func Set(env Env, path string, words []string) (written any, overriddenBy string, err error) {
+	s, err := Load(env)
+	if err != nil {
+		return nil, "", err
+	}
+	if rest, ok := strings.CutPrefix(path, modelsKey+"."); ok {
+		written, err = setModel(s, rest, words)
+		return written, "", err
+	}
+	key, ok := Find(path)
+	if !ok {
+		return nil, "", &Refused{Msg: path + " is not a setting", Fix: "run `gadfly settings` for the keys"}
+	}
+	if key.Kind == Models {
+		return nil, "", &Refused{Msg: path + " is set one value at a time", Fix: "gadfly settings set " + path + ".<harness>.<tier> <model>"}
+	}
+	if key.Kind != List && len(words) != 1 {
+		return nil, "", &BadUse{Msg: fmt.Sprintf("%s takes one value, and got %d", path, len(words))}
+	}
+	value, err := fromText(key, words)
+	if err == nil {
+		value, err = s.checked(key, value)
+	}
+	if err != nil {
+		return nil, "", &Refused{Msg: "the value for " + path + " is not valid: " + err.Error()}
+	}
+	if err := s.checkOrder(key, value, "the command line"); err != nil {
+		var invalid *Invalid
+		if errors.As(err, &invalid) && invalid.Key == path {
+			return nil, "", &Refused{Msg: "the value for " + path + " is not valid: " + invalid.Reason}
+		}
+		return nil, "", err
+	}
+	if err := s.change(func(raw map[string]any) (bool, error) { return true, put(raw, path, value) }); err != nil {
+		return nil, "", err
+	}
+	if _, name, ok, err := s.fromVariable(key); err == nil && ok {
+		overriddenBy = name
+	}
+	return value, overriddenBy, nil
+}
+
+// setModel sets one model of the lensModels object. rest is the path after the key: a harness and a tier.
+func setModel(s *Settings, rest string, words []string) (any, error) {
+	harness, tier, ok := strings.Cut(rest, ".")
+	if !ok || harness == "" || tier == "" || strings.Contains(tier, ".") {
+		return nil, &Refused{Msg: modelsKey + "." + rest + " is not a setting", Fix: "gadfly settings set " + modelsKey + ".<harness>.<tier> <model>"}
+	}
+	if len(words) != 1 {
+		return nil, &BadUse{Msg: fmt.Sprintf("%s.%s takes one value, and got %d", modelsKey, rest, len(words))}
+	}
+	if err := modelsCheck(s.world, map[string]map[string]string{harness: {tier: words[0]}}); err != nil {
+		return nil, &Refused{Msg: "the value for " + modelsKey + "." + rest + " is not valid: " + err.Error()}
+	}
+	if err := s.change(func(raw map[string]any) (bool, error) { return true, put(raw, modelsKey+"."+rest, words[0]) }); err != nil {
+		return nil, err
+	}
+	return words[0], nil
+}
+
+// Unset removes a key from the settings file, and reports whether it was there. It removes a member that the
+// table lacks too, which is how a key that a newer binary wrote is taken out.
+func Unset(env Env, path string) (removed bool, err error) {
+	s, err := Load(env)
+	if err != nil {
+		return false, err
+	}
+	err = s.change(func(raw map[string]any) (bool, error) {
+		removed = remove(raw, path)
+		return removed, nil
+	})
+	return removed, err
+}
+
+// change reads the file as it is written, applies edit, and writes the file back when edit says that it
+// changed something. It works on the whole file, so a member that the table lacks stays as it is.
+func (s *Settings) change(edit func(raw map[string]any) (changed bool, err error)) error {
+	raw, err := readRaw(s.Path)
+	if err != nil {
+		return err
+	}
+	changed, err := edit(raw)
+	if err != nil || !changed {
+		return err
+	}
+	return writeRaw(s.Path, raw)
+}
+
+// Init creates the settings file from the values of the variables that are set, so that a machine that was set
+// up through variables behaves as before. With no variable set it writes an empty object. It refuses a file
+// that exists, unless force is given. It returns the file's path and the keys that it wrote.
+func Init(env Env, force bool) (path string, keys []string, err error) {
+	path = FilePath(env)
+	if _, err := os.Stat(path); err == nil && !force {
+		return path, nil, &Refused{Msg: "the settings file " + path + " exists", Fix: "gadfly settings init --force"}
+	}
+	fromVars := &Settings{env: env, Path: path, file: map[string]any{}, world: newWorld(env)}
+	raw := map[string]any{}
+	for _, key := range Keys {
+		value, _, ok, err := fromVars.fromVariable(key)
+		if err != nil {
+			return path, nil, err
+		}
+		// A flavor's variable that is set and empty means no flavor, which is what a file with no flavor says.
+		if !ok || (key.Path == "flavor" && value == "") {
+			continue
+		}
+		if err := put(raw, key.Path, value); err != nil {
+			return path, nil, err
+		}
+		keys = append(keys, key.Path)
+	}
+	// The values are held in order as a file's values are, before anything is written.
+	for _, key := range keys {
+		if _, err := fromVars.Resolve(key); err != nil {
+			return path, nil, err
+		}
+	}
+	return path, keys, writeRaw(path, raw)
+}

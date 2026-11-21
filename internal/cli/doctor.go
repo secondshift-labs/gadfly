@@ -25,7 +25,7 @@ It exits 0 when no check has a gap, 1 when one has, 2 for wrong arguments, and 3
 fails in a way that its check does not expect.`,
 		Args: cobra.NoArgs,
 		RunE: run(func(cmd *cobra.Command, _ []string) error {
-			env := doctor.Env{Run: deps.Run, Version: deps.version(), PluginVersion: deps.pluginVersion()}
+			env := doctor.Env{Run: deps.Run, Version: deps.version(), PluginVersion: deps.pluginVersion(), Settings: deps.settingsEnv()}
 			// A wrong name is refused before anything is installed.
 			if err := doctor.CheckTarget(target); err != nil {
 				return usage(err.Error())

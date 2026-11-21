@@ -10,6 +10,7 @@ A Go file that holds logic has a test file beside it. The tests run the real com
 
 - cli: [cli/EGM.md](./cli/EGM.md) - The commands, one file for each, the wiring of a command to the process, and the one place that turns an error into an exit status.
 - doctor: [doctor/EGM.md](./doctor/EGM.md) - The checks table of `gadfly doctor`, the runner that prints one line for each check, and the step that installs loupe.
+- settings: [settings/EGM.md](./settings/EGM.md) - The table of settings keys, the settings file, and the order in which a value is taken from a variable, the file, a flavor or the built-in default.
 - proc: [proc/EGM.md](./proc/EGM.md) - The one package that starts a child process, always from a list of arguments.
 - ghcli: [ghcli/EGM.md](./ghcli/EGM.md) - The calls to GitHub, each through the `gh` command.
 - orca: [orca/EGM.md](./orca/EGM.md) - The calls to Orca's command-line program, and the table of the commands and flags that those calls use.
@@ -19,7 +20,7 @@ A Go file that holds logic has a test file beside it. The tests run the real com
 ## Invariants
 
 - Only `proc` starts a process. Every other package goes through a `proc.Runner`. `standin` is the one exception in spirit: it writes programs for a test and starts none. [proc/proc.go:Runner]
-- The packages depend in one direction: `cli` on `doctor`; `doctor` on `ghcli`, `orca`, `loupe` and `proc`; the three wrappers on `proc`. No package imports `cli`. [cli/doctor.go:newDoctor] [doctor/checks.go:Checks]
+- The packages depend in one direction: `cli` on `doctor` and `settings`; `doctor` on `settings`, `ghcli`, `orca`, `loupe` and `proc`; the three wrappers on `proc`. `settings` imports none of the others, and no package imports `cli`. [cli/doctor.go:newDoctor] [cli/settings.go:newSettings] [doctor/checks.go:Checks]
 - A wrapper returns an ordinary error. `cli` decides the exit status. [cli/errors.go:report]
 
 ## Verification

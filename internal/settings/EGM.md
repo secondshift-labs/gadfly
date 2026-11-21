@@ -1,0 +1,49 @@
+# gadfly settings
+
+## Overview
+
+This package holds gadfly's settings. [keys.go](./keys.go) is the table of keys and the one definition of them. [paths.go](./paths.go) gives the configuration folder and the state folder. [file.go](./file.go) reads and writes `settings.json` and holds the three changes that a person can make to it. [resolve.go](./resolve.go) finds a key's value and says where it came from. `internal/cli/settings.go` is the command.
+
+No skill or script reads the settings file yet. Each later stage of the binary reads the keys that it needs.
+
+## Interface
+
+- `Env{Lookup, Home}` is what the settings read from the process: the environment variables and the home folder. [paths.go:Env]
+- `ConfigDir`, `StateDir` and `FilePath` give `gadfly` under `XDG_CONFIG_HOME` (or `~/.config`), `gadfly` under `XDG_STATE_HOME` (or `~/.local/state`), and `settings.json` in the first. An XDG variable that is set and empty counts as not set. [paths.go:ConfigDir] [paths.go:StateDir] [paths.go:FilePath]
+- `Keys` is the table: 45 rows, each with a path, a kind, its variables, a built-in value and a check. `Find(path)` returns one row. [keys.go:Keys] [keys.go:Find]
+- **Kinds and the Go type of a value.** `Text` is a `string`, `List` a `[]string`, `Whole` an `int`, `Number` a `float64`, `Bool` a `bool`, and `Models` a `map[string]map[string]string`. A key with no value has `nil`. [keys.go:Kind]
+- `Load(env)` reads the file and returns a `*Settings`. `Exists` says whether the file is there, and `Unknown` lists each member of the file that the table lacks. [resolve.go:Load] [resolve.go:Settings]
+- `Resolve(path)` returns a `Value`: the value and its `Source`, which is `variable`, `file`, `flavor <name>` or `built-in`. [resolve.go:Resolve] [resolve.go:Value]
+- `Settings.FlavorDefaults` is where the flavor stage supplies a flavor's defaults. It is nil until then. [resolve.go:Settings]
+- `Set(env, path, words)` replaces a key's whole value in the file. `Unset(env, path)` removes a key. `Init(env, force)` creates the file from the variables that are set. [file.go:Set] [file.go:Unset] [file.go:Init]
+- **Errors.** `*Invalid` is a value that fails its check when it is read. `*Refused` is a change that `Set` or `Init` will not make. `*BadUse` is the wrong number of words for a key. Any other error is a fault, such as a file that is not JSON. [resolve.go:Invalid] [file.go:Refused] [file.go:BadUse]
+- `ExpandHome(path, home)` turns a leading `~` into the home folder. [paths.go:ExpandHome]
+
+## Invariants
+
+- **The order of sources.** A value comes from the first that has it: a variable of the key, in the order of `Vars`; the file; the flavor's defaults; the built-in value. [resolve.go:lookup]
+- **An empty variable.** A variable that is set and empty counts as not set, unless its row has `EmptyIsValue`. Four names have it, for three variables in the design's count: `GADFLY_FLAVOR` and `GADFLY_OVERLAY` (no flavor), `GADFLY_CLONE_ROOT` (no folder, and the older variable is not read) and `REVIEW_BATCH_LOUPE_CMDS` (an empty list). Each keeps the meaning that the script gives it. [resolve.go:fromVariable] [keys.go:Keys]
+- `GADFLY_FLAVOR` is tried before `GADFLY_OVERLAY`, so it wins when both are set. [keys.go:Keys]
+- **A value is checked wherever it comes from.** A variable's value, the file's and a flavor's each pass through the row's check. A failure is an `*Invalid` that names the key and the source. The built-in value is not checked. [resolve.go:lookup] [resolve.go:checked]
+- A seconds variable is read as the batch script reads it, and a bad one keeps the script's own message: `<NAME>=<value> is not a positive number of seconds`. [keys.go:scriptSeconds]
+- **Two pairs of keys are held in order.** `sweep.checkSeconds` and `update.checkSeconds` MUST each be below `bot.precheckSeconds`. `Resolve` of any of the three fails when a pair is out of order, and `Set` refuses a value that would break one. [keys.go:below] [resolve.go:checkOrder]
+- A flavor's defaults cannot set `flavor` or `update.version`. [keys.go:Keys] [resolve.go:lookup]
+- **The file is one JSON object.** A dotted key is a nested object. A file that does not exist gives no values and is not an error. A file that is not one JSON object is an error. [file.go:readRaw] [file.go:parseRaw]
+- **A member that the table lacks is ignored when the file is read,** and listed in `Unknown`, so that an older binary can read a file that a newer one wrote. `Set` refuses such a key. `Unset` removes one. [file.go:flatten] [file.go:Set] [file.go:Unset]
+- **A write keeps what it does not change.** `Set` and `Unset` work on the whole file as it is written, with numbers kept as text, so a member that the table lacks and an exact number stay as they were. [file.go:change] [file.go:readRaw]
+- **A write is whole.** The new text goes to a temporary file in the same folder, which is then renamed onto the file. A failure removes the temporary file and leaves the old file as it was. [file.go:writeWith]
+- `Set` writes nothing when it refuses, and `Unset` writes nothing when the key was not set. [file.go:Set] [file.go:change]
+- A value of the `lensModels` object is set and removed one at a time, by the path `lensModels.<harness>.<tier>`. [file.go:setModel]
+- `Init` leaves out a flavor variable that is set and empty, because a file with no flavor says the same. [file.go:Init]
+- The keys of `Keys` and the keys of the table under "The keys" in `docs/install.md` are the same list, in the same order. `docs_test.go` fails when they differ. [docs_test.go:TestTheGuideListsTheSameKeys]
+
+## Side Effects
+
+- **Files read.** `settings.json`, and `os.Stat` on a folder that a key's check names. [file.go:readRaw] [resolve.go:newWorld]
+- **Files written.** `Set`, `Unset` and `Init` write `settings.json`, with mode `0644`, and create its folder with mode `0755`. Nothing else is written, and `Load` and `Resolve` write nothing. [file.go:writeWith]
+- **Environment.** Read only through `Env.Lookup`. The package starts no process and calls nothing on the network.
+
+## Verification
+
+- Run: `mise run check` from the repository root, or `go test ./internal/settings/`.
+- Each test builds its own home folder and its own variables, so no test reads the settings of the person who runs it.

@@ -23,6 +23,10 @@ func gadfly(t *testing.T, deps Deps, args ...string) (stdout, stderr string, sta
 	if deps.IsTerminal == nil {
 		deps.IsTerminal = func() bool { return false }
 	}
+	if deps.Home == "" {
+		// A home folder of its own, so that no test reads the settings of the person who runs it.
+		deps.Home = t.TempDir()
+	}
 	status = Execute(deps, args)
 	return out.String(), errOut.String(), status
 }

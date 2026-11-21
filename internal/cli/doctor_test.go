@@ -46,6 +46,7 @@ gap   loupe           loupe is 0.26.0 or later
 error: loupe is not on PATH
 fix: gadfly doctor --fix
 skip  plugin-version  the gadfly plugin in each harness is at this binary's version (this build is not a release)
+ok    settings        the settings can be read and every key is known (no file)
 `
 
 func TestDoctorPrintsItsRowsAndExitsOneForAGap(t *testing.T) {
