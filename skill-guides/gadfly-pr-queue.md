@@ -1,6 +1,13 @@
 ---
 name: gadfly-pr-queue
-description: Show the pull requests that wait on your review, and your own that need you
+summary: Show the pull requests that wait on your review, and your own that need you
+description: >-
+  Answer the two pull-request questions you ask every morning: which org PRs are waiting on your review (and whether anything actually changed since the last time you looked at each one), and which of your own open PRs need something from you right now. Classifies each PR from one batched GitHub GraphQL call plus deterministic rules — never-reviewed, changed-since-your-review, blocked on the author, team-only — and flags your own PRs that are ready to merge, sitting on an unresponsive reviewer, blocked, failing CI, or conflicted. Trigger on: "what's waiting on my review", "what PRs am I blocking", "my review queue", "what do I need to do on my PRs", "what's the status of my PRs", "morning PR sweep", "anything new on the PRs I reviewed", or any variant. Reports and stops — it writes nothing to GitHub, and it is the queue-level view: acting on any single PR it names, or sweeping wider than PRs, belongs to whatever skill owns that.
+allowed-tools:
+  - Bash(gadfly queue preflight)
+  - Bash(gadfly queue)
+  - Bash(gadfly queue requested)
+  - Bash(gadfly queue mine)
 ---
 
 # PR queue

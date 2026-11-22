@@ -45,7 +45,7 @@ func newSkills(deps Deps) *cobra.Command {
 				rows := make([][2]string, 0, len(guides))
 				width := 0
 				for _, g := range guides {
-					rows = append(rows, [2]string{g.Name, g.Description})
+					rows = append(rows, [2]string{g.Name, g.Summary})
 					width = max(width, len(g.Name))
 				}
 				var b strings.Builder

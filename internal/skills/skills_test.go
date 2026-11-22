@@ -51,10 +51,10 @@ func TestTheBinaryCarriesAGuideForEverySkill(t *testing.T) {
 		if !strings.HasPrefix(g.Name, "gadfly-") {
 			t.Errorf("%s: a skill's name starts with gadfly-", g.Name)
 		}
-		// The description is one line of a list: a sentence with no full stop, short enough to stay on one line
+		// The summary is one line of a list: a sentence with no full stop, short enough to stay on one line
 		// beside the longest name.
-		if g.Description == "" || len(g.Description) > 90 || strings.HasSuffix(g.Description, ".") {
-			t.Errorf("%s: the description %q is empty, longer than 90 characters, or ends with a full stop", g.Name, g.Description)
+		if g.Summary == "" || len(g.Summary) > 90 || strings.HasSuffix(g.Summary, ".") {
+			t.Errorf("%s: the summary %q is empty, longer than 90 characters, or ends with a full stop", g.Name, g.Summary)
 		}
 		if !strings.HasPrefix(g.Body, "#") && !strings.HasPrefix(g.Body, "<!-- cap:") {
 			t.Errorf("%s: the body starts with neither its heading nor its cap: %q", g.Name, g.Body[:min(len(g.Body), 60)])
@@ -66,7 +66,7 @@ func TestTheBinaryCarriesAGuideForEverySkill(t *testing.T) {
 }
 
 func TestAPrintedGuideStartsAndEndsWithALineOfItsOwn(t *testing.T) {
-	g := Guide{Name: "alpha", Description: "Do a thing", Body: "# Alpha\n\nDo it.\n"}
+	g := Guide{Name: "alpha", Summary: "Do a thing", Body: "# Alpha\n\nDo it.\n"}
 	want := "<!-- start of the guide alpha, 7 lines -->\n\n# Alpha\n\nDo it.\n\n<!-- end of the guide alpha, from gadfly 1.2.3 -->\n"
 	if got := g.Print("1.2.3"); got != want {
 		t.Errorf("printed %q, want %q", got, want)
@@ -121,37 +121,45 @@ func TestGetReturnsOneGuideAndNamesTheOthersForANameItDoesNotHave(t *testing.T) 
 }
 
 func TestAGuideFileThatIsNotWellFormedIsRefused(t *testing.T) {
-	good := "---\nname: alpha\ndescription: Do a thing\n---\n\n# Alpha\n\nDo it.\n"
+	// A guide's frontmatter holds what a harness reads about the skill, and the summary for the list.
+	good := "---\nname: alpha\nsummary: Do a thing\ndescription: >-\n  Do a thing when someone asks for it. Trigger on: \"do it\".\nargument-hint: \"[what to do]\"\nallowed-tools:\n  - Bash(alpha run)\n  - Bash(alpha check)\n---\n\n# Alpha\n\nDo it.\n"
+	plain := "---\nname: alpha\nsummary: Do a thing\ndescription: Do a thing when asked\n---\n# Alpha\n"
 	guides, err := load(fstest.MapFS{
-		"skills/beta/guide.md":  {Data: []byte(strings.ReplaceAll(good, "alpha", "beta"))},
-		"skills/alpha/guide.md": {Data: []byte(good)},
-		// Only a guide is read: a skill's other files are not.
-		"skills/alpha/SKILL.md":            {Data: []byte("not a guide")},
-		"skills/alpha/references/notes.md": {Data: []byte("not a guide")},
+		"skill-guides/beta.md":  {Data: []byte(strings.ReplaceAll(good, "alpha", "beta"))},
+		"skill-guides/alpha.md": {Data: []byte(good)},
+		// Only a file of the guides' folder is a guide: a folder under it, and a skill's own files, are not.
+		"skill-guides/alpha/references/notes.md": {Data: []byte("not a guide")},
+		"skills/alpha/SKILL.md":                  {Data: []byte("not a guide")},
 	})
 	if err != nil || len(guides) != 2 || guides[0].Name != "alpha" || guides[1].Name != "beta" {
 		t.Fatalf("load = %v, %v", guides, err)
 	}
-	if guides[0].Description != "Do a thing" || guides[0].Body != "# Alpha\n\nDo it.\n" {
+	if guides[0].Summary != "Do a thing" || guides[0].Body != "# Alpha\n\nDo it.\n" {
 		t.Errorf("the guide is %+v", guides[0])
+	}
+	if g, err := load(fstest.MapFS{"skill-guides/alpha.md": {Data: []byte(plain)}}); err != nil || len(g) != 1 || g[0].Body != "# Alpha\n" {
+		t.Errorf("a guide with a description on one line: %v, %v", g, err)
 	}
 	for name, c := range map[string]struct{ text, want string }{
 		"no frontmatter":             {"# Alpha\n", "does not start with a frontmatter"},
-		"a frontmatter never shut":   {"---\nname: alpha\ndescription: Do a thing\n# Alpha\n", "does not start with a frontmatter"},
-		"another folder's name":      {strings.Replace(good, "name: alpha", "name: gamma", 1), `the name "gamma" is not the folder's name, "alpha"`},
-		"no name":                    {"---\ndescription: Do a thing\n---\n# Alpha\n", `the name "" is not the folder's name`},
-		"no description":             {"---\nname: alpha\n---\n# Alpha\n", "has no description"},
-		"a description of spaces":    {"---\nname: alpha\ndescription:   \n---\n# Alpha\n", "has no description"},
-		"a key that is not known":    {"---\nname: alpha\ndescription: Do a thing\nversion: 1.0.0\n---\n# Alpha\n", `the frontmatter line "version: 1.0.0"`},
-		"a folded description":       {"---\nname: alpha\ndescription: >-\n  Do a thing\n---\n# Alpha\n", `the frontmatter line "  Do a thing"`},
-		"a key twice":                {"---\nname: alpha\nname: alpha\ndescription: Do a thing\n---\n# Alpha\n", "has name twice"},
-		"no guide":                   {"---\nname: alpha\ndescription: Do a thing\n---\n\n\n", "the guide is empty"},
+		"a frontmatter never shut":   {"---\nname: alpha\nsummary: Do a thing\ndescription: x\n# Alpha\n", "does not start with a frontmatter"},
+		"another file's name":        {strings.Replace(good, "name: alpha", "name: gamma", 1), `the name "gamma" is not the file's name, "alpha"`},
+		"no name":                    {"---\nsummary: Do a thing\ndescription: x\n---\n# Alpha\n", `the name "" is not the file's name`},
+		"no summary":                 {"---\nname: alpha\ndescription: x\n---\n# Alpha\n", "has no summary"},
+		"a summary of spaces":        {"---\nname: alpha\nsummary:   \ndescription: x\n---\n# Alpha\n", "has no summary"},
+		"a summary on two lines":     {"---\nname: alpha\nsummary: >-\n  Do a thing\ndescription: x\n---\n# Alpha\n", "summary is more than one line"},
+		"no description":             {"---\nname: alpha\nsummary: Do a thing\n---\n# Alpha\n", "has no description"},
+		"a description with no text": {"---\nname: alpha\nsummary: Do a thing\ndescription:\n---\n# Alpha\n", "has no description"},
+		"a key that is not known":    {strings.Replace(good, "summary:", "version: 1.0.0\nsummary:", 1), "the frontmatter key version is not one of"},
+		"a key twice":                {strings.Replace(good, "summary:", "name: alpha\nsummary:", 1), "has name twice"},
+		"a line under no key":        {"---\n  - Bash(ls)\nname: alpha\nsummary: Do a thing\ndescription: x\n---\n# Alpha\n", `the frontmatter line "  - Bash(ls)" starts no key`},
+		"a line that is no key":      {strings.Replace(good, "summary:", "Summary line\nsummary:", 1), `the frontmatter line "Summary line" starts no key`},
+		"no guide":                   {"---\nname: alpha\nsummary: Do a thing\ndescription: x\n---\n\n\n", "the guide is empty"},
 		"a line that ends a guide":   {good + "\n" + EndPrefix + " alpha -->\n", "which is how a printed guide starts or ends"},
 		"a line that starts a guide": {good + "\n" + StartPrefix + " alpha -->\n", "which is how a printed guide starts or ends"},
-		"a list item in the header":  {"---\nname: alpha\ndescription: Do a thing\nallowed-tools:\n  - Bash(ls)\n---\n# Alpha\n", `the frontmatter line "allowed-tools:"`},
 	} {
-		_, err := load(fstest.MapFS{"skills/alpha/guide.md": {Data: []byte(c.text)}})
-		if err == nil || !strings.Contains(err.Error(), c.want) || !strings.HasPrefix(err.Error(), "skills/alpha/guide.md: ") {
+		_, err := load(fstest.MapFS{"skill-guides/alpha.md": {Data: []byte(c.text)}})
+		if err == nil || !strings.Contains(err.Error(), c.want) || !strings.HasPrefix(err.Error(), "skill-guides/alpha.md: ") {
 			t.Errorf("%s: the error is %v, want one that holds %q and names the file", name, err, c.want)
 		}
 	}
@@ -198,34 +206,35 @@ func TestEachStubSendsItsReaderToItsGuideAndBindsWhatTheGuideNames(t *testing.T)
 				t.Errorf("%s: the stub does not hold the rule %q", name, rule)
 			}
 		}
-		// The file beside the stub is the guide's source, and can be another version than the binary's. No stub
-		// sends the agent to it, and each one says not to work from it.
-		if !strings.Contains(body, "You MUST NOT work from memory of an earlier run, or from the `guide.md` beside this SKILL.md") {
-			t.Errorf("%s: the stub does not tell the agent to leave the guide.md beside it alone", name)
+		// A file that holds the guide can be another version than the binary's. No stub sends the agent to one,
+		// and each one says not to work from one.
+		if !strings.Contains(body, "You MUST NOT work from memory of an earlier run, or from a copy of the guide in a file.") {
+			t.Errorf("%s: the stub does not tell the agent to work from what the program prints alone", name)
 		}
-		if strings.Contains(body, "read `guide.md`") || strings.Contains(body, "guide.md beside this SKILL.md instead") {
-			t.Errorf("%s: the stub sends the agent to the guide.md beside it", name)
+		if strings.Contains(body, "guide.md") || strings.Contains(body, "skill-guides") {
+			t.Errorf("%s: the stub names a file that holds the guide", name)
 		}
 		// What the harness fills in is filled in only in the stub. The guide is printed by a program, which
 		// cannot know these values, so each one that the guide names is bound in the stub.
-		variable := strings.Contains(guide.Body, "${CLAUDE_SKILL_DIR}")
-		paths := relative.MatchString(guide.Body)
 		for what, c := range map[string]struct {
 			named bool
 			text  string
 		}{
-			"the arguments":                         {strings.Contains(guide.Body, "$ARGUMENTS"), "In Claude Code they are between these brackets, and can be empty: [$ARGUMENTS]. Elsewhere they are the text that followed this skill's name."},
-			"the root":                              {strings.Contains(guide.Body, "<root>"), "In Claude Code it is `${CLAUDE_PLUGIN_ROOT}`. Elsewhere, run `realpath \"<folder of this SKILL.md>/../..\"`"},
-			"the skill's folder":                    {variable || paths, "It is the folder of this SKILL.md, which in Claude Code is `${CLAUDE_SKILL_DIR}`."},
-			"the skill's folder as a variable":      {variable, "The guide also writes it as `CLAUDE_SKILL_DIR` in braces after a dollar sign."},
-			"a relative path in the skill's folder": {paths, "A path in the guide that starts with `references/` or `scripts/` is in it."},
+			"the arguments": {strings.Contains(guide.Body, "$ARGUMENTS"), "In Claude Code they are between these brackets, and can be empty: [$ARGUMENTS]. Elsewhere they are the text that followed this skill's name."},
+			"the root":      {strings.Contains(guide.Body, "<root>"), "In Claude Code it is `${CLAUDE_PLUGIN_ROOT}`. Elsewhere, run `realpath \"<folder of this SKILL.md>/../..\"`"},
+			"a relative path in the skill's folder": {relative.MatchString(guide.Body),
+				"It is the folder of this SKILL.md, which in Claude Code is `${CLAUDE_SKILL_DIR}`. A path in the guide that starts with `references/` or `scripts/` is in it."},
 		} {
 			if c.named != strings.Contains(body, c.text) {
 				t.Errorf("%s: the guide names %s: %v, and the stub binds it: %v", name, what, c.named, !c.named)
 			}
 		}
-		if strings.Contains(guide.Body, "${CLAUDE_PLUGIN_ROOT}") {
-			t.Errorf("%s: the guide names the plugin root as a variable, which nothing fills in for a guide", name)
+		// A guide names the root as `<root>` and a file of its skill by a path under the skill's folder. The two
+		// variables that Claude Code fills into a SKILL.md mean nothing in a guide.
+		for _, variable := range []string{"${CLAUDE_PLUGIN_ROOT}", "${CLAUDE_SKILL_DIR}"} {
+			if strings.Contains(guide.Body, variable) {
+				t.Errorf("%s: the guide names %s, which nothing fills in for a guide", name, variable)
+			}
 		}
 		// The stub holds no step of the skill: it is short, and the skill's words are in the guide.
 		if words := len(strings.Fields(body)); words > 360 {

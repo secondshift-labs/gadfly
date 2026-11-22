@@ -6,8 +6,8 @@ package gadfly
 
 import "embed"
 
-// Guides holds each skill's guide, at skills/<name>/guide.md. `gadfly skills get` prints one, so that an agent
+// Guides holds each skill's guide, at skill-guides/<name>.md. `gadfly skills get` prints one, so that an agent
 // reads the guide of the binary that it runs.
 //
-//go:embed skills/*/guide.md
+//go:embed skill-guides/*.md
 var Guides embed.FS

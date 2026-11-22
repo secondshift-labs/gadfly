@@ -21,7 +21,7 @@ func pluginFiles(t *testing.T) []string {
 	t.Helper()
 	root := filepath.Join("..", "..")
 	var files []string
-	for _, pattern := range []string{"skills/*/SKILL.md", "skills/*/guide.md", "skills/*/references/*.md", "core/references/*", "agents/*.md", "harnesses/*/runtime.md"} {
+	for _, pattern := range []string{"skills/*/SKILL.md", "skill-guides/*.md", "skills/*/references/*.md", "core/references/*", "agents/*.md", "harnesses/*/runtime.md"} {
 		found, err := filepath.Glob(filepath.Join(root, pattern))
 		if err != nil {
 			t.Fatal(err)

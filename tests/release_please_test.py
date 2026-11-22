@@ -84,6 +84,19 @@ class TestReleasePleaseBump(unittest.TestCase):
         mod.check_version(self.root, failures)
         self.assertEqual(failures, [])
 
+    def test_bumped_tree_still_holds_the_stubs_that_the_script_writes(self):
+        """Each SKILL.md is written from its guide, with the version of package.json. release-please bumps
+        both, so the check of the stubs passes on a release pull request with no step in between."""
+        spec = importlib.util.spec_from_file_location("skill_stubs", REPO / "scripts" / "skill_stubs.py")
+        stubs = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(stubs)
+        self.bump()
+        wanted = stubs.stubs(self.root)
+        self.assertTrue(wanted)
+        for rel, text in wanted.items():
+            self.assertIn(f"version: {NEW_VERSION} # x-release-please-version", text, rel)
+            self.assertEqual((self.root / rel).read_text(), text, rel)
+
     def test_bump_touches_only_version_lines(self):
         # Bytes, not text: the tree holds binary files such as the logo PNGs.
         before = {p: p.read_bytes() for p in self.root.rglob("*") if p.is_file()}

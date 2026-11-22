@@ -58,7 +58,7 @@ Helpers. The tests load this module by file path, so its module-level names are 
 
 Constants:
 
-- `SCAN_DIRS` is `skills`, `core`, `agents`, `harnesses`. `CAP_ROOTS` is `core`, `skills`, `agents`.
+- `GUIDES_DIR` is `skill-guides`. `SCAN_DIRS` is `skills`, `skill-guides`, `core`, `agents`, `harnesses`. `CAP_ROOTS` is `core`, `skills`, `skill-guides`, `agents`.
 - `SLOT_FOLDERS` is `lenses`, `checklists`, `recon`, `grounding`, `after-review`.
 - `ALL_ROOT_PREFIXES` is `<root>/`, `${CLAUDE_PLUGIN_ROOT}/`, `core/`, `harnesses/`, `skills/`, `agents/`. `SKILL_PREFIXES` is `references/`, `scripts/`, `${CLAUDE_SKILL_DIR}/`.
 - `LENS_REQUIRED` is `name`, `when`, `required`, `model-tier`. `LENS_MODEL_TIERS` is `default`, `second-opinion`. `LENS_DEPTHS` is `quick`, `standard`, `deep`. `RECON_REQUIRED` is `skills`, `when`.
@@ -67,6 +67,21 @@ Constants:
 - `WIDE_SCAN_DIRS` is `bench`, `tests`. `WIDE_EXEMPT` is `tests/check_package_test.py`. `WIDE_DENY` is the source text of the one deny pattern that also applies there.
 - The module-level patterns are `FENCE_RE`, `LINK_ANY`, `SKILL_DIR_REF`, `BACKTICK_RE`, `FM_RE`, `VERSION_LINE_RE`, `DESC_STYLE_RE`, `DESC_FOLDED_RE`, `FORK_RE`, `NAME_RE`, `SPAWN_RE`, `CONSUME_RE`, `MERGE_RE`, `CAP_OPEN_RE`, `CAP_CLOSE_RE`, `CAP_NEARMISS_RE`, `CODE_SPAN_RE` and `PLACEHOLDER_RE`.
 - `GLOB_CHARS` is `*`, `?`, `{` and `…`. `EMOJI_RANGES` is U+1F300 to U+1FAFF and U+1F000 to U+1F2FF.
+
+### `skill_stubs.py`
+
+```text
+python3 scripts/skill_stubs.py [--write] [--root DIR]
+```
+
+- A skill has one source, its guide: `skill-guides/<name>.md`. The guide's frontmatter is what a harness reads about the skill, and its body is what `gadfly skills get <name>` prints. `skills/<name>/SKILL.md` is a stub, and this script writes it. `[skill_stubs.py:stubs]`
+- With no option it checks. It prints `skill-stubs: OK (<N> stubs)` and exits 0 when every `SKILL.md` is what it would write. Otherwise it names each file that differs, with the command that writes them, and exits 1. It writes nothing. `[skill_stubs.py:main]`
+- `--write` writes each `SKILL.md` that differs, makes the skill's folder when it is not there, and prints one line for each file that it wrote. `[skill_stubs.py:main]`
+- `--root DIR` reads and writes under another folder than this repository. The tests use it. `[skill_stubs.py:main]`
+- A guide or a stub text that it cannot read exits 2, with one line that names the file. `[skill_stubs.py:Refused]`
+- `parse_guide(text, path)` returns the frontmatter as each key's own lines, and the body. The keys are `name`, `summary`, `description`, `argument-hint` and `allowed-tools`, and any other is refused. `name`, `summary` and `description` are required, and the name is the file's. `[skill_stubs.py:parse_guide]` `[skill_stubs.py:KEYS]`
+- `blocks(template, path)` reads `skill-stubs/stub.md` as five blocks, each from a line `<!-- block: <name> -->` to the next: `load`, `values`, `arguments`, `root` and `folder`. `[skill_stubs.py:blocks]`
+- `render(name, fields, body, parts, version)` returns the stub's text. `[skill_stubs.py:render]`
 
 ### `check_commit_msg.py`
 
@@ -176,10 +191,21 @@ Constants:
 - Each versioned file MUST match an entry of `packages["."]["extra-files"]` in `release-please-config.json`. A JSON file needs `type: json` with `jsonpath: $.version`. A `SKILL.md` needs `type: generic`. An entry with `glob` set matches by `fnmatch.fnmatchcase`. Any other entry matches by equal path. `[check_package.py:check_release_config]`
 - A folder counts as a skill only when it lists a file named exactly `SKILL.md`. The check is case-sensitive. `[check_package.py:skill_dirs_in]`
 - A skill description MUST be a folded block, marked `>-` or `>`, of at most `DESCRIPTION_WORD_CAP` words. `[check_package.py:check_skill_rules]` `[check_package.py:description_of]`
-- A skill with `context: fork` MUST NOT have a body that spawns agents and then waits on them or merges their results. The test is `SPAWN_RE` together with `CONSUME_RE` or `MERGE_RE`. The body is the text of `SKILL.md` after its frontmatter, and the whole of `guide.md` when the skill has one. `[check_package.py:check_skill_rules]`
-- A `SKILL.md` MUST end with a newline, and so MUST the `guide.md` beside it. `[check_package.py:check_skill_rules]`
-- A `SKILL.md` line MUST NOT hold a character in `EMOJI_RANGES` outside an inline code span. Fenced lines are not exempt. The rule reads the `guide.md` beside a `SKILL.md` in the same way, and no other file. `[check_package.py:check_skill_rules]` `[check_package.py:is_emoji]`
+- A skill with `context: fork` MUST NOT have a body that spawns agents and then waits on them or merges their results. The test is `SPAWN_RE` together with `CONSUME_RE` or `MERGE_RE`. The body is the text of `SKILL.md` after its frontmatter, and the whole of the skill's guide when it has one. `[check_package.py:check_skill_rules]`
+- A `SKILL.md` MUST end with a newline, and so MUST the skill's guide. `[check_package.py:check_skill_rules]`
+- A `SKILL.md` line MUST NOT hold a character in `EMOJI_RANGES` outside an inline code span. Fenced lines are not exempt. The rule reads the skill's guide in the same way, and no other file. `[check_package.py:check_skill_rules]` `[check_package.py:is_emoji]`
 - A skill description MUST NOT match a deny pattern for a home-skill name. `check_skill_rules` picks those patterns by four name substrings that it hard-codes, not by their position in the deny file. `[check_package.py:check_skill_rules]`
+
+### Skill stubs
+
+- **No `SKILL.md` is written by hand.** Each one is what `render` gives for its guide, the stub's text and the version in `package.json`. The check in `mise run check` fails for a file that was edited, for a guide that changed with no `--write` after it, and for a version that differs from `package.json`. `[skill_stubs.py:main]` `[tests/skill_stubs_test.py:SkillStubsTest]`
+- **The stub's frontmatter is the guide's, with two changes.** The `summary` is left out, because only `gadfly skills list` reads it. A `version:` line is added after the name, with the release-please marker: release-please bumps that line and `package.json` together, so the check still passes on a release pull request. `[skill_stubs.py:render]`
+- **`allowed-tools` starts with the command that loads the guide,** `Bash(gadfly skills get <name>)`, and the guide's own grants follow in their order. A run with no one to approve can then load the guide. `[skill_stubs.py:render]`
+- **A stub binds each value that its guide names, and no other.** The `arguments` block is in a stub whose guide holds `$ARGUMENTS`, the `root` block for `<root>`, and the `folder` block for a path that starts with `references/` or `scripts/` in a link or a code span. The `values` block heads them, and is left out with all three. `[skill_stubs.py:render]` `[skill_stubs.py:OWN_PATH]`
+- **The title is the guide's first heading of the first level.** `{title}` and `{name}` in the `load` block are filled in. `[skill_stubs.py:render]`
+- **Every skill's folder has a guide.** A `skills/<name>/SKILL.md` with no `skill-guides/<name>.md` is refused in both modes, because nothing would write it and the binary would have no guide for it. `[skill_stubs.py:main]`
+- **Two readers of a guide's frontmatter MUST agree.** `parse_guide` here and `parse` in `internal/skills/skills.go` accept the same five keys and refuse the same files, and each has a test of the refused forms. `[skill_stubs.py:parse_guide]`
+- `go test ./internal/skills/` reads the stubs that this script wrote, and holds the rules that tie a stub to its guide a second time, from the files alone.
 
 ### Commit subject
 
@@ -242,6 +268,6 @@ Constants:
 ## Verification
 
 - Run: `mise run check`
-- That task runs `python3 scripts/check_package.py`, then `python3 -m unittest discover -s tests -p '*_test.py'`, then the node tests of the batch skill, then those of the queue skill, then `go vet`, `golangci-lint run` and `go test` for the Go code, then `shellcheck install.sh` for the installer, `actionlint` for the workflows and `goreleaser check` for the release config. `[mise.toml:tasks.check]`
-- The tests for this folder are `tests/check_package_test.py`, `tests/check_commit_msg_test.py`, `tests/release_gate_test.py`, and `tests/release_please_test.py`.
+- That task runs `python3 scripts/check_package.py`, then `python3 scripts/skill_stubs.py`, then `python3 -m unittest discover -s tests -p '*_test.py'`, then the node tests of the batch skill, then those of the queue skill, then `go vet`, `golangci-lint run` and `go test` for the Go code, then `shellcheck install.sh` for the installer, `actionlint` for the workflows and `goreleaser check` for the release config. `[mise.toml:tasks.check]`
+- The tests for this folder are `tests/check_package_test.py`, `tests/skill_stubs_test.py`, `tests/check_commit_msg_test.py`, `tests/release_gate_test.py`, and `tests/release_please_test.py`. The last one bumps a copy of the tree as release-please does, and requires that the stubs there are still what `skill_stubs.py` writes.
 - `scripts/release.sh` and `mise run release` are not verification commands. A run without `--dry-run` pushes to `main` on `origin`, and a dry run still fetches.

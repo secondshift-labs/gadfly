@@ -29,7 +29,7 @@ func TestSkillsListPrintsEachGuidesNameAndWhatItsSkillDoes(t *testing.T) {
 	}
 	var want strings.Builder
 	for _, g := range guides {
-		want.WriteString(g.Name + strings.Repeat(" ", width-len(g.Name)+2) + g.Description + "\n")
+		want.WriteString(g.Name + strings.Repeat(" ", width-len(g.Name)+2) + g.Summary + "\n")
 	}
 	if out != want.String() || len(guides) < 7 {
 		t.Errorf("output:\n%s\nwant:\n%s", out, want.String())
@@ -46,7 +46,7 @@ func TestSkillsListPrintsEachGuidesNameAndWhatItsSkillDoes(t *testing.T) {
 
 func TestSkillsGetPrintsTheGuideOfTheRepositoryBetweenItsTwoLines(t *testing.T) {
 	for _, name := range []string{"gadfly-pr-queue", "gadfly-review-pr"} {
-		file, err := os.ReadFile("../../skills/" + name + "/guide.md")
+		file, err := os.ReadFile("../../skill-guides/" + name + ".md")
 		if err != nil {
 			t.Fatal(err)
 		}

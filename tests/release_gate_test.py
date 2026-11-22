@@ -132,6 +132,28 @@ class TestGate(unittest.TestCase):
         code, msg = r.gate()
         self.assertEqual(code, 0, msg)
 
+    def test_a_change_to_a_skills_guide_refuses(self):
+        """A skill's text is its guide, so a guide is part of the method."""
+        r, benched = released_repo()
+        r.record(benched)
+        r.commit("chore(bench): record regression pass")
+        r.write("skill-guides/alpha.md", "---\nname: alpha\n---\n\n# alpha\n\nReview the code three times.\n")
+        r.commit("feat: review three times")
+        release(r)
+        code, msg = r.gate()
+        self.assertEqual(code, 1, msg)
+        self.assertIn("skill-guides/alpha.md", msg)
+
+    def test_a_change_to_the_batch_skills_guide_reuses_the_pass(self):
+        r, benched = released_repo()
+        r.record(benched)
+        r.commit("chore(bench): record regression pass")
+        r.write("skill-guides/gadfly-review-batch.md", "---\nname: gadfly-review-batch\n---\n\n# Batch\n\nClose the tab.\n")
+        r.commit("feat(batch): close the sweep's tab")
+        release(r)
+        code, msg = r.gate()
+        self.assertEqual(code, 0, msg)
+
     def test_contract_file_change_reuses_the_pass(self):
         r, benched = released_repo()
         r.record(benched)

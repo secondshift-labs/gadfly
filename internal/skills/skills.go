@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"io/fs"
 	"path"
+	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -17,10 +19,10 @@ import (
 
 // Guide is one skill's guide.
 type Guide struct {
-	// Name is the skill's name, which is the name of its folder.
+	// Name is the skill's name, which is the name of the guide's file and of the skill's folder.
 	Name string
-	// Description is one line that says what the skill does, for a list.
-	Description string
+	// Summary is one line that says what the skill does, for a list.
+	Summary string
 	// Body is the guide as Markdown, without its frontmatter. It ends with one newline.
 	Body string
 }
@@ -75,9 +77,9 @@ func (g Guide) Print(version string) string {
 		g.Body + "\n" + EndPrefix + " " + g.Name + ", from gadfly " + version + " -->\n"
 }
 
-// load reads the guides of a file system that holds them at skills/<name>/guide.md.
+// load reads the guides of a file system that holds them at skill-guides/<name>.md.
 func load(fsys fs.FS) ([]Guide, error) {
-	files, err := fs.Glob(fsys, "skills/*/guide.md")
+	files, err := fs.Glob(fsys, "skill-guides/*.md")
 	if err != nil {
 		return nil, err
 	}
@@ -88,7 +90,7 @@ func load(fsys fs.FS) ([]Guide, error) {
 		if err != nil {
 			return nil, err
 		}
-		g, err := parse(path.Base(path.Dir(file)), string(text))
+		g, err := parse(strings.TrimSuffix(path.Base(file), ".md"), string(text))
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", file, err)
 		}
@@ -97,31 +99,59 @@ func load(fsys fs.FS) ([]Guide, error) {
 	return guides, nil
 }
 
-// parse reads one guide file: a frontmatter of exactly two keys, name and description, each on one line, and
-// then the guide. The name must be the folder's, so that the name which a stub asks for is the name of the
-// folder that holds the stub.
-func parse(folder, text string) (Guide, error) {
+// frontKeys are the keys of a guide's frontmatter. All but the summary are what a harness reads about the skill:
+// scripts/skill_stubs.py copies them into the skill's SKILL.md. The summary is for `gadfly skills list` alone.
+var frontKeys = []string{"name", "summary", "description", "argument-hint", "allowed-tools"}
+
+var frontKey = regexp.MustCompile(`^([a-z][a-z-]*):(.*)$`)
+
+// parse reads one guide file: a frontmatter, and then the guide. This package uses the name and the summary. It
+// holds the rest of the frontmatter to its form, so that this reader and the script that writes the stubs refuse
+// the same files. The name must be the file's, so that the name which a stub asks for is the name of the guide.
+func parse(name, text string) (Guide, error) {
 	const fence = "---\n"
 	rest, opened := strings.CutPrefix(text, fence)
 	front, body, closed := strings.Cut(rest, "\n"+fence)
 	if !opened || !closed {
 		return Guide{}, fmt.Errorf("the file does not start with a frontmatter between two lines of ---")
 	}
-	fields := map[string]string{}
+	// Each key's value, and the lines under it that go on with it: a folded text, or the items of a list.
+	fields := map[string][]string{}
+	key := ""
 	for _, line := range strings.Split(front, "\n") {
-		key, value, ok := strings.Cut(line, ": ")
-		if !ok || (key != "name" && key != "description") {
-			return Guide{}, fmt.Errorf("the frontmatter line %q is not `name: <text>` or `description: <text>`", line)
+		if top := frontKey.FindStringSubmatch(line); top != nil {
+			key = top[1]
+			if !slices.Contains(frontKeys, key) {
+				return Guide{}, fmt.Errorf("the frontmatter key %s is not one of %s", key, strings.Join(frontKeys, ", "))
+			}
+			if _, twice := fields[key]; twice {
+				return Guide{}, fmt.Errorf("the frontmatter has %s twice", key)
+			}
+			fields[key] = []string{strings.TrimSpace(top[2])}
+			continue
 		}
-		if _, twice := fields[key]; twice {
-			return Guide{}, fmt.Errorf("the frontmatter has %s twice", key)
+		if key == "" || !strings.HasPrefix(line, " ") {
+			return Guide{}, fmt.Errorf("the frontmatter line %q starts no key and continues none", line)
 		}
-		fields[key] = strings.TrimSpace(value)
+		fields[key] = append(fields[key], line)
 	}
-	if fields["name"] != folder {
-		return Guide{}, fmt.Errorf("the name %q is not the folder's name, %q", fields["name"], folder)
+	// The name and the summary are one line each. The description is a line, or a folded text under its key.
+	for _, one := range []string{"name", "summary"} {
+		if len(fields[one]) > 1 {
+			return Guide{}, fmt.Errorf("the frontmatter's %s is more than one line", one)
+		}
 	}
-	if fields["description"] == "" {
+	if len(fields["name"]) == 0 || fields["name"][0] != name {
+		got := ""
+		if len(fields["name"]) == 1 {
+			got = fields["name"][0]
+		}
+		return Guide{}, fmt.Errorf("the name %q is not the file's name, %q", got, name)
+	}
+	if len(fields["summary"]) == 0 || fields["summary"][0] == "" {
+		return Guide{}, fmt.Errorf("the frontmatter has no summary")
+	}
+	if d := fields["description"]; len(d) == 0 || (len(d) == 1 && d[0] == "") {
 		return Guide{}, fmt.Errorf("the frontmatter has no description")
 	}
 	body = strings.Trim(body, "\n")
@@ -135,5 +165,5 @@ func parse(folder, text string) (Guide, error) {
 			}
 		}
 	}
-	return Guide{Name: folder, Description: fields["description"], Body: body + "\n"}, nil
+	return Guide{Name: name, Summary: fields["summary"][0], Body: body + "\n"}, nil
 }
