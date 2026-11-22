@@ -149,7 +149,8 @@ var Keys = []Key{
 	{Path: "bot.dailyName", Kind: Text, Default: "gadfly daily update", check: notEmpty},
 	{Path: "bot.sweepSchedule", Kind: Text, Default: "0 9-17 * * 1-5", check: cron},
 	{Path: "bot.dailySchedule", Kind: Text, Default: "30 8 * * 1-5", check: cron},
-	{Path: "bot.precheckSeconds", Kind: Whole, Default: 60, check: atLeast(1)},
+	// Orca takes a precheck's time limit from 1 to 600 seconds, and refuses any other.
+	{Path: "bot.precheckSeconds", Kind: Whole, Default: 60, check: between(1, 600)},
 	{Path: "bot.precheckPath", Kind: List, Folder: true, check: each(folder)},
 	{Path: "bot.statusRuns", Kind: Whole, Default: 50, check: atLeast(1)},
 

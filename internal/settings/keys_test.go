@@ -202,6 +202,10 @@ func TestTheChecks(t *testing.T) {
 		{"sweep.checkParallel", 16, true},
 		{"sweep.checkParallel", 17, false},
 		{"sweep.checkParallel", 0, false},
+		// Orca takes a precheck's time limit from 1 to 600 seconds.
+		{"bot.precheckSeconds", 600, true},
+		{"bot.precheckSeconds", 601, false},
+		{"bot.precheckSeconds", 0, false},
 		{"bot.projectFolder", "/there", true},
 		{"bot.projectFolder", "/absent", false},
 		{"bot.sweepSchedule", "0 9-17 * * 1-5", true},

@@ -91,6 +91,9 @@ type stackEntry struct {
 // The fields are in the order that the script writes their keys. The tags serve the reading of a plan file.
 // They do not decide how one is written: which keys an entry has depends on the list that it is in.
 type planEntry struct {
+	// machine marks a skip that the sweep made because this machine cannot host the review: it has no
+	// clone, or Orca does not track the clone, or tracks several. It is never in a plan file.
+	machine bool
 	// Ref is owner/name#number.
 	Ref  string `json:"ref"`
 	Repo string `json:"repo"`

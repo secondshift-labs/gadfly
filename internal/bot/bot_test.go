@@ -436,7 +436,7 @@ func TestAPrecheckTimeLimitThatDiffersIsRewritten(t *testing.T) {
 
 func TestAnAutomationThatWasRenamedInOrcaIsFoundByItsId(t *testing.T) {
 	// A setup recorded the sweep's automation as auto-1. Its owner then renamed it in Orca.
-	renamed := automation("auto-1", "Hourly reviews", "bot-1", "old words", sweepCheck, true)
+	renamed := automation("auto-1", "Hourly reviews", "bot-1", "Run `/old/place/gadfly bot print sweep` and follow what it prints.", sweepCheck, true)
 	daily := automation("auto-2", "gadfly daily update", "bot-1", dailyPrompt, dailyCheck, true)
 	project := `{"id":"repo-7","displayName":"code-reviews","path":"/work/code-reviews"}`
 	recorded := State{Bot: "Gadfly Reviewer", Automations: map[string]string{Sweep: "auto-1", Daily: "auto-2"}, Tools: map[string]string{}}
@@ -498,6 +498,32 @@ func TestAnAutomationThatWasRenamedInOrcaIsFoundByItsId(t *testing.T) {
 	if err := Status(context.Background(), m.env); err != nil || !strings.Contains(m.out.String(), "automation: gadfly review sweep is not there; `gadfly bot setup` makes it\n") {
 		t.Errorf("an id of another bot's automation: err %v, stdout %q", err, m.out)
 	}
+	// An owner takes an automation back by renaming it and giving it a prompt of their own. gadfly then
+	// leaves it alone: an update rewrites nothing of it, and status lists it with the bot's other automations.
+	back := automation("auto-1", "My own sweep", "bot-1", "My own steps.\n1. One.\n2. Two.", "", true)
+	m = scene(back+","+daily, recorded)
+	if done, err := Update(context.Background(), m.env); err != nil || done.Edited != 0 || m.out.Len() != 0 {
+		t.Errorf("an automation that was taken back: done %+v, err %v, stdout %q", done, err, m.out)
+	}
+	for _, call := range m.calls() {
+		if strings.HasPrefix(call, "automations edit") {
+			t.Errorf("update called orca %s", call)
+		}
+	}
+	if stale, err := Stale(context.Background(), m.env); err != nil || stale {
+		t.Errorf("an automation that was taken back: stale = %v, %v", stale, err)
+	}
+	m = scene(back+","+daily, recorded)
+	if err := Status(context.Background(), m.env); err != nil || !strings.Contains(m.out.String(), "automation: gadfly review sweep is not there; `gadfly bot setup` makes it\n") ||
+		!strings.Contains(m.out.String(), "another automation of the bot: My own sweep (gadfly leaves it alone)\n") {
+		t.Errorf("status of an automation that was taken back: err %v, stdout %q", err, m.out)
+	}
+	// Under the setting's name, a prompt of the owner's own is the hand-over: gadfly rewrites it.
+	m = scene(automation("auto-9", "gadfly review sweep", "bot-1", "My own steps.\n1. One.", "", true)+","+daily, recorded)
+	if done, err := Update(context.Background(), m.env); err != nil || done.Edited != 1 {
+		t.Errorf("an automation of the setting's name with the owner's prompt: done %+v, err %v", done, err)
+	}
+
 	// One automation is never both. With one name for both kinds in the settings, the automation of that
 	// name is the sweep, and the daily update is not there.
 	m = scene(automation("auto-1", "the one", "bot-1", sweepPrompt, sweepCheck, true), State{Automations: map[string]string{}, Tools: map[string]string{}})
@@ -506,7 +532,7 @@ func TestAnAutomationThatWasRenamedInOrcaIsFoundByItsId(t *testing.T) {
 		!strings.Contains(m.out.String(), "automation: the one is not there; `gadfly bot setup` makes it\n") {
 		t.Errorf("one name for both kinds: err %v, stdout %q", err, m.out)
 	}
-	// So with an id that the state records for both kinds: it is the sweep's.
+	// So with an id that the state records for both kinds: it is the sweep's, whose sentence it holds.
 	m = scene(renamed, State{Automations: map[string]string{Sweep: "auto-1", Daily: "auto-1"}, Tools: map[string]string{}})
 	if err := Status(context.Background(), m.env); err != nil || !strings.Contains(m.out.String(), "automation: gadfly daily update is not there; `gadfly bot setup` makes it\n") {
 		t.Errorf("one id for both kinds: err %v, stdout %q", err, m.out)
@@ -560,12 +586,16 @@ func TestUpdateDoesNothingWhereThereIsNothingToUpdate(t *testing.T) {
 			t.Errorf("%s with an Orca from before bots: %+v", name, refusal)
 		}
 	}
-	// An Orca that answers, and refuses the edit, is a failure.
+	// An Orca that answers, and refuses the edit, is a failure. The prompt of several lines that was kept
+	// for the edit is removed again: Orca still holds it, and no line would name the copy.
 	m = newMachine(t)
 	m.d.Add("orca", standin.Answer{When: []string{"automations", "edit"}, Stdout: `{"ok":false,"error":{"code":"invalid_argument","message":"the precheck is too long"}}` + "\n", Status: 1})
-	m.orca(theBot, "", automation("auto-1", "gadfly review sweep", "bot-1", "old", "", true))
+	m.orca(theBot, "", automation("auto-1", "gadfly review sweep", "bot-1", "The owner's own steps.\n1. One.", "", true))
 	if _, err := Update(context.Background(), m.env); err == nil || !strings.Contains(err.Error(), "the precheck is too long") {
 		t.Errorf("a refused edit: err = %v", err)
+	}
+	if left, _ := filepath.Glob(filepath.Join(settings.StateDir(m.env.Settings), "bot-replaced", "*")); len(left) != 0 {
+		t.Errorf("a refused edit left the copies %q", left)
 	}
 }
 

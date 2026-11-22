@@ -701,6 +701,38 @@ func TestASweepRecordsWhenItReadItsQueueAndWhatItLeftWaiting(t *testing.T) {
 	}
 }
 
+func TestAQuietSweepNamesAReviewThatThisMachineCannotHostOnceOnADay(t *testing.T) {
+	// The queue holds a pull request of a repository that has no clone on this machine. Only a person
+	// clears that, so its line lasts, and an hourly sweep prints it once on a day.
+	gizmo := strings.ReplaceAll(checkReview(50, "never_reviewed", "direct", 0), "acme/widget", "acme/gizmo")
+	c := checkLaunch(t, []string{gizmo}, "", "")
+	c.Stand.Add("gh", standin.Answer{When: []string{"api", "user"}, Stdout: "octo\n"})
+	line := "## Skipped (1)\n\n- gizmo#50 — no local clone\n"
+	sweep := func(flags ...string) string {
+		t.Helper()
+		c.reset()
+		if status := c.run(append([]string{"sweep"}, flags...)...); status != 0 {
+			t.Fatalf("the sweep ended with status %d: %s", status, c.Err)
+		}
+		return c.Out.String()
+	}
+	if out := sweep("--quiet-repeats"); !strings.Contains(out, line) {
+		t.Errorf("the first quiet sweep printed\n%s\nwant the line of the skipped review", out)
+	}
+	if out := sweep("--quiet-repeats"); strings.Contains(out, "no local clone") || strings.Contains(out, "## Skipped") {
+		t.Errorf("the second quiet sweep of the day printed\n%s", out)
+	}
+	// A sweep that a person runs prints it every time, and uses up nothing of what the hourly one says.
+	if out := sweep(); !strings.Contains(out, line) {
+		t.Errorf("a sweep with no flag printed\n%s", out)
+	}
+	// On the next day the hourly sweep says it again.
+	c.Now = c.Now.Add(24 * time.Hour)
+	if out := sweep("--quiet-repeats"); !strings.Contains(out, line) {
+		t.Errorf("the first quiet sweep of the next day printed\n%s", out)
+	}
+}
+
 // checkRecord is the record of a launch of pull request 40, as a plan file holds it: at a head, at a time,
 // and as which launch of that head. The first launch of a head carries no such member.
 func checkRecord(head any, at string, attempt int) jscompat.Object {

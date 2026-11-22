@@ -109,8 +109,8 @@ func updateCheck(ctx context.Context, deps Deps, env update.Env) error {
 	// Orca gives a precheck a short PATH. The folders that the bot's setup recorded come after it.
 	deps.precheckPath()
 	due, err := update.Check(ctx, env)
-	// An automation whose prompt or precheck this gadfly words differently is a reason to run too: the run
-	// ends with the bot's update, which rewrites it.
+	// An automation whose prompt, precheck or precheck time limit differs from what this gadfly writes is
+	// a reason to run too: the run ends with the bot's update, which rewrites it.
 	// A build that is no release is left out: `gadfly update` refuses it before it reaches the bot's
 	// update, so the run could only report that refusal, day after day.
 	stale := false
