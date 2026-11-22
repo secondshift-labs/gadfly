@@ -48,12 +48,21 @@ func TestTwoReposThatAbbreviateAlikeStopTheWaveAndPointAtTheOverlaysLabelTable(t
 	if status := b.run("launch", planPath, "--wave", "1", "--prompt-dir", dir); status == 0 {
 		t.Error("the wave was not refused")
 	}
-	if got := b.Err.String(); !strings.Contains(got, "acme/web-app#38 and acme/widget-api#38 both want wa-38.md") ||
-		!strings.Contains(got, "$GADFLY_OVERLAY/batch/abbrev.json") {
-		t.Errorf("stderr = %q", got)
+	// With no flavor there is no table to add a label to, so the line says to set one.
+	want := "review-batch: acme/web-app#38 and acme/widget-api#38 both want wa-38.md — their repos abbreviate alike, so set a flavor with `gadfly settings set flavor <folder>`, and give one of them its own label in that folder's batch/abbrev.json, as { \"<repo-name>\": \"<label>\" }\n"
+	if got := b.Err.String(); got != want || b.Out.Len() != 0 {
+		t.Errorf("stderr = %q\nwant     %q\nstdout = %q", got, want, b.Out)
 	}
-	// The whole line is the script's.
-	want := "review-batch: acme/web-app#38 and acme/widget-api#38 both want wa-38.md — their repos abbreviate alike, so give one of them its own label in $GADFLY_OVERLAY/batch/abbrev.json, as { \"<repo-name>\": \"<label>\" }\n"
+	// With a flavor, the line names the table of the chosen flavor's folder. It was the script's line, with
+	// $GADFLY_OVERLAY/batch/abbrev.json as the place.
+	chosen := flavorAt(t, t.TempDir(), "acme")
+	b.Vars["GADFLY_FLAVOR"] = chosen
+	b.reset()
+	if status := b.run("launch", planPath, "--wave", "1", "--prompt-dir", dir); status == 0 {
+		t.Error("the wave was not refused")
+	}
+	want = "review-batch: acme/web-app#38 and acme/widget-api#38 both want wa-38.md — their repos abbreviate alike, so give one of them its own label in " +
+		filepath.Join(chosen, "batch", "abbrev.json") + ", as { \"<repo-name>\": \"<label>\" }\n"
 	if got := b.Err.String(); got != want || b.Out.Len() != 0 {
 		t.Errorf("stderr = %q\nwant     %q\nstdout = %q", got, want, b.Out)
 	}

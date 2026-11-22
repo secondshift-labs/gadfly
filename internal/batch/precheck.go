@@ -457,7 +457,7 @@ func (c *checker) launchDue(reviews []queueReview, worktrees []orcaWorktree, sta
 	if !candidates {
 		return false, nil
 	}
-	labels, err := abbrevOverrides(r.e.variable)
+	labels, err := r.labels()
 	if err != nil {
 		return false, failure(err)
 	}

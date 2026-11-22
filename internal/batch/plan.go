@@ -40,7 +40,7 @@ type planFacts struct {
 // plan writes the plan file of a batch and returns its path. It writes the file itself because the path is a
 // hash of the references, which the caller cannot know before the run.
 func (r *run) plan(refs []string, o options) (string, error) {
-	labels, err := abbrevOverrides(r.e.variable)
+	labels, err := r.labels()
 	if err != nil {
 		return "", failure(err)
 	}

@@ -1,0 +1,83 @@
+package flavor
+
+import (
+	"regexp"
+	"strings"
+)
+
+// The top of a markdown file: the lines between a first line of three dashes and the next such line. It is
+// read as scripts/check_package.py reads it, for the plain lines of `key: value`, so that the binary and the
+// package check give one value for a key. The flavor code reads six keys: name, supports and parent of a
+// flavor's top file, and replaces, replaces-sha256 and replaces-version of an override. It never reads
+// `when` or `applies-to`, which a skill judges.
+
+var (
+	frontmatterBlock = regexp.MustCompile(`(?s)\A---\n(.*?)\n---\n`)
+	frontmatterLine  = regexp.MustCompile(`^([A-Za-z][A-Za-z0-9_-]*):\s*(.*)`)
+)
+
+// frontmatter returns the plain keys of a file's frontmatter, each with its value: bare, or without the pair
+// of quotes around it. has is false for a file with no frontmatter. A key whose value is a list or a block
+// is left out, because no key that the flavor code reads has one.
+func frontmatter(text string) (keys map[string]string, has bool) {
+	m := frontmatterBlock.FindStringSubmatch(text)
+	if m == nil {
+		return nil, false
+	}
+	keys = map[string]string{}
+	for _, line := range strings.Split(m[1], "\n") {
+		if strings.TrimSpace(line) == "" || strings.HasPrefix(strings.TrimSpace(line), "#") {
+			continue
+		}
+		parts := frontmatterLine.FindStringSubmatch(line)
+		if parts == nil {
+			continue
+		}
+		key, value := parts[1], strings.TrimSpace(parts[2])
+		switch {
+		case value == "", strings.HasPrefix(value, ">"), strings.HasPrefix(value, "[") && strings.Contains(value, "]"):
+			// The start of a block, a folded text, or a list on one line.
+			continue
+		case len(value) >= 2 && value[0] == value[len(value)-1] && (value[0] == '"' || value[0] == '\''):
+			value = value[1 : len(value)-1]
+		}
+		keys[key] = value
+	}
+	return keys, true
+}
+
+// setFrontmatter returns the text with the value of each named key replaced, and changes nothing else in
+// it. A key that the frontmatter lacks is added as its last line. ok is false for a text with no
+// frontmatter.
+func setFrontmatter(text string, values map[string]string) (out string, ok bool) {
+	at := frontmatterBlock.FindStringSubmatchIndex(text)
+	if at == nil {
+		return text, false
+	}
+	lines := strings.Split(text[at[2]:at[3]], "\n")
+	left := map[string]string{}
+	for key, value := range values {
+		left[key] = value
+	}
+	for i, line := range lines {
+		parts := frontmatterLine.FindStringSubmatch(line)
+		if parts == nil {
+			continue
+		}
+		if value, named := left[parts[1]]; named {
+			lines[i] = parts[1] + ": " + value
+			delete(left, parts[1])
+		}
+	}
+	// The keys that were not there, in the order that a record is written in.
+	for _, key := range []string{"replaces", "replaces-sha256", "replaces-version"} {
+		if value, missing := left[key]; missing {
+			lines = append(lines, key+": "+value)
+			delete(left, key)
+		}
+	}
+	for key, value := range left {
+		lines = append(lines, key+": "+value)
+	}
+	return text[:at[2]] + strings.Join(lines, "\n") + text[at[3]:], true
+}

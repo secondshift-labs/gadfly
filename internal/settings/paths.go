@@ -14,6 +14,35 @@ type Env struct {
 	Lookup func(name string) (value string, set bool)
 	// Home is the user's home folder.
 	Home string
+	// Flavor gives the defaults of the chosen flavor's chain: for a key, the raw value of the first flavor
+	// that gives one, with that flavor's name. chosen is the value of the setting `flavor`, and is never
+	// empty. The flavor code supplies the function, because it reads the settings and so cannot be read by
+	// them. With nil, no flavor has defaults.
+	Flavor func(env Env, chosen string) (defaults func(key string) (raw any, flavor string, ok bool), err error)
+}
+
+// Lenient returns the environment with a flavor that cannot be read taken as no flavor at all. It is for a
+// step that must not stop on such a flavor: an update, which a new major release would otherwise leave half
+// done on a flavor that supports the old one, and the check of the settings file alone. said is told why
+// the flavor was left out, once, when it is not nil.
+func (e Env) Lenient(said func(err error)) Env {
+	strict := e.Flavor
+	if strict == nil {
+		return e
+	}
+	told := false
+	e.Flavor = func(env Env, chosen string) (func(key string) (any, string, bool), error) {
+		defaults, err := strict(env, chosen)
+		if err != nil {
+			if said != nil && !told {
+				said(err)
+				told = true
+			}
+			return nil, nil
+		}
+		return defaults, nil
+	}
+	return e
 }
 
 func (e Env) get(name string) string {

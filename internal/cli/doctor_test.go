@@ -49,6 +49,7 @@ error: loupe is not on PATH
 fix: gadfly doctor --fix
 skip  plugin-version  the gadfly plugin in each harness is at this binary's version (this build is not a release)
 ok    settings        the settings can be read and every key is known (no file)
+ok    flavor          the flavor in effect can be used (default)
 `
 
 func TestDoctorPrintsItsRowsAndExitsOneForAGap(t *testing.T) {

@@ -92,7 +92,10 @@ func (d Deps) updateEnv() update.Env {
 	if goarch == "" {
 		goarch = runtime.GOARCH
 	}
-	return update.Env{Run: d.Run, Settings: d.settingsEnv(), Version: d.version(), GOOS: goos, GOARCH: goarch, Executable: d.Executable, Out: d.Stdout}
+	// An update does not stop on a flavor that cannot be read. A new major release would otherwise stop
+	// half way, on a flavor that supports the old one. It runs without the flavor's defaults, and its last
+	// step says that the flavor could not be resolved.
+	return update.Env{Run: d.Run, Settings: d.settingsEnv().Lenient(nil), Version: d.version(), GOOS: goos, GOARCH: goarch, Executable: d.Executable, Out: d.Stdout}
 }
 
 // updateCheck is the daily precheck. No error inside gadfly may skip a run, so every error is printed and the
@@ -136,6 +139,9 @@ func updateCheck(ctx context.Context, deps Deps, env update.Env) error {
 func updateFinish(ctx context.Context, deps Deps, env update.Env) error {
 	plugins := updatePlugins(ctx, env)
 	bots := deps.botUpdate(ctx)
+	// The folder that a review of the flavor reads is written now, from this binary's copy of the default
+	// flavor's files, so that the first review after an update finds it there.
+	deps.flavorAheadQuietly()
 	switch {
 	case bots == nil:
 		return plugins

@@ -25,6 +25,10 @@ Setup:
   settings set    Set one key in the settings file
   settings unset  Remove one key from the settings file
   settings edit   Change the settings in an editor that fills the terminal
+  flavor          Show the flavor in effect, and check and keep its overrides
+  flavor check    Check every flavor in effect, and name each override that is behind
+  flavor keep     Record that an override was compared with the file that it replaces, and stays
+  flavor resolve  Write the folder that a review reads, ahead of the review
   update          Install the latest release of gadfly and its plugin
   completion      Print the script that completes gadfly's commands in your shell
 
@@ -47,8 +51,9 @@ Bot:
   bot image   Write the image of gadfly's bot to a file, to give your bot in Orca
 
 Skills:
-  skills list  List the guides that this gadfly carries
-  skills get   Print a skill's guide as Markdown
+  skills list     List the guides that this gadfly carries
+  skills get      Print a skill's guide as Markdown
+  method resolve  Print the flavor in effect and the folder that holds its review material
 
 Options:
   --version  Show gadfly's version

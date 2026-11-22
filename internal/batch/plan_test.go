@@ -564,7 +564,7 @@ func TestPlanStopsOnATableOfLabelsThatIsMalformed(t *testing.T) {
 	// A label that is dropped renames that repository's review worktrees without a word, so a table that
 	// cannot be read stops the plan before it asks anything.
 	b := newBox(t)
-	overlay := t.TempDir()
+	overlay := flavorAt(t, t.TempDir(), "acme")
 	table := filepath.Join(overlay, "batch", "abbrev.json")
 	writeFile(t, table, `["wdg"]`)
 	b.Vars["GADFLY_OVERLAY"] = overlay

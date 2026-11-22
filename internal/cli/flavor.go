@@ -1,0 +1,314 @@
+package cli
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/spf13/cobra"
+
+	shipped "github.com/secondshift-labs/gadfly"
+	"github.com/secondshift-labs/gadfly/internal/flavor"
+	"github.com/secondshift-labs/gadfly/internal/ghcli"
+	"github.com/secondshift-labs/gadfly/internal/settings"
+	"github.com/secondshift-labs/gadfly/internal/update"
+)
+
+// The flavor commands. `gadfly method resolve` is what a review skill calls at its first step, and `gadfly
+// flavor` is what a person calls: to see the chain, to write the resolved folder ahead of a review, to check
+// the overrides, and to record that an override was compared with the file that it replaces.
+
+// methodHarnesses are the names that --harness takes.
+var methodHarnesses = []string{"claude", "pi", "codex"}
+
+const flavorNotes = `A flavor is a team's or an organization's review material and defaults, on top of gadfly's own.
+The setting flavor names its folder, and so does the variable GADFLY_FLAVOR. An empty variable turns it off.
+With no word, flavor prints the flavors in effect, from the chosen one down to the default one.
+Exits 0 when done, 1 when check finds an override that is behind, and 3 for a fault in a flavor.`
+
+const flavorExamples = `gadfly flavor
+gadfly flavor check
+gadfly flavor keep overrides/core/lenses/security.md`
+
+// flavorRequest is one resolve of the flavor in effect. root is the plugin's folder at a review, and has no
+// text ahead of one, where the default flavor's files are the binary's own copy.
+func (d Deps) flavorRequest(root string) flavor.Request {
+	now := time.Now
+	if d.Now != nil {
+		now = d.Now
+	}
+	return flavor.Request{Settings: d.settingsEnv(), Version: d.version(), PluginVersion: d.pluginVersion(),
+		Root: root, Core: shipped.Core, Now: now()}
+}
+
+// flavorError gives a kind to an error of the flavor package. A fault in a flavor exits 3 with the file's
+// name. A resolved folder that could not be written exits 3 with the command that writes it ahead of time. A
+// plugin of another major version exits 1. Anything else is an error of the settings.
+func flavorError(err error) error {
+	var notWritten *flavor.NotWritten
+	if errors.As(err, &notWritten) {
+		return fault(notWritten.Error(), "gadfly flavor resolve")
+	}
+	var mismatch *flavor.MajorMismatch
+	if errors.As(err, &mismatch) {
+		return refused(mismatch.Error(), "gadfly update")
+	}
+	var bad *flavor.Fault
+	if errors.As(err, &bad) {
+		return fault(bad.Error(), "")
+	}
+	return settingsError(err)
+}
+
+// flavorAhead writes the resolved folder of the flavor in effect ahead of a review, from the binary's own
+// copy of the default flavor's files, and returns what it found. With the default flavor alone it writes
+// nothing.
+func (d Deps) flavorAhead() (*flavor.Result, error) {
+	return flavor.Resolve(d.flavorRequest(""))
+}
+
+// flavorAheadQuietly is flavorAhead for a command whose own work is something else: a settings change, an
+// update, a sweep. A flavor that cannot be resolved does not stop that work. It is said as a warning, and a
+// review then says it again where it stops.
+func (d Deps) flavorAheadQuietly() {
+	if _, err := d.flavorAhead(); err != nil {
+		d.warn("the flavor's resolved folder was not written ahead of time: %s", err)
+	}
+}
+
+func newMethod(deps Deps) *cobra.Command {
+	cmd := &cobra.Command{
+		Use:   "method",
+		Short: "Answer what a review skill asks at its first step",
+		Long: `A review skill runs gadfly method resolve once, and reads its review material where the answer says.
+A person has gadfly flavor for the same question.`,
+		Annotations: map[string]string{holdsCommands: "true"},
+		Args:        cobra.NoArgs,
+		RunE:        func(cmd *cobra.Command, _ []string) error { return cmd.Help() },
+	}
+	var root, harnessName string
+	resolve := &cobra.Command{
+		Use:   "resolve",
+		Short: "Print the flavor in effect and the folder that holds its review material",
+		Long: `It prints lines of key: value. core: names the folder that the review reads its material from.
+With the default flavor alone that is the plugin's own core folder, and nothing is written.
+With a flavor on top it is a folder under ~/.local/state/gadfly/resolved.
+This command writes that folder when it is not there.
+Each coverage: line is one that the review copies into its Coverage section.
+Exits 0 when done, 1 when the plugin and gadfly are two major versions, and 3 for a fault in a flavor.`,
+		Example: "gadfly method resolve --root ~/.claude/plugins/cache/gadfly/gadfly/4.0.0 --harness claude",
+		// An agent reads the output at every review. A notice of a newer release would be one more line in it.
+		Annotations: map[string]string{noNotice: "true"},
+		Args:        cobra.NoArgs,
+		RunE: run(func(*cobra.Command, []string) error {
+			if root == "" {
+				return usage("method resolve takes --root, the folder of the gadfly plugin")
+			}
+			if harnessName != "" && !slices.Contains(methodHarnesses, harnessName) {
+				return usage("--harness takes " + strings.Join(methodHarnesses, ", ") + ", and got '" + harnessName + "'")
+			}
+			res, err := flavor.Resolve(deps.flavorRequest(root))
+			if err != nil {
+				return flavorError(err)
+			}
+			lines := []string{"flavor: " + res.Chain.String(), "core: " + res.CoreDir}
+			models, err := deps.lensModels(harnessName)
+			if err != nil {
+				return flavorError(err)
+			}
+			lines = append(lines, models...)
+			for _, line := range res.Coverage {
+				lines = append(lines, "coverage: "+line)
+			}
+			_, err = fmt.Fprintln(deps.Stdout, strings.Join(lines, "\n"))
+			return err
+		}),
+	}
+	resolve.Flags().StringVar(&root, "root", "", "The folder of the gadfly plugin, which holds its core folder")
+	resolve.Flags().StringVar(&harnessName, "harness", "", "The harness that the review runs in, for the model of a lens tier")
+	names(resolve.Flags(), "root", "folder")
+	names(resolve.Flags(), "harness", strings.Join(methodHarnesses, "|"))
+	requires(resolve.Flags(), "root")
+	_ = resolve.RegisterFlagCompletionFunc("harness", words(methodHarnesses...))
+	cmd.AddCommand(resolve)
+	return cmd
+}
+
+// lensModels returns one line for each lens tier whose model the settings or a flavor set for a harness, in
+// the order of the tiers. With no harness, and for a harness that takes no model from the settings, it
+// returns none.
+func (d Deps) lensModels(harnessName string) ([]string, error) {
+	if harnessName == "" {
+		return nil, nil
+	}
+	s, err := settings.Load(d.settingsEnv())
+	if err != nil {
+		return nil, err
+	}
+	value, err := s.Resolve("lensModels")
+	if err != nil {
+		return nil, err
+	}
+	models, _ := value.V.(map[string]map[string]string)
+	var lines []string
+	for _, tier := range settings.LensTiers {
+		if model := models[harnessName][tier]; model != "" {
+			lines = append(lines, "model."+tier+": "+model)
+		}
+	}
+	return lines, nil
+}
+
+func newFlavor(deps Deps) *cobra.Command {
+	cmd := &cobra.Command{
+		Use:     "flavor",
+		Short:   "Show the flavor in effect, and check and keep its overrides",
+		Long:    flavorNotes,
+		Example: flavorExamples,
+		Args:    cobra.NoArgs,
+		RunE: run(func(*cobra.Command, []string) error {
+			chosen, err := flavor.Chosen(deps.settingsEnv())
+			if err != nil {
+				return flavorError(err)
+			}
+			chain, err := flavor.Load(chosen, flavor.Major(deps.pluginVersion()), deps.Home)
+			if err != nil {
+				return flavorError(err)
+			}
+			lines := []string{"flavor: " + chain.String()}
+			width := 0
+			for _, layer := range chain {
+				width = max(width, len(layer.Name))
+			}
+			for _, layer := range chain {
+				lines = append(lines, fmt.Sprintf("  %-*s  %s", width, layer.Name, layer.Dir))
+			}
+			_, err = fmt.Fprintln(deps.Stdout, strings.Join(lines, "\n"))
+			return err
+		}),
+	}
+	cmd.AddCommand(
+		&cobra.Command{
+			Use:   "check",
+			Short: "Check every flavor in effect, and name each override that is behind",
+			Long: `An override is behind when the file that it replaces changed since the override recorded it.
+For each one it shows how that file changed between the recorded version and this gadfly's.
+It fetches the older file from gadfly's repository with gh.
+When it cannot, it says so, and shows the override against the file as it is now.
+Exits 0 when every override is current, 1 when one is behind, and 3 for a fault.`,
+			Args: cobra.NoArgs,
+			RunE: run(func(cmd *cobra.Command, _ []string) error { return deps.flavorCheck(cmd.Context()) }),
+		},
+		&cobra.Command{
+			Use:   "keep <file>",
+			Short: "Record that an override was compared with the file that it replaces, and stays",
+			Long: `Run it in the flavor's source, on the override's own file, after you read what flavor check printed.
+It writes the hash and the version of the file that the override replaces now into the override's record.
+It changes nothing else in the file. It also writes the record of a new override.`,
+			Example: "gadfly flavor keep overrides/core/lenses/security.md",
+			Args: func(_ *cobra.Command, args []string) error {
+				if len(args) != 1 {
+					return usage("flavor keep takes one file, an override in a flavor's overrides folder")
+				}
+				return nil
+			},
+			RunE: run(func(_ *cobra.Command, args []string) error {
+				record, err := flavor.Keep(args[0], deps.pluginVersion(), deps.Home, shipped.Core)
+				if err != nil {
+					return flavorError(err)
+				}
+				of := "gadfly " + record.ReplacesVersion
+				if record.Below != flavor.DefaultName {
+					of = "the flavor " + record.Below
+				}
+				_, err = fmt.Fprintf(deps.Stdout, "kept %s: it replaces %s of %s (sha256 %s)\n", args[0], record.Path, of, record.ReplacesSum)
+				return err
+			}),
+		},
+		&cobra.Command{
+			Use:   "resolve",
+			Short: "Write the folder that a review reads, ahead of the review",
+			Long: `With a flavor on top of the default one, a review reads its material from one folder.
+That folder is under ~/.local/state/gadfly/resolved, and a review writes it where it can.
+Codex's sandbox refuses the write, so a review there needs the folder written ahead of time.
+gadfly settings set flavor, gadfly update and gadfly sweep write it too.
+With the default flavor alone, nothing is written.`,
+			Args: cobra.NoArgs,
+			RunE: run(func(*cobra.Command, []string) error {
+				res, err := deps.flavorAhead()
+				if err != nil {
+					return flavorError(err)
+				}
+				if res.Dir == "" {
+					_, err = fmt.Fprintln(deps.Stdout, "flavor: default\nnothing to write: a review of the default flavor reads the plugin's own files")
+					return err
+				}
+				_, err = fmt.Fprintf(deps.Stdout, "flavor: %s\nresolved: %s\n", res.Chain, res.Dir)
+				return err
+			}),
+		},
+	)
+	return cmd
+}
+
+// flavorCheck is `gadfly flavor check`.
+func (d Deps) flavorCheck(ctx context.Context) error {
+	chosen, err := flavor.Chosen(d.settingsEnv())
+	if err != nil {
+		return flavorError(err)
+	}
+	gh := ghcli.Client{Run: d.Run}
+	fetch := func(ctx context.Context, version, path string) ([]byte, error) {
+		return gh.FileAtTag(ctx, update.Repo, "v"+strings.TrimPrefix(version, "v"), path)
+	}
+	report, err := flavor.Check(ctx, chosen, d.pluginVersion(), d.Home, shipped.Core, fetch)
+	if err != nil {
+		return flavorError(err)
+	}
+	lines := []string{"flavor: " + report.Chain.String()}
+	if len(report.Chain) > 0 && len(report.Verdicts) == 0 {
+		lines = append(lines, "it has no override")
+	}
+	for _, v := range report.Verdicts {
+		if !v.Behind {
+			lines = append(lines, "current  "+v.Path+" by "+v.Flavor)
+			continue
+		}
+		lines = append(lines, "behind   "+v.Path+" by "+v.Flavor)
+		below := "gadfly's " + v.Path
+		if v.Below != flavor.DefaultName {
+			below = v.Path + " of the flavor " + v.Below
+		}
+		switch {
+		case v.FetchErr != "":
+			was := "the version that the override recorded"
+			if v.ReplacesVersion != "" {
+				was = "gadfly " + v.ReplacesVersion
+			}
+			lines = append(lines, "  "+below+" changed since "+was+", and is now the file of gadfly "+d.pluginVersion()+".",
+				"  the older file could not be read: "+v.FetchErr,
+				"  the override against the file as it is now (- the file, + the override):")
+			for _, line := range v.Against {
+				lines = append(lines, "    "+line)
+			}
+		case v.Changed != nil:
+			lines = append(lines, "  "+below+" changed from gadfly "+v.ReplacesVersion+" to gadfly "+d.pluginVersion()+":")
+			for _, line := range v.Changed {
+				lines = append(lines, "    "+line)
+			}
+		default:
+			lines = append(lines, "  "+below+" is the same in gadfly "+v.ReplacesVersion+" and in gadfly "+d.pluginVersion()+", so the record's hash is of some other text.")
+		}
+		lines = append(lines, "  compare "+v.File+" with it. Then run `gadfly flavor keep "+v.File+"` in the flavor's source.")
+	}
+	if _, err := fmt.Fprintln(d.Stdout, strings.Join(lines, "\n")); err != nil {
+		return err
+	}
+	if report.Behind > 0 {
+		return &Error{Kind: Refused}
+	}
+	return nil
+}

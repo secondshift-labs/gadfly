@@ -165,7 +165,10 @@ func (d Deps) precheckPath() {
 // botUpdate is the last step of an update: the bot's automations get the prompt and the precheck that this
 // binary writes. A machine with no Orca, no bot or no automation has nothing to do here.
 func (d Deps) botUpdate(ctx context.Context) error {
-	if _, err := bot.Update(ctx, d.botEnv()); err != nil {
+	// As for the update's other steps, a flavor that cannot be read does not stop this one.
+	env := d.botEnv()
+	env.Settings = env.Settings.Lenient(nil)
+	if _, err := bot.Update(ctx, env); err != nil {
 		return refused("the bot's automations were not brought up to date: "+err.Error(), "run `gadfly bot update`")
 	}
 	return nil

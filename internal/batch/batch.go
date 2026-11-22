@@ -28,6 +28,9 @@ type Env struct {
 	Dir string
 	// Version is gadfly's version, for the first line of preflight.
 	Version string
+	// PluginVersion is the version of the plugin that the binary was built with. Each flavor has to support
+	// its major version.
+	PluginVersion string
 	// Executable is the path of the binary that runs. close-session starts it again as its worker.
 	Executable string
 	// Environ returns the process's whole environment, as NAME=value entries. Nil means os.Environ. The worker

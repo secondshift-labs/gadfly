@@ -380,3 +380,15 @@ func Init(env Env, force bool) (path string, keys []string, err error) {
 	}
 	return path, keys, writeRaw(path, raw)
 }
+
+// ParseDefaults reads a flavor's defaults.json, which is written as the settings file is: one JSON object,
+// with a key that has a dot as a nested object. It returns the raw value of each key that the table has, by
+// the key's path. A member that the table lacks is passed over.
+func ParseDefaults(path string, b []byte) (map[string]any, error) {
+	raw, err := parseRaw(path, b)
+	if err != nil {
+		return nil, err
+	}
+	known, _ := flatten(raw)
+	return known, nil
+}

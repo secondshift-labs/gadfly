@@ -4,12 +4,14 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
 
 	"golang.org/x/sys/unix"
 
+	"github.com/secondshift-labs/gadfly/internal/flavor"
 	"github.com/secondshift-labs/gadfly/internal/orca"
 	"github.com/secondshift-labs/gadfly/internal/proc"
 )
@@ -94,6 +96,26 @@ func (r *run) launchTab(req launchRequest) (launchResult, error) {
 		if value, _ := r.e.variable(name); value != "" {
 			agentEnv = append(agentEnv, name+"="+shQuote(value))
 		}
+	}
+	// The flavor goes the same way, for the same reason: the review resolves the flavor at its first step,
+	// and has to find the one that this session has. With a flavor in effect the agent gets its folder, the
+	// folder of this gadfly first on its PATH, so that it resolves with the binary that launched it, and
+	// leave to read the folder that holds every resolved folder. --add-dir takes a list, so it stands after
+	// the prompt, where nothing follows it. A session that has the flavor turned off, with a variable that
+	// is set and empty, hands that on, or the agent's settings file could choose a flavor again.
+	chain, err := r.flavorChain()
+	if err != nil {
+		return launchResult{}, err
+	}
+	switch {
+	case len(chain) > 0:
+		agentEnv = append(agentEnv, "GADFLY_FLAVOR="+shQuote(chain[0].Dir))
+		if r.e.Executable != "" {
+			agentEnv = append(agentEnv, "PATH="+shQuote(filepath.Dir(r.e.Executable))+`:"$PATH"`)
+		}
+		command += " --add-dir " + shQuote(flavor.ResolvedDir(r.e.Settings.Home))
+	case r.flavorTurnedOff():
+		agentEnv = append(agentEnv, "GADFLY_FLAVOR=''")
 	}
 	// The agent of an untrusted pull request runs git itself, in a tree that holds the pull request's files:
 	// a `status`, and a checkout for each reviewer. Each would run the repository's hooks, and a hooks folder
@@ -665,4 +687,15 @@ func (r *run) launchPaneKey(handle string) string {
 		return ""
 	}
 	return terminal.Terminal.TabID + ":" + terminal.Terminal.LeafID
+}
+
+// flavorTurnedOff reports whether this session has the flavor turned off: one of the flavor's two variables
+// is set and empty, which gives the default flavor whatever the settings file says.
+func (r *run) flavorTurnedOff() bool {
+	for _, name := range []string{"GADFLY_FLAVOR", "GADFLY_OVERLAY"} {
+		if value, set := r.e.variable(name); set {
+			return value == ""
+		}
+	}
+	return false
 }

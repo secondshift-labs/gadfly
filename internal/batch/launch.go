@@ -49,14 +49,19 @@ func (r *run) launch(planPath string, wave float64, o options) error {
 		return fail("no PRs in wave %s of %s", jscompat.Number(wave), planPath)
 	}
 
-	// Two repositories whose labels agree, which is a collision that the overlay's label table lacks, give
+	// Two repositories whose labels agree, which is a collision that the flavor's label table lacks, give
 	// one prompt name to two pull requests, and the test below that the file exists would pass on both.
 	// Nothing else sees it, so the collision has to be refused here.
 	byName := map[string]string{}
 	for _, pr := range wanted {
 		name := promptName(pr)
 		if other, taken := byName[name]; taken {
-			return fail("%s and %s both want %s — their repos abbreviate alike, so give one of them its own label in $GADFLY_OVERLAY/batch/abbrev.json, as { \"<repo-name>\": \"<label>\" }", pr.Ref, other, name)
+			// The table is the chosen flavor's to hold. With no flavor there is no place for one yet.
+			where := "set a flavor with `gadfly settings set flavor <folder>`, and give one of them its own label in that folder's batch/abbrev.json"
+			if chain, err := r.flavorChain(); err == nil && len(chain) > 0 {
+				where = "give one of them its own label in " + filepath.Join(chain[0].Dir, "batch", "abbrev.json")
+			}
+			return fail("%s and %s both want %s — their repos abbreviate alike, so %s, as { \"<repo-name>\": \"<label>\" }", pr.Ref, other, name, where)
 		}
 		byName[name] = pr.Ref
 	}
