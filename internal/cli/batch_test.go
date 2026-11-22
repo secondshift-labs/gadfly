@@ -42,6 +42,17 @@ func TestTheHelpOfABatchVerbListsTheFlagsThatTheVerbReads(t *testing.T) {
 		!strings.Contains(out, "Usage: gadfly batch plan <pr>... [--max <n>] [--neighbors <repos>] [--force] [--review-cmd <command>]\n") {
 		t.Errorf("status %d, stderr %q\n%s", status, errOut, out)
 	}
+	// A flag that a verb cannot run without is shown with no brackets, as the verbs' own usage line shows it,
+	// and its line under Options says so.
+	for verb, usage := range map[string]string{
+		"launch": "Usage: gadfly batch launch <plan> --wave <n> --prompt-dir <dir> [--dry-run] [--no-confirm]\n",
+		"wait":   "Usage: gadfly batch wait <plan> --wave <n> [--start-grace <seconds>] [--deadline <seconds>]\n",
+	} {
+		page, _, status := gadfly(t, Deps{}, "batch", verb, "--help")
+		if status != 0 || !strings.Contains(page, usage) || !strings.Contains(page, "The wave of the plan to act on (required)\n") {
+			t.Errorf("gadfly batch %s --help: status %d\n%s", verb, status, page)
+		}
+	}
 	// --help is read wherever it stands among the words, because cobra parses none of them.
 	if again, _, status := gadfly(t, Deps{}, "batch", "plan", "795", "--max", "2", "--help"); status != 0 || again != out {
 		t.Errorf("status %d\n%s", status, again)

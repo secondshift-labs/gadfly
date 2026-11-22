@@ -41,6 +41,15 @@ const placeholder = "gadfly_placeholder"
 // names none of them is a usage error, and its help shows it as the commands that it holds.
 const holdsCommands = "gadfly_holds_commands"
 
+// required is the annotation of a flag that a command cannot run without. The usage line shows such a flag
+// with no brackets around it.
+const required = "gadfly_required"
+
+// requires marks a flag as one that its command cannot run without.
+func requires(flags *pflag.FlagSet, flag string) {
+	_ = flags.SetAnnotation(flag, required, []string{"true"})
+}
+
 // callable reports whether a command does something when it is called with no command under it.
 func callable(cmd *cobra.Command) bool {
 	return cmd.Runnable() && cmd.Annotations[holdsCommands] == ""
@@ -103,7 +112,10 @@ func usageLines(cmd *cobra.Command) []string {
 	if callable(cmd) && cmd.HasParent() {
 		line := path + strings.TrimPrefix(cmd.Use, cmd.Name())
 		for _, f := range shown(cmd) {
-			form := "[" + flagForm(f) + "]"
+			form := flagForm(f)
+			if len(f.Annotations[required]) == 0 {
+				form = "[" + form + "]"
+			}
 			if strings.HasSuffix(f.Value.Type(), "Array") || strings.HasSuffix(f.Value.Type(), "Slice") {
 				form += "..."
 			}
@@ -171,6 +183,9 @@ func (d Deps) help(cmd *cobra.Command) {
 	var options [][2]string
 	for _, f := range shown(cmd) {
 		usage := f.Usage
+		if len(f.Annotations[required]) > 0 {
+			usage += " (required)"
+		}
 		// A value that a flag has when it is not given is worth a word. No value, and off, are not.
 		if f.DefValue != "" && f.DefValue != "false" && f.DefValue != "[]" {
 			usage += " (default: " + f.DefValue + ")"
