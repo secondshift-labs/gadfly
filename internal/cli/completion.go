@@ -24,7 +24,8 @@ import (
 var shells = []string{"bash", "zsh", "fish", "powershell"}
 
 const completionNotes = `Load the script when your shell starts. It asks this gadfly what can follow, so it needs no update.
-bash: source <(gadfly completion bash)
+bash: source <(gadfly completion bash), with the bash-completion package installed
+bash 3.2, which macOS ships: eval "$(gadfly completion bash)", with the same package
 zsh: source <(gadfly completion zsh), after compinit has run
 fish: gadfly completion fish | source
 powershell: gadfly completion powershell | Out-String | Invoke-Expression`
@@ -34,7 +35,7 @@ func newCompletion(deps Deps) *cobra.Command {
 		Use:     "completion <" + strings.Join(shells, "|") + ">",
 		Short:   "Print the script that completes gadfly's commands in your shell",
 		Long:    completionNotes,
-		Example: "gadfly completion zsh\nsource <(gadfly completion bash)",
+		Example: "gadfly completion zsh\nsource <(gadfly completion zsh)",
 		// A shell reads the script each time it starts. A notice of a newer release there would read the
 		// settings and could call GitHub, once for every new terminal.
 		Annotations:       map[string]string{noNotice: "true"},

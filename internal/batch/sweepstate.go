@@ -54,15 +54,22 @@ type sweepState struct {
 	unsaved bool
 }
 
-// sweepKept is one review that a sweep kept for a reason that only a person can clear: uncommitted work, a
-// lock, or a commit that no other ref holds. A reason that the next hour can clear is not one of them: a
-// check that could not run, or a process that works inside the tree.
-// The hourly check does not look inside a worktree, so without this record it would count such a review as
-// due every hour, and start a sweep that keeps it again.
+// sweepKept is one review that a sweep kept for a reason that only a person can clear. For the review of a
+// merged or closed pull request that is uncommitted work, a lock, a process that works inside the tree, or
+// a commit that no other ref holds. A reason that the next hour can clear is not one of them: a check that
+// could not run, or the process of a tab that the same sweep closed. The hourly check does not look inside
+// a worktree, so without this record it would count such a review as due every hour, and start a sweep that
+// keeps it again.
+//
+// A review that the sweep does not launch again is recorded here too, with no worktree and with the head
+// that its launch was at: one whose earlier launch's terminal is still open, and one that was launched as
+// often as the sweep launches one head. The check reads those so that the report names each once on a day.
 type sweepKept struct {
 	// Ref is the pull request, owner/name#number, and Worktree is its review worktree, as git names it.
 	Ref      string
 	Worktree string
+	// Head is the head of a review that the sweep does not launch again. A kept worktree has none.
+	Head string
 	// Reason is why the sweep kept it, as the report printed it.
 	Reason string
 	// Day is the day of the sweep that kept it, as sweepDay writes one.
@@ -145,6 +152,7 @@ func sweepKeptOf(value any) []sweepKept {
 		k.Worktree, _ = member(entry, "worktree").(string)
 		k.Reason, _ = member(entry, "reason").(string)
 		k.Day, _ = member(entry, "day").(string)
+		k.Head, _ = member(entry, "head").(string)
 		if k.Ref != "" && k.Day != "" {
 			kept = append(kept, k)
 		}
@@ -178,12 +186,16 @@ func (s *sweepState) document(updatedAt any) jscompat.Object {
 	}
 	kept := []any{}
 	for _, k := range s.kept {
-		kept = append(kept, jscompat.Object{
+		entry := jscompat.Object{
 			{Key: "ref", Value: k.Ref},
 			{Key: "worktree", Value: k.Worktree},
 			{Key: "reason", Value: k.Reason},
 			{Key: "day", Value: k.Day},
-		})
+		}
+		if k.Head != "" {
+			entry = append(entry, jscompat.Member{Key: "head", Value: k.Head})
+		}
+		kept = append(kept, entry)
 	}
 	var queueAt, waiting any
 	if s.queueAt != "" {

@@ -384,6 +384,9 @@ type launchRecord struct {
 	// Attempt is which launch of its head the record is, and is 0 in a record of a first launch, which
 	// carries no such member.
 	Attempt int `json:"attempt"`
+	// Failed is why a second or later launch of a head failed. Such a record has no terminal: it is there
+	// so that the launch counts, and is not tried again every hour.
+	Failed string `json:"failed"`
 }
 
 // launchedFor returns the record of an earlier launch of a pull request at its present head and with this

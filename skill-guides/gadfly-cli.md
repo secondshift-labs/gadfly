@@ -225,7 +225,7 @@ gadfly completion <bash|zsh|fish|powershell>
 
 Load it where your shell starts:
 
-- bash: `source <(gadfly completion bash)`
+- bash: `source <(gadfly completion bash)`. The script needs the bash-completion package. The bash 3.2 that macOS ships cannot read a script that way: there the line is `eval "$(gadfly completion bash)"`.
 - zsh: `source <(gadfly completion zsh)`, after `compinit` has run
 - fish: `gadfly completion fish | source`
 - PowerShell: `gadfly completion powershell | Out-String | Invoke-Expression`
@@ -320,7 +320,7 @@ A pull request is written as a number, `#N`, `repo#N`, `owner/repo#N` or its URL
 
 **The plan file** is `/tmp/review-batch-plan-<id>.json`, where the id is made from the pull requests' names. A second plan of the same pull requests reaches the same file and keeps its record of what was launched. `launch` and `wait` take the path that `plan` printed, and refuse a file that belongs to another batch.
 
-**An earlier launch holds a new one back while its agent can still be there.** `launch` reads the records of every plan file of yours, and not only of its own. It passes over a pull request that one of them records at the same head and for the same review command, with `already launched — skipping`, for fifteen minutes after that launch, and for as long as an agent is in the review's worktree. Once that agent is gone, `launch` starts the review again and says so. The new record carries `attempt`, which is 2 for the second launch of a head.
+**An earlier launch holds a new one back while its agent can still be there.** `launch` reads the records of every plan file of yours, and not only of its own. It passes over a pull request that one of them records at the same head and for the same review command, with `already launched — skipping`, for fifteen minutes after that launch, for as long as that launch's terminal is open, and for as long as an agent is in the review's worktree. A terminal that is open with no agent in it holds a setup that runs long or that failed, or the shell that an agent left, and the line says to close that tab. Once the terminal is gone, `launch` starts the review again and says so. The new record carries `attempt`, which is 2 for the second launch of a head. A second or later launch that fails is recorded too, with `failed` and no terminal, and the rest of the wave is launched all the same.
 
 **A pull request from a fork, or from an author who is no owner, member or collaborator, is launched as untrusted.** Its worktree is made at the base branch and moved to the pull request's head with git hooks off, the repository's setup does not run, and the agent starts with your user settings alone. git's hooks and its file monitor are also off for the agent and for every command that the agent starts, so a `git status` there runs no script of the pull request. Two things on your machine can still run the pull request's code, and gadfly turns neither off: a mise setting that trusts a folder above the worktree (`trusted_config_paths`), and a shell prompt that runs git in the folder that it shows.
 
@@ -339,7 +339,7 @@ gadfly sweep --check [--review-cmd <command>] [--timing]
 
 `sweep` is `gadfly batch sweep` under a shorter name. It reads the queue of `gadfly queue requested`, tidies up after earlier reviews, plans what the queue holds, and prints a report as markdown. It starts no agent itself: where reviews can be launched with no pick, the report names a plan file, and `gadfly batch launch` starts them.
 
-A review whose agent ended before it wrote a round is launched once more by the next sweep. When that second agent is gone too, the sweep gives the review up: it plans it no more at that head, gives its place to the next review, and names it in the report under `Launched before, and no agent is left`. Name the pull request to `gadfly batch plan` to launch it again yourself.
+A review whose agent ended before it wrote a round is launched once more by the next sweep, once its terminal is gone. The sweep does that once for a head. It holds a review back, gives its place to the next one, and names it in the report under `Launched before, and no agent is left`, in two cases: the terminal of its earlier launch is still open with no agent in it, and it was launched twice at that head. Close the tab in the first case, and the next sweep launches the review. Name the pull request to `gadfly batch plan` in the second, to launch it again yourself. This holds for the reviews that the sweep launches with no pick: one that is yours to pick stays in the report as it is.
 
 The tidying comes first, and each part is in the report only when it did something:
 
@@ -373,7 +373,7 @@ The check takes no lock and writes no file. It asks Orca and loupe first, then l
 
 Two more rules keep the check's answer the sweep's own:
 
-- An earlier launch counts as it does in the sweep. A review that was launched minutes ago is no work. A review whose one agent is gone is work, because the launch starts it again. A review that the sweep gave up is work once on a day, so that the report names it, and no work for the rest of that day.
+- An earlier launch counts as it does in the sweep. A review that was launched minutes ago is no work. A review whose one launch is gone, terminal and agent, is work, because the launch starts it again. A review that the sweep holds back for you is work once on a day, so that the report names it, and no work for the rest of that day. That holds with an unread review too, which stops every launch and no line of the report.
 - An agent that stopped on a session limit is work once, while no sweep has recorded when its limit ends. The sweep that then runs records that time, and from then on the agent is work again only after it.
 
 `--timing` prints one line for each part with how long it took: the queue, Orca, loupe and the lookups of pull requests. A part that the check never reached says so, because the check stops at the first work that it finds. A part that was still running when the check's time ran out says `still ran after <time>, when the check gave up`, and it is the part to look at. With `sweep.checkChangedOnly` on, the question of what changed has a line of its own.
