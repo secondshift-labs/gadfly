@@ -1,0 +1,872 @@
+{
+  "batch_id": "7cd23d",
+  "plan_path": "<plans>/review-batch-plan-7cd23d.json",
+  "viewer": "octo",
+  "review_cmd": "/code-review",
+  "loupe": null,
+  "ticket_projects": [
+    "ABC",
+    "DEF",
+    "GHI",
+    "JKL"
+  ],
+  "neighbor_repos": [
+    "acme/gadget"
+  ],
+  "force": false,
+  "max_concurrent": 4,
+  "waves": 2,
+  "launch": [
+    {
+      "ref": "acme/gizmo-api#7",
+      "repo": "acme/gizmo-api",
+      "repoRoot": "<root>/clones/gizmo-api",
+      "repoId": "repo-gizmo",
+      "number": 7,
+      "url": "https://github.com/acme/gizmo-api/pull/7",
+      "title": "ABC-340 api for the widget (GHI-5)",
+      "author": "octo-author",
+      "trusted": false,
+      "trustReason": "outside author (NONE)",
+      "headRefName": "feat/ABC-340-api",
+      "baseRefName": "main",
+      "headSha": "7070707070707070707070707070707070707070",
+      "additions": 500,
+      "deletions": 20,
+      "changedFiles": 2,
+      "worktreeName": "review-ga-7",
+      "worktree": null,
+      "tabLabel": "ga#7",
+      "lineage": [
+        {
+          "number": 7,
+          "head": "feat/ABC-340-api",
+          "base": "main"
+        }
+      ],
+      "descendants": [],
+      "liveTab": null,
+      "openRun": null,
+      "publishedRun": null,
+      "answerRun": null,
+      "githubReview": null,
+      "worktreeAtHead": false,
+      "tickets": [
+        "ABC-340",
+        "GHI-5"
+      ],
+      "wave": 1,
+      "overlaps": [
+        {
+          "kind": "cross-repo-project",
+          "other": "acme/widget#101",
+          "projects": [
+            "ABC"
+          ]
+        },
+        {
+          "kind": "cross-repo-project",
+          "other": "acme/widget#102",
+          "projects": [
+            "ABC"
+          ]
+        }
+      ],
+      "neighbors": [
+        {
+          "kind": "ticket-family",
+          "ref": "acme/gadget#5",
+          "title": "GHI-6 thing",
+          "author": null,
+          "pairs": [
+            [
+              "GHI-5",
+              "GHI-6"
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "ref": "acme/widget#101",
+      "repo": "acme/widget",
+      "repoRoot": "<root>/clones/widget",
+      "repoId": "repo-widget",
+      "number": 101,
+      "url": "https://github.com/acme/widget/pull/101",
+      "title": "ABC-10 widget base",
+      "author": "octo-author",
+      "trusted": true,
+      "trustReason": null,
+      "headRefName": "feat/ABC-10-base",
+      "baseRefName": "main",
+      "headSha": "0101010101010101010101010101010101010101",
+      "additions": 120,
+      "deletions": 4,
+      "changedFiles": 3,
+      "worktreeName": "review-wdg-101",
+      "worktree": "<root>/worktrees/review-wdg-101",
+      "tabLabel": "wdg#101",
+      "lineage": [
+        {
+          "number": 101,
+          "head": "feat/ABC-10-base",
+          "base": "main"
+        }
+      ],
+      "descendants": [
+        {
+          "number": 102,
+          "head": "feat/ABC-11-top",
+          "base": "feat/ABC-10-base"
+        },
+        {
+          "number": 109,
+          "head": "feat/ABC-12-more",
+          "base": "feat/ABC-11-top"
+        }
+      ],
+      "liveTab": null,
+      "openRun": null,
+      "publishedRun": null,
+      "answerRun": null,
+      "githubReview": null,
+      "worktreeAtHead": false,
+      "tickets": [
+        "ABC-10"
+      ],
+      "wave": 1,
+      "overlaps": [
+        {
+          "kind": "stack-child",
+          "other": "acme/widget#102"
+        },
+        {
+          "kind": "ticket-family",
+          "other": "acme/widget#102",
+          "pairs": [
+            [
+              "ABC-10",
+              "ABC-11"
+            ]
+          ]
+        },
+        {
+          "kind": "shared-files",
+          "other": "acme/widget#102",
+          "files": [
+            "src/widget.js"
+          ]
+        },
+        {
+          "kind": "cross-repo-project",
+          "other": "acme/gizmo-api#7",
+          "projects": [
+            "ABC"
+          ]
+        }
+      ],
+      "neighbors": [
+        {
+          "kind": "ticket-family",
+          "ref": "acme/widget#109",
+          "title": "ABC-12 above the top",
+          "author": "octo-other",
+          "pairs": [
+            [
+              "ABC-10",
+              "ABC-12"
+            ]
+          ]
+        },
+        {
+          "kind": "same-ticket",
+          "ref": "acme/gadget#3",
+          "title": "ABC-10 gadget side",
+          "author": "octo-outside",
+          "tickets": [
+            "ABC-10"
+          ]
+        }
+      ]
+    },
+    {
+      "ref": "acme/widget#103",
+      "repo": "acme/widget",
+      "repoRoot": "<root>/clones/widget",
+      "repoId": "repo-widget",
+      "number": 103,
+      "url": "https://github.com/acme/widget/pull/103",
+      "title": "Fix \"typo\" in docs <b> & more \\ 🙂",
+      "author": "octo-fork",
+      "trusted": false,
+      "trustReason": "fork",
+      "headRefName": "patch-1",
+      "baseRefName": "main",
+      "headSha": "0303030303030303030303030303030303030303",
+      "additions": 1,
+      "deletions": 1,
+      "changedFiles": 1,
+      "worktreeName": "review-wdg-103",
+      "worktree": null,
+      "tabLabel": "wdg#103",
+      "lineage": [
+        {
+          "number": 103,
+          "head": "patch-1",
+          "base": "main"
+        }
+      ],
+      "descendants": [],
+      "liveTab": null,
+      "openRun": null,
+      "publishedRun": null,
+      "answerRun": null,
+      "githubReview": null,
+      "worktreeAtHead": false,
+      "tickets": [],
+      "wave": 1,
+      "overlaps": [],
+      "neighbors": []
+    },
+    {
+      "ref": "acme/widget#104",
+      "repo": "acme/widget",
+      "repoRoot": "<root>/clones/widget",
+      "repoId": "repo-widget",
+      "number": 104,
+      "url": "https://github.com/acme/widget/pull/104",
+      "title": "Export as CSV",
+      "author": "octo-author",
+      "trusted": true,
+      "trustReason": null,
+      "headRefName": "feat/DEF-200-export",
+      "baseRefName": "main",
+      "headSha": "0404040404040404040404040404040404040404",
+      "additions": 310,
+      "deletions": 0,
+      "changedFiles": 3,
+      "worktreeName": "review-wdg-104",
+      "worktree": null,
+      "tabLabel": "wdg#104",
+      "lineage": [
+        {
+          "number": 104,
+          "head": "feat/DEF-200-export",
+          "base": "main"
+        }
+      ],
+      "descendants": [],
+      "liveTab": null,
+      "openRun": null,
+      "publishedRun": null,
+      "answerRun": null,
+      "githubReview": null,
+      "worktreeAtHead": false,
+      "tickets": [
+        "DEF-200"
+      ],
+      "wave": 1,
+      "overlaps": [
+        {
+          "kind": "same-ticket",
+          "other": "acme/widget#105",
+          "tickets": [
+            "DEF-200"
+          ]
+        },
+        {
+          "kind": "shared-files",
+          "other": "acme/widget#105",
+          "files": [
+            "src/export.js",
+            "test/export.test.js"
+          ]
+        }
+      ],
+      "neighbors": [
+        {
+          "kind": "same-ticket",
+          "ref": "acme/widget#111",
+          "title": "Document the export",
+          "author": "",
+          "tickets": [
+            "DEF-200"
+          ]
+        },
+        {
+          "kind": "ticket-family",
+          "ref": "acme/gizmo-api#8",
+          "title": "DEF-201 export over the api",
+          "author": "octo-other",
+          "pairs": [
+            [
+              "DEF-200",
+              "DEF-201"
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "ref": "acme/widget#105",
+      "repo": "acme/widget",
+      "repoRoot": "<root>/clones/widget",
+      "repoId": "repo-widget",
+      "number": 105,
+      "url": "https://github.com/acme/widget/pull/105",
+      "title": "DEF-200 fix the export header",
+      "author": "octo-outside",
+      "trusted": false,
+      "trustReason": "outside author (CONTRIBUTOR)",
+      "headRefName": "fix/export-header",
+      "baseRefName": "main",
+      "headSha": "0505050505050505050505050505050505050505",
+      "additions": 8,
+      "deletions": 2,
+      "changedFiles": 2,
+      "worktreeName": "review-wdg-105",
+      "worktree": null,
+      "tabLabel": "wdg#105",
+      "lineage": [
+        {
+          "number": 105,
+          "head": "fix/export-header",
+          "base": "main"
+        }
+      ],
+      "descendants": [],
+      "liveTab": null,
+      "openRun": null,
+      "publishedRun": null,
+      "answerRun": null,
+      "githubReview": null,
+      "worktreeAtHead": false,
+      "tickets": [
+        "DEF-200"
+      ],
+      "wave": 2,
+      "overlaps": [
+        {
+          "kind": "same-ticket",
+          "other": "acme/widget#104",
+          "tickets": [
+            "DEF-200"
+          ]
+        },
+        {
+          "kind": "shared-files",
+          "other": "acme/widget#104",
+          "files": [
+            "src/export.js",
+            "test/export.test.js"
+          ]
+        }
+      ],
+      "neighbors": [
+        {
+          "kind": "same-ticket",
+          "ref": "acme/widget#111",
+          "title": "Document the export",
+          "author": "",
+          "tickets": [
+            "DEF-200"
+          ]
+        },
+        {
+          "kind": "ticket-family",
+          "ref": "acme/gizmo-api#8",
+          "title": "DEF-201 export over the api",
+          "author": "octo-other",
+          "pairs": [
+            [
+              "DEF-200",
+              "DEF-201"
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "ref": "acme/widget#112",
+      "repo": "acme/widget",
+      "repoRoot": "<root>/clones/widget",
+      "repoId": "repo-widget",
+      "number": 112,
+      "url": "https://github.com/acme/widget/pull/112",
+      "title": "Is owed an answer",
+      "author": "octo-author",
+      "trusted": true,
+      "trustReason": null,
+      "headRefName": "feat/answer",
+      "baseRefName": "main",
+      "headSha": "1212121212121212121212121212121212121212",
+      "additions": 0,
+      "deletions": 0,
+      "changedFiles": 0,
+      "worktreeName": "review-wdg-112",
+      "worktree": null,
+      "tabLabel": "wdg#112",
+      "lineage": [
+        {
+          "number": 112,
+          "head": "feat/answer",
+          "base": "main"
+        }
+      ],
+      "descendants": [],
+      "liveTab": null,
+      "openRun": null,
+      "publishedRun": null,
+      "answerRun": null,
+      "githubReview": null,
+      "worktreeAtHead": false,
+      "tickets": [],
+      "wave": 2,
+      "overlaps": [],
+      "neighbors": []
+    },
+    {
+      "ref": "acme/widget#102",
+      "repo": "acme/widget",
+      "repoRoot": "<root>/clones/widget",
+      "repoId": "repo-widget",
+      "number": 102,
+      "url": "https://github.com/acme/widget/pull/102",
+      "title": "ABC-11 widget top",
+      "author": "octo-author",
+      "trusted": true,
+      "trustReason": null,
+      "headRefName": "feat/ABC-11-top",
+      "baseRefName": "feat/ABC-10-base",
+      "headSha": "0202020202020202020202020202020202020202",
+      "additions": 40,
+      "deletions": 12,
+      "changedFiles": 2,
+      "worktreeName": "review-wdg-102",
+      "worktree": null,
+      "tabLabel": "wdg#102",
+      "lineage": [
+        {
+          "number": 101,
+          "head": "feat/ABC-10-base",
+          "base": "main"
+        },
+        {
+          "number": 102,
+          "head": "feat/ABC-11-top",
+          "base": "feat/ABC-10-base"
+        }
+      ],
+      "descendants": [
+        {
+          "number": 109,
+          "head": "feat/ABC-12-more",
+          "base": "feat/ABC-11-top"
+        }
+      ],
+      "liveTab": null,
+      "openRun": null,
+      "publishedRun": null,
+      "answerRun": null,
+      "githubReview": null,
+      "worktreeAtHead": false,
+      "tickets": [
+        "ABC-11"
+      ],
+      "wave": 2,
+      "overlaps": [
+        {
+          "kind": "stack-parent",
+          "other": "acme/widget#101"
+        },
+        {
+          "kind": "ticket-family",
+          "other": "acme/widget#101",
+          "pairs": [
+            [
+              "ABC-10",
+              "ABC-11"
+            ]
+          ]
+        },
+        {
+          "kind": "shared-files",
+          "other": "acme/widget#101",
+          "files": [
+            "src/widget.js"
+          ]
+        },
+        {
+          "kind": "cross-repo-project",
+          "other": "acme/gizmo-api#7",
+          "projects": [
+            "ABC"
+          ]
+        }
+      ],
+      "neighbors": [
+        {
+          "kind": "ticket-family",
+          "ref": "acme/widget#109",
+          "title": "ABC-12 above the top",
+          "author": "octo-other",
+          "pairs": [
+            [
+              "ABC-11",
+              "ABC-12"
+            ]
+          ]
+        },
+        {
+          "kind": "ticket-family",
+          "ref": "acme/gadget#3",
+          "title": "ABC-10 gadget side",
+          "author": "octo-outside",
+          "pairs": [
+            [
+              "ABC-11",
+              "ABC-10"
+            ]
+          ]
+        }
+      ]
+    }
+  ],
+  "skipped": [
+    {
+      "ref": "acme/widget#106",
+      "repo": "acme/widget",
+      "repoRoot": "<root>/clones/widget",
+      "repoId": "repo-widget",
+      "number": 106,
+      "url": "https://github.com/acme/widget/pull/106",
+      "title": "Has a live agent",
+      "author": "octo-author",
+      "trusted": false,
+      "trustReason": "fork",
+      "headRefName": "feat/live",
+      "baseRefName": "main",
+      "headSha": "0606060606060606060606060606060606060606",
+      "additions": 77,
+      "deletions": 7,
+      "changedFiles": 1,
+      "worktreeName": "review-wid-106",
+      "worktree": "<root>/worktrees/review-wid-106",
+      "tabLabel": "wdg#106",
+      "lineage": [
+        {
+          "number": 106,
+          "head": "feat/live",
+          "base": "main"
+        }
+      ],
+      "descendants": [],
+      "liveTab": {
+        "pane_id": "tab1:leaf1",
+        "agent_status": "working"
+      },
+      "openRun": null,
+      "publishedRun": null,
+      "answerRun": null,
+      "githubReview": null,
+      "worktreeAtHead": false,
+      "skipReason": "live agent tab1:leaf1 (working) in <root>/worktrees/review-wid-106"
+    },
+    {
+      "ref": "acme/widget#107",
+      "repo": "acme/widget",
+      "repoRoot": "<root>/clones/widget",
+      "repoId": "repo-widget",
+      "number": 107,
+      "url": "https://github.com/acme/widget/pull/107",
+      "title": "Has a draft that is ready",
+      "author": "octo-author",
+      "trusted": false,
+      "trustReason": "unknown",
+      "headRefName": "feat/draft",
+      "baseRefName": "main",
+      "headSha": "0707070707070707070707070707070707070707",
+      "additions": 15,
+      "deletions": 3,
+      "changedFiles": 1,
+      "worktreeName": "review-wdg-107",
+      "worktree": null,
+      "tabLabel": "wdg#107",
+      "lineage": [
+        {
+          "number": 107,
+          "head": "feat/draft",
+          "base": "main"
+        }
+      ],
+      "descendants": [],
+      "liveTab": null,
+      "openRun": null,
+      "publishedRun": null,
+      "answerRun": null,
+      "githubReview": {
+        "id": 2345678902,
+        "state": "CHANGES_REQUESTED"
+      },
+      "worktreeAtHead": false,
+      "skipReason": "already reviewed at this head on GitHub — review 2345678902 (CHANGES_REQUESTED)"
+    },
+    {
+      "ref": "acme/widget#108",
+      "repo": "acme/widget",
+      "repoRoot": "<root>/clones/widget",
+      "repoId": "repo-widget",
+      "number": 108,
+      "url": "https://github.com/acme/widget/pull/108",
+      "title": "Is published at its head",
+      "author": "octo-author",
+      "trusted": true,
+      "trustReason": null,
+      "headRefName": "feat/published",
+      "baseRefName": "main",
+      "headSha": "b5c531dbb4e10bd90346123605b0a773f23c09e3",
+      "additions": 22,
+      "deletions": 9,
+      "changedFiles": 1,
+      "worktreeName": "review-wdg-108",
+      "worktree": "<root>/worktrees/review-wdg-108",
+      "tabLabel": "wdg#108",
+      "lineage": [
+        {
+          "number": 108,
+          "head": "feat/published",
+          "base": "main"
+        }
+      ],
+      "descendants": [],
+      "liveTab": null,
+      "openRun": null,
+      "publishedRun": null,
+      "answerRun": null,
+      "githubReview": null,
+      "worktreeAtHead": true,
+      "skipReason": "already launched in worktree review-wdg-108 at this head — check its terminal, --force relaunches"
+    }
+  ],
+  "open_prs": {
+    "acme/widget": [
+      {
+        "author": "octo-author",
+        "baseRefName": "main",
+        "headRefName": "feat/answer",
+        "isCrossRepository": false,
+        "isDraft": false,
+        "number": 112,
+        "title": "Is owed an answer",
+        "headIsDefault": false
+      },
+      {
+        "author": "",
+        "baseRefName": "main",
+        "headRefName": "docs/DEF-200-export",
+        "isCrossRepository": false,
+        "isDraft": false,
+        "number": 111,
+        "title": "Document the export",
+        "headIsDefault": false
+      },
+      {
+        "author": "app/octo-release",
+        "baseRefName": "production",
+        "headRefName": "main",
+        "isCrossRepository": false,
+        "isDraft": false,
+        "number": 110,
+        "title": "Release 1.2.0",
+        "headIsDefault": true
+      },
+      {
+        "author": "octo-other",
+        "baseRefName": "feat/ABC-11-top",
+        "headRefName": "feat/ABC-12-more",
+        "isCrossRepository": false,
+        "isDraft": true,
+        "number": 109,
+        "title": "ABC-12 above the top",
+        "headIsDefault": false
+      },
+      {
+        "author": "octo-author",
+        "baseRefName": "main",
+        "headRefName": "feat/published",
+        "isCrossRepository": false,
+        "isDraft": false,
+        "number": 108,
+        "title": "Is published at its head",
+        "headIsDefault": false
+      },
+      {
+        "author": "octo-author",
+        "baseRefName": "main",
+        "headRefName": "feat/draft",
+        "isCrossRepository": false,
+        "isDraft": false,
+        "number": 107,
+        "title": "Has a draft that is ready",
+        "headIsDefault": false
+      },
+      {
+        "author": "octo-author",
+        "baseRefName": "main",
+        "headRefName": "feat/live",
+        "isCrossRepository": false,
+        "isDraft": false,
+        "number": 106,
+        "title": "Has a live agent",
+        "headIsDefault": false
+      },
+      {
+        "author": "octo-outside",
+        "baseRefName": "main",
+        "headRefName": "fix/export-header",
+        "isCrossRepository": false,
+        "isDraft": false,
+        "number": 105,
+        "title": "DEF-200 fix the export header",
+        "headIsDefault": false
+      },
+      {
+        "author": "octo-author",
+        "baseRefName": "main",
+        "headRefName": "feat/DEF-200-export",
+        "isCrossRepository": false,
+        "isDraft": false,
+        "number": 104,
+        "title": "Export as CSV",
+        "headIsDefault": false
+      },
+      {
+        "author": "octo-fork",
+        "baseRefName": "main",
+        "headRefName": "patch-1",
+        "isCrossRepository": true,
+        "isDraft": false,
+        "number": 103,
+        "title": "Fix \"typo\" in docs <b> & more \\ 🙂",
+        "headIsDefault": false
+      },
+      {
+        "author": "octo-author",
+        "baseRefName": "feat/ABC-10-base",
+        "headRefName": "feat/ABC-11-top",
+        "isCrossRepository": false,
+        "isDraft": false,
+        "number": 102,
+        "title": "ABC-11 widget top",
+        "headIsDefault": false
+      },
+      {
+        "author": "octo-author",
+        "baseRefName": "main",
+        "headRefName": "feat/ABC-10-base",
+        "isCrossRepository": false,
+        "isDraft": false,
+        "number": 101,
+        "title": "ABC-10 widget base",
+        "headIsDefault": false
+      }
+    ],
+    "acme/gizmo-api": [
+      {
+        "author": "octo-other",
+        "baseRefName": "main",
+        "headRefName": "chore/UTF-8",
+        "isCrossRepository": false,
+        "isDraft": false,
+        "number": 9,
+        "title": "UTF-8 everywhere, and SHA-256 too",
+        "headIsDefault": false
+      },
+      {
+        "author": "octo-other",
+        "baseRefName": "main",
+        "headRefName": "feat/DEF-201-api",
+        "isCrossRepository": false,
+        "isDraft": false,
+        "number": 8,
+        "title": "DEF-201 export over the api",
+        "headIsDefault": false
+      },
+      {
+        "author": "octo-author",
+        "baseRefName": "main",
+        "headRefName": "feat/ABC-340-api",
+        "isCrossRepository": false,
+        "isDraft": false,
+        "number": 7,
+        "title": "ABC-340 api for the widget (GHI-5)",
+        "headIsDefault": false
+      }
+    ],
+    "acme/gadget": [
+      {
+        "author": null,
+        "baseRefName": "main",
+        "headRefName": "feat/GHI-6-thing",
+        "isCrossRepository": false,
+        "isDraft": false,
+        "number": 5,
+        "title": "GHI-6 thing",
+        "headIsDefault": false
+      },
+      {
+        "author": "octo-other",
+        "baseRefName": "main",
+        "headRefName": "feat/XYZ-1",
+        "isCrossRepository": false,
+        "isDraft": false,
+        "number": 4,
+        "title": "XYZ-1 unrelated",
+        "headIsDefault": false
+      },
+      {
+        "author": "octo-outside",
+        "baseRefName": "main",
+        "headRefName": "feat/ABC-10-gadget",
+        "isCrossRepository": false,
+        "isDraft": false,
+        "number": 3,
+        "title": "ABC-10 gadget side",
+        "headIsDefault": false
+      }
+    ]
+  },
+  "launched": [
+    {
+      "ref": "acme/widget#101",
+      "wave": 1,
+      "terminal_handle": "term-101",
+      "pane_key": "tab5:leaf5",
+      "launched_at": "2026-08-28T11:00:00.000Z",
+      "worktree_id": "repo-widget::/orca/workspaces/widget/review-wdg-101",
+      "worktree": "/orca/workspaces/widget/review-wdg-101",
+      "tab_label": "wdg#101",
+      "head_sha": "0101010101010101010101010101010101010101",
+      "review_cmd": "/gadfly:gadfly-review-pr",
+      "untrusted": false
+    },
+    {
+      "2": "two",
+      "10": "ten",
+      "ref": "acme/gone#9",
+      "wave": 2,
+      "terminal_handle": "term-9",
+      "note": "a pull request that left the batch, with members that no launch writes",
+      "sizes": [
+        1.5,
+        1e+21,
+        0.000001,
+        0,
+        null,
+        true
+      ],
+      "text": "a \"quote\", a \\ and a é"
+    }
+  ]
+}

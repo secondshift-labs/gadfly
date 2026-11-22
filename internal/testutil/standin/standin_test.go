@@ -117,6 +117,26 @@ func TestOnlyLeavesOtherProgramsMissing(t *testing.T) {
 	}
 }
 
+func TestOnlyCanBeCalledManyTimesInOneTest(t *testing.T) {
+	// Each call looks for the kept program on the PATH that the test started with. Found through the folder
+	// of the call before it, the link would point at a link, and that chain runs out of levels.
+	for i := range 40 {
+		Only(t, "git")
+		if out, _, status := run(t, "git", "--version"); status != 0 || out == "" {
+			t.Fatalf("call %d: the kept git does not run: %q, status %d", i, out, status)
+		}
+	}
+	// A later call can keep a program that an earlier one did not.
+	Only(t)
+	if _, err := exec.LookPath("git"); err == nil {
+		t.Fatal("git is on PATH after a call that kept nothing")
+	}
+	Only(t, "git", "sh")
+	if out, _, status := run(t, "git", "--version"); status != 0 || out == "" {
+		t.Errorf("git was not found again: %q, status %d", out, status)
+	}
+}
+
 func TestTwoCallsThatGotOneNumberAreBothKept(t *testing.T) {
 	// On the Linux of CI, two calls at one time have got one number, and the record of the second took the
 	// place of the first. Here the counter is taken away between two calls, so the second gets the first

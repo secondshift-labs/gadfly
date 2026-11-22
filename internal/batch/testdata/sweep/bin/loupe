@@ -1,0 +1,21 @@
+#!/bin/sh
+# A stand-in for loupe, for the recorded sweep. It answers the call that the housekeeping makes, the list of
+# the runs, and the calls that a plan makes for a queue, from the files in ../answers/loupe. It reads no
+# store.
+set -eu
+# shellcheck source=lib.sh
+. "${0%/*}/lib.sh"
+record loupe "$@"
+
+case "${1-}" in
+--version) answer loupe/version.json ;;
+list) answer loupe/list.json ;;
+show)
+	# show --run <ref> --json
+	answer "loupe/show-$(slug "$3").json"
+	;;
+*)
+	echo "stand-in loupe: no answer for $*" >&2
+	exit 97
+	;;
+esac

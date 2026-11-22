@@ -1,0 +1,64 @@
+worktree <root>/widget
+worktree <root>/widget-agent-0123abcd
+worktree <root>/widget/.claude/worktrees/agent-beef01
+worktree <root>/widget/.claude/worktrees/agent-cafe02
+worktree <root>/ws/feature-x
+worktree <root>/ws/review-wi-11
+worktree <root>/ws/review-wi-12
+worktree <root>/ws/review-wi-14
+worktree <root>/ws/review-wi-15
+worktree <root>/ws/review-wi-16
+worktree <root>/ws/review-wi-17
+worktree <root>/ws/review-wi-18
+worktree <root>/ws/review-wi-19
+worktree <root>/ws/review-wi-20
+worktree <root>/ws/review-wi-22
+worktree <root>/ws/review-wi-23
+worktree <root>/ws/review-wi-27
+worktree <root>/ws/review-wi-28
+worktree <root>/ws/review-wi-29
+worktree <root>/ws/review-wi-30
+worktree <root>/ws/review-wi-31
+worktree <root>/ws/review-wi-32
+worktree <root>/ws/review-wi-8
+refs/heads/feature-x
+refs/heads/main
+refs/heads/t/review-wi-11
+refs/heads/t/review-wi-12
+refs/heads/t/review-wi-13
+refs/heads/t/review-wi-15
+refs/heads/t/review-wi-16
+refs/heads/t/review-wi-17
+refs/heads/t/review-wi-18
+refs/heads/t/review-wi-19
+refs/heads/t/review-wi-20
+refs/heads/t/review-wi-22
+refs/heads/t/review-wi-23
+refs/heads/t/review-wi-27
+refs/heads/t/review-wi-28
+refs/heads/t/review-wi-29
+refs/heads/t/review-wi-30
+refs/heads/t/review-wi-31
+refs/heads/t/review-wi-32
+refs/heads/t/review-wi-8
+refs/review-batch/pr10
+refs/review-batch/pr11
+refs/review-batch/pr12
+refs/review-batch/pr14
+refs/review-batch/pr15
+refs/review-batch/pr16
+refs/review-batch/pr17
+refs/review-batch/pr18
+refs/review-batch/pr19
+refs/review-batch/pr20
+refs/review-batch/pr22
+refs/review-batch/pr23
+refs/review-batch/pr25
+refs/review-batch/pr27
+refs/review-batch/pr28
+refs/review-batch/pr29
+refs/review-batch/pr30
+refs/review-batch/pr31
+refs/review-batch/pr32
+refs/review-batch/pr8
+worktree <root>/gadget

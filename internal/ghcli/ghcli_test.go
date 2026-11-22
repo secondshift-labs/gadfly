@@ -393,3 +393,30 @@ func TestVerifyChecksum(t *testing.T) {
 		t.Errorf("no list: %v", err)
 	}
 }
+
+func TestSearchCount(t *testing.T) {
+	d := standin.New(t)
+	d.Add("gh", standin.Answer{When: []string{"api", "graphql"}, Stdout: `{"data":{"search":{"issueCount":3}}}`})
+	n, err := client().SearchCount(context.Background(), "is:pr org:acme updated:>=2026-08-28T11:00:00Z")
+	if n != 3 || err != nil {
+		t.Errorf("count = %d, %v", n, err)
+	}
+	// One result is asked for, and none is read.
+	want := [][]string{{"api", "graphql", "-f", "query=" + countDocument, "-f", "q=is:pr org:acme updated:>=2026-08-28T11:00:00Z"}}
+	if got := d.Calls("gh"); !reflect.DeepEqual(got, want) || !strings.Contains(countDocument, "first: 1)") {
+		t.Errorf("calls = %q, want %q", got, want)
+	}
+	// An answer with no count is an error, and never a count of none: a caller reads none as "nothing changed".
+	for name, answer := range map[string]standin.Answer{
+		"no JSON":   {Stdout: "not json"},
+		"no search": {Stdout: `{"data":{}}`},
+		"no count":  {Stdout: `{"data":{"search":{}}}`},
+		"a failure": {Stderr: "gh: rate limited\n", Status: 1},
+	} {
+		d = standin.New(t)
+		d.Add("gh", answer)
+		if n, err := client().SearchCount(context.Background(), "q"); err == nil {
+			t.Errorf("%s: no error, count %d", name, n)
+		}
+	}
+}

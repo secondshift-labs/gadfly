@@ -1,0 +1,22 @@
+{
+  "queue": [
+    {
+      "ref": "acme/widget#3",
+      "title": "Retire the old importer"
+    },
+    {
+      "ref": "acme/gizmo#4",
+      "title": null
+    }
+  ],
+  "nudges": {
+    "term-2@0202020202020202020202020202020202020202": {
+      "ref": "acme/widget#2",
+      "sent_at": "2026-08-27T09:00:00.000Z",
+      "why": "stopped on an API error (⎿ API Error: 500)",
+      "text": "/gadfly:gadfly-review-pr 2"
+    }
+  },
+  "held": {},
+  "updated_at": "2026-08-28T11:00:00.000Z"
+}

@@ -1,0 +1,1 @@
+{"ok":true,"result":{"terminal":{"handle":"term-20","status":"running","tail":["⏺ Reading the diff of pull request 20.","  ⎿  API Error: 529 {\"type\":\"overloaded_error\",\"message\":\"Overloaded\"}","","╭──────────────────────────────╮","│ >                            │","╰──────────────────────────────╯","  ? for shortcuts"]}}}

@@ -1,0 +1,16 @@
+#!/bin/sh
+# A stand-in for gadfly, for the recorded sweep. The script reads the queue from `gadfly queue requested
+# --format json`, and this prints the file of ../answers/gadfly that SWEEP_QUEUE names. The Go sweep starts no
+# program for the queue: the test hands it the same file. So this call is not written to the file of the
+# calls.
+set -eu
+# shellcheck source=lib.sh
+. "${0%/*}/lib.sh"
+
+case "$*" in
+"queue requested --format json") answer "gadfly/${SWEEP_QUEUE:?the stand-in gadfly needs SWEEP_QUEUE}" ;;
+*)
+	echo "stand-in gadfly: no answer for $*" >&2
+	exit 97
+	;;
+esac

@@ -1,0 +1,8 @@
+{"ok":true,"result":{"worktrees":[
+{"worktreeId":"repo-widget::@ROOT@/clones/widget","repoId":"repo-widget","path":"@ROOT@/clones/widget","liveTerminalCount":2,"agents":[{"paneKey":"tab3:leaf3","state":"working","interrupted":false,"prompt":"plan the batch","stateStartedAt":1787918000000}]},
+{"worktreeId":"repo-widget::@ROOT@/worktrees/review-wdg-101","repoId":"repo-widget","path":"@ROOT@/worktrees/review-wdg-101","liveTerminalCount":1,"agents":[]},
+{"worktreeId":"repo-widget::@ROOT@/worktrees/review-wdg-106","repoId":"repo-widget","path":"@ROOT@/worktrees/review-wdg-106","liveTerminalCount":0,"agents":[{"paneKey":"tab9:leaf9","state":"done","interrupted":false,"prompt":"/gadfly:gadfly-review-pr 106","stateStartedAt":1787900000000}]},
+{"worktreeId":"repo-widget::@ROOT@/worktrees/review-wid-106","repoId":"repo-widget","path":"@ROOT@/worktrees/review-wid-106","liveTerminalCount":1,"agents":[{"paneKey":"tab1:leaf1","state":"working","interrupted":false,"prompt":"/gadfly:gadfly-review-pr 106","stateStartedAt":1787918100000},{"paneKey":"tab1:leaf2","state":"done","interrupted":false,"prompt":null,"stateStartedAt":1787918200000}]},
+{"worktreeId":"repo-gizmo::@ROOT@/worktrees/review-wdg-104","repoId":"repo-gizmo","path":"@ROOT@/worktrees/review-wdg-104","liveTerminalCount":1,"agents":[{"paneKey":"tab2:leaf2","state":"working","interrupted":false,"prompt":"another repository's review","stateStartedAt":1787918300000}]},
+{"worktreeId":"repo-widget::@ROOT@/worktrees/review-wdg-108","repoId":"repo-widget","path":"@ROOT@/worktrees/review-wdg-108","liveTerminalCount":0,"agents":[]}
+],"totalCount":6,"truncated":false}}

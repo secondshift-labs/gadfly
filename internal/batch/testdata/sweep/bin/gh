@@ -1,0 +1,62 @@
+#!/bin/sh
+# A stand-in for gh, for the recorded sweep. It answers the call that the housekeeping makes, the state of a
+# pull request, and the calls that a plan makes for a queue, from the files in ../answers/gh. It calls nothing
+# on the network.
+set -eu
+# shellcheck source=lib.sh
+. "${0%/*}/lib.sh"
+record gh "$@"
+
+case "${1-} ${2-}" in
+"api user")
+	echo octo
+	;;
+"repo view")
+	case "${3-}" in
+	--json)
+		# The repository of the working folder. A sweep runs in a folder that is no clone.
+		echo "stand-in gh: the working folder is no repository that gh knows" >&2
+		exit 1
+		;;
+	*)
+		# The default branch of the repository that the call names.
+		echo main
+		;;
+	esac
+	;;
+"pr list")
+	# pr list --repo <owner/name> ...
+	answer "gh/open-$(slug "$4").json"
+	;;
+"pr view")
+	# pr view <number> --repo <owner/name> --json <fields>. The housekeeping asks for the state alone, and a
+	# plan for the facts of the pull request.
+	case "${7-}" in
+	state)
+		# A pull request with an .err file is one that gh cannot read: the file's text goes to stderr, and
+		# the status is 1.
+		name=gh/state-$(slug "$5")-$3
+		if [ -f "$answers/$name.err" ]; then
+			/bin/cat "$answers/$name.err" >&2
+			exit 1
+		fi
+		answer "$name.txt"
+		;;
+	*) answer "gh/view-$(slug "$5")-$3.json" ;;
+	esac
+	;;
+"api repos/"*)
+	# repos/<owner>/<name>/pulls/<number>, and the same with /files after it.
+	rest=${2#repos/}
+	repo=$(slug "${rest%%/pulls/*}")
+	rest=${rest#*/pulls/}
+	case "$rest" in
+	*/files) answer "gh/files-$repo-${rest%/files}.txt" ;;
+	*) answer "gh/pull-$repo-$rest.json" ;;
+	esac
+	;;
+*)
+	echo "stand-in gh: no answer for $*" >&2
+	exit 97
+	;;
+esac

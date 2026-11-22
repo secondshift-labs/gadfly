@@ -99,7 +99,7 @@ func TestOneProcessTakesOverAtATime(t *testing.T) {
 	}
 	_, err := Take(path, options(200))
 	var busy *Busy
-	if !errors.As(err, &busy) || !strings.Contains(busy.Reason, "is taking over the stale lock") || !strings.HasSuffix(busy.Fix, ".takeover") {
+	if !errors.As(err, &busy) || busy.Why != TakingOver || !strings.Contains(busy.Reason, "is taking over the stale lock") || !strings.HasSuffix(busy.Fix, ".takeover") {
 		t.Fatalf("err = %#v, want a busy lock with the folder to delete", err)
 	}
 	b, _ := os.ReadFile(path)
@@ -118,7 +118,7 @@ func TestATakeoverLeavesALockThatAnotherProcessTookMeanwhile(t *testing.T) {
 	before, _ := os.ReadFile(path)
 	err := takeOver(path, holder{Pid: 100, StartedAt: "2026-11-21T08:00:00.000Z"}, options(200))
 	var busy *Busy
-	if !errors.As(err, &busy) || !strings.Contains(busy.Reason, "another process took") {
+	if !errors.As(err, &busy) || busy.Why != TakenWhileChecked || !strings.Contains(busy.Reason, "another process took") {
 		t.Fatalf("err = %#v, want a busy lock", err)
 	}
 	if after, _ := os.ReadFile(path); string(after) != string(before) {
@@ -142,7 +142,7 @@ func TestAnUnreadableLockIsNotTaken(t *testing.T) {
 	}
 	_, err := Take(path, options(200))
 	var busy *Busy
-	if !errors.As(err, &busy) || !strings.Contains(busy.Reason, "is unreadable") || busy.Fix != "if nothing is running, delete "+path {
+	if !errors.As(err, &busy) || busy.Why != Unreadable || !strings.Contains(busy.Reason, "is unreadable") || busy.Fix != "if nothing is running, delete "+path {
 		t.Fatalf("err = %#v", err)
 	}
 }

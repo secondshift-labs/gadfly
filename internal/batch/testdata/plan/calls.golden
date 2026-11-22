@@ -1,0 +1,294 @@
+gh
+[1] api
+[2] user
+[3] --jq
+[4] .login
+gh
+[1] repo
+[2] view
+[3] --json
+[4] nameWithOwner
+[5] --jq
+[6] .nameWithOwner
+orca
+[1] repo
+[2] list
+[3] --json
+orca
+[1] repo
+[2] list
+[3] --json
+gh
+[1] pr
+[2] list
+[3] --repo
+[4] acme/widget
+[5] --state
+[6] open
+[7] --limit
+[8] 1000
+[9] --json
+[10] number,headRefName,baseRefName,title,author,isDraft,isCrossRepository
+gh
+[1] repo
+[2] view
+[3] acme/widget
+[4] --json
+[5] defaultBranchRef
+[6] --jq
+[7] .defaultBranchRef.name
+gh
+[1] pr
+[2] list
+[3] --repo
+[4] acme/gizmo-api
+[5] --state
+[6] open
+[7] --limit
+[8] 1000
+[9] --json
+[10] number,headRefName,baseRefName,title,author,isDraft,isCrossRepository
+gh
+[1] repo
+[2] view
+[3] acme/gizmo-api
+[4] --json
+[5] defaultBranchRef
+[6] --jq
+[7] .defaultBranchRef.name
+gh
+[1] pr
+[2] list
+[3] --repo
+[4] acme/gadget
+[5] --state
+[6] open
+[7] --limit
+[8] 1000
+[9] --json
+[10] number,headRefName,baseRefName,title,author,isDraft,isCrossRepository
+gh
+[1] repo
+[2] view
+[3] acme/gadget
+[4] --json
+[5] defaultBranchRef
+[6] --jq
+[7] .defaultBranchRef.name
+orca
+[1] worktree
+[2] ps
+[3] --limit
+[4] 10000
+[5] --json
+loupe
+[1] --version
+[2] --json
+loupe
+[1] list
+[2] --json
+gh
+[1] pr
+[2] view
+[3] 101
+[4] --repo
+[5] acme/widget
+[6] --json
+[7] number,title,author,headRefName,baseRefName,headRefOid,additions,deletions,changedFiles,isDraft,url
+gh
+[1] api
+[2] repos/acme/widget/pulls/101
+gh
+[1] api
+[2] repos/acme/widget/pulls/101/files
+[3] --paginate
+[4] --jq
+[5] .[].filename
+loupe
+[1] show
+[2] --run
+[3] Acme/Widget#101@1
+[4] --json
+gh
+[1] pr
+[2] view
+[3] 102
+[4] --repo
+[5] acme/widget
+[6] --json
+[7] number,title,author,headRefName,baseRefName,headRefOid,additions,deletions,changedFiles,isDraft,url
+gh
+[1] api
+[2] repos/acme/widget/pulls/102
+gh
+[1] api
+[2] repos/acme/widget/pulls/102/files
+[3] --paginate
+[4] --jq
+[5] .[].filename
+gh
+[1] pr
+[2] view
+[3] 103
+[4] --repo
+[5] acme/widget
+[6] --json
+[7] number,title,author,headRefName,baseRefName,headRefOid,additions,deletions,changedFiles,isDraft,url
+gh
+[1] api
+[2] repos/acme/widget/pulls/103
+gh
+[1] api
+[2] repos/acme/widget/pulls/103/files
+[3] --paginate
+[4] --jq
+[5] .[].filename
+gh
+[1] pr
+[2] view
+[3] 104
+[4] --repo
+[5] acme/widget
+[6] --json
+[7] number,title,author,headRefName,baseRefName,headRefOid,additions,deletions,changedFiles,isDraft,url
+gh
+[1] api
+[2] repos/acme/widget/pulls/104
+gh
+[1] api
+[2] repos/acme/widget/pulls/104/files
+[3] --paginate
+[4] --jq
+[5] .[].filename
+loupe
+[1] show
+[2] --run
+[3] acme/widget#104@1
+[4] --json
+gh
+[1] pr
+[2] view
+[3] 105
+[4] --repo
+[5] acme/widget
+[6] --json
+[7] number,title,author,headRefName,baseRefName,headRefOid,additions,deletions,changedFiles,isDraft,url
+gh
+[1] api
+[2] repos/acme/widget/pulls/105
+gh
+[1] api
+[2] repos/acme/widget/pulls/105/files
+[3] --paginate
+[4] --jq
+[5] .[].filename
+loupe
+[1] show
+[2] --run
+[3] acme/widget#105@2
+[4] --json
+gh
+[1] pr
+[2] view
+[3] 106
+[4] --repo
+[5] acme/widget
+[6] --json
+[7] number,title,author,headRefName,baseRefName,headRefOid,additions,deletions,changedFiles,isDraft,url
+gh
+[1] api
+[2] repos/acme/widget/pulls/106
+gh
+[1] api
+[2] repos/acme/widget/pulls/106/files
+[3] --paginate
+[4] --jq
+[5] .[].filename
+gh
+[1] pr
+[2] view
+[3] 107
+[4] --repo
+[5] acme/widget
+[6] --json
+[7] number,title,author,headRefName,baseRefName,headRefOid,additions,deletions,changedFiles,isDraft,url
+gh
+[1] api
+[2] repos/acme/widget/pulls/107
+gh
+[1] api
+[2] repos/acme/widget/pulls/107/files
+[3] --paginate
+[4] --jq
+[5] .[].filename
+loupe
+[1] show
+[2] --run
+[3] acme/widget#107@1
+[4] --json
+gh
+[1] pr
+[2] view
+[3] 108
+[4] --repo
+[5] acme/widget
+[6] --json
+[7] number,title,author,headRefName,baseRefName,headRefOid,additions,deletions,changedFiles,isDraft,url
+gh
+[1] api
+[2] repos/acme/widget/pulls/108
+gh
+[1] api
+[2] repos/acme/widget/pulls/108/files
+[3] --paginate
+[4] --jq
+[5] .[].filename
+loupe
+[1] show
+[2] --run
+[3] acme/widget#108@2
+[4] --json
+gh
+[1] pr
+[2] view
+[3] 112
+[4] --repo
+[5] acme/widget
+[6] --json
+[7] number,title,author,headRefName,baseRefName,headRefOid,additions,deletions,changedFiles,isDraft,url
+gh
+[1] api
+[2] repos/acme/widget/pulls/112
+gh
+[1] api
+[2] repos/acme/widget/pulls/112/files
+[3] --paginate
+[4] --jq
+[5] .[].filename
+loupe
+[1] show
+[2] --run
+[3] acme/widget#112@1
+[4] --json
+gh
+[1] pr
+[2] view
+[3] 7
+[4] --repo
+[5] acme/gizmo-api
+[6] --json
+[7] number,title,author,headRefName,baseRefName,headRefOid,additions,deletions,changedFiles,isDraft,url
+gh
+[1] api
+[2] repos/acme/gizmo-api/pulls/7
+gh
+[1] api
+[2] repos/acme/gizmo-api/pulls/7/files
+[3] --paginate
+[4] --jq
+[5] .[].filename
+loupe
+[1] show
+[2] --run
+[3] acme/gizmo-api#7@1
+[4] --json

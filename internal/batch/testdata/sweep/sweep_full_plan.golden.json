@@ -1,0 +1,268 @@
+{
+  "batch_id": "f7e7f2",
+  "plan_path": "<plans>/review-batch-plan-f7e7f2.json",
+  "viewer": "octo",
+  "review_cmd": "/gadfly:gadfly-review-pr",
+  "loupe": "0.31.0",
+  "ticket_projects": [],
+  "neighbor_repos": [],
+  "force": false,
+  "max_concurrent": 2,
+  "waves": 2,
+  "launch": [
+    {
+      "ref": "acme/gadget#3",
+      "repo": "acme/gadget",
+      "repoRoot": "<root>/gadget",
+      "repoId": "r5",
+      "number": 3,
+      "url": "https://github.com/acme/gadget/pull/3",
+      "title": "Document the gadget's \"modes\" <a> & more",
+      "author": "octo-outside",
+      "trusted": false,
+      "trustReason": "outside author (CONTRIBUTOR)",
+      "headRefName": "docs/modes",
+      "baseRefName": "main",
+      "headSha": "0303030303030303030303030303030303030303",
+      "additions": 31,
+      "deletions": 0,
+      "changedFiles": 1,
+      "worktreeName": "review-gad-3",
+      "worktree": null,
+      "tabLabel": "gad#3",
+      "lineage": [
+        {
+          "number": 3,
+          "head": "docs/modes",
+          "base": "main"
+        }
+      ],
+      "descendants": [],
+      "liveTab": null,
+      "openRun": null,
+      "publishedRun": null,
+      "answerRun": null,
+      "tickets": [],
+      "wave": 1,
+      "overlaps": [],
+      "neighbors": []
+    },
+    {
+      "ref": "acme/widget#40",
+      "repo": "acme/widget",
+      "repoRoot": "<root>/widget",
+      "repoId": "r1",
+      "number": 40,
+      "url": "https://github.com/acme/widget/pull/40",
+      "title": "Add the export endpoint",
+      "author": "octo-author",
+      "trusted": true,
+      "trustReason": null,
+      "headRefName": "feat/export",
+      "baseRefName": "main",
+      "headSha": "4040404040404040404040404040404040404040",
+      "additions": 120,
+      "deletions": 4,
+      "changedFiles": 3,
+      "worktreeName": "review-wid-40",
+      "worktree": null,
+      "tabLabel": "wid#40",
+      "lineage": [
+        {
+          "number": 40,
+          "head": "feat/export",
+          "base": "main"
+        }
+      ],
+      "descendants": [],
+      "liveTab": null,
+      "openRun": null,
+      "publishedRun": null,
+      "answerRun": null,
+      "tickets": [],
+      "wave": 1,
+      "overlaps": [],
+      "neighbors": []
+    },
+    {
+      "ref": "acme/widget#41",
+      "repo": "acme/widget",
+      "repoRoot": "<root>/widget",
+      "repoId": "r1",
+      "number": 41,
+      "url": "https://github.com/acme/widget/pull/41",
+      "title": "Fix the header of the import",
+      "author": "octo-other",
+      "trusted": true,
+      "trustReason": null,
+      "headRefName": "fix/import-header",
+      "baseRefName": "main",
+      "headSha": "4141414141414141414141414141414141414141",
+      "additions": 18,
+      "deletions": 7,
+      "changedFiles": 1,
+      "worktreeName": "review-wid-41",
+      "worktree": null,
+      "tabLabel": "wid#41",
+      "lineage": [
+        {
+          "number": 41,
+          "head": "fix/import-header",
+          "base": "main"
+        }
+      ],
+      "descendants": [],
+      "liveTab": null,
+      "openRun": null,
+      "publishedRun": null,
+      "answerRun": null,
+      "tickets": [],
+      "wave": 2,
+      "overlaps": [],
+      "neighbors": []
+    },
+    {
+      "ref": "acme/widget#42",
+      "repo": "acme/widget",
+      "repoRoot": "<root>/widget",
+      "repoId": "r1",
+      "number": 42,
+      "url": "https://github.com/acme/widget/pull/42",
+      "title": "Bump the linter",
+      "author": "octo-author",
+      "trusted": true,
+      "trustReason": null,
+      "headRefName": "chore/linter",
+      "baseRefName": "main",
+      "headSha": "4242424242424242424242424242424242424242",
+      "additions": 3,
+      "deletions": 3,
+      "changedFiles": 1,
+      "worktreeName": "review-wid-42",
+      "worktree": null,
+      "tabLabel": "wid#42",
+      "lineage": [
+        {
+          "number": 42,
+          "head": "chore/linter",
+          "base": "main"
+        }
+      ],
+      "descendants": [],
+      "liveTab": null,
+      "openRun": null,
+      "publishedRun": null,
+      "answerRun": null,
+      "tickets": [],
+      "wave": 2,
+      "overlaps": [],
+      "neighbors": []
+    }
+  ],
+  "skipped": [
+    {
+      "ref": "acme/widget#12",
+      "repo": "acme/widget",
+      "repoRoot": "<root>/widget",
+      "repoId": "r1",
+      "number": 12,
+      "url": "https://github.com/acme/widget/pull/12",
+      "title": "Rework the cache",
+      "author": "octo-author",
+      "trusted": true,
+      "trustReason": null,
+      "headRefName": "feat/cache",
+      "baseRefName": "main",
+      "headSha": "1212121212121212121212121212121212121212",
+      "additions": 240,
+      "deletions": 90,
+      "changedFiles": 2,
+      "worktreeName": "review-wi-12",
+      "worktree": "<root>/ws/review-wi-12",
+      "tabLabel": "wid#12",
+      "lineage": [
+        {
+          "number": 12,
+          "head": "feat/cache",
+          "base": "main"
+        }
+      ],
+      "descendants": [],
+      "liveTab": {
+        "pane_id": "tab12:leaf12",
+        "agent_status": "working"
+      },
+      "openRun": null,
+      "publishedRun": null,
+      "answerRun": null,
+      "skipReason": "live agent tab12:leaf12 (working) in <root>/ws/review-wi-12"
+    }
+  ],
+  "open_prs": {
+    "acme/widget": [
+      {
+        "author": "octo-other",
+        "baseRefName": "main",
+        "headRefName": "feat/export-cache",
+        "isCrossRepository": false,
+        "isDraft": false,
+        "number": 43,
+        "title": "Cache the export for an hour",
+        "headIsDefault": false
+      },
+      {
+        "author": "octo-author",
+        "baseRefName": "main",
+        "headRefName": "chore/linter",
+        "isCrossRepository": false,
+        "isDraft": false,
+        "number": 42,
+        "title": "Bump the linter",
+        "headIsDefault": false
+      },
+      {
+        "author": "octo-other",
+        "baseRefName": "main",
+        "headRefName": "fix/import-header",
+        "isCrossRepository": false,
+        "isDraft": false,
+        "number": 41,
+        "title": "Fix the header of the import",
+        "headIsDefault": false
+      },
+      {
+        "author": "octo-author",
+        "baseRefName": "main",
+        "headRefName": "feat/export",
+        "isCrossRepository": false,
+        "isDraft": false,
+        "number": 40,
+        "title": "Add the export endpoint",
+        "headIsDefault": false
+      },
+      {
+        "author": "octo-author",
+        "baseRefName": "main",
+        "headRefName": "feat/cache",
+        "isCrossRepository": false,
+        "isDraft": false,
+        "number": 12,
+        "title": "Rework the cache",
+        "headIsDefault": false
+      }
+    ],
+    "acme/gadget": [
+      {
+        "author": "octo-outside",
+        "baseRefName": "main",
+        "headRefName": "docs/modes",
+        "isCrossRepository": false,
+        "isDraft": false,
+        "number": 3,
+        "title": "Document the gadget's \"modes\" <a> & more",
+        "headIsDefault": false
+      }
+    ]
+  },
+  "launched": []
+}

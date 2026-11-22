@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -619,5 +620,50 @@ func TestATimeIsReadAsJavaScriptReadsIt(t *testing.T) {
 	q := classified(t, "reviews", []*pullRequest{pr(t, obj{"number": 2, "commits": nodes()}), pr(t, obj{"number": 1, "commits": nodes(commitNode(obj{"committedDate": "2011-01-01T00:00:00Z"}))})}, nil)
 	if q.Reviews[0].Number != old.Number || q.Reviews[1].Number != none.Number {
 		t.Errorf("order = %d, %d", q.Reviews[0].Number, q.Reviews[1].Number)
+	}
+}
+
+func TestChangedSinceAsksTheTwoSearchesOfTheReviewsForACountAlone(t *testing.T) {
+	since := time.Date(2026, 8, 28, 11, 0, 0, 0, time.FixedZone("", 2*3600))
+	queries := func(d *standin.Dir) []string {
+		var qs []string
+		for _, call := range d.Calls("gh") {
+			if len(call) > 5 && strings.HasPrefix(call[5], "q=") {
+				qs = append(qs, strings.TrimPrefix(call[5], "q="))
+			}
+		}
+		return qs
+	}
+	// Nothing changed: both searches run, with the time in UTC, and each is the search of the reviews.
+	e, d := machine(t, orgs("acme"))
+	d.Add("gh", standin.Answer{When: []string{"api", "graphql"}, Stdout: `{"data":{"search":{"issueCount":0}}}`})
+	changed, err := ChangedSince(context.Background(), e, since)
+	if changed || err != nil {
+		t.Errorf("changed = %v, %v", changed, err)
+	}
+	base := "is:pr state:open archived:false draft:false -author:app/dependabot org:acme -author:@me"
+	want := []string{
+		base + " review-requested:@me updated:>=2026-08-28T09:00:00Z",
+		base + " reviewed-by:@me updated:>=2026-08-28T09:00:00Z",
+	}
+	if got := queries(d); !slices.Equal(got, want) {
+		t.Errorf("searches = %q, want %q", got, want)
+	}
+	// The first search that finds one answers, and the second is not asked.
+	e, d = machine(t, orgs("acme"))
+	d.Add("gh", standin.Answer{When: []string{"api", "graphql"}, Stdout: `{"data":{"search":{"issueCount":2}}}`})
+	if changed, err = ChangedSince(context.Background(), e, since); !changed || err != nil || len(queries(d)) != 1 {
+		t.Errorf("changed = %v, %v, after %d searches", changed, err, len(queries(d)))
+	}
+	// A search that fails is an error, and never "nothing changed".
+	e, d = machine(t, orgs("acme"))
+	d.Add("gh", standin.Answer{When: []string{"api", "graphql"}, Stderr: "gh: rate limited\n", Status: 1})
+	if changed, err = ChangedSince(context.Background(), e, since); changed || err == nil {
+		t.Errorf("a failed search gave %v, %v", changed, err)
+	}
+	// With no organizations, nothing is searched.
+	e, d = machine(t, nil)
+	if _, err = ChangedSince(context.Background(), e, since); err == nil || len(queries(d)) != 0 {
+		t.Errorf("no organizations: %v, after %d searches", err, len(queries(d)))
 	}
 }

@@ -1,0 +1,269 @@
+package batch
+
+import (
+	"math"
+	"path/filepath"
+	"regexp"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/secondshift-labs/gadfly/internal/jscompat"
+	"github.com/secondshift-labs/gadfly/internal/orca"
+)
+
+// The verb `launch`: it starts one agent for each pull request of a wave, and then checks that each agent
+// took its prompt. It is a port of the script's promptName, launch and confirmPickup.
+
+// confirmPoll is the time between two polls of the check that each agent picked its prompt up.
+const confirmPoll = 15 * time.Second
+
+// promptUnsafe matches each run of characters that a prompt file's name does not keep.
+var promptUnsafe = regexp.MustCompile(`[^\w.-]+`)
+
+// promptName names the prompt file of a pull request. The name is made from the tab label, and not from the
+// pull request's number: two repositories' #37 in one wave would otherwise read one `pr37.md`, the test that
+// the file exists would pass, and the second agent would run against the right diff with the first pull
+// request's instructions. This is the one thing that reads the label as a key. The Orca card only shows it.
+func promptName(pr planEntry) string {
+	label := pr.TabLabel
+	if label == "" {
+		label = "pr" + strconv.Itoa(pr.Number)
+	}
+	return promptUnsafe.ReplaceAllString(label, "-") + ".md"
+}
+
+// launch starts one agent for each pull request of the wave, from the fields that the plan already carries,
+// and records each launch back into the plan, which is what `wait` reads.
+func (r *run) launch(planPath string, wave float64, o options) error {
+	if o.promptDir == "" {
+		return fail("launch needs --prompt-dir <dir> holding <tabLabel>.md per PR")
+	}
+	plan, err := r.loadPlan(planPath)
+	if err != nil {
+		return err
+	}
+	wanted := launchWave(plan, wave)
+	if len(wanted) == 0 {
+		return fail("no PRs in wave %s of %s", jscompat.Number(wave), planPath)
+	}
+
+	// Two repositories whose labels agree, which is a collision that the overlay's label table lacks, give
+	// one prompt name to two pull requests, and the test below that the file exists would pass on both.
+	// Nothing else sees it, so the collision has to be refused here.
+	byName := map[string]string{}
+	for _, pr := range wanted {
+		name := promptName(pr)
+		if other, taken := byName[name]; taken {
+			return fail("%s and %s both want %s — their repos abbreviate alike, so give one of them its own label in $GADFLY_OVERLAY/batch/abbrev.json, as { \"<repo-name>\": \"<label>\" }", pr.Ref, other, name)
+		}
+		byName[name] = pr.Ref
+	}
+
+	// The prompt files are checked for the whole wave before anything opens, because half a wave that is
+	// launched is worse than none: the tabs that did start are real spend, and there is no undo.
+	prompts := map[string]string{}
+	for _, pr := range wanted {
+		prompts[pr.Ref] = filepath.Join(o.promptDir, promptName(pr))
+	}
+	var missingRefs, missingFiles []string
+	for _, pr := range wanted {
+		if !exists(prompts[pr.Ref]) {
+			missingRefs, missingFiles = append(missingRefs, pr.Ref), append(missingFiles, prompts[pr.Ref])
+		}
+	}
+	if len(missingRefs) > 0 {
+		return fail("no prompt file for %s — expected %s", strings.Join(missingRefs, ", "), strings.Join(missingFiles, ", "))
+	}
+
+	var opened []launchRecord
+	for _, pr := range wanted {
+		// A second run of a wave, after one launch failed part of the way, must not open a second tab on the
+		// pull requests that already started.
+		if launchedFor(plan.Launched, pr, plan.ReviewCmd) != nil {
+			r.say("%s: already launched — skipping\n", pr.Ref)
+			continue
+		}
+		req := launchRequest{
+			RepoRoot:     pr.RepoRoot,
+			RepoID:       pr.RepoID,
+			WorktreeName: pr.WorktreeName,
+			PR:           strconv.Itoa(pr.Number),
+			Base:         pr.BaseRefName,
+			Ref:          pr.Ref,
+			Wave:         strconv.Itoa(pr.Wave),
+			PromptFile:   prompts[pr.Ref],
+			TabLabel:     pr.TabLabel,
+			DryRun:       o.dryRun,
+		}
+		launchFlags(&req, append(stackArgs(pr), trustArgs(pr)...))
+		res, err := r.launchTab(req)
+		if err != nil {
+			return fail("launch failed for %s — %s", pr.Ref, err.Error())
+		}
+		if o.dryRun {
+			r.say("%s\n", res.DryRun)
+			continue
+		}
+		rec := res.Record
+		// A plan from before these two members carries neither, and its records then carry neither, as the
+		// script's did.
+		if pr.HeadSHA != "" {
+			rec.HeadSHA = &pr.HeadSHA
+		}
+		if plan.ReviewCmd != "" {
+			rec.ReviewCmd = &plan.ReviewCmd
+		}
+		rec.Untrusted = !pr.Trusted
+		// The plan is written after every launch, and not once at the end: a failure on the next pull request
+		// must still leave `wait` able to see this one.
+		if err := plan.record(planPath, rec); err != nil {
+			return err
+		}
+		untrusted := ""
+		if rec.Untrusted {
+			untrusted = " — untrusted (" + shown(pr.TrustReason, "unknown") + "): no setup, no project settings"
+		}
+		r.say("%s: %s (%s, %s)%s\n", pr.Ref, rec.TerminalHandle, rec.TabLabel, rec.Worktree, untrusted)
+		opened = append(opened, rec)
+	}
+	if len(opened) == 0 || o.noConfirm {
+		return nil
+	}
+	unconfirmed, err := r.confirmPickup(opened)
+	if err != nil {
+		return err
+	}
+	if unconfirmed > 0 {
+		return errStopped
+	}
+	return nil
+}
+
+// launchWave returns the pull requests of a plan that are of a wave, in the plan's order. An entry that names
+// no wave is of none: the script read the number of a member that is not there, which equals nothing.
+func launchWave(plan *planDoc, wave float64) []planEntry {
+	entries, _ := member(plan.whole, "launch").([]any)
+	var wanted []planEntry
+	for i, pr := range plan.Launch {
+		if i < len(entries) {
+			if entry, isObject := entries[i].(jscompat.Object); !isObject || !launchHas(entry, "wave") {
+				continue
+			}
+		}
+		if float64(pr.Wave) == wave {
+			wanted = append(wanted, pr)
+		}
+	}
+	return wanted
+}
+
+// launchHas reports whether an object has a member, with any value.
+func launchHas(o jscompat.Object, key string) bool {
+	for _, m := range o {
+		if m.Key == key {
+			return true
+		}
+	}
+	return false
+}
+
+// launchFlags reads into a request the flags that the script's launch passed on for a stack and for trust,
+// as stackArgs and trustArgs return them.
+func launchFlags(req *launchRequest, args []string) {
+	for i := 0; i < len(args); i++ {
+		switch args[i] {
+		case "--stack-pr":
+			if i+1 < len(args) {
+				i++
+				req.StackPRs = append(req.StackPRs, args[i])
+			}
+		case "--stack-base":
+			if i+1 < len(args) {
+				i++
+				req.StackBase = args[i]
+			}
+		case "--untrusted":
+			req.Untrusted = true
+		}
+	}
+}
+
+// confirmPickup checks that each agent that was just launched took its prompt, and returns how many did not.
+// A sweep of one wave never runs `wait`, so without this check a setup that died leaves its pull request with
+// no review, and nothing says so.
+func (r *run) confirmPickup(lines []launchRecord) (int, error) {
+	// The agents are kept by their terminal's handle, in the order of the launches, as the script's map kept
+	// them: a second record with one handle takes the first one's place.
+	var pending []launchRecord
+	for _, l := range lines {
+		at := -1
+		for i := range pending {
+			if pending[i].TerminalHandle == l.TerminalHandle {
+				at = i
+			}
+		}
+		if at < 0 {
+			pending = append(pending, l)
+		} else {
+			pending[at] = l
+		}
+	}
+	startedAt := r.e.nowMs()
+	failed := 0
+	for {
+		var ps struct {
+			Worktrees []orcaWorktree `json:"worktrees"`
+		}
+		result, err := r.orca("worktree ps", orca.With("limit", "10000"))
+		if err != nil {
+			return 0, err
+		}
+		decoded(result, &ps)
+		var undecided []launchRecord
+		for _, l := range pending {
+			status := "unknown"
+			if pane := orcaPane(ps.Worktrees, l.WorktreeID, l.PaneKey); pane != nil {
+				status = pane.AgentStatus
+			}
+			out := pickupOutcome(status, nil)
+			if out == nil {
+				// The terminal is read only for an agent that has not started, for the line that a setup
+				// prints when it fails.
+				var read struct {
+					Terminal struct {
+						Tail []string `json:"tail"`
+					} `json:"terminal"`
+				}
+				result, err := r.orca("terminal read", orca.With("terminal", l.TerminalHandle))
+				if err != nil {
+					return 0, err
+				}
+				decoded(result, &read)
+				out = pickupOutcome(status, read.Terminal.Tail)
+			}
+			switch {
+			case out == nil:
+				undecided = append(undecided, l)
+			case out.Started:
+				r.say("%s: started\n", l.Ref)
+			default:
+				failed++
+				r.say("%s: setup failed: %s\n", l.Ref, out.SetupFailed)
+			}
+		}
+		pending = undecided
+		if len(pending) == 0 {
+			return failed, nil
+		}
+		// The seconds are rounded as the script's Math.round rounds them, with a half going up.
+		elapsed := math.Floor((r.e.nowMs()-startedAt)/1000 + 0.5)
+		if elapsed >= r.cfg.confirm.Seconds() {
+			for _, l := range pending {
+				r.say("%s: not confirmed after %ss (%s)\n", l.Ref, jscompat.Number(elapsed), l.TerminalHandle)
+			}
+			return failed + len(pending), nil
+		}
+		r.e.sleep(confirmPoll)
+	}
+}

@@ -10,7 +10,7 @@ A Go file that holds logic has a test file beside it. The tests run the real com
 
 - cli: [cli/EGM.md](./cli/EGM.md) - The commands, one file for each, the wiring of a command to the process, and the one place that turns an error into an exit status.
 - doctor: [doctor/EGM.md](./doctor/EGM.md) - The checks table of `gadfly doctor`, the runner that prints one line for each check, and the step that installs loupe.
-- batch: [batch/EGM.md](./batch/EGM.md) - The batch review, as the Go version of the batch skill's script. So far it holds the script's twelve decision modules, which start no program and read no clock.
+- batch: [batch/EGM.md](./batch/EGM.md) - `gadfly batch` and `gadfly sweep`: reviews of pull requests as background agents in Orca, as the Go version of the batch skill's two scripts and their twelve decision modules, with the recorded output of the scripts to compare with.
 - queue: [queue/EGM.md](./queue/EGM.md) - The pull-request queue: the searches, the classifier and the report, as the Go version of the queue skill's script, with the script's recorded output to compare with.
 - skills: [skills/EGM.md](./skills/EGM.md) - The skills' guides, which the binary carries and `gadfly skills get` prints, and the rules that tie each skill's stub to its guide.
 - jscompat: [jscompat/EGM.md](./jscompat/EGM.md) - The rules that make Go print what Node prints: JSON, whitespace, lengths in UTF-16 units, and the order of two texts.
@@ -29,7 +29,7 @@ A Go file that holds logic has a test file beside it. The tests run the real com
 ## Invariants
 
 - Only `proc` starts a process. Every other package goes through a `proc.Runner`. `standin` is the one exception in spirit: it writes programs for a test and starts none. [proc/proc.go:Runner]
-- The packages depend in one direction: `cli` on `doctor`, `update`, `queue`, `skills`, `settings`, `settingsui` and `style`; `skills` on the package at the repository's root, which holds the embedded guides and imports nothing; `queue` on `settings`, `ghcli` and `proc`; `batch` on `settings` and `jscompat`; `settingsui` on `settings` and `style`; `style` on none of the others; `doctor` on `settings`, `harness`, `ghcli`, `orca`, `loupe` and `proc`; `update` on `settings`, `harness`, `lock`, `ghcli` and `proc`; `harness` and the three wrappers on `proc`. `settings`, `lock` and `jscompat` import none of the others, and no package imports `cli`. [skills/skills.go:All] [cli/doctor.go:newDoctor] [cli/settings.go:newSettings] [cli/update.go:newUpdate] [doctor/checks.go:Checks] [update/install.go:Install]
+- The packages depend in one direction: `cli` on `doctor`, `update`, `queue`, `batch`, `skills`, `settings`, `settingsui` and `style`; `skills` on the package at the repository's root, which holds the embedded guides and imports nothing; `queue` on `settings`, `ghcli` and `proc`; `batch` on `settings`, `jscompat`, `ghcli`, `orca`, `loupe`, `lock` and `proc`; `settingsui` on `settings` and `style`; `style` on none of the others; `doctor` on `settings`, `harness`, `ghcli`, `orca`, `loupe` and `proc`; `update` on `settings`, `harness`, `lock`, `ghcli` and `proc`; `harness` and the three wrappers on `proc`. `settings`, `lock` and `jscompat` import none of the others, and no package imports `cli`. [skills/skills.go:All] [cli/doctor.go:newDoctor] [cli/settings.go:newSettings] [cli/update.go:newUpdate] [doctor/checks.go:Checks] [update/install.go:Install]
 - A wrapper returns an ordinary error. `cli` decides the exit status. [cli/errors.go:report]
 
 ## Verification

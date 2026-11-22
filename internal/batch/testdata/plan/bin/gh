@@ -1,0 +1,58 @@
+#!/bin/sh
+# A stand-in for gh, for the recorded plan. It answers the calls that a plan makes, from the files in
+# ../answers/gh, and it calls nothing on the network. lib.sh says how a call is recorded.
+set -eu
+# shellcheck source-path=SCRIPTDIR source=lib.sh
+. "${0%/*}/lib.sh"
+record gh "$@"
+
+case "${1-} ${2-}" in
+"api user")
+	echo octo
+	;;
+"repo view")
+	case "${3-}" in
+	--json)
+		# The repository of the working folder. gh knows one clone only, so that a plan that asked from
+		# another folder, such as the folder of the process that runs it, gets no repository.
+		case "$(pwd -P)" in
+		*/clones/widget) echo acme/widget ;;
+		*)
+			echo "stand-in gh: the working folder is no repository that gh knows" >&2
+			exit 1
+			;;
+		esac
+		;;
+	*)
+		# The default branch of the repository that the call names.
+		echo main
+		;;
+	esac
+	;;
+"pr list")
+	answer "gh/open-$(slug "$4").json"
+	;;
+"pr view")
+	answer "gh/view-$(slug "$5")-$3.json"
+	;;
+"api repos/"*)
+	# repos/<owner>/<name>/pulls/<number>, and the same with /files or /reviews after it.
+	rest=${2#repos/}
+	repo=$(slug "${rest%%/pulls/*}")
+	rest=${rest#*/pulls/}
+	case "$rest" in
+	*/files) answer "gh/files-$repo-${rest%/files}.txt" ;;
+	*/reviews)
+		# A pull request with no file of reviews has no review.
+		if [ -f "$answers/gh/reviews-$repo-${rest%/reviews}.txt" ]; then
+			answer "gh/reviews-$repo-${rest%/reviews}.txt"
+		fi
+		;;
+	*) answer "gh/pull-$repo-$rest.json" ;;
+	esac
+	;;
+*)
+	echo "stand-in gh: no answer for $*" >&2
+	exit 97
+	;;
+esac

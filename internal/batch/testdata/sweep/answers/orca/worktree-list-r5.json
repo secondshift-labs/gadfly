@@ -1,0 +1,4 @@
+{"ok":true,"result":{"worktrees":[
+{"id":"wt-gadget","path":"@ROOT@/gadget"},
+{"id":"wt-agent-11aa","path":"@ROOT@/gadget-agent-11aa"}
+]}}

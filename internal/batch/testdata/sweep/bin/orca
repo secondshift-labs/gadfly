@@ -1,0 +1,65 @@
+#!/bin/sh
+# A stand-in for orca, for the recorded sweep. It answers the calls that a sweep makes, from the files in
+# ../answers/orca, with the folder of the recording in the place of each @ROOT@. It reaches no Orca.
+#
+# A dry run sends nothing to a terminal, closes no terminal and removes no worktree. So without SWEEP_REAL
+# this has no answer for those calls, and one of them fails the recording and the test. With SWEEP_REAL set,
+# it answers them, and it removes a worktree as Orca does, with the real git, which then has to be on PATH.
+# Everything else uses only what sh has built in, and /bin/cat.
+set -eu
+# shellcheck source=lib.sh
+. "${0%/*}/lib.sh"
+record orca "$@"
+
+# real stops a call that only a sweep which is no dry run may make.
+real() {
+	[ -n "${SWEEP_REAL:-}" ] || {
+		echo "stand-in orca: a dry run must not call orca $*" >&2
+		exit 97
+	}
+}
+
+case "${1-} ${2-}" in
+"repo list") fill orca/repo-list.json ;;
+"worktree ps") fill orca/worktree-ps.json ;;
+"terminal list")
+	# terminal list --worktree id:wt-<number> --json. A worktree with a file of its own gets that file. Any
+	# other has one terminal, in the one pane that its agent runs in.
+	id=${4#id:}
+	n=${id#wt-}
+	if [ -f "$answers/orca/terminals-$id.json" ]; then
+		answer "orca/terminals-$id.json"
+	else
+		printf '{"ok":true,"result":{"terminals":[{"handle":"term-%s","tabId":"tab%s","leafId":"leaf%s","orphaned":false}],"truncated":false}}\n' "$n" "$n" "$n"
+	fi
+	;;
+"terminal read")
+	# terminal read --terminal <handle> --screen --json
+	answer "orca/screen-$4.json"
+	;;
+"terminal send" | "terminal close")
+	real "$@"
+	printf '{"ok":true,"result":{}}\n'
+	;;
+"worktree list")
+	# worktree list --repo id:<repository> --json
+	real "$@"
+	fill "orca/worktree-list-${4#id:}.json"
+	;;
+"worktree rm")
+	# worktree rm --worktree id:<worktree> --force --json. wt-<number> is the review worktree of a pull
+	# request of acme/widget, and wt-agent-<hex> a subagent's leftover tree beside the clone of acme/gadget.
+	real "$@"
+	root=${SWEEP_ROOT:?the stand-ins need SWEEP_ROOT}
+	id=${4#id:}
+	case "$id" in
+	wt-agent-*) git -C "$root/gadget" worktree remove --force "$root/gadget-agent-${id#wt-agent-}" ;;
+	*) git -C "$root/widget" worktree remove --force "$root/ws/review-wi-${id#wt-}" ;;
+	esac
+	printf '{"ok":true,"result":{}}\n'
+	;;
+*)
+	echo "stand-in orca: no answer for $*" >&2
+	exit 97
+	;;
+esac

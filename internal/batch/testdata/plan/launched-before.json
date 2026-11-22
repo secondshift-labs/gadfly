@@ -1,0 +1,28 @@
+{
+  "batch_id": "an earlier plan of this batch",
+  "launched": [
+    {
+      "ref": "acme/widget#101",
+      "wave": 1,
+      "terminal_handle": "term-101",
+      "pane_key": "tab5:leaf5",
+      "launched_at": "2026-08-28T11:00:00.000Z",
+      "worktree_id": "repo-widget::/orca/workspaces/widget/review-wdg-101",
+      "worktree": "/orca/workspaces/widget/review-wdg-101",
+      "tab_label": "wdg#101",
+      "head_sha": "0101010101010101010101010101010101010101",
+      "review_cmd": "/gadfly:gadfly-review-pr",
+      "untrusted": false
+    },
+    {
+      "ref": "acme/gone#9",
+      "wave": 2,
+      "terminal_handle": "term-9",
+      "note": "a pull request that left the batch, with members that no launch writes",
+      "10": "ten",
+      "2": "two",
+      "sizes": [1.5, 1e21, 0.000001, -0, null, true],
+      "text": "a \"quote\", a \\ and a \u00e9"
+    }
+  ]
+}
