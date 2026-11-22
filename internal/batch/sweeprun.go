@@ -253,7 +253,11 @@ func (r *run) sweepLocked(o options, state *sweepState) error {
 	}
 	settled := map[string]bool{}
 	for _, g := range given {
-		settled[keyOf(g.Ref)] = true
+		// A review that was launched twice is settled until a person names it. One whose terminal is
+		// still open is not: a closed tab frees it, and GitHub sees nothing of that.
+		if !g.Open {
+			settled[keyOf(g.Ref)] = true
+		}
 		// It is on the record of what only a person can clear, with its head and no worktree: the hourly
 		// check then leaves it alone for the day, and the report names it once on each day.
 		if !o.dryRun {
@@ -268,12 +272,13 @@ func (r *run) sweepLocked(o options, state *sweepState) error {
 	result := classifySweep(reviews, full, o.max)
 	// What is left to start, as far as this sweep can tell: each review that launches by itself, but for the
 	// ones that are settled. A review is settled when it was reviewed at its head, which only a push
-	// undoes, and when the sweep holds it back until a person acts. Every other one can start
-	// with no change on GitHub: the ones that this sweep plans, because only a later `launch` starts them,
-	// and that launch can fail or never run. The ones past the number that runs at one time. The ones that
-	// an unread draft holds back. The ones with an agent at work, which can end with no round. And the ones
-	// with no clone or no Orca repository on this machine. While any is left, the hourly check reads the
-	// whole queue, and does not trust that nothing changed.
+	// undoes, and when the sweep launched it twice and holds it back until a person names it. Every other
+	// one can start with no change on GitHub: the ones that this sweep plans, because only a later `launch`
+	// starts them, and that launch can fail or never run. The ones past the number that runs at one time.
+	// The ones that an unread draft holds back. The ones with an agent at work, which can end with no
+	// round. The ones whose earlier terminal is still open, which a closed tab frees. And the ones with no
+	// clone or no Orca repository on this machine. While any is left, the hourly check reads the whole
+	// queue, and does not trust that nothing changed.
 	for _, entry := range full.Skipped {
 		if entry.PublishedRun != nil || entry.GithubReview != nil {
 			settled[keyOf(entry.Ref)] = true

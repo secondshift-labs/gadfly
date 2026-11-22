@@ -782,10 +782,15 @@ func TestAnEarlierLaunchDecidesWhetherAReviewIsWork(t *testing.T) {
 		// Launched twice: the sweep does not plan it a third time.
 		"launched twice, and its terminal is gone": {checkRecord("aaaa", hourAgo, 2), false, nil, 1},
 		"the second launch failed":                 {checkFailed(hourAgo), false, nil, 1},
-		// What counts is a launch at the present head, for the review command of this sweep.
+		// How often a review was launched counts at the present head, for the review command of this sweep.
 		"launched twice at an older head":         {checkRecord("0000", hourAgo, 2), false, nil, 0},
 		"launched twice for another command":      {otherCommand, false, nil, 0},
 		"launched twice, and the sweep is forced": {checkRecord("aaaa", hourAgo, 2), false, []string{"--force"}, 0},
+		// A launch that can still be at work holds the review back whatever its head and its command were:
+		// the worktree is the pull request's, and a second terminal would share it.
+		"launched five minutes ago at an older head":                   {checkRecord("0000", justNow, 1), false, nil, 1},
+		"launched at an older head, and its terminal is still open":    {checkRecord("0000", hourAgo, 1), true, nil, 1},
+		"launched for another command, and its terminal is still open": {otherCommand, true, nil, 1},
 		// A record with no head is from before that member, and counts for every head.
 		"a record from before the head was kept": {checkRecord(nil, justNow, 1), false, nil, 1},
 		// A time that cannot be read is no reason to think that the agent is on its way.
@@ -811,6 +816,8 @@ func TestAnEarlierLaunchDecidesWhetherAReviewIsWork(t *testing.T) {
 		"launched twice":             {checkRecord("aaaa", hourAgo, 2), false},
 		"its terminal is still open": {checkRecord("aaaa", hourAgo, 1), true},
 		"the second launch failed":   {checkFailed(hourAgo), false},
+		// The sweep names the review at its present head, whatever head the open terminal was launched at.
+		"the terminal of a launch at an older head is still open": {checkRecord("0000", hourAgo, 1), true},
 	} {
 		c := scene([]string{first}, c.record, c.open)
 		if status, _, errOut := checkRun(c.box); status != 0 || errOut != "" {
@@ -831,10 +838,12 @@ func TestAnEarlierLaunchDecidesWhetherAReviewIsWork(t *testing.T) {
 			t.Errorf("%s, on the next day: status %d, stderr %q, want 0", name, status, errOut)
 		}
 	}
-	// A launch that failed is no launch that is on its way, however new it is: the sweep names it at once.
+	// A launch that failed minutes ago is held like any launch of minutes ago: one that failed after its
+	// terminal was created has an agent on its way all the same. No sweep has named it, so the answer is
+	// the launch's and not the day's.
 	fresh := scene([]string{first}, checkFailed(justNow), false)
-	if status, _, errOut := checkRun(fresh.box); status != 0 || errOut != "" {
-		t.Errorf("a second launch that failed five minutes ago: status %d, stderr %q, want 0", status, errOut)
+	if status, _, errOut := checkRun(fresh.box); status != 1 || errOut != "" {
+		t.Errorf("a second launch that failed five minutes ago: status %d, stderr %q, want 1", status, errOut)
 	}
 	// It takes no place: the review behind it is work, and nothing is looked up for that one.
 	c := scene([]string{first, second}, checkRecord("aaaa", hourAgo, 2), false)
@@ -867,6 +876,36 @@ func TestAnEarlierLaunchDecidesWhetherAReviewIsWork(t *testing.T) {
 	c = unread(checkRecord("aaaa", hourAgo, 1))
 	if status, _, errOut := checkRun(c.box); status != 1 || errOut != "" {
 		t.Errorf("to launch again, with an unread draft elsewhere: status %d, stderr %q, want 1", status, errOut)
+	}
+
+	// A finished draft of the review's own that nobody has read comes first in the plan. The sweep skips the
+	// review for it, so it never names the review as held back, and the review is no work on any hour.
+	own := func(record jscompat.Object, open bool, draftAt string) *checkScene {
+		c := checkLaunch(t, []string{first}, "", `[{"ref":"acme/widget#40@1","state":"draft","round":1}]`)
+		c.head(40, "aaaa")
+		c.show("acme/widget#40@1", draftAt, "done")
+		if open {
+			c.terminals("term-40")
+		} else {
+			c.terminals()
+		}
+		sweepPlanOf(t, c.box, "abcdef", record)
+		return c
+	}
+	for name, c := range map[string]*checkScene{
+		"launched twice":             own(checkRecord("aaaa", hourAgo, 2), false, "aaaa"),
+		"its terminal is still open": own(checkRecord("aaaa", hourAgo, 1), true, "aaaa"),
+		"the second launch failed":   own(checkFailed(hourAgo), false, "aaaa"),
+	} {
+		if status, out, errOut := checkRun(c.box); status != 1 || out != "" || errOut != "" {
+			t.Errorf("%s, with an unread draft of its own: status %d, stdout %q, stderr %q, want 1 and nothing", name, status, out, errOut)
+		}
+	}
+	// A draft that was captured at an older head is no draft of this head. The plan does not skip the
+	// review for it, so the sweep names the review as held back, and it is work until the sweep has.
+	c = own(checkRecord("aaaa", hourAgo, 2), false, "0000")
+	if status, _, errOut := checkRun(c.box); status != 0 || errOut != "" {
+		t.Errorf("launched twice, with a draft of its own at an older head: status %d, stderr %q, want 0", status, errOut)
 	}
 
 	// An Orca that cannot say whether the terminal is open is a check that cannot tell.
@@ -936,18 +975,21 @@ func TestTheSweepLaunchesAReviewOnceMoreAndThenHoldsItBack(t *testing.T) {
 
 	// Each of the three states that the sweep holds a review back in until a person acts. The review takes
 	// no place, so the one behind it launches, and the report names it in a section of its own.
+	stillOpen := "- widget#40 — launched at " + at + " in term-40, which is still open with no agent in it. Close that tab, and the next sweep launches it again.\n"
 	for name, held := range map[string]struct {
-		record jscompat.Object
-		open   bool
-		line   string
-		reason string
+		record  jscompat.Object
+		open    bool
+		line    string
+		reason  string
+		waiting int
 	}{
 		"launched twice": {checkRecord("aaaa", hourAgo, 2), false,
-			"- widget#40 — launched 2 times at this head, last at " + at + " in term-40, and not planned again. Name it to launch it once more.\n", gaveUpReason},
-		"its terminal is still open": {checkRecord("aaaa", hourAgo, 1), true,
-			"- widget#40 — launched at " + at + " in term-40, which is still open with no agent in it. Close that tab, and the next sweep launches it again.\n", openReason},
+			"- widget#40 — launched 2 times at this head, last at " + at + " in term-40, and not planned again. Name it to launch it once more.\n", gaveUpReason, 1},
+		"its terminal is still open": {checkRecord("aaaa", hourAgo, 1), true, stillOpen, openReason, 2},
+		// The open terminal is in the pull request's worktree, whatever head it was launched at.
+		"the terminal of a launch at an older head is still open": {checkRecord("0000", hourAgo, 1), true, stillOpen, openReason, 2},
 		"the second launch failed": {checkFailed(hourAgo), false,
-			"- widget#40 — launched 2 times at this head, and the last launch failed (/ws/review-wi-40 has uncommitted changes). It is not planned again. Name it to launch it once more.\n", gaveUpReason},
+			"- widget#40 — launched 2 times at this head, and the last launch failed (/ws/review-wi-40 has uncommitted changes). It is not planned again. Name it to launch it once more.\n", gaveUpReason, 1},
 	} {
 		c = sweep(reviews, held.record, held.open)
 		out := c.Out.String()
@@ -962,9 +1004,11 @@ func TestTheSweepLaunchesAReviewOnceMoreAndThenHoldsItBack(t *testing.T) {
 		if want := []sweepKept{{Ref: "acme/widget#40", Head: "aaaa", Reason: held.reason, Day: sweepDay(c.Now)}}; !reflect.DeepEqual(state.kept, want) {
 			t.Errorf("%s: the state keeps %+v, want %+v", name, state.kept, want)
 		}
-		// Pull request 41 is left for the launch to start. Pull request 40 is not: only a person starts it.
-		if !state.hasWaiting || state.waiting != 1 {
-			t.Errorf("%s: waiting %d (there: %v), want 1", name, state.waiting, state.hasWaiting)
+		// Pull request 41 is left for the launch to start. Pull request 40 is not, once it was launched
+		// twice: only a person who names it starts it. One whose tab is open is left too: closing the tab
+		// frees it, and GitHub sees nothing of that.
+		if !state.hasWaiting || state.waiting != held.waiting {
+			t.Errorf("%s: waiting %d (there: %v), want %d", name, state.waiting, state.hasWaiting, held.waiting)
 		}
 		// The check that follows agrees: pull request 41 is planned and not launched, which is work.
 		if status, _, errOut := checkRun(c.box, "--max", "1"); status != 0 || errOut != "" {
@@ -984,6 +1028,32 @@ func TestTheSweepLaunchesAReviewOnceMoreAndThenHoldsItBack(t *testing.T) {
 	c = sweep(reviews[:1], checkRecord("aaaa", hourAgo, 2), false)
 	if status, out, errOut := checkRun(c.box, "--max", "1"); status != 1 || out != "" || errOut != "" {
 		t.Errorf("the check after the sweep that named it: status %d, stdout %q, stderr %q, want 1 and nothing", status, out, errOut)
+	}
+
+	// With sweep.checkChangedOnly the check first asks GitHub whether anything changed. A tab that a
+	// person closes changes nothing there, so a review whose tab is open counts as one that waits, and the
+	// check looks at it on each hour: no work while the tab is open, and work once it is closed.
+	c = sweep(reviews[:1], checkRecord("aaaa", hourAgo, 1), true)
+	writeFile(t, settings.FilePath(c.Env.Settings), `{"sweep": {"checkChangedOnly": true}}`)
+	c.Env.QueueChanged = func(context.Context, time.Time) (bool, error) { return false, nil }
+	if status, out, errOut := checkRun(c.box, "--max", "1"); status != 1 || out != "" || errOut != "" {
+		t.Errorf("the tab is open, and nothing changed on GitHub: status %d, stdout %q, stderr %q, want 1 and nothing", status, out, errOut)
+	}
+	c.terminals()
+	if status, _, errOut := checkRun(c.box, "--max", "1"); status != 0 || errOut != "" {
+		t.Errorf("the tab is closed, and nothing changed on GitHub: status %d, stderr %q, want 0", status, errOut)
+	}
+	// A review that was launched twice is settled: only naming it starts it, so nothing wakes the check.
+	c = sweep(reviews[:1], checkRecord("aaaa", hourAgo, 2), false)
+	writeFile(t, settings.FilePath(c.Env.Settings), `{"sweep": {"checkChangedOnly": true}}`)
+	asked := 0
+	c.Env.Queue = func(context.Context) ([]byte, error) {
+		asked++
+		return []byte(`{"reviews":[` + reviews[0] + `]}`), nil
+	}
+	c.Env.QueueChanged = func(context.Context, time.Time) (bool, error) { return false, nil }
+	if status, _, errOut := checkRun(c.box, "--max", "1"); status != 1 || errOut != "" || asked != 0 {
+		t.Errorf("launched twice, and nothing changed on GitHub: status %d, stderr %q, the queue read %d times; want 1 with no read", status, errOut, asked)
 	}
 
 	// A sweep that is forced plans a review that was launched twice. It does not plan one whose terminal

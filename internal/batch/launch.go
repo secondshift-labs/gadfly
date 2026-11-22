@@ -87,21 +87,21 @@ func (r *run) launch(planPath string, wave float64, o options) error {
 	againFailed := 0
 	for _, pr := range wanted {
 		// A second run of a wave, after one launch failed part of the way, must not open a second tab on the
-		// pull requests that already started. So an earlier launch at this head holds this one back while
-		// it can still be at work: while its agent is on its way, while its terminal is open, and while an
-		// agent is in the review's worktree. Once the terminal is gone the review is started again, or it
-		// would wait for good.
+		// pull requests that already started. So the newest launch of the pull request, at whatever head,
+		// holds this one back while it can still be at work: while its agent is on its way, while its
+		// terminal is open, and while an agent is in the review's worktree. Once the terminal is gone the
+		// review is started again, or it would wait for good.
 		attempt := 1
-		if earlier := earlierLaunch(records, pr, plan.ReviewCmd); earlier != nil {
-			was, err := r.pastOf(earlier)
-			if err != nil {
-				return err
-			}
-			if was == pastOpen {
-				r.say("%s: already launched — skipping (its terminal %s is still open; close that tab to launch the review again)\n", pr.Ref, earlier.TerminalHandle)
+		st, err := r.standingOf(records, pr, plan.ReviewCmd)
+		if err != nil {
+			return err
+		}
+		if st.last != nil {
+			if st.was == pastOpen {
+				r.say("%s: already launched — skipping (its terminal %s is still open; close that tab to launch the review again)\n", pr.Ref, st.last.TerminalHandle)
 				continue
 			}
-			held := was == pastStarting
+			held := st.was == pastStarting
 			if !held {
 				// Orca is asked once, and only for a wave that has such a pull request.
 				if !listed {
@@ -116,9 +116,13 @@ func (r *run) launch(planPath string, wave float64, o options) error {
 				r.say("%s: already launched — skipping\n", pr.Ref)
 				continue
 			}
-			attempt = attemptOf(earlier) + 1
+		}
+		// A launch at this very head that is gone makes this one a second launch of the head. One at an
+		// older head is history: the pull request moved on, and this is the first launch of its new head.
+		if st.same != nil {
+			attempt = attemptOf(st.same) + 1
 			when := ""
-			if at := launchedWhen(earlier); at != "" {
+			if at := launchedWhen(st.same); at != "" {
 				when = " at " + at
 			}
 			r.say("%s: launched before%s, and its terminal is gone — launching again\n", pr.Ref, when)
