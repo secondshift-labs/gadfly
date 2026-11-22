@@ -11,6 +11,8 @@ This package holds gadfly's calls to the `loupe` command, loupe's minimum versio
 - `Version(ctx)` runs `loupe --version --json` and returns the `loupeVersion` of the answer: three numbers, or `dev` for a loupe built from source. [loupe.go:Version] [loupe.go:Dev]
 - `AtLeast(version, min)` reports whether a version is the minimum or later. `dev` always is. A version that does not start with three numbers is an error. A leading `v` and anything after the third number are ignored. [loupe.go:AtLeast]
 - `Managed()` reports whether another tool installed the loupe on `PATH`. It returns the path that the program resolves to through its links, and the command of that tool that updates loupe. [loupe.go:Managed]
+- `Probe(ctx)` is loupe's version as the batch commands read it. No loupe on `PATH` is an answer: an empty version and no error. A loupe that crashes, names no version, names one that is not three numbers, or is older than `MinVersion` is an error whose text is the batch scripts' message. `NeedsLoupe(reviewCommand)` is the message for a review command that writes loupe runs on a machine with no loupe. [runs.go:Probe] [runs.go:NeedsLoupe]
+- `List(ctx, into)` reads `loupe list --json`, and `Show(ctx, ref, into)` reads `loupe show --run <ref> --json`, each into the caller's value. Every failure is an error with the batch scripts' text: a call that printed nothing, output that is not JSON, an answer with no `"loupe": 1`, and loupe's own refusal with its fix. [runs.go:List] [runs.go:Show] [runs.go:decode]
 - `Repo` is `github.com/secondshift-labs/loupe`, where loupe's releases are. It names the host, so that `gh` does not take the repository from another host that the user is logged in to or that `GH_HOST` names. [loupe.go:Repo]
 
 ## Invariants
@@ -21,7 +23,7 @@ This package holds gadfly's calls to the `loupe` command, loupe's minimum versio
 
 ## Side Effects
 
-- Starts `loupe` for its version, and reads the links of the path that `loupe` resolves to. Nothing here writes. [loupe.go:Version] [loupe.go:Managed]
+- Starts `loupe` for its version and for its runs, and reads the links of the path that `loupe` resolves to. Nothing here writes. [loupe.go:Version] [loupe.go:Managed] [runs.go:decode]
 
 ## Verification
 

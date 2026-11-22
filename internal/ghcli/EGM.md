@@ -18,6 +18,8 @@ This package holds gadfly's calls to GitHub. Each goes through the `gh` command,
 - `Attested(ctx, repo, digest)` asks GitHub whether a SHA-256 digest of one of a repository's files has an attestation, with `gh api --hostname <host> repos/<owner>/<name>/attestations/sha256:<digest>`. `repo` names the host, as in `github.com/owner/name`. [ghcli.go:Attested]
 - `AttestationVerify(ctx, repo, file)` runs `gh attestation verify <file> --repo <owner>/<name> --hostname <host>`. A file that does not pass is an error. [ghcli.go:AttestationVerify]
 - `VerifyChecksum(file, checksums)` compares a file's SHA-256 with the line for its name in a checksums file of the form that goreleaser writes. `Checksum` does the same and returns the digest in hexadecimal. Neither starts `gh`. [ghcli.go:VerifyChecksum] [ghcli.go:Checksum]
+- **The batch commands' calls**, each of which sends the arguments that the batch scripts sent, and each of which only reads. `User` is the login, from `gh api user`. `RepoSlug(dir)` is a folder's `owner/name`, or nothing when gh cannot tell. `OpenPulls(repo, limit, into)` and `DefaultBranch(repo)` read a repository. `PullView`, `Pull`, `PullFiles`, `PullReviews` and `PullState` read one pull request: the facts that a plan needs, the REST record that the trust check reads, the changed paths, the reviews as one line of JSON each, and the state. A function with `into` decodes gh's JSON into the caller's value. [pulls.go:User] [pulls.go:RepoSlug] [pulls.go:OpenPulls] [pulls.go:DefaultBranch] [pulls.go:PullView] [pulls.go:Pull] [pulls.go:PullFiles] [pulls.go:PullReviews] [pulls.go:PullState]
+- `*CallError` is one of those calls that gave no answer. Its text is the batch scripts' line: `gh <the first three arguments> failed: <what gh printed on stderr>`, or `gh <...> returned unparseable JSON: <why>`. [pulls.go:CallError]
 
 ## Invariants
 
@@ -31,6 +33,8 @@ This package holds gadfly's calls to GitHub. Each goes through the `gh` command,
 - "No attestation" is an answer of `Attested`, and not an error. GitHub answers 404 for a digest that has none, and an empty list counts the same. Any other failure of the call is an error, and the caller decides what it means. [ghcli.go:Attested]
 - A checksums file with no line for the file, a file that is missing, and a digest that differs are each an error of `Checksum`. A name in the list may carry the `*` that marks a binary file. [ghcli.go:Checksum]
 - A token that reports no scopes gives an empty `Scopes` list. The caller decides what that means. [ghcli.go:AuthStatus]
+- A batch call may take five minutes, where any other call gets half a minute: a list of a thousand pull requests, and a file list that gh pages through, take longer. [pulls.go:batchLimit]
+- A batch call whose answer has no text is no error, and leaves the caller's value as it was, as the script read it. [pulls.go:decode] [pulls_test.go:TestABatchCallThatFailsNamesItsFirstThreeArguments]
 
 ## Side Effects
 
