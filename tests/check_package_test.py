@@ -355,6 +355,13 @@ class TestFrontmatter(unittest.TestCase):
         write(r, "core/recon/x.md", "---\nskills: [alpha]\nwhen: always\nworked-by: anyone\n---\n\nBody.\n")
         self.assertTrue(any("'worked-by'" in f[3] for f in rule_fails(r, "frontmatter")))
 
+    def test_recon_worked_by_list_is_reported(self):
+        r = tmp()
+        minimal_tree(r)
+        skill_md(r, "alpha")
+        write(r, "core/recon/x.md", "---\nskills: [alpha]\nwhen: always\nworked-by: [reviewer]\n---\n\nBody.\n")
+        self.assertTrue(any("'worked-by'" in f[3] for f in rule_fails(r, "frontmatter")))
+
     def test_recon_missing_worked_by_fails(self):
         r = tmp()
         minimal_tree(r)

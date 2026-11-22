@@ -419,7 +419,7 @@ def check_frontmatter(root, failures):
                 if not blank(when) and not text_value(when):
                     add(md, f"'when' must be text in {rel}")
                 worker = fm.get("worked-by")
-                if not blank(worker) and worker not in RECON_WORKERS:
+                if not blank(worker) and not (isinstance(worker, str) and worker in RECON_WORKERS):
                     add(md, f"'worked-by' must be 'orchestrator' or 'reviewer' in {rel}")
                 skills = fm.get("skills")
                 if skills is not None:

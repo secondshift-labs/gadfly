@@ -25,5 +25,5 @@ Each recon axis is a fact that the brief hands the reviewer, so that it does not
 
 - Every axis is **best-effort**: an axis MUST NOT block the review.
 - An axis whose trigger fired and which found nothing MUST be recorded in Coverage as looked-for-and-absent, because a silence there is indistinguishable from never having looked.
-- `worked-by` names who works the axis on the local single-reviewer path. It is `orchestrator` when the axis builds, installs, writes files or needs a tool the reviewer lacks, and `reviewer` otherwise. An overlay axis without it counts as `orchestrator`.
+- `worked-by` names who works the axis on the local single-reviewer path. It is `orchestrator` when the axis needs the network, a build, an install, a write, or a tool that a reviewer lacks on any harness, and `reviewer` otherwise. An overlay axis without it counts as `orchestrator`.
 - A new axis is a new file in the `recon` slot. The skills are capped, and their context steps are not where growth goes.

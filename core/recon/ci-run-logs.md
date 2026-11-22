@@ -1,7 +1,7 @@
 ---
 skills: [gadfly-review-pr]
 when: "the diff changes a CI job that already ran on this PR, the body explains a red check, or a green router check dispatches downstream jobs"
-worked-by: reviewer
+worked-by: orchestrator
 ---
 
 # CI that ran on the PR head → read the run logs
