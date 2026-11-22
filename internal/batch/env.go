@@ -81,7 +81,7 @@ func (r *run) flavorChain() (flavor.Chain, error) {
 	if err != nil {
 		return nil, err
 	}
-	return flavor.Load(chosen, flavor.Major(r.e.PluginVersion), r.e.Settings.Home)
+	return flavor.Load(chosen, flavor.Major(r.e.PluginVersion), r.e.Settings)
 }
 
 // labels returns the label table of the flavor in effect.

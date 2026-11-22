@@ -21,7 +21,7 @@ gadfly settings set flavor ~/flavors/acme
 gadfly flavor
 ```
 
-The setting `flavor` names the folder. The variables `GADFLY_FLAVOR` and `GADFLY_OVERLAY` name it too, and win over the settings file. A variable that is set and empty turns the flavor off, whatever the file says. `gadfly flavor` prints the flavors in effect.
+The setting `flavor` names the folder. The variables `GADFLY_FLAVOR` and `GADFLY_OVERLAY` name it too, and win over the settings file. A value of `extension:<name>` names the flavor that a registered [extension](extensions.md) supplies, and a top file's `parent` can hold one too. A variable that is set and empty turns the flavor off, whatever the file says. `gadfly flavor` prints the flavors in effect.
 
 A review asks the `gadfly` binary for the flavor at its first step, so a flavor needs nothing set in a harness. A review that `gadfly sweep` or `gadfly batch launch` starts gets the flavor of the session that started it.
 

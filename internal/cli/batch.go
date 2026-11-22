@@ -11,6 +11,7 @@ import (
 	"github.com/spf13/pflag"
 
 	"github.com/secondshift-labs/gadfly/internal/batch"
+	"github.com/secondshift-labs/gadfly/internal/extension"
 	"github.com/secondshift-labs/gadfly/internal/queue"
 )
 
@@ -148,6 +149,8 @@ func (d Deps) batchRun(cmd *cobra.Command, args []string) error {
 	// A sweep that can launch a review first writes the folder that a review of the flavor reads. A flavor
 	// that cannot be resolved is not said here: the sweep stops on it, and says so itself.
 	if len(args) > 0 && args[0] == "sweep" && !slices.Contains(args, "--check") && !slices.Contains(args, "--dry-run") {
+		// With sweep in the setting extensions.syncOn, each extension is asked for its flavor first.
+		d.syncWhen(cmd.Context(), extension.OnSweep)
 		_, _ = d.flavorAhead()
 	}
 	if status := batch.Main(cmd.Context(), d.batchEnv(), args); status != 0 {

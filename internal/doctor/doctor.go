@@ -38,6 +38,8 @@ func run(ctx context.Context, w io.Writer, env Env, target string, checks []Chec
 	if err := CheckTarget(target); err != nil {
 		return 0, err
 	}
+	// The registered extensions' rows follow gadfly's own.
+	checks = append(slices.Clone(checks), extensionRows(ctx, env)...)
 	width := 0
 	for _, c := range checks {
 		width = max(width, len(c.ID))

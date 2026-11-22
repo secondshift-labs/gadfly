@@ -416,7 +416,7 @@ func TestAFlavorThatCannotBeUsedIsAFaultThatNamesItsFile(t *testing.T) {
 		}, "the chain of parents comes back to"},
 		"a flavor from an extension": {func(w *world) (string, string) {
 			return w.flavor("ext", "extension:acme"), filepath.Join(filepath.Dir(w.root), "flavors", "ext", TopFile)
-		}, "a flavor from an extension comes with a later release"},
+		}, "no extension of that name is registered"},
 		"an added file with the name of a default file": {func(w *world) (string, string) {
 			dir := w.flavor("clash", "")
 			w.write(filepath.Join(dir, "lenses", "security.md"), "Another security lens.\n")
@@ -486,7 +486,7 @@ func TestAFlavorsDefaultsCannotSetWhatIsTheMachinesOwn(t *testing.T) {
 		w := newWorld(t)
 		dir := w.flavor("acme", "")
 		w.write(filepath.Join(dir, defaultsName), text)
-		chain, err := Load(dir, "4", w.home)
+		chain, err := Load(dir, "4", w.env())
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -499,7 +499,7 @@ func TestAFlavorsDefaultsCannotSetWhatIsTheMachinesOwn(t *testing.T) {
 	w := newWorld(t)
 	dir := w.flavor("acme", "")
 	w.write(filepath.Join(dir, defaultsName), `[1, 2]`)
-	chain, _ := Load(dir, "4", w.home)
+	chain, _ := Load(dir, "4", w.env())
 	if _, err := Defaults(chain); faultOf(t, err).File != filepath.Join(dir, defaultsName) {
 		t.Errorf("a list: %v", err)
 	}
@@ -554,7 +554,7 @@ func TestTheChosenFlavorIsAFullPathAndAParentCanStartAtItsChild(t *testing.T) {
 	company := w.flavor("company", "")
 	team := w.flavor("team", "../company")
 	// A parent's path starts from the folder of the flavor that names it.
-	chain, err := Load(team, "4", w.home)
+	chain, err := Load(team, "4", w.env())
 	if err != nil || chain.String() != "team on company on default" || chain[1].Dir != company {
 		t.Fatalf("chain = %v, %v", chain, err)
 	}
@@ -563,14 +563,14 @@ func TestTheChosenFlavorIsAFullPathAndAParentCanStartAtItsChild(t *testing.T) {
 	// review's own lenses. So it is a fault, also where such a folder is there.
 	t.Chdir(filepath.Dir(team))
 	for _, value := range []string{"team", "./team", "../" + filepath.Base(filepath.Dir(team)) + "/team"} {
-		_, err := Load(value, "4", w.home)
+		_, err := Load(value, "4", w.env())
 		if f := faultOf(t, err); !strings.Contains(f.Msg, "names the flavor "+value+", which is no full path") {
 			t.Errorf("%s: the fault = %+v", value, f)
 		}
 	}
 	// A path under the home folder is a full one.
 	w.write(filepath.Join(w.home, "flavors", "mine", TopFile), "---\nname: mine\nsupports: 4\n---\n")
-	if chain, err := Load("~/flavors/mine", "4", w.home); err != nil || chain.String() != "mine on default" {
+	if chain, err := Load("~/flavors/mine", "4", w.env()); err != nil || chain.String() != "mine on default" {
 		t.Errorf("a path under ~: %v, %v", chain, err)
 	}
 }
@@ -712,7 +712,7 @@ func TestAFileThatTheFrontmatterReaderCannotReadIsAFaultAndIsNotKept(t *testing.
 		w := newWorld(t)
 		dir := w.flavor("acme", "")
 		w.write(filepath.Join(dir, TopFile), form("---\nname: acme\nsupports: 4\n---\n"))
-		_, err := Load(dir, "4", w.home)
+		_, err := Load(dir, "4", w.env())
 		if f := faultOf(t, err); f.File != filepath.Join(dir, TopFile) || !strings.Contains(f.Msg, "the frontmatter cannot be read") {
 			t.Errorf("%s, in a top file: the fault = %+v", name, f)
 		}
@@ -723,7 +723,7 @@ func TestAFileThatTheFrontmatterReaderCannotReadIsAFaultAndIsNotKept(t *testing.
 		file := filepath.Join(dir, overridesDir, "core", "lenses", "security.md")
 		text := form("---\nname: security\nrequired: true\n---\n\nAcme's lens.\n")
 		w.write(file, text)
-		_, err = Keep(file, "4.1.0", w.home, core())
+		_, err = Keep(file, "4.1.0", w.env(), core())
 		if f := faultOf(t, err); !strings.Contains(f.Msg, "the frontmatter cannot be read") || read(t, file) != text {
 			t.Errorf("%s, in an override: the fault = %+v, and the file is %q", name, f, read(t, file))
 		}
@@ -741,7 +741,7 @@ func TestKeepRewritesEveryLineOfAKeyThatComesTwice(t *testing.T) {
 	dir := w.flavor("acme", "")
 	file := filepath.Join(dir, overridesDir, "core", "lenses", "security.md")
 	w.write(file, "---\nname: security\nreplaces: core/lenses/security.md\nreplaces-sha256: aaaa\nreplaces-version: 3.0.0\nreplaces-sha256: bbbb\n---\n\nAcme's lens.\n")
-	if _, err := Keep(file, "4.1.0", w.home, core()); err != nil {
+	if _, err := Keep(file, "4.1.0", w.env(), core()); err != nil {
 		t.Fatal(err)
 	}
 	now := sum([]byte(defaultFiles["core/lenses/security.md"]))
@@ -924,7 +924,7 @@ func TestKeepWritesTheRecordOfTheFileThatIsReplacedNow(t *testing.T) {
 	file := filepath.Join(company, overridesDir, "core", "lenses", "security.md")
 	// A new override with no record yet, and with a line of its own in the frontmatter.
 	w.write(file, "---\nname: security\nrequired: true\n---\n\nThe company's security lens.\n")
-	rec, err := Keep(file, "4.1.0", w.home, core())
+	rec, err := Keep(file, "4.1.0", w.env(), core())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -941,14 +941,14 @@ func TestKeepWritesTheRecordOfTheFileThatIsReplacedNow(t *testing.T) {
 	stale := strings.Replace(want, now, "1111", 1)
 	stale = strings.Replace(stale, "replaces-version: 4.1.0", "replaces-version: 4.0.0", 1)
 	w.write(file, stale)
-	if _, err := Keep(file, "4.1.0", w.home, core()); err != nil || read(t, file) != want {
+	if _, err := Keep(file, "4.1.0", w.env(), core()); err != nil || read(t, file) != want {
 		t.Errorf("a stale record: %v\n%s", err, read(t, file))
 	}
 	// An override of another flavor's file records that file's hash and no version.
 	team := w.flavor("team", "../company")
 	child := filepath.Join(team, overridesDir, "core", "lenses", "security.md")
 	w.write(child, "The team's security lens, with no frontmatter.\n")
-	if _, err := Keep(child, "4.1.0", w.home, core()); err != nil {
+	if _, err := Keep(child, "4.1.0", w.env(), core()); err != nil {
 		t.Fatal(err)
 	}
 	wantChild := "---\nreplaces: core/lenses/security.md\nreplaces-sha256: " + sum([]byte(want)) + "\nreplaces-version: \"\"\n---\nThe team's security lens, with no frontmatter.\n"
@@ -960,11 +960,11 @@ func TestKeepWritesTheRecordOfTheFileThatIsReplacedNow(t *testing.T) {
 		t.Errorf("coverage = %q", res.Coverage)
 	}
 	// A file that is no override is refused, and so is an override of a file that nothing holds.
-	if _, err := Keep(filepath.Join(company, TopFile), "4.1.0", w.home, core()); !strings.Contains(faultOf(t, err).Msg, "so it is no override") {
+	if _, err := Keep(filepath.Join(company, TopFile), "4.1.0", w.env(), core()); !strings.Contains(faultOf(t, err).Msg, "so it is no override") {
 		t.Errorf("a file outside the overrides folder: %v", err)
 	}
 	w.write(filepath.Join(company, overridesDir, "core", "lenses", "nothing.md"), "x\n")
-	if _, err := Keep(filepath.Join(company, overridesDir, "core", "lenses", "nothing.md"), "4.1.0", w.home, core()); !strings.Contains(faultOf(t, err).Msg, "which nothing below the flavor company holds") {
+	if _, err := Keep(filepath.Join(company, overridesDir, "core", "lenses", "nothing.md"), "4.1.0", w.env(), core()); !strings.Contains(faultOf(t, err).Msg, "which nothing below the flavor company holds") {
 		t.Errorf("an override of nothing: %v", err)
 	}
 }

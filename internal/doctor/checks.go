@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"golang.org/x/sys/unix"
 
@@ -76,6 +77,10 @@ type Env struct {
 	// Target is the skill, or the bot, that the run is for. It is empty for a run of every row. A row whose
 	// answer depends on who asks reads it.
 	Target string
+	// Builtins holds the names of gadfly's own commands. An extension of one of those names has no shortcut.
+	Builtins []string
+	// Now gives the present time. Nil means time.Now.
+	Now func() time.Time
 }
 
 // Check is one row of the checks table.

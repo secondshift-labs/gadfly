@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/secondshift-labs/gadfly/internal/extension"
 	"github.com/secondshift-labs/gadfly/internal/settings"
 )
 
@@ -52,6 +53,10 @@ type Layer struct {
 	// Real is the folder with every link in its path followed. The name of a resolved folder is made from
 	// it, so that a flavor which is reached through a link and by its own path gives one folder.
 	Real string
+	// Extension is the extension that supplies the flavor, for one that was named as extension:<name>.
+	// Synced holds the record of that extension's last sync.
+	Extension string
+	Synced    extension.Record
 }
 
 // Chain holds the flavors in effect, from the chosen one down to the one that sits on the default flavor.
@@ -85,12 +90,16 @@ func Chosen(env settings.Env) (string, error) {
 
 // Load builds the chain from the chosen flavor through each `parent` to the default flavor. chosen is the
 // value of the setting `flavor`, and major the major version of gadfly that each flavor has to support: the
-// plugin's at a review, and the binary's at a terminal. home expands a leading ~.
+// plugin's at a review, and the binary's at a terminal. env gives the home folder, which a leading ~ stands
+// for, and the folders that hold the registry of extensions and their records.
+//
+// A value of extension:<name> is the folder that the extension of that name gave at its last sync. No
+// program is started here: the folder comes from the record.
 //
 // These are faults: a folder that is not there, a folder with no top file, a top file with no name, a
-// `supports` that differs from major, a chain that comes back to a flavor that it holds, and, until
-// extensions exist, a flavor that an extension supplies.
-func Load(chosen, major, home string) (Chain, error) {
+// `supports` that differs from major, a chain that comes back to a flavor that it holds, an extension that
+// is not registered, and one that has given no folder yet.
+func Load(chosen, major string, env settings.Env) (Chain, error) {
 	var chain Chain
 	seen := map[string]bool{}
 	value, namedBy, base := chosen, "the setting flavor", ""
@@ -98,10 +107,15 @@ func Load(chosen, major, home string) (Chain, error) {
 		if len(chain) >= maxDepth {
 			return nil, fault(namedBy, "the chain of parents is longer than "+strconv.Itoa(maxDepth)+" flavors")
 		}
-		if strings.HasPrefix(value, extensionPrefix) {
-			return nil, fault(namedBy, "names the flavor "+value+", and a flavor from an extension comes with a later release of gadfly")
+		layer := Layer{}
+		if name, named := strings.CutPrefix(value, extensionPrefix); named {
+			rec, err := extensionFolder(env, name, namedBy)
+			if err != nil {
+				return nil, err
+			}
+			layer.Extension, layer.Synced, value = name, rec, rec.Folder
 		}
-		dir := settings.ExpandHome(value, home)
+		dir := settings.ExpandHome(value, env.Home)
 		switch {
 		case filepath.IsAbs(dir):
 		case base == "":
@@ -155,10 +169,35 @@ func Load(chosen, major, home string) (Chain, error) {
 		case keys["supports"] != major:
 			return nil, fault(top, "supports gadfly "+shown(keys["supports"])+", and this is gadfly "+major)
 		}
-		chain = append(chain, Layer{Name: keys["name"], Dir: dir, Top: top, Real: real})
+		layer.Name, layer.Dir, layer.Top, layer.Real = keys["name"], dir, top, real
+		chain = append(chain, layer)
 		value, namedBy, base = keys["parent"], top, dir
 	}
 	return chain, nil
+}
+
+// extensionFolder returns the record of the extension that a value of extension:<name> names. The extension
+// has to be registered, and to have answered a sync with a folder at least once.
+func extensionFolder(env settings.Env, name, namedBy string) (extension.Record, error) {
+	_, registered, err := extension.Find(env, name)
+	switch {
+	case err != nil:
+		return extension.Record{}, err
+	case !registered:
+		return extension.Record{}, fault(namedBy, "names the flavor "+extensionPrefix+name+", and no extension of that name is registered: `gadfly extension list` shows the ones that are")
+	}
+	rec, _, err := extension.ReadRecord(env, name)
+	switch {
+	case err != nil:
+		return extension.Record{}, err
+	case rec.Folder == "":
+		why := ""
+		if rec.LastError != "" {
+			why = " (its last sync failed: " + rec.LastError + ")"
+		}
+		return extension.Record{}, fault(namedBy, "names the flavor "+extensionPrefix+name+", and that extension has given no folder yet"+why+": run `gadfly extension sync`")
+	}
+	return rec, nil
 }
 
 // shown writes a value, or the word nothing for no value.

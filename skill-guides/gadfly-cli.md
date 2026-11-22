@@ -2,7 +2,7 @@
 name: gadfly-cli
 summary: Check a machine, change a setting, update gadfly, and look up any gadfly command
 description: >-
-  Operate the `gadfly` command-line program itself, and look up what any of its commands does: `gadfly doctor` to check what a machine is missing, `gadfly settings` to read or change a setting, `gadfly flavor` to see and check a team's flavor and its overrides, `gadfly update`, `gadfly completion`, `gadfly queue`, `gadfly batch`, `gadfly sweep`, `gadfly bot`, `gadfly skills` and `gadfly method resolve`, each with its flags, its output and its exit statuses. Trigger on: "set up gadfly", "is gadfly installed right", "what does gadfly doctor say", "why does gadfly doctor show a gap", "change the gadfly setting", "set my orgs for gadfly", "update gadfly", "how do I use the gadfly command", "what does gadfly sweep --check do", or any question about a gadfly command, flag, setting or exit status. This is the reference for the command, and it reviews nothing: to review code use gadfly-review-local, gadfly-review-pr or gadfly-review-repo, to see the review queue use gadfly-pr-queue, and to launch reviews as background agents, or to run a sweep of the review queue, use gadfly-review-batch.
+  Operate the `gadfly` command-line program itself, and look up what any of its commands does: `gadfly doctor` to check what a machine is missing, `gadfly settings` to read or change a setting, `gadfly flavor` to see and check a team's flavor and its overrides, `gadfly extension` to register a program that extends gadfly, `gadfly update`, `gadfly completion`, `gadfly queue`, `gadfly batch`, `gadfly sweep`, `gadfly bot`, `gadfly skills` and `gadfly method resolve`, each with its flags, its output and its exit statuses. Trigger on: "set up gadfly", "is gadfly installed right", "what does gadfly doctor say", "why does gadfly doctor show a gap", "change the gadfly setting", "set my orgs for gadfly", "update gadfly", "how do I use the gadfly command", "what does gadfly sweep --check do", or any question about a gadfly command, flag, setting or exit status. This is the reference for the command, and it reviews nothing: to review code use gadfly-review-local, gadfly-review-pr or gadfly-review-repo, to see the review queue use gadfly-pr-queue, and to launch reviews as background agents, or to run a sweep of the review queue, use gadfly-review-batch.
 allowed-tools:
   - Bash(gadfly --help)
   - Bash(gadfly --version)
@@ -11,6 +11,7 @@ allowed-tools:
   - Bash(gadfly settings --format json)
   - Bash(gadfly flavor)
   - Bash(gadfly flavor check)
+  - Bash(gadfly extension list)
   - Bash(gadfly skills list)
 ---
 
@@ -24,7 +25,7 @@ allowed-tools:
 - `gadfly --help` lists every command, and `gadfly <command> --help` prints one command's usage and options. Read the help before you guess a flag: a flag that a command does not know is refused.
 - A command colors its lines only on a terminal, so what you read through a pipe is plain text. `gadfly settings --format json` and `gadfly queue --format json` print JSON for a program to read.
 - Nothing here needs a person at the keyboard but `gadfly settings edit` and `gadfly doctor --fix`. Use `gadfly settings set` and `gadfly settings unset` to change a setting.
-- Do not run `gadfly update`, `gadfly bot setup`, `gadfly bot update`, `gadfly flavor keep`, `gadfly batch launch`, `gadfly batch close-session`, or a sweep unless you were asked to: each one changes the machine or a flavor's file, starts agents or closes a tab. A sweep is `gadfly sweep` or `gadfly batch sweep`, and the one form of it that you may run unasked is `--check`. A sweep with `--dry-run` still takes the sweep's lock and writes plan files, and an hourly sweep on the same machine shares both.
+- Do not run `gadfly update`, `gadfly bot setup`, `gadfly bot update`, `gadfly flavor keep`, `gadfly extension add`, `remove`, `sync` or `run`, `gadfly batch launch`, `gadfly batch close-session`, or a sweep unless you were asked to: each one changes the machine or a flavor's file, starts a program or agents, or closes a tab. A sweep is `gadfly sweep` or `gadfly batch sweep`, and the one form of it that you may run unasked is `--check`. A sweep with `--dry-run` still takes the sweep's lock and writes plan files, and an hourly sweep on the same machine shares both.
 
 ## Help
 
@@ -150,25 +151,7 @@ A file can hold a key that this `gadfly` does not know, such as one that a newer
 
 ### The editor
 
-`gadfly settings edit` fills the terminal. It opens on a menu of nine groups, such as Batch and Update, with how many keys each has and how many are set. A group shows its keys with each value and its source. Under the list is what the selected line is for, what it takes, its default and its variable. Each change is written to the file at once.
-
-| Key | Effect |
-|---|---|
-| `↑` `↓`, or `k` `j` | Move. `PgUp`, `PgDn`, `Home` and `End` move further. |
-| `Enter` on a group | Open the group. |
-| `Enter` on a key | Change the key. A key that is true or false flips. A key that takes named values shows them to pick from, and a list of named values is marked with `Space`. Any other key opens an input, where a list takes its items with commas between them. |
-| `Enter`, while a value is typed or picked | Save the value. A value that fails its check is not saved, and the reason is shown. |
-| `Esc`, while a value is typed or picked | Leave the value as it was. |
-| `x` | Remove the selected key from the file. |
-| `/` | Search every key, by its name and by what it is for. `Enter` changes the key that was found. `Esc` clears the text, and then leaves the search. |
-| `Esc` | Go back to the menu of groups, or quit from it. |
-| `q` | Quit. `Ctrl+C` quits from anywhere. |
-
-The editor opens when a value in the file fails its check, so that the value can be mended there. Each model of `lensModels` has a line of its own, in the group Lens models. When that object holds a member that is not valid, one more line stands for the whole object, and `x` removes it.
-
-A sentence that is wider than the terminal is wrapped. With color off, a `▏` marks where the next letter goes.
-
-It needs a terminal on its input and output. A script or an agent uses `set` and `unset`, and the plain `gadfly settings` never waits for a key.
+`gadfly settings edit` fills the terminal with a menu of nine groups of keys. A group shows each key with its value and its source, and what the selected key is for, what it takes, its default and its variable. `Enter` changes a key, `x` removes it from the file, `/` searches every key, and `Esc` goes back. Each change is written at once, and a value that fails its check is not saved. It needs a terminal: a script or an agent uses `set` and `unset`.
 
 ### Exit statuses
 
@@ -219,6 +202,30 @@ coverage: gadfly: 4.1.0
 `core:` names the folder that the review reads its material from. With the default flavor alone it is `<root>/core`, and nothing is written. With a flavor on top it is a folder of the files in effect, with a `manifest.json` beside it that lists each slot's files. A `model.<tier>` line appears only for a tier whose model is set for that harness. The review copies each `coverage:` line.
 
 It exits `0` when done, `1` when the plugin and gadfly are two major versions, and `3` for a fault in a flavor or a folder that cannot be written.
+
+## `gadfly extension`
+
+```
+gadfly extension add <name> -- <program> [arguments...]
+gadfly extension remove <name>
+gadfly extension list
+gadfly extension sync
+gadfly extension run <name> <command> [arguments...]
+```
+
+An extension is a program that a person registered on this machine. It can supply a flavor, add checks to `gadfly doctor`, and add commands. gadfly starts it with its arguments and one more, the name of a call: `describe`, `flavor`, `checks` or `run`. `docs/extensions.md` in gadfly's repository is the API.
+
+| Command | What it does |
+|---|---|
+| `add` | Asks the program to describe itself, records it in `extensions.json` beside the settings file, and asks for its flavor's folder. The same name again replaces the program. A name that a gadfly command has is refused. |
+| `remove` | Takes it out of the registry, with the record of its last sync. |
+| `list` | Prints each extension, its program and its flavor's last sync. It starts no program. |
+| `sync` | Asks each extension for its flavor's folder and records the answer. One that does not answer keeps the folder of its last answer, and the command exits `1`. |
+| `run` | Runs one command of an extension with gadfly's input and output, and exits with its status. The extension's name works as a command of gadfly too, in the place of `extension run <name>`, while no gadfly command has that name. |
+
+`gadfly settings set flavor extension:<name>` chooses an extension's flavor. A review reads the folder of the last sync and starts no program. `gadfly update` syncs too, and `extensions.syncOn` names more times: `precheck`, the default, `sweep`, and `review`, which asks during a review when the answer is older than `extensions.reviewMaxAgeHours`.
+
+It exits `0` when done, `1` for a refusal or a sync that failed, and `3` for a fault, such as an extension of another API version.
 
 ## `gadfly update`
 

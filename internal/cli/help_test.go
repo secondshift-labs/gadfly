@@ -19,18 +19,23 @@ Usage: gadfly <command> [options]
 The command-line program of the gadfly review skills
 
 Setup:
-  doctor          Check what this machine is missing for the skills
-  settings        Show each setting, its value and where the value came from
-  settings init   Create the settings file from the variables that are set
-  settings set    Set one key in the settings file
-  settings unset  Remove one key from the settings file
-  settings edit   Change the settings in an editor that fills the terminal
-  flavor          Show the flavor in effect, and check and keep its overrides
-  flavor check    Check every flavor in effect, and name each override that is behind
-  flavor keep     Record that an override was compared with the file that it replaces, and stays
-  flavor resolve  Write the folder that a review reads, ahead of the review
-  update          Install the latest release of gadfly and its plugin
-  completion      Print the script that completes gadfly's commands in your shell
+  doctor            Check what this machine is missing for the skills
+  settings          Show each setting, its value and where the value came from
+  settings init     Create the settings file from the variables that are set
+  settings set      Set one key in the settings file
+  settings unset    Remove one key from the settings file
+  settings edit     Change the settings in an editor that fills the terminal
+  flavor            Show the flavor in effect, and check and keep its overrides
+  flavor check      Check every flavor in effect, and name each override that is behind
+  flavor keep       Record that an override was compared with the file that it replaces, and stays
+  flavor resolve    Write the folder that a review reads, ahead of the review
+  extension add     Register a program as an extension, and ask it what it provides
+  extension remove  Take an extension out of the registry
+  extension list    List each registered extension, its program, and its flavor's last sync
+  extension sync    Ask each extension for its flavor's folder, and record the answer
+  extension run     Run a command of an extension, and exit with its status
+  update            Install the latest release of gadfly and its plugin
+  completion        Print the script that completes gadfly's commands in your shell
 
 Pull requests:
   queue                Show the pull requests that wait on you, and your own that need you

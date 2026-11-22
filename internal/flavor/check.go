@@ -45,13 +45,14 @@ type Fetch func(ctx context.Context, version, path string) ([]byte, error)
 
 // Check builds the chain of the chosen flavor and judges each override. chosen is the value of the setting
 // `flavor`, and pluginVersion the version of the plugin that the binary was built with, whose files core
-// holds. env is the settings' environment, which the flavors' defaults are checked with. A fault in the chain or in a record is returned as it is.
+// holds. env is the settings' environment, which the chain is read with and the flavors' defaults are
+// checked with. A fault in the chain or in a record is returned as it is.
 //
 // For an override of a default file that is behind, fetch gets that file at the recorded version, and the
 // verdict holds how it changed since. An override of another flavor's file is judged by its hash alone: a
 // flavor carries no version, so there is no older text to fetch.
 func Check(ctx context.Context, chosen, pluginVersion string, env settings.Env, core fs.FS, fetch Fetch) (*Report, error) {
-	chain, err := Load(chosen, Major(pluginVersion), env.Home)
+	chain, err := Load(chosen, Major(pluginVersion), env)
 	if err != nil {
 		return nil, err
 	}

@@ -11,6 +11,7 @@ import (
 	"github.com/spf13/cobra"
 
 	shipped "github.com/secondshift-labs/gadfly"
+	"github.com/secondshift-labs/gadfly/internal/extension"
 	"github.com/secondshift-labs/gadfly/internal/flavor"
 	"github.com/secondshift-labs/gadfly/internal/ghcli"
 	"github.com/secondshift-labs/gadfly/internal/settings"
@@ -116,13 +117,18 @@ Exits 0 when done, 1 when the plugin and gadfly are two major versions, and 3 fo
 		// An agent reads the output at every review. A notice of a newer release would be one more line in it.
 		Annotations: map[string]string{noNotice: "true"},
 		Args:        cobra.NoArgs,
-		RunE: run(func(*cobra.Command, []string) error {
+		RunE: run(func(cmd *cobra.Command, _ []string) error {
 			if root == "" {
 				return usage("method resolve takes --root, the folder of the gadfly plugin")
 			}
 			if harnessName != "" && !slices.Contains(methodHarnesses, harnessName) {
 				return usage("--harness takes " + strings.Join(methodHarnesses, ", ") + ", and got '" + harnessName + "'")
 			}
+			// With review in the setting extensions.syncOn, an extension whose last answer is older than
+			// extensions.reviewMaxAgeHours is asked for its flavor now, and the review waits for it. One that
+			// does not answer stops nothing: the review reads the folder of its last answer, and Coverage
+			// says so.
+			deps.syncWhen(cmd.Context(), extension.OnReview)
 			res, err := flavor.Resolve(deps.flavorRequest(root))
 			if err != nil {
 				return flavorError(err)
@@ -187,7 +193,7 @@ func newFlavor(deps Deps) *cobra.Command {
 			if err != nil {
 				return flavorError(err)
 			}
-			chain, err := flavor.Load(chosen, flavor.Major(deps.pluginVersion()), deps.Home)
+			chain, err := flavor.Load(chosen, flavor.Major(deps.pluginVersion()), deps.settingsEnv())
 			if err != nil {
 				return flavorError(err)
 			}
@@ -256,7 +262,7 @@ It changes nothing else in the file. It also writes the record of a new override
 				return nil
 			},
 			RunE: run(func(_ *cobra.Command, args []string) error {
-				record, err := flavor.Keep(args[0], deps.pluginVersion(), deps.Home, shipped.Core)
+				record, err := flavor.Keep(args[0], deps.pluginVersion(), deps.settingsEnv(), shipped.Core)
 				if err != nil {
 					return flavorError(err)
 				}

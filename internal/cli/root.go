@@ -128,6 +128,7 @@ const (
 	pullRequests = "pull-requests"
 	orcaBot      = "bot"
 	skillGuides  = "skills"
+	extensions   = "extensions"
 )
 
 func newRoot(deps Deps) *cobra.Command {
@@ -159,17 +160,30 @@ gadfly skills get gadfly-cli prints a guide that describes each command at lengt
 	// by hand never needs one of them.
 	root.AddGroup(&cobra.Group{ID: setup, Title: "Setup:"}, &cobra.Group{ID: pullRequests, Title: "Pull requests:"},
 		&cobra.Group{ID: orcaBot, Title: "Bot:"}, &cobra.Group{ID: skillGuides, Title: "Skills:"})
+	// builtins holds the names of gadfly's own commands, once they are added. No extension can have one of
+	// them as its name, and an extension gets a shortcut only under a name that none of them has.
+	var builtins []string
 	for _, group := range []struct {
 		id       string
 		commands []*cobra.Command
 	}{
-		{setup, []*cobra.Command{newDoctor(deps), newSettings(deps), newFlavor(deps), newUpdate(deps), newCompletion(deps)}},
+		{setup, []*cobra.Command{newDoctor(deps), newSettings(deps), newFlavor(deps), newExtension(deps, func() []string { return builtins }),
+			newUpdate(deps), newCompletion(deps)}},
 		{pullRequests, []*cobra.Command{newQueue(deps), newBatch(deps), newSweep(deps)}},
 		{orcaBot, []*cobra.Command{newBot(deps)}},
 		{skillGuides, []*cobra.Command{newSkills(deps), newMethod(deps)}},
 	} {
 		for _, cmd := range group.commands {
 			cmd.GroupID = group.id
+			root.AddCommand(cmd)
+		}
+	}
+	builtins = builtinsOf(root)
+	// Each registered extension is a command of its own, under a heading of its own.
+	if shortcuts := deps.shortcuts(builtins); len(shortcuts) > 0 {
+		root.AddGroup(&cobra.Group{ID: extensions, Title: "Extensions:"})
+		for _, cmd := range shortcuts {
+			cmd.GroupID = extensions
 			root.AddCommand(cmd)
 		}
 	}
