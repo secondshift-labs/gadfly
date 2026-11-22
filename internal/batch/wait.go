@@ -225,16 +225,29 @@ func (r *run) waitJudge(p *waitPane, got *paneRead, planned *planEntry, withLoup
 }
 
 // waitWorktrees reads the list of worktrees out of an answer of `orca worktree ps`. It returns nil for no
-// answer and for one of another shape, which a caller reads as a list that holds no worktree. `wait` and the
-// worker of `close-session` both read the list this way.
+// answer and for one of another shape, which a caller reads as a list that holds no worktree. `wait`, the
+// pickup check of `launch` and the worker of `close-session` all read the list this way.
+//
+// Each row is read by itself, and a row that cannot be read is left out. Read as one list, a single member
+// of another type in the row of some other worktree would empty the whole list: every pane of a wave would
+// then read as gone while its agent still runs. The script read member by member, and found the pane. A pane
+// whose own row cannot be read is still a pane that is not there, which keeps a tab open and never closes
+// one.
 func waitWorktrees(result json.RawMessage) []orcaWorktree {
 	var ps struct {
-		Worktrees []orcaWorktree `json:"worktrees"`
+		Worktrees []json.RawMessage `json:"worktrees"`
 	}
 	if !decoded(result, &ps) {
 		return nil
 	}
-	return ps.Worktrees
+	rows := make([]orcaWorktree, 0, len(ps.Worktrees))
+	for _, raw := range ps.Worktrees {
+		var row orcaWorktree
+		if json.Unmarshal(raw, &row) == nil {
+			rows = append(rows, row)
+		}
+	}
+	return rows
 }
 
 // paneAsk returns what a blocked pane asks, or no text. `worktree ps` carries no text of the prompt. The end

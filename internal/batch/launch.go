@@ -212,18 +212,15 @@ func (r *run) confirmPickup(lines []launchRecord) (int, error) {
 	startedAt := r.e.nowMs()
 	failed := 0
 	for {
-		var ps struct {
-			Worktrees []orcaWorktree `json:"worktrees"`
-		}
 		result, err := r.orca("worktree ps", orca.With("limit", "10000"))
 		if err != nil {
 			return 0, err
 		}
-		decoded(result, &ps)
+		worktrees := waitWorktrees(result)
 		var undecided []launchRecord
 		for _, l := range pending {
 			status := "unknown"
-			if pane := orcaPane(ps.Worktrees, l.WorktreeID, l.PaneKey); pane != nil {
+			if pane := orcaPane(worktrees, l.WorktreeID, l.PaneKey); pane != nil {
 				status = pane.AgentStatus
 			}
 			out := pickupOutcome(status, nil)
