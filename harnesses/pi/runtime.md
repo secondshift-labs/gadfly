@@ -51,7 +51,7 @@ In `gadfly-review-local`, the single reviewer keeps its configured model at ever
 
 ## Worktrees
 
-Pi agents have no `isolation: worktree`. For a PR review only, the parent creates one detached worktree at the captured head SHA before any spawn, verifies its `HEAD`, and passes its path as the child's working folder. Every reviewer and verifier job reuses it. The parent removes only that worktree, after the last job finishes. A local review reads the working tree: capture the diff before and after, and disclose or restart if it changed during the review. Child agents MUST NOT run a checkout or create a worktree.
+Pi agents have no `isolation: worktree`. For a PR review only, the parent creates one detached worktree at the captured head SHA before any spawn, verifies its `HEAD`, and passes its path as the child's working folder. Every reviewer and verifier job reuses it. The parent removes only that worktree, after the last job finishes. A local review reads the working tree. Capture a hash of `git diff HEAD` before and after, and disclose or restart if it changed during the review. Child agents MUST NOT run a checkout or create a worktree.
 
 ## Waiting and recovery
 

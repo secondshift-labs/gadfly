@@ -25,6 +25,8 @@ The checklists are the `checklists` slot. List it per [slots.md](slots.md), and 
 
 In addition to the stack matches above, ALWAYS load [footguns.md](footguns.md) — the cross-stack list of recurring class-bugs accumulated by the post-review retro. It applies to every stack. It is a *reference*, not a checklist: it sits beside this file in `<root>/core/references/`, not in the `checklists` slot listed above, and a run that looked for it there and gave up has lost the one list that applies to every review.
 
+Where the invoking skill passes paths in place of content, read only each checklist's frontmatter, and pass the absolute path of each kept checklist and of `footguns.md`. The reviewer reads them in full.
+
 ## When a repo rule and a checklist line disagree
 
 The checklists are general defaults. A rule the repo wrote down, and that this review loaded per [repo-standards.md](repo-standards.md), wins over a checklist line that contradicts it. Pass both to the reviewer. Coverage names each conflict that was applied, in one line per conflict: `Standards override: <checklist> "<gist of the line>" → <repo path>`. A rule that the review did not load cannot override a checklist line.
