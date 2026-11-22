@@ -25,4 +25,4 @@ gadfly skills get gadfly-pr-feedback
 Only this file can give them. Bind each one before you act on the guide.
 
 - **The arguments.** The guide writes `ARGUMENTS` after a dollar sign. In Claude Code they are between these brackets, and can be empty: [$ARGUMENTS]. Elsewhere they are the text that followed this skill's name.
-- **The skill's folder.** It is the folder of this SKILL.md, which in Claude Code is `${CLAUDE_SKILL_DIR}`. The guide also writes it as `CLAUDE_SKILL_DIR` in braces after a dollar sign.
+- **The skill's folder.** It is the folder of this SKILL.md, which in Claude Code is `${CLAUDE_SKILL_DIR}`. A path in the guide that starts with `references/` or `scripts/` is in it.

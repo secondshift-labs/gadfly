@@ -131,7 +131,7 @@ Only after the fix commit is pushed, so replies can reference its SHA. A thread 
 
   The comment MUST open with the marker `<!-- pr-feedback:answers -->` on its own first line. It is what makes the comment findable on a re-run, and what lets a review skill posting under the same login (for example `gadfly-review-pr`, where installed) tell this artifact from an accident.
 
-**Keep the replies short.** A reply is read by the person whose comment it answers, and it needs to carry what changed and why — not a restatement of their comment, not an apology, not a paragraph of reasoning that repeats the diff. One or two sentences plus the SHA, written to [review-prose.md](${CLAUDE_SKILL_DIR}/references/review-prose.md).
+**Keep the replies short.** A reply is read by the person whose comment it answers, and it needs to carry what changed and why — not a restatement of their comment, not an apology, not a paragraph of reasoning that repeats the diff. One or two sentences plus the SHA, written to [review-prose.md](references/review-prose.md).
 
 **A mutation that reported failure may still have landed.** Neither the thread reply nor the answer comment is idempotent: retrying one that actually succeeded posts the same text twice under a reviewer's nose. Before re-issuing anything after an error or an interruption, re-read the channel it belongs to — Step 2's thread query for a reply, its issue-comments call for the marked answer comment — and check whether it is already there. Resolving twice is harmless; posting twice is not.
 

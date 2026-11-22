@@ -132,7 +132,7 @@ A setting is a value in a file, or an environment variable. `gadfly settings` pr
 |---|---|---|
 | `GADFLY_OVERLAY` | every skill | none: the review uses the core alone |
 | `GADFLY_CLONE_ROOT` | `gadfly-review-pr`, and batch as a colon-separated list | `~/projects` for the PR skill, none for batch |
-| `PR_QUEUE_BIN` | batch's `sweep` | none: `sweep` stops and asks for it |
+| `PR_QUEUE_BIN` | batch's `sweep`. It names the queue script, `skills/gadfly-pr-queue/scripts/pr-queue` in the plugin's folder. | none: `sweep` stops and asks for it |
 
 ### The settings file
 

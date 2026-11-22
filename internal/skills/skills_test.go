@@ -110,12 +110,12 @@ func TestGetReturnsOneGuideAndNamesTheOthersForANameItDoesNotHave(t *testing.T) 
 	if err != nil || g.Name != "gadfly-pr-queue" || !strings.Contains(g.Body, "gadfly queue") {
 		t.Fatalf("Get(gadfly-pr-queue) = %q, %v", g.Name, err)
 	}
-	_, err = Get("pr-queues")
+	_, err = Get("gadfly-pr-queues")
 	var unknown *Unknown
-	if !errors.As(err, &unknown) || unknown.Name != "pr-queues" || len(unknown.Names) < 7 {
+	if !errors.As(err, &unknown) || unknown.Name != "gadfly-pr-queues" || len(unknown.Names) < 7 {
 		t.Fatalf("Get of a name that no guide has: %v", err)
 	}
-	if err.Error() != "gadfly has no guide named 'pr-queues'" {
+	if err.Error() != "gadfly has no guide named 'gadfly-pr-queues'" {
 		t.Errorf("the error is %q", err)
 	}
 }
@@ -187,6 +187,9 @@ func TestEachStubSendsItsReaderToItsGuideAndBindsWhatTheGuideNames(t *testing.T)
 				t.Errorf("%s: the stub does not name the line of a whole guide that starts with %q", name, prefix)
 			}
 		}
+		if !strings.Contains(body, "If either line is missing, or the harness says that it left part of the output out, you do not have the whole guide. Read the rest before you act") {
+			t.Errorf("%s: the stub does not tell the agent to read the rest of a guide that was cut short", name)
+		}
 		// A machine where the command fails gets one of two answers, and the stub says which. Either way it
 		// covers a failure for any reason, and not only a gadfly that is missing.
 		alone := strings.Contains(body, "read `guide.md` beside this SKILL.md instead")
@@ -228,6 +231,36 @@ func TestEachStubSendsItsReaderToItsGuideAndBindsWhatTheGuideNames(t *testing.T)
 		}
 		if strings.Contains(body, "## Step") {
 			t.Errorf("%s: the stub holds a step of the skill", name)
+		}
+	}
+}
+
+// A harness fills its values into a SKILL.md and into nothing else. In a guide's prose such a name is a word that
+// the stub binds. In a command it would be a shell variable that no shell has, and the command would run with
+// nothing in its place.
+func TestNoCommandInAGuideHoldsAValueThatOnlyAHarnessFillsIn(t *testing.T) {
+	guides, err := All()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, g := range guides {
+		fenced := false
+		for n, line := range strings.Split(g.Body, "\n") {
+			if strings.HasPrefix(strings.TrimSpace(line), "```") {
+				fenced = !fenced
+				continue
+			}
+			if !fenced {
+				continue
+			}
+			for _, name := range []string{"$ARGUMENTS", "${CLAUDE_SKILL_DIR}", "${CLAUDE_PLUGIN_ROOT}"} {
+				if strings.Contains(line, name) {
+					t.Errorf("%s: line %d of the guide's text holds %s in a command: %s", g.Name, n+1, name, strings.TrimSpace(line))
+				}
+			}
+		}
+		if fenced {
+			t.Errorf("%s: a fenced block of the guide never closes", g.Name)
 		}
 	}
 }
