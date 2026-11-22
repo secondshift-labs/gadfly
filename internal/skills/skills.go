@@ -103,19 +103,42 @@ func load(fsys fs.FS) ([]Guide, error) {
 // scripts/skill_stubs.py copies them into the skill's SKILL.md. The summary is for `gadfly skills list` alone.
 var frontKeys = []string{"name", "summary", "description", "argument-hint", "allowed-tools"}
 
-var frontKey = regexp.MustCompile(`^([a-z][a-z-]*):(.*)$`)
+// The form of a guide's frontmatter. scripts/skill_stubs.py reads the same files with the same rules, and
+// testdata/guides.json holds the cases that both are tested with. Neither uses a YAML library, so each value is
+// held to a form that every YAML reader takes one way.
+var (
+	frontKey = regexp.MustCompile(`^([a-z][a-z-]*):(.*)$`)
+	nameForm = regexp.MustCompile(`^[a-z][a-z0-9-]*$`)
+	quoted   = regexp.MustCompile(`^"(?:[^"\\]|\\.)*"$`)
+	toolItem = regexp.MustCompile(`^  - (\S(?:.*\S)?)$`)
+	// blockMarks are the marks that start a text which runs over the lines under its key.
+	blockMarks = []string{">-", ">", "|", "|-"}
+)
+
+// yamlStart holds each character that makes YAML read the start of a plain text as something else.
+const yamlStart = "[]{}\"'&*!%@`|>#?,:-"
+
+// plain reports whether every YAML reader takes the text as one plain value.
+func plain(text string) bool {
+	return !strings.ContainsRune(yamlStart, rune(text[0])) && !strings.Contains(text, ": ") &&
+		!strings.Contains(text, " #") && !strings.HasSuffix(text, ":")
+}
 
 // parse reads one guide file: a frontmatter, and then the guide. This package uses the name and the summary. It
 // holds the rest of the frontmatter to its form, so that this reader and the script that writes the stubs refuse
 // the same files. The name must be the file's, so that the name which a stub asks for is the name of the guide.
 func parse(name, text string) (Guide, error) {
+	if strings.Contains(text, "\r") {
+		return Guide{}, fmt.Errorf("the file holds a carriage return, and a guide has Unix line ends")
+	}
 	const fence = "---\n"
 	rest, opened := strings.CutPrefix(text, fence)
 	front, body, closed := strings.Cut(rest, "\n"+fence)
 	if !opened || !closed {
 		return Guide{}, fmt.Errorf("the file does not start with a frontmatter between two lines of ---")
 	}
-	// Each key's value, and the lines under it that go on with it: a folded text, or the items of a list.
+	// Each key's value, and after it the lines under the key that go on with it: a text over several lines, or
+	// the items of a list.
 	fields := map[string][]string{}
 	key := ""
 	for _, line := range strings.Split(front, "\n") {
@@ -135,35 +158,76 @@ func parse(name, text string) (Guide, error) {
 		}
 		fields[key] = append(fields[key], line)
 	}
-	// The name and the summary are one line each. The description is a line, or a folded text under its key.
-	for _, one := range []string{"name", "summary"} {
-		if len(fields[one]) > 1 {
-			return Guide{}, fmt.Errorf("the frontmatter's %s is more than one line", one)
+	// one returns the value of a key that is there, has a value, and is one line.
+	one := func(key string) (string, error) {
+		lines := fields[key]
+		if len(lines) == 0 || lines[0] == "" {
+			return "", fmt.Errorf("the frontmatter has no %s", key)
 		}
-	}
-	if len(fields["name"]) == 0 || fields["name"][0] != name {
-		got := ""
-		if len(fields["name"]) == 1 {
-			got = fields["name"][0]
+		if len(lines) != 1 {
+			return "", fmt.Errorf("the frontmatter's %s is more than one line", key)
 		}
-		return Guide{}, fmt.Errorf("the name %q is not the file's name, %q", got, name)
+		return lines[0], nil
 	}
-	if len(fields["summary"]) == 0 || fields["summary"][0] == "" {
-		return Guide{}, fmt.Errorf("the frontmatter has no summary")
+	if got := fields["name"]; len(got) != 1 || got[0] != name || !nameForm.MatchString(name) {
+		return Guide{}, fmt.Errorf("the name %q is not the file's name, %q", strings.Join(got, " "), name)
 	}
-	if d := fields["description"]; len(d) == 0 || (len(d) == 1 && d[0] == "") {
+	summary, err := one("summary")
+	if err != nil {
+		return Guide{}, err
+	}
+	// The description is a line, or a text that runs over the lines under its key.
+	description := fields["description"]
+	switch {
+	case len(description) == 0 || description[0] == "":
 		return Guide{}, fmt.Errorf("the frontmatter has no description")
+	case slices.Contains(blockMarks, description[0]):
+		if len(description) < 2 {
+			return Guide{}, fmt.Errorf("the description has no text under it")
+		}
+	case len(description) > 1:
+		return Guide{}, fmt.Errorf("a description that starts on its key's line goes on to the next")
 	}
+	if _, given := fields["argument-hint"]; given {
+		hint, err := one("argument-hint")
+		if err != nil {
+			return Guide{}, err
+		}
+		if !quoted.MatchString(hint) {
+			return Guide{}, fmt.Errorf("the argument-hint is not one text in double quotes")
+		}
+	}
+	if tools, given := fields["allowed-tools"]; given {
+		if tools[0] != "" || len(tools) < 2 {
+			return Guide{}, fmt.Errorf("allowed-tools is a list, with each item on a line of its own under the key")
+		}
+		for _, line := range tools[1:] {
+			if item := toolItem.FindStringSubmatch(line); item == nil || !plain(item[1]) {
+				return Guide{}, fmt.Errorf("the allowed-tools line %q is not `  - <text>`, with a text that YAML reads as it is written", line)
+			}
+		}
+	}
+
 	body = strings.Trim(body, "\n")
 	if body == "" {
 		return Guide{}, fmt.Errorf("the guide is empty")
 	}
+	// The stub's title is the guide's first heading of the first level. A line of a command that starts with a
+	// hash is no heading.
+	titled, fenced := false, false
 	for _, line := range strings.Split(body, "\n") {
-		for _, prefix := range []string{StartPrefix, EndPrefix} {
-			if strings.HasPrefix(line, prefix) {
-				return Guide{}, fmt.Errorf("a line of the guide starts with %q, which is how a printed guide starts or ends", prefix)
-			}
+		if strings.HasPrefix(line, StartPrefix) || strings.HasPrefix(line, EndPrefix) {
+			return Guide{}, fmt.Errorf("the line %q starts as the first or the last line of a printed guide does", line)
+		}
+		switch {
+		case strings.HasPrefix(strings.TrimLeft(line, " \t"), "```"):
+			fenced = !fenced
+		case !fenced && strings.HasPrefix(line, "# ") && strings.TrimSpace(line[2:]) != "":
+			titled = true
 		}
 	}
-	return Guide{Name: name, Summary: fields["summary"][0], Body: body + "\n"}, nil
+	if !titled {
+		return Guide{}, fmt.Errorf("the guide has no heading of the first level, outside a fenced block")
+	}
+	return Guide{Name: name, Summary: summary, Body: body + "\n"}, nil
 }

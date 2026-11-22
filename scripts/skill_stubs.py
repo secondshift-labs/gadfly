@@ -25,40 +25,102 @@ KEYS = ("name", "summary", "description", "argument-hint", "allowed-tools")
 # A path of the skill's own folder, as a guide writes it: in a link or in a code span.
 OWN_PATH = re.compile(r"\]\((references|scripts)/|`(references|scripts)/")
 
+# The form of a guide's frontmatter. internal/skills/skills.go reads the same files with the same rules, and
+# internal/skills/testdata/guides.json holds the cases that both are tested with. Neither uses a YAML library,
+# so each value is held to a form that every YAML reader takes one way.
+NAME = re.compile(r"\A[a-z][a-z0-9-]*\Z")
+QUOTED = re.compile(r'\A"(?:[^"\\]|\\.)*"\Z')
+ITEM = re.compile(r"\A  - (\S(?:.*\S)?)\Z")
+# The marks that start a text which runs over the lines under its key.
+BLOCK_MARKS = (">-", ">", "|", "|-")
+# A character that makes YAML read the start of a plain text as something else.
+YAML_START = "[]{}\"'&*!%@`|>#?,:-"
+# How the first and the last line of a printed guide start. No line of a guide may start so.
+PRINTED = ("<!-- start of the guide", "<!-- end of the guide")
+
 
 class Refused(Exception):
     """A guide or the stub's text that the script cannot read. Its message names the file."""
 
 
+def plain(text):
+    """Report whether every YAML reader takes the text as one plain value."""
+    return not (text[0] in YAML_START or ": " in text or " #" in text or text.endswith(":"))
+
+
 def parse_guide(text, path):
-    """Return the guide's frontmatter, as each key's own lines, and its body."""
-    if not text.startswith("---\n") or "\n---\n" not in text[4:]:
-        raise Refused(f"{path}: the file does not start with a frontmatter between two lines of ---")
-    end = text.index("\n---\n", 4)
+    """Return the guide's frontmatter, as each key's own lines, its body, and its title."""
+    def refuse(why):
+        raise Refused(f"{path}: {why}")
+
+    if "\r" in text:
+        refuse("the file holds a carriage return, and a guide has Unix line ends")
+    rest = text[4:]
+    if not text.startswith("---\n") or "\n---\n" not in rest:
+        refuse("the file does not start with a frontmatter between two lines of ---")
+    front, body = rest.split("\n---\n", 1)
     fields, key = {}, None
-    for line in text[4:end].split("\n"):
+    for line in front.split("\n"):
         top = KEY.match(line)
         if top:
             key = top.group(1)
             if key not in KEYS:
-                raise Refused(f"{path}: the frontmatter key {key} is not one of {', '.join(KEYS)}")
+                refuse(f"the frontmatter key {key} is not one of {', '.join(KEYS)}")
             if key in fields:
-                raise Refused(f"{path}: the frontmatter has {key} twice")
+                refuse(f"the frontmatter has {key} twice")
             fields[key] = [line]
         elif line.startswith(" ") and key:
             fields[key].append(line)
         else:
-            raise Refused(f"{path}: the frontmatter line {line!r} starts no key and continues none")
-    for needed in ("name", "summary", "description"):
-        if needed not in fields:
-            raise Refused(f"{path}: the frontmatter has no {needed}")
-    name = fields["name"][0].split(":", 1)[1].strip()
-    if len(fields["name"]) != 1 or name != Path(path).stem:
-        raise Refused(f"{path}: the name {name!r} is not the file's name, {Path(path).stem!r}")
-    grants = fields.get("allowed-tools", ["allowed-tools:"])
-    if grants[0] != "allowed-tools:" or any(not g.startswith("  - ") for g in grants[1:]):
-        raise Refused(f"{path}: allowed-tools is a list, with each item on a line that starts with '  - '")
-    return fields, text[end + 5:]
+            refuse(f"the frontmatter line {line!r} starts no key and continues none")
+
+    def value(key):
+        return fields[key][0].split(":", 1)[1].strip()
+
+    def one(key):
+        if key not in fields or not value(key):
+            refuse(f"the frontmatter has no {key}")
+        if len(fields[key]) != 1:
+            refuse(f"the frontmatter's {key} is more than one line")
+        return value(key)
+
+    stem = Path(path).stem
+    if "name" not in fields or len(fields["name"]) != 1 or value("name") != stem or not NAME.match(stem):
+        refuse(f"the name {value('name') if 'name' in fields else ''!r} is not the file's name, {stem!r}")
+    one("summary")
+    # The description is a line, or a text that runs over the lines under its key.
+    if "description" not in fields or not value("description"):
+        refuse("the frontmatter has no description")
+    if value("description") in BLOCK_MARKS:
+        if len(fields["description"]) < 2:
+            refuse("the description has no text under it")
+    elif len(fields["description"]) > 1:
+        refuse("a description that starts on its key's line goes on to the next")
+    if "argument-hint" in fields and not QUOTED.match(one("argument-hint")):
+        refuse("the argument-hint is not one text in double quotes")
+    if "allowed-tools" in fields:
+        items = fields["allowed-tools"][1:]
+        if value("allowed-tools") or not items:
+            refuse("allowed-tools is a list, with each item on a line of its own under the key")
+        for line in items:
+            item = ITEM.match(line)
+            if not item or not plain(item.group(1)):
+                refuse(f"the allowed-tools line {line!r} is not `  - <text>`, with a text that YAML reads as it is written")
+
+    text_of_guide = body.strip("\n")
+    if not text_of_guide:
+        refuse("the guide is empty")
+    title, fenced = None, False
+    for line in text_of_guide.split("\n"):
+        if line.startswith(PRINTED):
+            refuse(f"the line {line!r} starts as the first or the last line of a printed guide does")
+        if line.lstrip().startswith("```"):
+            fenced = not fenced
+        elif not fenced and title is None and line.startswith("# ") and line[2:].strip():
+            title = line[2:].strip()
+    if title is None:
+        refuse("the guide has no heading of the first level, outside a fenced block")
+    return fields, body, title
 
 
 def blocks(template, path):
@@ -82,11 +144,8 @@ def blocks(template, path):
     return {name: "\n".join(lines).strip("\n") for name, lines in found.items()}
 
 
-def render(name, fields, body, parts, version):
+def render(name, fields, body, title, parts, version):
     """Return the text of the skill's SKILL.md."""
-    heading = re.search(r"^# (.+)$", body, re.M)
-    if not heading:
-        raise Refused(f"{GUIDES}/{name}.md: the guide has no heading that starts with '# '")
     front = [f"name: {name}", f"version: {version} {MARKER}", *fields["description"], *fields.get("argument-hint", []),
              "allowed-tools:", f"  - Bash(gadfly skills get {name})", *fields.get("allowed-tools", [])[1:]]
     # A stub binds each value that its guide names, and no other.
@@ -95,7 +154,7 @@ def render(name, fields, body, parts, version):
         ("root", "<root>" in body),
         ("folder", bool(OWN_PATH.search(body))),
     ) if named]
-    text = parts["load"].replace("{title}", heading.group(1)).replace("{name}", name)
+    text = parts["load"].replace("{title}", title).replace("{name}", name)
     if values:
         text += "\n\n" + parts["values"] + "\n\n" + "\n".join(values)
     return "---\n" + "\n".join(front) + "\n---\n\n" + text + "\n"
@@ -112,8 +171,9 @@ def stubs(root):
     out = {}
     for guide in guides:
         rel = f"{GUIDES}/{guide.name}"
-        fields, body = parse_guide(guide.read_text(encoding="utf-8"), rel)
-        out[f"skills/{guide.stem}/SKILL.md"] = render(guide.stem, fields, body, parts, version)
+        # Bytes, so that a carriage return reaches the check and is not read as a plain line end.
+        fields, body, title = parse_guide(guide.read_bytes().decode("utf-8"), rel)
+        out[f"skills/{guide.stem}/SKILL.md"] = render(guide.stem, fields, body, title, parts, version)
     return out
 
 

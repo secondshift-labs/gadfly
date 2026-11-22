@@ -92,7 +92,7 @@ gadfly settings edit
 
 The Settings section of [Install](install.md#settings) lists each key, its type, its variable and its default, and says where the file is.
 
-A key takes effect in the release whose command first reads it. `gadfly update` reads the keys under `update`, and `gadfly queue` reads `orgs` and `queue.exclude`. The other skills still read the variables, so keep each variable that you use for them.
+A key takes effect in the release whose command first reads it. `gadfly update` reads the keys under `update`, and `gadfly queue` reads `orgs` and `queue.exclude`. The batch skill's sweep reads its queue from `gadfly queue`, so it follows those two keys too. For the rest, the other skills still read the variables, so keep each variable that you use for them.
 
 `gadfly settings` prints one line for each key: the key, its value and its source. The source is `variable`, `file` or `built-in`. A key with no value prints `-`. The first lines, on a machine that sets `GADFLY_CLONE_ROOT` and whose file holds two keys:
 
@@ -292,6 +292,6 @@ Both commands read the binary alone. They read no file and no setting, and they 
 
 A guide still names files of the plugin: the flow steps and checklists under `core/`, and the references of its own skill. Those are read from the plugin's folder. Keep the plugin and the binary at one version, which `gadfly update` does. `gadfly doctor` reports a plugin at another version.
 
-Every skill needs the binary. When `gadfly` is not on `PATH`, a stub tells the agent to stop and to print the command that installs it. When the command fails for any other reason, the agent stops and prints the command's error. A stub tells the agent not to work from a copy of the guide in a file, because the guide is what the binary prints.
+Every skill needs the binary. When `gadfly` is not on `PATH`, a stub tells the agent to stop and to print the command that installs it. When the command fails for any other reason, the agent stops and prints the command's error. A stub tells the agent not to work from a copy of the guide in the plugin's folders, because the guide is what the binary prints.
 
 `skills` exits `0` when it printed, and `2` for wrong arguments, which includes a name that no guide has.
