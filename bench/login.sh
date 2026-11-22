@@ -1,10 +1,12 @@
 #!/usr/bin/env bash
 # Log in one bench config folder from inside the agent image, and install the plugin by command.
 #
-#   bench/login.sh baseline|candidate|judge
+#   bench/login.sh [--plugin-only] baseline|candidate|judge
 #
 # The login runs in a container that sees only that folder, so the credentials land where each
-# bench container reads them.
+# bench container reads them. --plugin-only skips the login and needs no TTY. It registers the
+# plugin only when the folder's record names another folder, and prints the arm's plugin folder.
+# bench/run.sh runs it before each plugin arm.
 #
 # Environment: BENCH_IMAGE (default gadfly-bench:<commit>), and BASELINE_CONFIG_DIR,
 # CANDIDATE_CONFIG_DIR, JUDGE_CONFIG_DIR, BENCH_BASELINE_ID and BENCH_CANDIDATE_REV as for
@@ -17,12 +19,19 @@ STATE_ROOT="${XDG_STATE_HOME:-${HOME}/.local/state}/gadfly-bench"
 DOCKER="${GADFLY_BENCH_DOCKER:-docker}"
 IMAGE="${BENCH_IMAGE:-gadfly-bench:$(git -C "${GADFLY_DIR}" rev-parse --short=12 HEAD)}"
 
-ROLE="${1:-}"
+PLUGIN_ONLY=""
+ROLE=""
+for arg in "$@"; do
+    case "${arg}" in
+        --plugin-only) PLUGIN_ONLY=1 ;;
+        *) [[ -z "${ROLE}" ]] && ROLE="${arg}" || ROLE="-" ;;
+    esac
+done
 case "${ROLE}" in
     baseline) CONFIG_DIR="${BASELINE_CONFIG_DIR:-${STATE_ROOT}/baseline}" ;;
     candidate) CONFIG_DIR="${CANDIDATE_CONFIG_DIR:-${STATE_ROOT}/candidate}" ;;
     judge) CONFIG_DIR="${JUDGE_CONFIG_DIR:-${STATE_ROOT}/judge}" ;;
-    *) echo "usage: bench/login.sh baseline|candidate|judge" >&2; exit 2 ;;
+    *) echo "usage: bench/login.sh [--plugin-only] baseline|candidate|judge" >&2; exit 2 ;;
 esac
 # Docker Desktop maps bind-mount ownership. A Linux host does not, so its user MUST share the image's uid.
 if [[ "$(uname -s)" == "Linux" && "$(id -u)" != "1000" ]]; then
@@ -85,11 +94,51 @@ in_image() {
         -e "CLAUDE_CONFIG_DIR=${CONFIG_DIR}" -w "${CONFIG_DIR}" "${IMAGE}" "$@"
 }
 
+# record_names_root: whether the folder's plugin record names PLUGIN_ROOT. A session loads gadfly
+# from the folder that plugins/known_marketplaces.json names, and rewrites that record from
+# settings.json only during its own startup. So the first session after a settings change can load
+# the old rev while its init event names the new one.
+record_names_root() {
+    python3 - "${CONFIG_DIR}/plugins" "${PLUGIN_ROOT}" <<'PYEOF'
+import json, os, sys
+plugins, root = sys.argv[1], os.path.realpath(sys.argv[2])
+def read(name):
+    try:
+        return json.load(open(os.path.join(plugins, name)))
+    except (OSError, ValueError):
+        return {}
+entry = read("known_marketplaces.json").get("gadfly") or {}
+source = entry.get("source") or {}
+named = [source.get("path"), entry.get("installLocation")]
+installed = "gadfly@gadfly" in (read("installed_plugins.json").get("plugins") or {})
+ok = (source.get("source") == "directory" and installed
+      and all(p and os.path.realpath(p) == root for p in named))
+if not ok:
+    print(f"marketplace gadfly names {named[0] or 'no folder'}, installed: {installed}")
+sys.exit(0 if ok else 1)
+PYEOF
+}
+
+install_plugin() {
+    echo "Installing the gadfly plugin from ${PLUGIN_ROOT}" >&2
+    in_image claude plugin marketplace add "${PLUGIN_ROOT}" >&2
+    in_image claude plugin install gadfly@gadfly >&2
+    local found
+    if ! found="$(record_names_root)"; then
+        echo "login.sh: after the install, ${CONFIG_DIR}/plugins/known_marketplaces.json still does not name ${PLUGIN_ROOT} (${found})." >&2
+        echo "  A review in this folder could load another rev. Inspect the record, then run: bench/login.sh --plugin-only ${ROLE}" >&2
+        exit 1
+    fi
+}
+
+if [[ -n "${PLUGIN_ONLY}" ]]; then
+    [[ -z "${PLUGIN_ROOT}" ]] && exit 0
+    record_names_root >/dev/null || install_plugin
+    echo "${PLUGIN_ROOT}"
+    exit 0
+fi
+
 echo "Logging in ${ROLE} (${CONFIG_DIR}) in ${IMAGE}. Use the Claude subscription account." >&2
 in_image -it claude auth login --claudeai
-if [[ -n "${PLUGIN_ROOT}" ]]; then
-    echo "Installing the gadfly plugin from ${PLUGIN_ROOT}" >&2
-    in_image claude plugin marketplace add "${PLUGIN_ROOT}"
-    in_image claude plugin install gadfly@gadfly
-fi
+[[ -n "${PLUGIN_ROOT}" ]] && install_plugin
 echo "login.sh: ${ROLE} is ready in ${CONFIG_DIR}" >&2

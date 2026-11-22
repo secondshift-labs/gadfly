@@ -100,7 +100,7 @@ def find(runs_dir, since, until, skill, plugin_root=None):
     root_rx = root_pattern(plugin_root) if plugin_root else None
     hits = []
     for record, events in window_runs(runs_dir, since, until):
-        # Two revs can carry one plugin version, so a copy installed at login could hold the other rev.
+        # A folder registered for another rev loads that rev on its first run after a rev change.
         if plugin_root and (plugin_path(events) or "").rstrip("/") != plugin_root.rstrip("/"):
             continue
         loaded = skill in skill_calls(events)
