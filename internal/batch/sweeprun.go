@@ -109,7 +109,7 @@ func (r *run) sweepLocked(o options, state *sweepState) error {
 	if err != nil {
 		return err
 	}
-	retired, lasting, err := r.retireClosedReviews(worktrees, loupe, woken, o)
+	retired, lasting, err := r.retireClosedReviews(worktrees, loupe, woken, tabCloses, o)
 	if err != nil {
 		return err
 	}
@@ -1201,7 +1201,14 @@ var sweepReviewRef = regexp.MustCompile(`^refs/review-batch/pr(\d+)$`)
 //
 // lasting holds the reviews that were kept for a reason that only a person can clear, which the sweep's
 // state records for the hourly check.
-func (r *run) retireClosedReviews(worktrees []orcaWorktree, loupe sweepLoupe, woken sweepWoken, o options) (out housekeeping, lasting []sweepKept, err error) {
+//
+// closed is what the step before this one did, which closed the tabs of the finished reviews.
+func (r *run) retireClosedReviews(worktrees []orcaWorktree, loupe sweepLoupe, woken sweepWoken, closed housekeeping, o options) (out housekeeping, lasting []sweepKept, err error) {
+	// A tab that this sweep closed leaves a process that is on its way out.
+	closedHere := map[string]bool{}
+	for _, tab := range closed.Done {
+		closedHere[tab.What] = true
+	}
 	nowMs := r.e.nowMs()
 	lsof := r.cwdListing()
 	states := map[string]sweepPR{}
@@ -1290,11 +1297,18 @@ func (r *run) retireClosedReviews(worktrees []orcaWorktree, loupe sweepLoupe, wo
 			}
 			reason = retireKeepReason(check)
 			// A lock and uncommitted work are the tree's own, and no hour clears either: a person has to.
-			// A check that could not run, and a process that works inside the tree, can both be gone by the
-			// next hour: an lsof that ran out of time, a lock file of git, an agent whose tab this sweep
-			// just closed. Neither is recorded, so that the hourly check counts the review again.
-			inside = check.Facts.Error == "" && (check.Facts.Locked || check.Facts.Dirty) &&
-				(reason == "locked" || reason == "uncommitted changes")
+			// So it is with a process that works inside the tree: mostly it is the review's own agent,
+			// whose tab stays open while loupe has no round of the pull request, until a person closes it.
+			// Two things can be gone by the next hour, and neither is recorded, so that the hourly check
+			// counts the review again: a check that could not run, such as an lsof that ran out of time,
+			// and the process of a tab that this very sweep closed.
+			switch {
+			case check.Facts.Error != "":
+			case reason == "locked" && check.Facts.Locked, reason == "uncommitted changes" && check.Facts.Dirty:
+				inside = true
+			case check.Facts.InUse != "" && strings.HasPrefix(reason, "a process has its cwd inside it"):
+				inside = !closedHere[ref+" review tab ("+basename(item.tree.Path)+")"]
+			}
 		}
 		if reason != "" {
 			out.Kept = append(out.Kept, houseItem{What: what, Reason: reason})
