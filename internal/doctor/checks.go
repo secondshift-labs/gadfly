@@ -316,17 +316,9 @@ func probeOrgs(_ context.Context, env Env) (Result, error) {
 		return Result{Outcome: Gap, Error: "the setting orgs has no value, so the queue has no organization to search",
 			Fix: "gadfly settings set orgs <org>..."}, nil
 	}
-	list := strings.Join(orgs, ", ")
-	if _, variable := s.Variable("orgs"); variable || env.Target == Queue {
-		return Result{Outcome: OK, Detail: list}, nil
-	}
-	const sweep = "a sweep reads only the variable GITHUB_ORGS, which is not set"
-	if env.Target == Bot {
-		return Result{Outcome: Gap, Error: "the organizations (" + list + ") come from the settings file, and " + sweep,
-			Fix: "export GITHUB_ORGS='" + strings.Join(orgs, " ") + "' where the bot runs"}, nil
-	}
-	// For the batch skill, and for a run of every row, it is a fact to know and no gap: the queue skill works.
-	return Result{Outcome: Note, Detail: list + "; " + sweep}, nil
+	// The queue skill and the sweep both read the queue from gadfly queue, which takes the list from the
+	// variable or from the settings file. So a list from either is a list for every reader.
+	return Result{Outcome: OK, Detail: strings.Join(orgs, ", ")}, nil
 }
 
 // probeSweepLock looks at the folder that holds the sweep's lock, which a sweep and an update each take. A

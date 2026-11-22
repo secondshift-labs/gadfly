@@ -515,7 +515,8 @@ func TestTheOrgsRow(t *testing.T) {
 	if out, _, _ = doctor(t, none, Local, orgs); out != "" {
 		t.Errorf("--for a skill that reads no queue: %q", out)
 	}
-	// A list from the settings file is a list for the queue skill, whose command reads the setting.
+	// A list from the settings file is a list for every reader: the queue skill and the sweep both read the
+	// queue from gadfly queue, which reads the setting.
 	filed := env()
 	filed.Settings = settings.Env{Home: t.TempDir()}
 	path := settings.FilePath(filed.Settings)
@@ -525,23 +526,8 @@ func TestTheOrgsRow(t *testing.T) {
 	if err := os.WriteFile(path, []byte(`{"orgs": ["acme", "acme-internal"]}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if out, gaps, err = doctor(t, filed, Queue, orgs); err != nil || gaps != 0 || out != "ok    orgs  the queue has organizations to search (acme, acme-internal)\n" {
-		t.Errorf("from the file, for the queue skill: out %q, gaps %d, err %v", out, gaps, err)
-	}
-	// It is none for a sweep, which still starts the queue's script, and that script reads the variable
-	// alone. So the bot has a gap, with the variable to set, and the fix does not send it back to the file.
-	out, gaps, err = doctor(t, filed, Bot, orgs)
-	want := "gap   orgs  the queue has organizations to search\n" +
-		"error: the organizations (acme, acme-internal) come from the settings file, and a sweep reads only the variable GITHUB_ORGS, which is not set\n" +
-		"fix: export GITHUB_ORGS='acme acme-internal' where the bot runs\n"
-	if err != nil || gaps != 1 || out != want {
-		t.Errorf("from the file, for the bot: out %q, gaps %d, err %v", out, gaps, err)
-	}
-	// For the batch skill and for a run of every row it is a note.
-	for _, target := range []string{Batch, ""} {
-		out, gaps, err = doctor(t, filed, target, orgs)
-		want = "note  orgs  the queue has organizations to search (acme, acme-internal; a sweep reads only the variable GITHUB_ORGS, which is not set)\n"
-		if err != nil || gaps != 0 || out != want {
+	for _, target := range []string{Bot, Batch, Queue, ""} {
+		if out, gaps, err = doctor(t, filed, target, orgs); err != nil || gaps != 0 || out != "ok    orgs  the queue has organizations to search (acme, acme-internal)\n" {
 			t.Errorf("from the file, --for %q: out %q, gaps %d, err %v", target, out, gaps, err)
 		}
 	}

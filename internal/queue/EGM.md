@@ -6,7 +6,7 @@ This package answers two questions from GitHub and fixed rules: which pull reque
 
 It is the Go version of the queue skill's script, `skills/gadfly-pr-queue/scripts/pr-queue`, and of that script's two modules. [search.go](./search.go) holds the searches and the detail calls. [classify.go](./classify.go) is `classify.js`, and [report.go](./report.go) is `report.js`. [queue.go](./queue.go) holds the verbs. `internal/cli/queue.go` is the command.
 
-The script stays in the queue skill's folder for now, because the batch skill's sweep still starts it. `testdata` holds what the script printed for a fixed queue, and a test requires the same bytes from this package.
+The script stays in the queue skill's folder until the batch scripts become Go. Nothing starts it: the batch skill's sweep reads the queue from `gadfly queue requested --format json`. `testdata` holds what the script printed for a fixed queue, and a test requires the same bytes from this package.
 
 ## Interface
 

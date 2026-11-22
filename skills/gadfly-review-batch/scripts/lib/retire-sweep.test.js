@@ -1,7 +1,7 @@
 'use strict';
 
 // Runs `review-batch sweep` with an empty queue against a real temporary git
-// repository and fake `orca`, `gh`, `loupe` and `pr-queue` on PATH, so the tab
+// repository and fake `orca`, `gh`, `loupe` and `gadfly` on PATH, so the tab
 // and retire housekeeping is tested through the git and Orca calls it makes.
 
 const test = require('node:test');
@@ -105,13 +105,19 @@ if (fs.existsSync(${JSON.stringify(join(root, 'loupe-fails'))})) { process.stdou
 if (args[0] === 'list') process.stdout.write(JSON.stringify({ runs }));
 else { process.stderr.write('unexpected loupe ' + args.join(' ')); process.exit(1); }
 `);
-  const queue = fakeBin(bin, 'pr-queue', `process.stdout.write(JSON.stringify({ reviews: [] }));`);
-  return { root, bin, repo, ws, queue };
+  // The queue is gadfly's. It is empty unless a test writes `queue.json`, and it fails when `queue-fails` exists.
+  fakeBin(bin, 'gadfly', `
+if (args.join(' ') !== 'queue requested --format json') { process.stderr.write('unexpected gadfly ' + args.join(' ')); process.exit(2); }
+if (fs.existsSync(${JSON.stringify(join(root, 'queue-fails'))})) { process.stderr.write('pr-queue: no organizations are set\\n'); process.exit(1); }
+const queue = ${JSON.stringify(join(root, 'queue.json'))};
+process.stdout.write(fs.existsSync(queue) ? fs.readFileSync(queue, 'utf8') : JSON.stringify({ reviews: [] }));
+`);
+  return { root, bin, repo, ws };
 }
 
 function sweep(s, ...flags) {
-  const env = { ...process.env, PATH: `${s.bin}:${process.env.PATH}`, XDG_STATE_HOME: join(s.root, 'state'), PR_QUEUE_BIN: s.queue };
-  for (const k of ['GIT_DIR', 'GIT_INDEX_FILE', 'GIT_WORK_TREE', 'GIT_PREFIX']) delete env[k];
+  const env = { ...process.env, PATH: `${s.bin}:${process.env.PATH}`, XDG_STATE_HOME: join(s.root, 'state') };
+  for (const k of ['GIT_DIR', 'GIT_INDEX_FILE', 'GIT_WORK_TREE', 'GIT_PREFIX', 'PR_QUEUE_BIN']) delete env[k];
   const r = spawnSync(process.execPath, [SCRIPT, 'sweep', ...flags], { encoding: 'utf8', env });
   const orcaLog = existsSync(join(s.root, 'orca.log')) ? readFileSync(join(s.root, 'orca.log'), 'utf8') : '';
   return { ...r, orcaLog };
@@ -198,8 +204,8 @@ test('a failing loupe keeps the review, even when it prints an empty run list', 
 test('a sweep without loupe on PATH keeps the review', () => {
   const s = scenario({ 7: { state: 'MERGED', runs: ['published'] } });
   require('node:fs').unlinkSync(join(s.bin, 'loupe'));
-  const env = { ...process.env, PATH: `${s.bin}:${require('node:path').dirname(process.execPath)}:/usr/bin:/bin`, XDG_STATE_HOME: join(s.root, 'state'), PR_QUEUE_BIN: s.queue };
-  for (const k of ['GIT_DIR', 'GIT_INDEX_FILE', 'GIT_WORK_TREE', 'GIT_PREFIX']) delete env[k];
+  const env = { ...process.env, PATH: `${s.bin}:${require('node:path').dirname(process.execPath)}:/usr/bin:/bin`, XDG_STATE_HOME: join(s.root, 'state') };
+  for (const k of ['GIT_DIR', 'GIT_INDEX_FILE', 'GIT_WORK_TREE', 'GIT_PREFIX', 'PR_QUEUE_BIN']) delete env[k];
   const r = spawnSync(process.execPath, [SCRIPT, 'sweep'], { encoding: 'utf8', env });
   assert.strictEqual(r.status, 0, r.stderr);
   assert.match(r.stdout, /kept acme\/widget#7 worktree .* — loupe is not on PATH/);
@@ -243,4 +249,37 @@ test('a leftover ref is kept while loupe fails or its PR has an unpublished roun
   r = sweep(s);
   assert.ok(refExists(s, 'refs/review-batch/pr11'));
   assert.match(r.stdout, /kept ref refs\/review-batch\/pr11 .* — loupe list failed/);
+});
+
+// The sweep reads the queue from the gadfly binary. It once started the program
+// that PR_QUEUE_BIN named, which was a path into the plugin's folder.
+
+test('a sweep does not start the program that PR_QUEUE_BIN names', () => {
+  const s = scenario({});
+  const ran = join(s.root, 'old-queue-ran');
+  const old = fakeBin(s.bin, 'pr-queue', `fs.writeFileSync(${JSON.stringify(ran)}, 'ran'); process.stdout.write(JSON.stringify({ reviews: [] }));`);
+  const env = { ...process.env, PATH: `${s.bin}:${process.env.PATH}`, XDG_STATE_HOME: join(s.root, 'state'), PR_QUEUE_BIN: old };
+  for (const k of ['GIT_DIR', 'GIT_INDEX_FILE', 'GIT_WORK_TREE', 'GIT_PREFIX']) delete env[k];
+  const r = spawnSync(process.execPath, [SCRIPT, 'sweep'], { encoding: 'utf8', env });
+  assert.strictEqual(r.status, 0, r.stderr);
+  assert.ok(!existsSync(ran), 'the program that PR_QUEUE_BIN names was started');
+});
+
+test('a sweep stops with gadfly\'s own line when the queue fails', () => {
+  const s = scenario({});
+  writeFileSync(join(s.root, 'queue-fails'), '');
+  const r = sweep(s);
+  assert.notStrictEqual(r.status, 0);
+  assert.match(r.stderr, /gadfly queue failed: pr-queue: no organizations are set/);
+  assert.strictEqual(r.stdout, '');
+});
+
+test('a sweep with no gadfly on PATH stops with the command that installs it', () => {
+  const s = scenario({});
+  require('node:fs').unlinkSync(join(s.bin, 'gadfly'));
+  const env = { ...process.env, PATH: `${s.bin}:${require('node:path').dirname(process.execPath)}:/usr/bin:/bin`, XDG_STATE_HOME: join(s.root, 'state') };
+  for (const k of ['GIT_DIR', 'GIT_INDEX_FILE', 'GIT_WORK_TREE', 'GIT_PREFIX', 'PR_QUEUE_BIN']) delete env[k];
+  const r = spawnSync(process.execPath, [SCRIPT, 'sweep'], { encoding: 'utf8', env });
+  assert.notStrictEqual(r.status, 0);
+  assert.match(r.stderr, /gadfly is not on PATH, and the sweep reads the queue from it — install it: gh release download --repo github\.com\/secondshift-labs\/gadfly --pattern install\.sh --output - \| sh/);
 });

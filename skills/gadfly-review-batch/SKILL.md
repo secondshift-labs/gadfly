@@ -17,8 +17,9 @@ gadfly skills get gadfly-review-batch
 ```
 
 - The output starts with a line that starts with `<!-- start of the guide`, and ends with one that starts with `<!-- end of the guide`. If either line is missing, or the harness says that it left part of the output out, you do not have the whole guide. Read the rest before you act: from the file where the harness kept the whole output, or by printing the guide again in pieces.
-- You MUST NOT work from memory of an earlier run, because the guide changes with the program.
-- If `gadfly` is not on `PATH`, or the command fails for any other reason, read `guide.md` beside this SKILL.md instead. It is the copy that was installed with this file, and it has neither of those two lines. Say in one line, when you report the launch, that you read the copy, and why.
+- You MUST NOT work from memory of an earlier run, or from the `guide.md` beside this SKILL.md, which is the source that the program was built from and can be another version. The guide is what the program prints.
+- If `gadfly` is not on `PATH`, stop, and print the command that installs it: `gh release download --repo github.com/secondshift-labs/gadfly --pattern install.sh --output - | sh`.
+- If the command fails for any other reason, stop, and print its error. A `gadfly` that does not know `skills get` is too old: say that `gadfly update` brings a version that does.
 
 ## The values that the guide names
 

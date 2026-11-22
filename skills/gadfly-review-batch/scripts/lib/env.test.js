@@ -5,7 +5,7 @@ const assert = require('node:assert');
 const { mkdtempSync, mkdirSync, writeFileSync } = require('node:fs');
 const { join } = require('node:path');
 const { tmpdir } = require('node:os');
-const { cloneRoots, prQueueBin, abbrevOverrides } = require('./env.js');
+const { cloneRoots, queueCommand, abbrevOverrides } = require('./env.js');
 
 // A repoRootFrom that always returns null, so cwd is used directly.
 const noCwd = () => null;
@@ -45,15 +45,8 @@ test('the parent of the git root and the root itself are added when repoRootFrom
   assert.ok(!roots.includes('/cwd'), 'raw cwd is not added when a git root is found');
 });
 
-test('prQueueBin returns PR_QUEUE_BIN when set', () => {
-  assert.equal(prQueueBin({ PR_QUEUE_BIN: '/usr/local/bin/pr-queue' }), '/usr/local/bin/pr-queue');
-});
-
-test('prQueueBin throws with the expected message when PR_QUEUE_BIN is unset', () => {
-  assert.throws(
-    () => prQueueBin({}),
-    (e) => e instanceof Error && e.message === 'pr-queue not found: set PR_QUEUE_BIN to the pr-queue script',
-  );
+test('the queue is read with gadfly, as JSON, for the reviews that were asked of the viewer', () => {
+  assert.deepStrictEqual(queueCommand(), { cmd: 'gadfly', args: ['queue', 'requested', '--format', 'json'] });
 });
 
 function overlayWith(text) {

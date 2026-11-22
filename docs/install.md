@@ -32,7 +32,7 @@
 
 Each skill checks its own prerequisites at its first step, and stops with the missing tool's name.
 
-Each skill loads its guide from the `gadfly` binary: the skill's file in a harness is a stub that tells the agent to run `gadfly skills get <name>`. `gadfly-pr-queue` also calls the binary for the queue, and stops with the command that installs it when it is not on `PATH`. The other skills do not need the binary yet. With none, each one reads the copy of its guide that came with the plugin, and says that gadfly was not found.
+Each skill loads its guide from the `gadfly` binary: the skill's file in a harness is a stub that tells the agent to run `gadfly skills get <name>`. So every skill needs the binary. With no `gadfly` on `PATH`, a skill stops and prints the command that installs it. A harness's marketplace installs the plugin alone, so install the binary too, as the next section says. `gadfly-pr-queue` also runs on `gadfly queue`, and the batch skill's sweep reads the queue from it.
 
 ## The `gadfly` binary
 
@@ -132,7 +132,6 @@ A setting is a value in a file, or an environment variable. `gadfly settings` pr
 |---|---|---|
 | `GADFLY_OVERLAY` | every skill | none: the review uses the core alone |
 | `GADFLY_CLONE_ROOT` | `gadfly-review-pr`, and batch as a colon-separated list | `~/projects` for the PR skill, none for batch |
-| `PR_QUEUE_BIN` | batch's `sweep`. It names the queue script, `skills/gadfly-pr-queue/scripts/pr-queue` in the plugin's folder. | none: `sweep` stops and asks for it |
 
 ### The settings file
 

@@ -51,7 +51,7 @@ const { closeStep, closeArgs } = require('./lib/closer.js');
 const { prOfReviewName, loupeState, tabKeepReason, retireKeepReason, branchKeepReason } = require('./lib/retire.js');
 const { DEFAULT_REVIEW_CMD, LOUPE_REVIEW_CMDS } = require('./lib/commands.js');
 const { prTrust, trustArgs } = require('./lib/trust.js');
-const { cloneRoots, prQueueBin, abbrevOverrides } = require('./lib/env.js');
+const { cloneRoots, queueCommand, INSTALL_GADFLY, abbrevOverrides } = require('./lib/env.js');
 
 const DEFAULT_MAX = 4;
 // How long a pane may sit without ever reporting `working` before we call the
@@ -642,23 +642,23 @@ function githubReviews(repo, number) {
 function sweep(opts) {
   takeSweepLock();
   const state = readSweepState();
-  let bin;
-  try { bin = prQueueBin(process.env); } catch (e) { die(e.message); }
+  const queue = queueCommand();
   let out;
   try {
-    out = run(bin, ['reviews'], { stdio: ['ignore', 'pipe', 'pipe'] });
+    out = run(queue.cmd, queue.args, { stdio: ['ignore', 'pipe', 'pipe'] });
   } catch (e) {
-    die(`pr-queue reviews failed: ${(e.stderr || e.message).toString().trim()}`);
+    if (e.code === 'ENOENT') die(`gadfly is not on PATH, and the sweep reads the queue from it — install it: ${INSTALL_GADFLY}`);
+    die(`gadfly queue failed: ${(e.stderr || e.message).toString().trim()}`);
   }
   let reviews;
   try {
     reviews = JSON.parse(out).reviews;
   } catch (e) {
-    die(`pr-queue reviews returned unparseable JSON: ${e.message}`);
+    die(`gadfly queue returned unparseable JSON: ${e.message}`);
   }
-  if (!Array.isArray(reviews)) die('pr-queue reviews printed no `reviews` array');
+  if (!Array.isArray(reviews)) die('gadfly queue printed no `reviews` array');
   const bad = reviews.find((r) => !r.repo || !Number.isInteger(r.number));
-  if (bad) die(`pr-queue reviews has an entry with no repo or number: ${JSON.stringify(bad).slice(0, 200)}`);
+  if (bad) die(`gadfly queue has an entry with no repo or number: ${JSON.stringify(bad).slice(0, 200)}`);
 
   const ps = orcaOrDie(['worktree', 'ps', '--limit', '10000']);
   if (ps.truncated) die(`orca worktree ps truncated at ${ps.worktrees?.length} of ${ps.totalCount} — raise its --limit here`);
@@ -1668,7 +1668,7 @@ switch (verb) {
     process.stdout.write(`${plan(positional, opts)}\n`);
     break;
   case 'sweep':
-    if (positional.length) die('sweep takes no PR references — it reads them from pr-queue');
+    if (positional.length) die('sweep takes no PR references — it reads them from gadfly queue');
     sweep(opts);
     break;
   case 'launch':

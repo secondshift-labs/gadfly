@@ -161,8 +161,6 @@ func TestAGuideFileThatIsNotWellFormedIsRefused(t *testing.T) {
 // that tie each stub to its guide.
 func TestEachStubSendsItsReaderToItsGuideAndBindsWhatTheGuideNames(t *testing.T) {
 	relative := regexp.MustCompile("\\]\\((references|scripts)/|`(references|scripts)/")
-	// The commands that do a skill's whole work. A review calls gadfly for its guide alone, and works without it.
-	needsBinary := regexp.MustCompile(`gadfly (queue|batch|sweep)\b`)
 	for name, stub := range stubs(t) {
 		guide, err := Get(name)
 		if err != nil {
@@ -190,19 +188,23 @@ func TestEachStubSendsItsReaderToItsGuideAndBindsWhatTheGuideNames(t *testing.T)
 		if !strings.Contains(body, "If either line is missing, or the harness says that it left part of the output out, you do not have the whole guide. Read the rest before you act") {
 			t.Errorf("%s: the stub does not tell the agent to read the rest of a guide that was cut short", name)
 		}
-		// A machine where the command fails gets one of two answers, and the stub says which. Either way it
-		// covers a failure for any reason, and not only a gadfly that is missing.
-		alone := strings.Contains(body, "read `guide.md` beside this SKILL.md instead")
-		stops := strings.Contains(body, "stop, and print the command that installs it")
-		if alone == stops {
-			t.Errorf("%s: the stub must say one thing for a machine with no gadfly: read the copy beside it, or stop", name)
+		// Every skill needs the binary, so a stub has one answer for a machine where the command fails: stop.
+		// It says how to install gadfly when there is none, and gives the command's error for any other failure.
+		for _, rule := range []string{
+			"- If `gadfly` is not on `PATH`, stop, and print the command that installs it: `gh release download --repo github.com/secondshift-labs/gadfly --pattern install.sh --output - | sh`.",
+			"- If the command fails for any other reason, stop, and print its error.",
+		} {
+			if !strings.Contains(body, rule) {
+				t.Errorf("%s: the stub does not hold the rule %q", name, rule)
+			}
 		}
-		if !strings.Contains(body, "the command fails for any other reason") {
-			t.Errorf("%s: the stub has no answer for a command that fails for another reason than a missing gadfly", name)
+		// The file beside the stub is the guide's source, and can be another version than the binary's. No stub
+		// sends the agent to it, and each one says not to work from it.
+		if !strings.Contains(body, "You MUST NOT work from memory of an earlier run, or from the `guide.md` beside this SKILL.md") {
+			t.Errorf("%s: the stub does not tell the agent to leave the guide.md beside it alone", name)
 		}
-		// A skill whose every step is a command of the binary cannot work from the copy.
-		if needsBinary.MatchString(guide.Body) && !stops {
-			t.Errorf("%s: its guide runs on gadfly's own commands, so the stub must stop on a machine that has none", name)
+		if strings.Contains(body, "read `guide.md`") || strings.Contains(body, "guide.md beside this SKILL.md instead") {
+			t.Errorf("%s: the stub sends the agent to the guide.md beside it", name)
 		}
 		// What the harness fills in is filled in only in the stub. The guide is printed by a program, which
 		// cannot know these values, so each one that the guide names is bound in the stub.
@@ -226,7 +228,7 @@ func TestEachStubSendsItsReaderToItsGuideAndBindsWhatTheGuideNames(t *testing.T)
 			t.Errorf("%s: the guide names the plugin root as a variable, which nothing fills in for a guide", name)
 		}
 		// The stub holds no step of the skill: it is short, and the skill's words are in the guide.
-		if words := len(strings.Fields(body)); words > 340 {
+		if words := len(strings.Fields(body)); words > 360 {
 			t.Errorf("%s: the stub is %d words, and a stub holds no more than how to load the guide", name, words)
 		}
 		if strings.Contains(body, "## Step") {
