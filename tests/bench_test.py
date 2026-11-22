@@ -1060,12 +1060,7 @@ class TestArmSelection(unittest.TestCase):
         self.assertIn("BENCH_BASELINE_ID=gadfly-baseline-new", self.result.stderr)
 
     def fake_docker(self):
-        docker = Path(tempfile.mkdtemp()) / "docker"
-        self.addCleanup(__import__("shutil").rmtree, docker.parent)
-        docker.write_text('#!/bin/sh\n[ "$1 $2" = "image inspect" ] && [ "$5" = gadfly-bench:test ] '
-                          '&& echo sha256:feed && exit 0\nexit 1\n')
-        docker.chmod(0o755)
-        return str(docker)
+        return str(REPO / "tests" / "fake_docker.py")
 
     def test_an_image_runs_every_call_in_containers_and_is_recorded(self):
         _, calls = self._run(BENCH_ARMS="candidate", BENCH_IMAGE="gadfly-bench:test",
