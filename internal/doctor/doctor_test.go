@@ -121,6 +121,7 @@ ok    orca-schema     Orca has the commands and flags that gadfly uses
 skip  plugin-version  the gadfly plugin in each harness is at this binary's version (this build is not a release)
 ok    settings        the settings can be read and every key is known (no file)
 ok    orgs            the queue has organizations to search (acme)
+note  clone-roots     each folder of local clones is there (none set, so a batch looks among Orca's repositories and under the folder that it starts in)
 ok    sweep-lock      the folder of the sweep's lock can be written
 `
 	if out != want {
@@ -183,7 +184,7 @@ func TestForKeepsOnlyOneSkillsRows(t *testing.T) {
 		Local: {"python3", "jq", "plugin-version", "settings"},
 		PR:    {"python3", "jq", "gh", "gh-login", "loupe", "plugin-version", "settings"},
 		Repo:  {"python3", "jq", "plugin-version", "settings"},
-		Batch: {"jq", "bash", "gh", "gh-login", "loupe", "node", "zsh", "lsof", "mise", "claude", "orca", "orca-runtime", "orca-schema", "plugin-version", "settings", "orgs", "sweep-lock"},
+		Batch: {"jq", "bash", "gh", "gh-login", "loupe", "node", "zsh", "lsof", "mise", "claude", "orca", "orca-runtime", "orca-schema", "plugin-version", "settings", "orgs", "clone-roots", "sweep-lock"},
 		// The queue is Go, so its skill needs no jq, bash or node.
 		Queue:       {"gh", "gh-login", "plugin-version", "settings", "orgs"},
 		Feedback:    {"gh", "gh-login", "plugin-version", "settings"},
@@ -639,5 +640,48 @@ func TestTheSweepLockRow(t *testing.T) {
 	want := "error: the folder " + dir + " cannot be written, so a sweep and an update cannot take their lock in " + dir + "\nfix: make " + dir + " a folder that you can write\n"
 	if err != nil || gaps != 1 || !strings.HasSuffix(out, want) {
 		t.Errorf("out %q, gaps %d, err %v", out, gaps, err)
+	}
+}
+
+func TestTheCloneRootsRow(t *testing.T) {
+	row := []Check{Checks[slices.IndexFunc(Checks, func(c Check) bool { return c.ID == "clone-roots" })]}
+	// Only the batch skill looks for a clone, so only it has the row.
+	if out, _, _ := doctor(t, env(), Queue, row); out != "" {
+		t.Errorf("--for the queue skill has the row:\n%s", out)
+	}
+	there := t.TempDir()
+	with := func(value string) Env {
+		e := env()
+		e.Settings = settings.Env{Home: there, Lookup: func(name string) (string, bool) {
+			if name == "GADFLY_CLONE_ROOT" {
+				return value, true
+			}
+			return "", false
+		}}
+		return e
+	}
+	for name, c := range map[string]struct {
+		value string
+		want  string
+		gaps  int
+	}{
+		"each folder is there": {there + ":" + there, "ok    clone-roots  each folder of local clones is there (" + there + ", " + there + ")\n", 0},
+		// A leading ~ is the home folder, and a relative entry is taken from where a batch starts.
+		"the home folder and a relative one": {"~:code", "ok    clone-roots  each folder of local clones is there (~, code)\n", 0},
+		"one folder is not there": {there + ":" + filepath.Join(there, "gone"),
+			"gap   clone-roots  each folder of local clones is there\nerror: the clone folder " + filepath.Join(there, "gone") + ", which the setting cloneRoots names, is not there\nfix: gadfly settings set cloneRoots <folder>...\n", 1},
+	} {
+		out, gaps, err := doctor(t, with(c.value), Batch, row)
+		if err != nil || gaps != c.gaps || out != c.want {
+			t.Errorf("%s: out %q, gaps %d, err %v; want %q", name, out, gaps, err, c.want)
+		}
+	}
+	// A file where a folder is named is not a folder of clones.
+	file := filepath.Join(there, "a-file")
+	if err := os.WriteFile(file, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if out, gaps, _ := doctor(t, with(file), Batch, row); gaps != 1 || !strings.Contains(out, "the clone folder "+file) {
+		t.Errorf("a file: out %q, gaps %d", out, gaps)
 	}
 }
