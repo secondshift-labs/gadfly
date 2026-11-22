@@ -1099,3 +1099,45 @@ func TestAReviewThatWasKeptForACheckThatCouldNotRunIsNotOnRecord(t *testing.T) {
 		t.Errorf("the check after that sweep: status %d, stderr %q, want 0", status, errOut)
 	}
 }
+
+func TestAProcessInAMergedReviewsTreeIsOnRecordUnlessThisSweepClosedItsTab(t *testing.T) {
+	// holder makes lsof name a process whose working folder is the review's worktree.
+	holder := func(s *sweepScene) string {
+		tree := filepath.Join(s.ws, "review-wi-7")
+		if err := os.Remove(filepath.Join(s.Stand.Path(), "lsof")); err != nil {
+			t.Fatal(err)
+		}
+		s.Stand.Add("lsof", standin.Answer{Stdout: "p41\nfcwd\nn" + tree + "\n"})
+		return tree
+	}
+
+	// loupe has no round of the pull request, so the agent's tab stays open until a person closes it, and
+	// the agent's process stays in the tree. No hour clears that. The review is on record, and the hourly
+	// check leaves it alone for the day: it would start an agent every hour otherwise.
+	s := sweepScenario(t, map[int]sweepCase{7: {state: "MERGED"}})
+	tree := holder(s)
+	s.sweep()
+	sweepMatch(t, "stdout", s.Out.String(), `- kept acme/widget#7 review tab \(review-wi-7\) — no loupe round for this PR`)
+	sweepMatch(t, "stdout", s.Out.String(), `- kept acme/widget#7 worktree .*review-wi-7 — a process has its cwd inside it \(pid 41\)`)
+	want := []sweepKept{{Ref: "acme/widget#7", Worktree: tree, Reason: "a process has its cwd inside it (pid 41)", Day: sweepDay(s.Now)}}
+	if got := sweepStateOf(t, s.box).kept; !reflect.DeepEqual(got, want) {
+		t.Errorf("the kept reviews of the state = %+v, want %+v", got, want)
+	}
+	if status, _, errOut := checkRun(s.box); status != 1 || errOut != "" {
+		t.Errorf("the check after that sweep: status %d, stderr %q, want 1", status, errOut)
+	}
+
+	// Every round is published, so this sweep closes the agent's tab, and the process is on its way out. The
+	// review is kept for this hour and not recorded: the next sweep retires it, so the check counts it.
+	s = sweepScenario(t, map[int]sweepCase{7: {state: "MERGED", runs: []string{"published"}}})
+	holder(s)
+	s.sweep()
+	sweepMatch(t, "stdout", s.Out.String(), `- closed acme/widget#7 review tab \(review-wi-7\)`)
+	sweepMatch(t, "stdout", s.Out.String(), `- kept acme/widget#7 worktree .*review-wi-7 — a process has its cwd inside it \(pid 41\)`)
+	if got := sweepStateOf(t, s.box).kept; len(got) != 0 {
+		t.Errorf("the kept reviews of the state = %+v, want none", got)
+	}
+	if status, _, errOut := checkRun(s.box); status != 0 || errOut != "" {
+		t.Errorf("the check after that sweep: status %d, stderr %q, want 0", status, errOut)
+	}
+}
