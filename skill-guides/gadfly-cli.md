@@ -325,12 +325,12 @@ The tidying comes first, and each part is in the report only when it did somethi
 - It removes the worktree, the branch and the fetched ref of a review whose pull request is merged or closed, unless that would lose work: an unpublished round, uncommitted changes, a commit that is on no other ref, or a process that still works there.
 - It removes the leftover worktrees of the reviews' subagents, each only when it is clean and idle.
 
-One sweep runs at a time. A second one stops while the first holds the lock, `sweep.lock` in `${XDG_STATE_HOME:-~/.local/state}/gadfly-review-batch`, and `gadfly update` waits for the same lock. `sweep-state.json` beside it holds the queue of the last sweep, the messages that were sent, what the sweep kept and said today, when it read its queue, and how many reviews it left waiting.
+One sweep runs at a time. A second one stops while the first holds the lock, `sweep.lock` in `${XDG_STATE_HOME:-~/.local/state}/gadfly-review-batch`, and `gadfly update` waits for the same lock. `sweep-state.json` beside it holds the queue of the last sweep, the messages that were sent, what the sweep kept and said today, when it read its queue, and how many reviews it left for a later launch or a later sweep to start.
 
 | Flag | What it changes |
 |---|---|
 | `--dry-run` | The sweep says what it would send, close and remove, and does none of it. It still takes the lock and writes plan files. |
-| `--quiet-repeats` | The report leaves out each lasting line that a sweep already printed on the same day: the unread reviews that hold the sweep back, and a fault that lasts. A new line is printed at once. It is for a sweep that runs every hour. |
+| `--quiet-repeats` | The sweep leaves out each lasting line that a sweep already printed on the same day: the fault that stops the sweep, a warning, a step of the tidying that failed, and an unread review that holds the sweep back. A new line is printed at once. A sweep that stops on a fault which was already printed that day prints nothing, and still exits 1. It is for a sweep that runs every hour. |
 | `--check` | Answers whether a sweep has work, and starts nothing. See below. |
 
 ### The check
@@ -346,7 +346,12 @@ So no fault can make an hour's sweep vanish without a word: the run goes ahead, 
 
 The check takes no lock and writes no file. It asks Orca and loupe first, then looks up the pull requests whose reviews may be due to retire, and reads the queue last, because the queue is the slow part. It looks pull requests up several at a time (`sweep.checkParallel`). It stops at the first work that it finds, and gives up after `sweep.checkSeconds`, 45 by default. It does not look inside a worktree. A review that the sweep kept today for a reason that only a person can clear, such as uncommitted work, does not count as work again on the same day.
 
-`--timing` prints one line for each part with how long it took: the queue, Orca, loupe and the lookups of pull requests. A part that the check never reached says so, because the check stops at the first work that it finds.
+Two more rules keep the check's answer the sweep's own:
+
+- A review that a sweep would plan, and that `gadfly batch launch` would then pass over, is no work. The launch opens no second terminal on a pull request that its plan file already records at the same head and for the same review command. A review whose agent ended before it wrote a loupe round stays in that state until the pull request gets a new commit.
+- An agent that stopped on a session limit is work once, while no sweep has recorded when its limit ends. The sweep that then runs records that time, and from then on the agent is work again only after it.
+
+`--timing` prints one line for each part with how long it took: the queue, Orca, loupe and the lookups of pull requests. A part that the check never reached says so, because the check stops at the first work that it finds. A part that was still running when the check's time ran out says `still ran after <time>, when the check gave up`, and it is the part to look at. With `sweep.checkChangedOnly` on, the question of what changed has a line of its own.
 
 ```
 $ gadfly sweep --check --timing
@@ -356,7 +361,7 @@ timing: loupe 0.05s, 1 call
 timing: lookups 0.92s, 4 pull requests
 ```
 
-Two settings make the check ask less, and both are off unless you turn them on. With `sweep.checkChangedOnly`, the check first asks GitHub whether any pull request in the queue's scope was updated since the last sweep read its queue. When none was, no tidying is due, and that sweep left no review waiting that it could have started, it answers at once, without reading the queue. With `sweep.checkLightQuery`, the check is to read the queue with a smaller query. That query is not built yet, so the setting changes nothing today. Each way trusts a smaller question than the sweep asks, so it can skip an hour that had work, and each falls back to the full check when its answer is not certain.
+Two settings make the check ask less, and both are off unless you turn them on. With `sweep.checkChangedOnly`, the check first asks GitHub whether any pull request in the queue's scope was updated since five minutes before the last sweep read its queue. When none was, no tidying is due, and that sweep left no review for a later launch or a later sweep to start, it answers at once, without reading the queue. With `sweep.checkLightQuery`, the check is to read the queue with a smaller query. That query is not built yet, so the setting changes nothing today. Each way trusts a smaller question than the sweep asks, so it can skip an hour that had work, and each falls back to the full check when its answer is not certain.
 
 ## `gadfly skills`
 

@@ -1057,3 +1057,45 @@ func TestAPullRequestInAStateThatIsNeitherOpenNorClosedKeepsItsReview(t *testing
 		t.Errorf("the kept reviews of the state = %+v, want none", got)
 	}
 }
+
+func TestWithQuietRepeatsTwoFailuresWhoseErrorsEndAlikeAreTwo(t *testing.T) {
+	// git's words for a ref that it could not lock are several lines, and the last is the same for every ref.
+	locked := func(ref string) houseItem {
+		return houseItem{What: "ref " + ref + " in /repos/widget", Error: "error: cannot lock ref '" + ref + "'\nhint: another git process seems to be running"}
+	}
+	first, second := locked("refs/review-batch/pr9"), locked("refs/review-batch/pr10")
+	state := &sweepState{}
+	state.listen(true, "2026-08-28")
+
+	fresh, lines := state.freshHouse(housekeeping{Failed: []houseItem{first}}, renderRetired, false)
+	if len(fresh.Failed) != 1 || len(lines) != 1 || !strings.Contains(lines[0], "pr9") || !strings.HasSuffix(lines[0], "hint: another git process seems to be running") {
+		t.Fatalf("the first sweep keeps %+v and says %q, want the whole item of the first ref", fresh.Failed, lines)
+	}
+	state.note(lines[0])
+	// An hour later a second ref fails in the same words. It is a new failure, and it is printed. The first
+	// one is left out.
+	fresh, lines = state.freshHouse(housekeeping{Failed: []houseItem{first, second}}, renderRetired, false)
+	if !reflect.DeepEqual(fresh.Failed, []houseItem{second}) || len(lines) != 1 || !strings.Contains(lines[0], "pr10") {
+		t.Errorf("the second sweep keeps %+v and says %q, want the second ref alone", fresh.Failed, lines)
+	}
+}
+
+func TestAReviewThatWasKeptForACheckThatCouldNotRunIsNotOnRecord(t *testing.T) {
+	// lsof fails, so the sweep cannot tell whether a process works in the tree, and it keeps the review of a
+	// merged pull request. The next hour can clear that, so the review is not recorded as kept: the hourly
+	// check counts it again, and the sweep that then runs retires it.
+	s := sweepScenario(t, map[int]sweepCase{7: {state: "MERGED", runs: []string{"published"}}})
+	// The scenario keeps the machine's own lsof. A stand-in that fails takes its place.
+	if err := os.Remove(filepath.Join(s.Stand.Path(), "lsof")); err != nil {
+		t.Fatal(err)
+	}
+	s.Stand.Add("lsof", standin.Answer{Status: 2})
+	s.sweep()
+	sweepMatch(t, "stdout", s.Out.String(), `- kept acme/widget#7 worktree .*review-wi-7 — could not check it: lsof failed: lsof exited with status 2`)
+	if got := sweepStateOf(t, s.box).kept; len(got) != 0 {
+		t.Errorf("the kept reviews of the state = %+v, want none", got)
+	}
+	if status, _, errOut := checkRun(s.box); status != 0 || errOut != "" {
+		t.Errorf("the check after that sweep: status %d, stderr %q, want 0", status, errOut)
+	}
+}

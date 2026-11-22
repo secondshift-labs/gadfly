@@ -58,7 +58,7 @@ The sweep also does its own housekeeping and reports it in five sections, each p
 
 `--dry-run` prints what it would nudge and remove, and sends, removes and saves nothing. It still writes plan files, which spend nothing.
 
-`--quiet-repeats` leaves out of the report each lasting line that a sweep already printed on the same day: the unread reviews that hold the sweep back, and a fault that lasts. A new line is printed at once. Pass it through when the ask carries it, as an hourly automation's does, and leave it out otherwise.
+`--quiet-repeats` leaves out each lasting line that a sweep already printed on the same day: the fault that stops the sweep, a warning, a `FAILED` line of the housekeeping, and an unread review that holds the sweep back. A new line is printed at once. Pass it through when the ask carries it, as an hourly automation's does, and leave it out otherwise.
 
 What the main report contains decides the rest:
 
