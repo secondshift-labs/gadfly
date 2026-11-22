@@ -1,0 +1,9 @@
+{"ok":true,"result":{"repos":[
+{"id":"r1","path":"@ROOT@/widget"},
+{"id":"r2","path":"@ROOT@/tools"},
+{"id":"r3","path":"@ROOT@/gone"},
+{"id":"r4"},
+{"id":"r5","path":"@ROOT@/gadget"},
+{"id":"r6","path":"@ROOT@/duo-a"},
+{"id":"r7","path":"@ROOT@/duo-b"}
+]}}

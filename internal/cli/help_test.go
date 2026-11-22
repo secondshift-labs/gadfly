@@ -28,8 +28,15 @@ Setup:
   update          Install the latest release of gadfly and its plugin
 
 Pull requests:
-  queue            Show the pull requests that wait on you, and your own that need you
-  queue preflight  Check gh's login and the organizations that the queue searches
+  queue                Show the pull requests that wait on you, and your own that need you
+  queue preflight      Check gh's login and the organizations that the queue searches
+  batch preflight      Check gh, Orca and loupe before a batch
+  batch plan           Work out how the pull requests relate, and write the plan file
+  batch sweep          Tidy up after earlier reviews, and plan what the review queue holds
+  batch launch         Start one agent for each pull request of a wave, each in its own Orca worktree
+  batch wait           Watch a wave until each of its agents has finished, and print one line for each
+  batch close-session  Close the Orca tab that this command runs in, once the session's turn has ended
+  sweep                Tidy up after earlier reviews, and plan what the review queue holds
 
 Skills:
   skills list  List the guides that this gadfly carries
@@ -108,7 +115,7 @@ func everyCommand(cmd *cobra.Command) []*cobra.Command {
 
 func TestEveryCommandsHelpHasTheOneShape(t *testing.T) {
 	commands := everyCommand(newRoot(Deps{}))
-	if len(commands) < 12 {
+	if len(commands) < 20 {
 		t.Fatalf("found %d commands, and gadfly has more", len(commands))
 	}
 	for _, cmd := range commands {

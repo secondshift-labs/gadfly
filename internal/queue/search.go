@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/secondshift-labs/gadfly/internal/ghcli"
 )
@@ -95,16 +96,47 @@ func unique(keys []string) []string {
 // silently finds nothing: `(review-requested:@me OR reviewed-by:@me)` gave no result where the two halves
 // gave 12 and 11. So the two halves run one after the other, and their results are joined.
 func (e Env) reviewKeys(ctx context.Context, sc scope) ([]string, error) {
-	query := reviewFilter + excluded(sc.exclude) + orgQualifiers(sc.orgs) + " -author:@me"
-	requested, err := e.search(ctx, query+" review-requested:@me")
+	requested, err := e.search(ctx, reviewQuery(sc)+reviewHalves[0])
 	if err != nil {
 		return nil, err
 	}
-	reviewed, err := e.search(ctx, query+" reviewed-by:@me")
+	reviewed, err := e.search(ctx, reviewQuery(sc)+reviewHalves[1])
 	if err != nil {
 		return nil, err
 	}
 	return unique(append(requested, reviewed...)), nil
+}
+
+// reviewQuery is what the two searches of the reviews share, and reviewHalves is what each one adds.
+func reviewQuery(sc scope) string {
+	return reviewFilter + excluded(sc.exclude) + orgQualifiers(sc.orgs) + " -author:@me"
+}
+
+var reviewHalves = [2]string{" review-requested:@me", " reviewed-by:@me"}
+
+// ChangedSince reports whether any pull request in the scope of the reviews was updated at or after a time.
+// It runs the two searches of the reviews with `updated:>=<the time>` added, and reads the count of each and
+// no result. It is the first question of the sweep's check when the setting sweep.checkChangedOnly is on:
+// two small calls, where the queue itself takes many seconds.
+//
+// The answer covers the pull requests that the searches reach, and no more. A pull request whose only
+// change is one that GitHub does not count as an update is not seen.
+func ChangedSince(ctx context.Context, e Env, since time.Time) (bool, error) {
+	sc, err := e.ready(ctx)
+	if err != nil {
+		return false, err
+	}
+	updated := " updated:>=" + since.UTC().Format("2006-01-02T15:04:05Z")
+	for _, half := range reviewHalves {
+		n, err := e.gh().SearchCount(ctx, reviewQuery(sc)+half+updated)
+		if err != nil {
+			return false, failure(err)
+		}
+		if n > 0 {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 func (e Env) mineKeys(ctx context.Context, sc scope) ([]string, error) {

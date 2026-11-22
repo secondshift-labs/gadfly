@@ -2,52 +2,96 @@
 
 ## Overview
 
-This package is the Go version of the batch skill's script, `skills/gadfly-review-batch/scripts/review-batch`, and of the twelve modules under that script's `lib/` folder. So far it holds the twelve modules. Each is one file with the module's name, and each function has the JavaScript function's name in Go's letter case.
+This package is `gadfly batch` and `gadfly sweep`: reviews of pull requests as background agents, one Orca worktree and one agent's terminal for each. It is the Go version of the batch skill's two scripts, `review-batch` (Node) and `launch-tab` (zsh), and of the twelve decision modules under `review-batch`'s `lib/` folder. The `gadfly-review-batch` skill drives it, and writes each agent's prompt.
 
-A module takes facts that a caller gathered (pull requests from GitHub, Orca's worktrees and terminals, loupe's runs, the text of `git worktree list --porcelain`, the output of `lsof`, a terminal's screen) and returns a value, a decision, a list of arguments or a text. The modules start no program, write no file and read no clock. A time, the settings and a lookup of the environment arrive as arguments.
+The files are of three kinds.
 
-`skills/gadfly-review-batch/scripts/lib/EGM.md` says what each function answers. This file says where the Go version differs, and what holds the two together.
+- **The twelve decision modules**, each one file with the module's name: [cleanup.go](./cleanup.go), [closer.go](./closer.go), [commands.go](./commands.go), [env.go](./env.go), [overlap.go](./overlap.go), [placement.go](./placement.go), [refs.go](./refs.go), [retire.go](./retire.go), [settle.go](./settle.go), [stall.go](./stall.go), [sweep.go](./sweep.go), [trust.go](./trust.go), with the shapes that they share in [types.go](./types.go). Each function has the JavaScript function's name in Go's letter case. A module takes facts that a caller gathered and returns a value, a decision, a list of arguments or a text. It starts no program, writes no file and reads no clock.
+- **The shared layer**: [batch.go](./batch.go) (the environment, the failure, the settings of a run), [calls.go](./calls.go) (loupe, Orca and git, each with the script's rule for a failure), [options.go](./options.go) (the script's flag parser and the dispatch), [state.go](./state.go) (the plan file and the paths), [clones.go](./clones.go) (the lookup of a local clone).
+- **The verbs**: [preflight.go](./preflight.go), [plan.go](./plan.go), [launch.go](./launch.go) with the launch code in [launchtab.go](./launchtab.go), [wait.go](./wait.go), [closesession.go](./closesession.go), [sweeprun.go](./sweeprun.go) with [sweepstate.go](./sweepstate.go) and [gitx.go](./gitx.go), and [precheck.go](./precheck.go).
+
+The split between `plan` and `launch` is deliberate: `plan` writes facts and launches nothing, so a plan can be read and trimmed before anything spends money.
 
 ## Interface
 
-Nothing is exported yet. The functions are called from inside the package.
-
-- [cleanup.go](./cleanup.go): which leftover subagent worktrees may go. [cleanup.go:parsePorcelain] [cleanup.go:subagentTrees] [cleanup.go:keepReason] [cleanup.go:cwdHolder]
-- [closer.go](./closer.go): when the pane that dispatched a sweep may be closed. [closer.go:closeStep] [closer.go:closeArgs]
-- [commands.go](./commands.go): the review command, and the commands that write loupe runs. [commands.go:defaultReviewCmd] [commands.go:loupeReviewCmds]
-- [env.go](./env.go): the folders of local clones, and the table of labels. [env.go:cloneRoots] [env.go:abbrevOverrides]
-- [overlap.go](./overlap.go): the relations between pull requests, read from GitHub's facts alone. [overlap.go:buildOverlaps] [overlap.go:buildNeighbors] [overlap.go:assignWaves] [overlap.go:lineage] [overlap.go:descendants]
-- [placement.go](./placement.go): names, the worktree that a pull request already has, and whether a review already covers a pull request at its head. [placement.go:tabLabelFor] [placement.go:worktreeNameFor] [placement.go:findReviewWorktree] [placement.go:runCollision] [placement.go:publishedCollision] [placement.go:answerRound] [placement.go:batchId] [placement.go:planPathMismatch] [placement.go:launchedFor]
-- [refs.go](./refs.go): a pull request's reference, and the lookup of a clone. [refs.go:parseRef] [refs.go:originSlug] [refs.go:ownerFromClones] [refs.go:clonesOf] [refs.go:clonesNamed]
-- [retire.go](./retire.go): what a sweep may close or remove once a review is finished. [retire.go:tabKeepReason] [retire.go:retireKeepReason] [retire.go:branchKeepReason]
-- [settle.go](./settle.go): what one poll of a launched pane means. [settle.go:paneOutcome] [settle.go:orcaPane] [settle.go:promptAsk] [settle.go:loupeEvidence] [settle.go:pickupOutcome]
-- [stall.go](./stall.go): whether an idle agent stopped on something that a second run mends. [stall.go:classifyStall] [stall.go:resetInstant] [stall.go:nudgeKey]
-- [sweep.go](./sweep.go): the sweep's sorting of the queue, and the text of its report. [sweep.go:classifySweep] [sweep.go:renderSweep] [sweep.go:leftQueue] [sweep.go:renderNudges] [sweep.go:renderCleanup] [sweep.go:renderTabCloses] [sweep.go:renderRetired]
-- [trust.go](./trust.go): whether a pull request's code may run with nobody watching. [trust.go:prTrust] [trust.go:trustArgs]
-- [types.go](./types.go): the shapes that two or more modules read, each with the JSON key that the script reads. [types.go:orcaWorktree] [types.go:orcaAgent] [types.go:loupeRun] [types.go:planEntry]
+- `Main(ctx, env, args)` runs one verb and returns the exit status. It is the one exported function, with `Env` and `Failure`. `internal/cli/batch.go` calls it. [options.go:Main] [batch.go:Env] [batch.go:Failure]
+- **The verbs.** Any other verb, or none, stops with the line that lists them. [options.go:dispatch] [options.go:verbsLine]
+  - `preflight` checks that `gh` is logged in, that Orca's runtime is reachable, and that loupe is new enough when the review command writes loupe runs. It prints two lines, `ok: ...` and `mode: ...`. [preflight.go:preflight]
+  - `plan <pr>...` writes the plan file and prints its path. It reads `--max`, `--neighbors`, `--force` and `--review-cmd`. [plan.go:plan]
+  - `launch <plan> --wave N --prompt-dir <dir>` starts one agent for each pull request of the wave, records each launch in the plan file, and checks that each agent took its prompt. It reads `--dry-run` and `--no-confirm`. [launch.go:launch] [launch.go:confirmPickup] [launchtab.go:launchTab]
+  - `wait <plan> --wave N` polls until every agent of the wave has settled, and prints one line for each. It reads `--start-grace` and `--deadline`. It writes no file. [wait.go:wait]
+  - `sweep` reads the review queue, nudges stalled agents, closes finished review tabs, retires the reviews of merged or closed pull requests, removes leftover subagent worktrees, plans the queue, and prints a report as markdown. It reads `--max`, `--review-cmd`, `--dry-run` and `--quiet-repeats`, and passes its flags to its plans. [sweeprun.go:sweep] [sweeprun.go:sweepLocked]
+  - `sweep --check` answers whether a sweep has work, and starts nothing. `--timing` prints how long each part took. [precheck.go:precheck]
+  - `close-session` starts a detached worker that closes its own pane once the session's turn has ended, and the whole tab when no other pane shares it. `close-session-worker` is that worker, and no help lists it. [closesession.go:closeSession] [closesession.go:closeSessionWorker]
+- **The flags** are read for every verb before the verb is looked at, by a port of the script's parser. A flag's value is the next word, so `--max=4` is refused. A word that starts with `-` and is no flag stops the verb, and never becomes a pull request's reference. [options.go:parseArgs]
+- **Exit status.** A failure prints `review-batch: <message>` on stderr, and the status is 1. `launch` also ends with 1 when an agent was not confirmed, and `wait` when an agent failed or the deadline passed. The check ends with 1 only for "nothing to do". [options.go:Main] [batch.go:fail] [options.go:errStopped]
+- **Settings.** What a flag does not give comes from the settings: `batch.max`, `batch.reviewCommand`, `batch.loupeCommands`, `batch.ticketProjects`, the time limits under `batch.`, the four keys under `sweep.`, and `cloneRoots`. The variables that the script read still feed them. A value that fails its check stops every verb. [batch.go:loadConfig] [env.go:cloneRoots]
+- **Variables that are no setting.** `ORCA_TERMINAL_HANDLE`, `ORCA_PANE_KEY`, `ORCA_WORKTREE_ID` and `ORCA_TAB_ID` name the pane that `close-session` closes. `REVIEW_BATCH_CLOSE_PROMPT` carries the session's prompt to the worker. `LOUPE_HOME` and `XDG_DATA_HOME` are passed on to the agent's command. `TMPDIR` names the folder of the setup file. `GADFLY_OVERLAY` names the folder of the label table. [closesession.go:closingPane] [launchtab.go:launchTab] [env.go:abbrevOverrides]
+- **The plan file** is `/tmp/review-batch-plan-<id>.json`, where the id is six hex digits of a hash of the sorted references. Its top-level keys are `batch_id`, `plan_path`, `viewer`, `review_cmd`, `loupe`, `ticket_projects`, `neighbor_repos`, `force`, `max_concurrent`, `waves`, `launch`, `skipped`, `open_prs` and `launched`. `skills/gadfly-review-batch/references/plan-contract.md` describes each field for the agent that reads a plan. [plan.go:plan] [plan.go:planEntryObject] [state.go:planDoc] [placement.go:batchId]
+- **The state files** are in `gadfly-review-batch` under `XDG_STATE_HOME`, or under `~/.local/state`. [state.go:stateDir]
+  - `sweep-state.json` holds the script's four keys, `queue`, `nudges`, `held` and `updated_at`, and four more: `kept` (the reviews that the last sweep kept for a reason that only a person can clear), `said` (the lasting lines that a sweep with `--quiet-repeats` printed, with their day), `queue_at` (when the last sweep read its queue) and `waiting` (how many reviews it could have started with no pick and did not). [sweepstate.go:readSweepState] [sweepstate.go:document]
+  - `sweep.lock` holds the holder's pid and start time. `internal/lock` is the lock, and `gadfly update` takes the same one. [sweepstate.go:takeSweepLock]
+  - `close-session.log` receives the worker's lines, each with a time. [state.go:closeLog]
+- **Other programs.** `gh`, `orca` and `loupe` are called through `internal/ghcli`, `internal/orca` and `internal/loupe`. Every Orca command and flag is in the table `Uses` of `internal/orca/schema.go`, and a call that the table lacks is refused. `git`, `lsof` and `mise` are called through the run's runner. [calls.go:orcaCall] [calls.go:git] [gitx.go:cwdListing] [launchtab.go:launchUntrustMise]
+- **The queue** is not a program here. `Env.Queue` returns the JSON that `gadfly queue requested --format json` prints, and `Env.QueueChanged` answers whether anything in its scope changed since a time. The command line fills both from `internal/queue`. [batch.go:Env] [sweeprun.go:sweepQueue]
 
 ## Invariants
 
-- **Each case of a module's `.test.js` file is a test here,** with the same input and the same expected values, under the JavaScript title in this repository's form. The one case left out is `queueCommand`, because the Go sweep reads the queue through a package and starts no program for it. [sweep_test.go] [settle_test.go] [overlap_test.go]
-- **The two constants of `commands.go` are the settings' built-in values.** A test requires that they are equal, so the two cannot drift. [commands_test.go]
-- **The folders of clones come from the setting `cloneRoots`,** and then from the working folder, as in the script: the parent of the repository's root and the root itself, or the working folder where there is no repository. [env.go:cloneRoots]
-- **The table of labels is read from `batch/abbrev.json`** under the folder that `GADFLY_OVERLAY` names, until flavors take its place. [env.go:abbrevOverrides]
-- **A number of milliseconds is a float64,** because the script's numbers are, and a time that cannot be read is NaN there. [settle.go:dateParse]
-- **A list keeps the order that a JavaScript object or `Set` gave it.** The open pull requests of each repository are a list and not a map, because the order of a plan's neighbors follows it. [overlap.go:repoPulls]
+- **The same bytes as the scripts,** but for the differences that the design lists. For fixed answers of stand-in programs, `plan` writes the two recorded plan files and makes the recorded calls in their order, and `sweep` prints the four recorded reports, writes the recorded plans and state, and leaves the recorded worktrees and refs. `testdata/plan` and `testdata/sweep` hold the recordings, each with the script that made it. [compare_plan_test.go] [compare_sweep_test.go]
+- **Each case of the scripts' node tests is a test here,** with the same setup and the same expected values, less the four that tested how the Node sweep started `gadfly queue`.
+- **`plan` launches nothing.** Only `launch` starts agents. [plan.go:plan] [launch.go:launch]
+- **Orca has to answer.** `plan` and `sweep` read Orca with `orcaOrDie`, because an empty answer from a runtime that is down would read as "nothing is running", and a launch would land on a review that is live. A list of worktrees that was cut short, or that cannot be read, stops both. Every call to Orca has a time limit, `batch.orcaSeconds`, and a call that outlives it stops the verb unless the caller is soft. [calls.go:orcaOrDie] [plan.go:planWorktrees] [sweeprun.go:sweepWorktrees]
+- **loupe.** When the review command is one of `batch.loupeCommands`, loupe must be on `PATH` at its minimum version, and every failed read stops the verb. [calls.go:loupeMode] [calls.go:loupeList]
+- **`plan` skips a pull request in this order:** a live agent in its worktree, a finished and unpublished loupe round at its head, a published round at its head, the viewer's review on GitHub at its head, a review worktree that already sits at its head. `--force` lifts the last three. The last two are read only when the review command writes no loupe runs. [plan.go:planSkipReason]
+- **A second plan of the same references reaches the same file and carries `launched` over.** Only a missing file is a first plan. [plan.go:plan] [state.go:existingLaunched]
+- **The plan file is written to a new file with a random name, created exclusively with mode 0600, and renamed onto its path.** The plans are in a folder that every user shares. [state.go:writePlanFile]
+- **`launch` and `wait` refuse a plan whose `plan_path` names another file.** [state.go:loadPlan] [placement.go:planPathMismatch]
+- **`launch` checks the whole wave before it opens anything:** each prompt file is there, and no two pull requests map to one prompt file. It skips a pull request that the plan already records at its head and review command, and writes the plan after every launch. [launch.go:launch] [launch.go:promptName] [state.go:record]
+- **An untrusted pull request runs none of its own code.** A pull request is trusted only when its plan entry says so. For any other, the worktree is made at the base and moved to the head with git hooks off, the path's mise config is marked untrusted before and after the move, the repository's setup does not run, and `claude` starts with `--setting-sources user`. [launchtab.go:launchCreate] [launchtab.go:launchMove] [launchtab.go:launchUntrustMise] [trust.go:prTrust]
+- **No hook runs in a tree that can hold an untrusted pull request's files.** Each git call that writes the index of a review's worktree or of a subagent's tree, checks files out in it or moves it runs with `-c core.hooksPath=/dev/null`: the terminal's marking of the lock files, the unmarking, the restore and the `status` of a worktree that is reused, the sweep's `status` of a tree, and `git worktree remove`, which runs a `status` of its own. [calls.go:gitNoHooks] [launchtab.go:launchReuse] [gitx.go:treeFacts] [gitx.go:gitRemoveTree]
+- **Every value in the terminal's command goes through `shQuote`,** which wraps it in single quotes. That command is the one command line that the package builds as text, because Orca's terminal takes one. Nothing else hands a command line to a shell. [launchtab.go:shQuote]
+- **A setup that fails leaves no agent on a broken tree.** The setup is chained before the agent with `&&`, and prints `review-batch: setup failed (exit N)`, which `pickupOutcome` matches. The two change together. [launchtab.go:launchTab] [settle.go:pickupOutcome]
+- **A reused worktree is one that is on the branch for its name and has no uncommitted work.** A new worktree must be at the fetched head. The head is fetched into `refs/review-batch/pr<N>`, and never into a branch or `FETCH_HEAD`. [launchtab.go:launchReuse] [launchtab.go:launchFetch]
+- **`wait` counts a missing answer from Orca as one miss.** Three in a row fail the pane. With loupe, a pane that stopped or that monitors is done only on loupe's evidence. [wait.go:waitJudge] [settle.go:paneOutcome]
+- **One sweep runs at a time.** A stale lock is taken over only through its `.takeover` folder, and a sweep removes only its own lock. [sweepstate.go:takeSweepLock] [sweepstate.go:releaseSweepLock]
+- **Only a missing state file is a first sweep.** A file that cannot be read stops the sweep, because a state that is read as empty would send every nudge again. [sweepstate.go:readSweepState]
+- **A nudge is one message, once,** to a pane that is idle or interrupted and whose screen reads as a stall. The text is the review command and the pull request's number. A stall on a session limit is held until its reset has passed. The stall check trusts a plan file only when it is a regular file of this user that no one else can write, and a record only when its review command is a bare slash command. [sweeprun.go:nudgeStalled] [sweeprun.go:earlierAgents]
+- **A failure of the housekeeping is reported and does not stop the sweep,** with one exception: the list of Orca's repositories. A removal counts only when the folder is gone afterwards. When loupe cannot be read, every review tab, worktree and leftover ref is kept. [sweeprun.go:cleanupSubagentTrees] [sweeprun.go:closeFinishedTabs] [sweeprun.go:retireClosedReviews] [sweeprun.go:housekeepingLoupeRuns]
+- **`sweep --dry-run` sends, closes and removes nothing, and writes no state.** It still takes the lock, and its plans are still written. [sweeprun.go:sweepLocked]
+- **`--quiet-repeats` leaves out a lasting line that a sweep already printed on the same day:** the line of a fault that stops the sweep, a warning, a `FAILED` line of the housekeeping, and an unread review. A new line is printed at once. A sweep without the flag neither reads nor changes what was said. [sweeprun.go:sweepFault] [sweeprun.go:sweepWarn] [sweepstate.go:repeated]
+- **The check ends with 1 only when it established that there is nothing to do.** A fault of any kind, the end of `sweep.checkSeconds`, a setting that cannot be read and a wrong flag all end with 0. The check takes no lock and writes no file, and it decides with the sweep's own functions. [precheck.go:precheck] [precheck.go:decide] [options.go:Main]
+- **The check does not look inside a worktree.** A review that the sweep kept today for a reason that only a person can clear is not counted again on that day. [precheck.go:retireDue] [sweepstate.go:keptToday]
+- **The check judges a review as the plan does,** and looks a pull request up only where the answer depends on its head. A finished draft that nobody has read stops every launch. [precheck.go:launchDue]
+- **With `sweep.checkChangedOnly`, the check may answer without the queue** only when the last sweep left nothing waiting and nothing in the queue's scope changed since that sweep read its queue. Anything that is not certain runs the full check. [precheck.go:unchanged]
+- **`close-session` refuses when Orca shows no agent in its pane.** The worker reads the pane again right before the close, and leaves the tab open when a read fails, when the session changed, or when its deadline passes. [closesession.go:closeSession] [closesession.go:closePaneNow] [closer.go:closeStep]
 
-## Where the Go version differs from the script
+## Where the Go version differs from the scripts
 
-- A number in a reference that is too large for an int is refused. The script made an inexact number of it. [refs.go:parseRef] [retire.go:prOfReviewName]
-- A zone that Go's `time.LoadLocation` does not know, such as `PST` or `+05:30`, gives an error, and the screen is then held with no time. Node knew a few more names. [stall.go:resetInstant]
-- A time of capture is read in RFC 3339 form or as a bare date. Any other form is NaN. [settle.go:dateParse]
-- An error that carries the runtime's own words carries Go's words.
-- `toLowerCase`, `toUpperCase` and `localeCompare` are Go's for a text that is not ASCII. Repository names, logins and ticket keys are ASCII.
+The design's table lists the differences that a user can see. These are the rest.
+
+- An exception that the script let escape, which printed Node's trace, is one `review-batch:` line here: a plan file that is missing or is no JSON, a state file that holds `null`, a file that cannot be written.
+- A list of Orca's worktrees that cannot be read stops `plan` and `sweep`. The script read it member by member, and took another shape for no worktrees. [plan.go:planWorktrees] [sweeprun.go:sweepWorktrees]
+- A state file whose `nudges` or `held` is no object stops the sweep. [sweepstate.go:readSweepState]
+- A failure of an Orca call in the launch reads `orca <command> failed: <reason>`, where the script had two wordings. [launchtab.go:launchOrca]
+- `git`, `lsof` and the housekeeping's read of loupe each have a time limit. The script had none. [calls.go:gitLimit] [gitx.go:lsofLimit]
+- The folders under a clone root are searched in the order of their names. [clones.go:scanForClone]
+- The worker of `close-session` stops when its prompt variable holds JSON that is neither a text nor null. [closesession.go:closeStartPrompt]
+- A number in a reference that is too large for an int is refused, and a zone that Go does not know gives an error, as [refs.go](./refs.go) and [stall.go](./stall.go) say.
+- The launch keeps one fault of the script on purpose: a close of a new worktree's plain shell that fails stops the launch after the agent has started. The design lists its repair as a later change. [launchtab.go:launchTab]
 
 ## Side Effects
 
-None. The one file that is read is the table of labels, by [env.go:abbrevOverrides], which a caller passes a lookup of the environment to.
+- **GitHub.** Reads only, through `gh`. Nothing here posts, comments, approves or merges.
+- **Agents.** `launch` creates an Orca terminal that runs the repository's setup and then `claude` with the prompt file's text. That starts an agent, which spends quota. [launchtab.go:launchTab]
+- **Orca.** `launch` creates a worktree, sets its name, status, comment and parent, creates a terminal, and closes the plain shell of a new worktree. `sweep` types the review command into a stalled agent's terminal, closes terminals or tabs, and removes worktrees. The worker of `close-session` closes its own pane or tab. [launchtab.go:launchCreate] [sweeprun.go:nudgeStalled] [sweeprun.go:closeFinishedTabs] [sweeprun.go:retireClosedReviews] [closesession.go:closePaneNow]
+- **git.** `launch` fetches into `refs/review-batch/pr<N>` and `refs/remotes/origin/<base>`, moves a review worktree with `reset --hard`, and restores marked lock files. The terminal marks each tracked `mise*.lock` with `skip-worktree`. `sweep` removes worktrees, prunes, deletes branches and deletes `refs/review-batch/pr<N>`. [launchtab.go:launchFetch] [launchtab.go:launchMove] [launchtab.go:launchLocks] [gitx.go:gitRemoveTree] [gitx.go:gitDeleteBranch] [gitx.go:gitDeleteRef]
+- **mise.** `mise trust --untrust` on the worktree of an untrusted pull request. [launchtab.go:launchUntrustMise]
+- **Files written.** The plan file, `sweep-state.json`, `sweep.lock` with its `.takeover` folder, `close-session.log`, and the setup file under `TMPDIR` or `/tmp`. [state.go:writePlanFile] [sweepstate.go:writeSweepState] [launchtab.go:launchSetupFile]
+- **Processes.** Every child runs to its end through the run's runner, but for the worker of `close-session`, which is started detached with its output added to the log. `lsof -a -d cwd -Fn` reads the working folder of every process. [closesession.go:closeSession] [gitx.go:cwdListing]
+- **The clock.** `Env.Now` gives the time and `Env.Sleep` waits, so that a test neither reads the clock nor waits. [batch.go:Env]
 
 ## Verification
 
-- Run: `mise run check` from the repository root, or `go test ./internal/batch/`.
-- `node --test 'skills/gadfly-review-batch/scripts/lib/*.test.js'` runs the JavaScript cases that the Go cases were made from, while the script exists.
+- Run: `mise run check` from the repository root, or `go test ./internal/batch/`. The package's tests take a few minutes: each runs a whole verb against stand-in programs, and real `git` in temporary repositories.
+- `sh internal/batch/testdata/plan/record.sh` and `sh internal/batch/testdata/sweep/record.sh` record the scripts' output again, while the scripts exist. Each `README.md` beside them says what was recorded.
+- Do not run `gadfly batch launch` or `gadfly sweep` against a real machine to verify a change: `launch` starts agents, and `sweep` closes tabs and removes worktrees. `gadfly sweep --dry-run` still takes the lock that an hourly sweep takes.

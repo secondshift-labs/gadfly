@@ -1,0 +1,50 @@
+{
+  "viewer": "octo",
+  "reviews": [
+    {
+      "repo": "acme/widget",
+      "number": 43,
+      "title": "Cache the export for an hour",
+      "url": "https://github.com/acme/widget/pull/43",
+      "author": "octo-other",
+      "bucket": "changed_since_review",
+      "assignment": "direct",
+      "size": {
+        "additions": 64,
+        "deletions": 12,
+        "files": 2
+      },
+      "non_merge_count": 0
+    },
+    {
+      "repo": "acme/widget",
+      "number": 40,
+      "title": "Add the export endpoint",
+      "url": "https://github.com/acme/widget/pull/40",
+      "author": "octo-author",
+      "bucket": "never_reviewed",
+      "assignment": "direct",
+      "size": {
+        "additions": 120,
+        "deletions": 4,
+        "files": 3
+      },
+      "non_merge_count": 0
+    },
+    {
+      "repo": "acme/gizmo",
+      "number": 5,
+      "title": "A pull request of gizmo",
+      "url": "https://github.com/acme/gizmo/pull/5",
+      "author": "octo-author",
+      "bucket": "never_reviewed",
+      "assignment": "direct",
+      "size": {
+        "additions": 5,
+        "deletions": 1,
+        "files": 1
+      },
+      "non_merge_count": 0
+    }
+  ]
+}

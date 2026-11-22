@@ -1,0 +1,164 @@
+{
+  "batch_id": "6fd2e2",
+  "plan_path": "<plans>/review-batch-plan-6fd2e2.json",
+  "viewer": "octo",
+  "review_cmd": "/gadfly:gadfly-review-pr",
+  "loupe": "0.31.0",
+  "ticket_projects": [],
+  "neighbor_repos": [
+    "acme/gizmo",
+    "acme/sprocket",
+    "acme/duo",
+    "acme/gadget"
+  ],
+  "force": false,
+  "max_concurrent": 2,
+  "waves": 1,
+  "launch": [
+    {
+      "ref": "acme/widget#40",
+      "repo": "acme/widget",
+      "repoRoot": "<root>/widget",
+      "repoId": "r1",
+      "number": 40,
+      "url": "https://github.com/acme/widget/pull/40",
+      "title": "Add the export endpoint",
+      "author": "octo-author",
+      "trusted": true,
+      "trustReason": null,
+      "headRefName": "feat/export",
+      "baseRefName": "main",
+      "headSha": "4040404040404040404040404040404040404040",
+      "additions": 120,
+      "deletions": 4,
+      "changedFiles": 3,
+      "worktreeName": "review-wid-40",
+      "worktree": null,
+      "tabLabel": "wid#40",
+      "lineage": [
+        {
+          "number": 40,
+          "head": "feat/export",
+          "base": "main"
+        }
+      ],
+      "descendants": [],
+      "liveTab": null,
+      "openRun": null,
+      "publishedRun": null,
+      "answerRun": null,
+      "tickets": [],
+      "wave": 1,
+      "overlaps": [],
+      "neighbors": []
+    },
+    {
+      "ref": "acme/widget#41",
+      "repo": "acme/widget",
+      "repoRoot": "<root>/widget",
+      "repoId": "r1",
+      "number": 41,
+      "url": "https://github.com/acme/widget/pull/41",
+      "title": "Fix the header of the import",
+      "author": "octo-other",
+      "trusted": true,
+      "trustReason": null,
+      "headRefName": "fix/import-header",
+      "baseRefName": "main",
+      "headSha": "4141414141414141414141414141414141414141",
+      "additions": 18,
+      "deletions": 7,
+      "changedFiles": 1,
+      "worktreeName": "review-wid-41",
+      "worktree": null,
+      "tabLabel": "wid#41",
+      "lineage": [
+        {
+          "number": 41,
+          "head": "fix/import-header",
+          "base": "main"
+        }
+      ],
+      "descendants": [],
+      "liveTab": null,
+      "openRun": null,
+      "publishedRun": null,
+      "answerRun": null,
+      "tickets": [],
+      "wave": 1,
+      "overlaps": [],
+      "neighbors": []
+    }
+  ],
+  "skipped": [],
+  "open_prs": {
+    "acme/widget": [
+      {
+        "author": "octo-other",
+        "baseRefName": "main",
+        "headRefName": "feat/export-cache",
+        "isCrossRepository": false,
+        "isDraft": false,
+        "number": 43,
+        "title": "Cache the export for an hour",
+        "headIsDefault": false
+      },
+      {
+        "author": "octo-author",
+        "baseRefName": "main",
+        "headRefName": "chore/linter",
+        "isCrossRepository": false,
+        "isDraft": false,
+        "number": 42,
+        "title": "Bump the linter",
+        "headIsDefault": false
+      },
+      {
+        "author": "octo-other",
+        "baseRefName": "main",
+        "headRefName": "fix/import-header",
+        "isCrossRepository": false,
+        "isDraft": false,
+        "number": 41,
+        "title": "Fix the header of the import",
+        "headIsDefault": false
+      },
+      {
+        "author": "octo-author",
+        "baseRefName": "main",
+        "headRefName": "feat/export",
+        "isCrossRepository": false,
+        "isDraft": false,
+        "number": 40,
+        "title": "Add the export endpoint",
+        "headIsDefault": false
+      },
+      {
+        "author": "octo-author",
+        "baseRefName": "main",
+        "headRefName": "feat/cache",
+        "isCrossRepository": false,
+        "isDraft": false,
+        "number": 12,
+        "title": "Rework the cache",
+        "headIsDefault": false
+      }
+    ],
+    "acme/gizmo": [],
+    "acme/sprocket": [],
+    "acme/duo": [],
+    "acme/gadget": [
+      {
+        "author": "octo-outside",
+        "baseRefName": "main",
+        "headRefName": "docs/modes",
+        "isCrossRepository": false,
+        "isDraft": false,
+        "number": 3,
+        "title": "Document the gadget's \"modes\" <a> & more",
+        "headIsDefault": false
+      }
+    ]
+  },
+  "launched": []
+}

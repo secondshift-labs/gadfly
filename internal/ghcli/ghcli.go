@@ -223,6 +223,33 @@ func (c Client) Search(ctx context.Context, query string) (Found, error) {
 	return found, nil
 }
 
+// countDocument is a search that is read for its count alone. GitHub's search needs a page size, and one
+// result is the smallest page.
+const countDocument = `query($q: String!) { search(query: $q, type: ISSUE, first: 1) { issueCount } }`
+
+// SearchCount returns how many results a search has, and reads none of them. It is for a caller that asks
+// whether anything matches, which is one small call where Search reads a hundred results.
+func (c Client) SearchCount(ctx context.Context, query string) (int, error) {
+	out, err := c.GraphQL(ctx, []Field{{"query", countDocument}, {"q", query}}, "")
+	if err != nil {
+		return 0, err
+	}
+	var answer struct {
+		Data struct {
+			Search *struct {
+				IssueCount *int `json:"issueCount"`
+			} `json:"search"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(out, &answer); err != nil {
+		return 0, fmt.Errorf("gh api graphql printed no JSON for a search: %w", err)
+	}
+	if answer.Data.Search == nil || answer.Data.Search.IssueCount == nil {
+		return 0, fmt.Errorf("gh api graphql gave no data.search.issueCount")
+	}
+	return *answer.Data.Search.IssueCount, nil
+}
+
 // downloadLimit is how long a download of a release's files may take. The default limit of a call is for an
 // answer, and an archive over a slow line needs more.
 const downloadLimit = 5 * time.Minute

@@ -1,0 +1,596 @@
+package batch
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/secondshift-labs/gadfly/internal/settings"
+	"github.com/secondshift-labs/gadfly/internal/testutil/standin"
+)
+
+// The check of `gadfly sweep --check`. It ends with 1 when it established that a sweep has nothing to do, and
+// with 0 for work and for everything that it could not tell.
+
+// checkRun runs the check and returns its status, with what it printed.
+func checkRun(b *box, flags ...string) (status int, stdout, stderr string) {
+	b.t.Helper()
+	b.reset()
+	status = b.run(append([]string{"sweep", "--check"}, flags...)...)
+	return status, b.Out.String(), b.Err.String()
+}
+
+// checkFiles lists every file below the box's state folder and its plan folder, which is all that a sweep
+// writes.
+func checkFiles(t *testing.T, b *box) []string {
+	t.Helper()
+	var files []string
+	for _, dir := range []string{b.stateDir(), b.Env.PlanDir} {
+		_ = filepath.WalkDir(dir, func(path string, _ os.DirEntry, err error) error {
+			if err == nil && path != dir {
+				files = append(files, path)
+			}
+			return nil
+		})
+	}
+	return files
+}
+
+// checkCalled reports whether a stand-in got a call that starts with these words.
+func checkCalled(b *box, program string, words ...string) bool {
+	for _, call := range b.Stand.Calls(program) {
+		if len(call) >= len(words) && strings.Join(call[:len(words)], " ") == strings.Join(words, " ") {
+			return true
+		}
+	}
+	return false
+}
+
+func TestTheCheckEndsWithOneWhenNothingWaitsAndNothingIsDue(t *testing.T) {
+	// Nothing at all: no worktree, no loupe, an empty queue.
+	b := sweepBare(t)
+	if status, out, errOut := checkRun(b); status != 1 || out != "" || errOut != "" {
+		t.Errorf("status %d, stdout %q, stderr %q, want 1 and nothing", status, out, errOut)
+	}
+	// It takes no lock and writes no file, not even its state folder.
+	if files := checkFiles(t, b); len(files) != 0 || exists(b.stateDir()) {
+		t.Errorf("the check wrote %q", files)
+	}
+
+	// A review at work, and one whose draft is not published, are no housekeeping. Neither pull request is
+	// looked up: loupe and Orca decide both.
+	s := sweepScenario(t, map[int]sweepCase{
+		7: {state: "MERGED", runs: []string{"draft"}},
+		8: {state: "OPEN", runs: []string{"published"}, agentState: "working"},
+		9: {state: "CLOSED", runs: []string{"published"}, agentState: "working"},
+	})
+	if status, out, errOut := checkRun(s.box); status != 1 || out != "" || errOut != "" {
+		t.Errorf("status %d, stdout %q, stderr %q, want 1 and nothing", status, out, errOut)
+	}
+	if calls := s.Stand.Calls("gh"); len(calls) != 0 {
+		t.Errorf("gh was asked: %q", calls)
+	}
+	if files := checkFiles(t, s.box); len(files) != 0 {
+		t.Errorf("the check wrote %q", files)
+	}
+	for _, n := range []int{7, 8, 9} {
+		if !s.treeExists(n) {
+			t.Errorf("the worktree of pull request %d is gone", n)
+		}
+	}
+}
+
+func TestTheCheckEndsWithZeroForHousekeepingThatIsDue(t *testing.T) {
+	asked := 0
+	queue := func(s *sweepScene) {
+		asked = 0
+		s.Env.Queue = func(context.Context) ([]byte, error) {
+			asked++
+			return []byte(`{"reviews":[]}`), nil
+		}
+	}
+	// same requires that the check changed nothing: no call that writes, no file, and every worktree there.
+	same := func(t *testing.T, s *sweepScene, numbers ...int) {
+		t.Helper()
+		for _, word := range []string{"rm", "close", "send", "set", "create"} {
+			if strings.Contains(s.orcaLog(), " "+word+" ") {
+				t.Errorf("the check called orca to %s:\n%s", word, s.orcaLog())
+			}
+		}
+		if files := checkFiles(t, s.box); len(files) != 0 {
+			t.Errorf("the check wrote %q", files)
+		}
+		for _, n := range numbers {
+			if !s.treeExists(n) || !s.refExists("refs/review-batch/pr"+strconv.Itoa(n)) {
+				t.Errorf("the worktree or the ref of pull request %d is gone", n)
+			}
+		}
+	}
+
+	t.Run("a finished review's tab to close", func(t *testing.T) {
+		s := sweepScenario(t, map[int]sweepCase{7: {state: "OPEN", runs: []string{"published"}}})
+		queue(s)
+		if status, out, errOut := checkRun(s.box); status != 0 || out != "" || errOut != "" {
+			t.Errorf("status %d, stdout %q, stderr %q, want 0 and nothing", status, out, errOut)
+		}
+		// The first work that is found ends the check: GitHub and the queue are not asked.
+		if calls := s.Stand.Calls("gh"); len(calls) != 0 || asked != 0 {
+			t.Errorf("gh was asked %q, and the queue %d times", calls, asked)
+		}
+		same(t, s, 7)
+	})
+
+	t.Run("a merged pull request's review to retire", func(t *testing.T) {
+		// With no round in loupe the tab stays, and the worktree of a merged pull request goes.
+		s := sweepScenario(t, map[int]sweepCase{7: {state: "MERGED"}, 8: {state: "OPEN"}})
+		queue(s)
+		if status, out, errOut := checkRun(s.box); status != 0 || out != "" || errOut != "" {
+			t.Errorf("status %d, stdout %q, stderr %q, want 0 and nothing", status, out, errOut)
+		}
+		if !checkCalled(s.box, "gh", "pr", "view", "7") || asked != 0 {
+			t.Errorf("gh was asked %q, and the queue %d times", s.Stand.Calls("gh"), asked)
+		}
+		same(t, s, 7, 8)
+		// The sweep that then runs does retire it, so the check told the truth.
+		s.sweep()
+		if s.treeExists(7) || !s.treeExists(8) {
+			t.Errorf("after the sweep: the worktree of 7 is there (%v), and of 8 (%v)", s.treeExists(7), s.treeExists(8))
+		}
+	})
+
+	t.Run("a private ref that a closed pull request left", func(t *testing.T) {
+		s := sweepScenario(t, map[int]sweepCase{7: {state: "CLOSED", noWorktree: true}, 8: {state: "OPEN", noWorktree: true}})
+		queue(s)
+		if status, _, errOut := checkRun(s.box); status != 0 || errOut != "" {
+			t.Errorf("status %d, stderr %q, want 0", status, errOut)
+		}
+		// One that an open pull request left is nothing to do.
+		s = sweepScenario(t, map[int]sweepCase{8: {state: "OPEN", noWorktree: true}})
+		queue(s)
+		if status, _, errOut := checkRun(s.box); status != 1 || errOut != "" || asked != 1 {
+			t.Errorf("status %d, stderr %q, the queue asked %d times; want 1", status, errOut, asked)
+		}
+	})
+
+	t.Run("a stalled agent to nudge", func(t *testing.T) {
+		s := sweepScenario(t, map[int]sweepCase{20: {state: "OPEN", runs: []string{"draft"}}})
+		queue(s)
+		sweepPlanOf(t, s.box, "aaaaaa", s.launch(20))
+		s.screen(20, sweepAPIError...)
+		before := readFile(t, filepath.Join(s.Env.PlanDir, "review-batch-plan-aaaaaa.json"))
+		if status, out, errOut := checkRun(s.box); status != 0 || out != "" || errOut != "" {
+			t.Errorf("status %d, stdout %q, stderr %q, want 0 and nothing", status, out, errOut)
+		}
+		// The screen was read, and nothing was sent.
+		if !checkCalled(s.box, "orca", "terminal", "read") || checkCalled(s.box, "orca", "terminal", "send") || asked != 0 {
+			t.Errorf("the calls to orca:\n%s", s.orcaLog())
+		}
+		if after := readFile(t, filepath.Join(s.Env.PlanDir, "review-batch-plan-aaaaaa.json")); after != before || exists(s.stateDir()) {
+			t.Error("the check changed the plan file, or made the state folder")
+		}
+	})
+}
+
+func TestAReviewThatTheSweepKeptTodayIsNotDueAgainOnThatDay(t *testing.T) {
+	// The check does not look inside a worktree. Uncommitted work keeps the review of a merged pull request,
+	// and only the sweep sees it.
+	s := sweepScenario(t, map[int]sweepCase{7: {state: "MERGED"}})
+	writeFile(t, filepath.Join(s.ws, "review-wi-7", "scratch"), "work of the reviewer's own\n")
+	if status, _, _ := checkRun(s.box); status != 0 {
+		t.Fatalf("status %d, want 0 before any sweep has looked", status)
+	}
+	// The sweep keeps it, says why, and records that.
+	s.sweep()
+	if !strings.Contains(s.Out.String(), "uncommitted changes") || !s.treeExists(7) {
+		t.Fatalf("the sweep printed:\n%s", s.Out)
+	}
+	if status, out, errOut := checkRun(s.box); status != 1 || out != "" || errOut != "" {
+		t.Errorf("after the sweep: status %d, stdout %q, stderr %q, want 1 and nothing", status, out, errOut)
+	}
+	// On the next day it is due again: a person may have dealt with it, and the report says so once a day.
+	s.Now = s.Now.Add(24 * time.Hour)
+	if status, _, _ := checkRun(s.box); status != 0 {
+		t.Errorf("on the next day: status %d, want 0", status)
+	}
+}
+
+func TestTheCheckEndsWithZeroWhenItCannotTell(t *testing.T) {
+	line := func(stderr string) string {
+		return strings.TrimSuffix(strings.TrimPrefix(stderr, "review-batch: "), "\n")
+	}
+
+	// A call to gh that fails.
+	s := sweepScenario(t, map[int]sweepCase{7: {state: "MERGED", ghFails: "gh: the login has expired\n"}})
+	status, out, errOut := checkRun(s.box)
+	if status != 0 || out != "" || line(errOut) != "the check cannot read the state of acme/widget#7 — gh pr view failed: gh: the login has expired" {
+		t.Errorf("a gh that fails: status %d, stdout %q, stderr %q", status, out, errOut)
+	}
+
+	// An Orca that is down.
+	b := newBox(t)
+	b.Stand.Add("orca", standin.Answer{Stdout: orcaRefusal("runtime_unavailable", "the runtime is down"), Status: 1})
+	b.Env.Queue = func(context.Context) ([]byte, error) { return []byte(`{"reviews":[]}`), nil }
+	if status, _, errOut := checkRun(b); status != 0 || !strings.HasPrefix(line(errOut), "orca worktree ps --limit 10000 failed (the runtime is down)") {
+		t.Errorf("an Orca that is down: status %d, stderr %q", status, errOut)
+	}
+
+	// A queue that fails.
+	b = sweepBare(t)
+	sweepQueueOf(b, "", "pr-queue: no organizations are set")
+	if status, _, errOut := checkRun(b); status != 0 || line(errOut) != "the queue failed: pr-queue: no organizations are set" {
+		t.Errorf("a queue that fails: status %d, stderr %q", status, errOut)
+	}
+
+	// A state file that cannot be read, a settings file that cannot be read, and a flag that no verb knows.
+	// None of them can make an hour's sweep vanish.
+	b = sweepBare(t)
+	writeFile(t, sweepStatePath(b), "{")
+	if status, _, errOut := checkRun(b); status != 0 || !strings.HasPrefix(line(errOut), "the sweep state at "+sweepStatePath(b)+" is not valid JSON") {
+		t.Errorf("a broken state file: status %d, stderr %q", status, errOut)
+	}
+	b = sweepBare(t)
+	writeFile(t, settings.FilePath(b.Env.Settings), "{")
+	if status, _, errOut := checkRun(b); status != 0 || errOut == "" {
+		t.Errorf("a broken settings file: status %d, stderr %q", status, errOut)
+	}
+	b = sweepBare(t)
+	if status, _, errOut := checkRun(b, "--chek"); status != 0 || line(errOut) != "unknown flag '--chek'" {
+		t.Errorf("a wrong flag: status %d, stderr %q", status, errOut)
+	}
+	// The same faults stop a sweep that is no check with status 1.
+	if status := b.run("sweep", "--chek"); status != 1 {
+		t.Errorf("a sweep with a wrong flag: status %d, want 1", status)
+	}
+}
+
+func TestTheCheckGivesUpWhenItsTimeRunsOut(t *testing.T) {
+	b := newBox(t)
+	writeFile(t, settings.FilePath(b.Env.Settings), `{"sweep": {"checkSeconds": 1}}`)
+	b.Stand.Add("orca", standin.Answer{Run: "/bin/sleep 20"})
+	b.Env.Queue = func(context.Context) ([]byte, error) { return []byte(`{"reviews":[]}`), nil }
+	start := time.Now()
+	status, out, errOut := checkRun(b)
+	want := "review-batch: the check did not finish within 1s, so the sweep runs — raise the setting sweep.checkSeconds if this lasts\n"
+	if status != 0 || out != "" || errOut != want {
+		t.Errorf("status %d, stdout %q, stderr %q, want 0 and %q", status, out, errOut, want)
+	}
+	if took := time.Since(start); took > 10*time.Second {
+		t.Errorf("the check took %s, with a limit of one second", took)
+	}
+}
+
+func TestTimingPrintsOneLineForEachPartOfTheCheck(t *testing.T) {
+	// Every part is asked: a worktree whose pull request is open, and a queue.
+	s := sweepScenario(t, map[int]sweepCase{7: {state: "OPEN"}})
+	status, out, errOut := checkRun(s.box, "--timing")
+	lines := strings.Split(strings.TrimSuffix(out, "\n"), "\n")
+	if status != 1 || errOut != "" || len(lines) != 4 {
+		t.Fatalf("status %d, stderr %q, stdout:\n%s", status, errOut, out)
+	}
+	for i, pattern := range []string{
+		`^timing: the queue \d+\.\d\ds$`,
+		`^timing: orca \d+\.\d\ds, 2 calls$`,
+		`^timing: loupe \d+\.\d\ds, 1 call$`,
+		`^timing: lookups \d+\.\d\ds, 1 pull request$`,
+	} {
+		sweepMatch(t, "line "+strconv.Itoa(i+1), lines[i], pattern)
+	}
+	// A check that stops at the first work says which parts it never reached.
+	s = sweepScenario(t, map[int]sweepCase{7: {state: "OPEN", runs: []string{"published"}}})
+	status, out, _ = checkRun(s.box, "--timing")
+	if status != 0 || !strings.Contains(out, "timing: the queue was not asked\n") || !strings.Contains(out, "timing: no pull request was looked up\n") {
+		t.Errorf("status %d, stdout:\n%s", status, out)
+	}
+}
+
+// checkScene is a machine for the reviews that a sweep would start: one clone of acme/widget, which Orca
+// tracks as r1, a loupe that answers as loupe 0.26 does, and a queue.
+type checkScene struct {
+	*box
+	repo string
+	// asked counts how often the queue was read, and changedAsked how often GitHub was asked what changed.
+	asked, changedAsked int
+}
+
+// checkReview is one entry of the queue.
+func checkReview(number int, bucket, assignment string, nonMerge int) string {
+	n := strconv.Itoa(number)
+	return `{"repo":"acme/widget","number":` + n + `,"title":"Pull request ` + n + `","url":"https://github.com/acme/widget/pull/` + n +
+		`","author":"octo-author","bucket":"` + bucket + `","assignment":"` + assignment +
+		`","size":{"additions":3,"deletions":1,"files":1},"non_merge_count":` + strconv.Itoa(nonMerge) + `}`
+}
+
+// checkLaunch makes the scene. rows holds the rows of Orca's worktrees as JSON, and runs loupe's runs.
+func checkLaunch(t *testing.T, reviews []string, rows, runs string) *checkScene {
+	t.Helper()
+	sweepIsolated(t)
+	b := newBox(t)
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := &checkScene{box: b, repo: gitRepo(t, root, "widget", "git@github.com:acme/widget.git")}
+	if rows == "" {
+		rows = "[]"
+	}
+	b.Stand.Add("orca",
+		standin.Answer{When: []string{"worktree", "ps"}, Stdout: orcaOK(`{"worktrees":` + rows + `,"truncated":false}`)},
+		standin.Answer{When: []string{"repo", "list"}, Stdout: orcaOK(`{"repos":[{"id":"r1","path":"` + c.repo + `"}]}`)},
+	)
+	if runs == "" {
+		runs = "[]"
+	}
+	b.Stand.Add("loupe",
+		standin.Answer{When: []string{"--version"}, Stdout: `{"loupe":1,"ok":true,"loupeVersion":"0.26.3"}` + "\n"},
+		standin.Answer{When: []string{"list"}, Stdout: `{"loupe":1,"ok":true,"runs":` + runs + `}` + "\n"},
+	)
+	b.Env.Queue = func(context.Context) ([]byte, error) {
+		c.asked++
+		return []byte(`{"reviews":[` + strings.Join(reviews, ",") + `]}`), nil
+	}
+	return c
+}
+
+// head makes gh answer the lookup of a pull request with this head, and show makes loupe answer the read of
+// a round with the head that it was captured at. A round with a summary and no open note is finished.
+func (c *checkScene) head(number int, sha string) {
+	c.Stand.Add("gh", standin.Answer{When: []string{"pr", "view", strconv.Itoa(number)}, Stdout: `{"number":` + strconv.Itoa(number) + `,"headRefOid":"` + sha + `"}` + "\n"})
+}
+
+func (c *checkScene) show(ref, sha, summary string) {
+	c.Stand.Add("loupe", standin.Answer{When: []string{"show", "--run", ref},
+		Stdout: `{"loupe":1,"ok":true,"target":{"headSha":"` + sha + `"},"summary":"` + summary + `","notes":[],"replies":[]}` + "\n"})
+}
+
+func TestTheCheckEndsWithZeroForAReviewThatTheSweepWouldStart(t *testing.T) {
+	never := checkReview(40, "never_reviewed", "direct", 0)
+
+	// A pull request that was never reviewed, with no round in loupe and no agent on it. It is work without
+	// a lookup.
+	c := checkLaunch(t, []string{never}, "", "")
+	if status, out, errOut := checkRun(c.box); status != 0 || out != "" || errOut != "" {
+		t.Errorf("status %d, stdout %q, stderr %q, want 0 and nothing", status, out, errOut)
+	}
+	if calls := c.Stand.Calls("gh"); len(calls) != 0 || c.asked != 1 {
+		t.Errorf("gh was asked %q, and the queue %d times", calls, c.asked)
+	}
+	if files := checkFiles(t, c.box); len(files) != 0 {
+		t.Errorf("the check wrote %q", files)
+	}
+
+	// A second review of a head that changed is as clear a call, when the viewer was asked and a commit
+	// other than a merge landed. One that the viewer only commented on, or that only merged its base, is the
+	// user's pick, and no work for a sweep.
+	for name, c := range map[string]struct {
+		review string
+		want   int
+	}{
+		"changed since the review, asked directly":  {checkReview(41, "changed_since_review", "direct", 2), 0},
+		"changed since the review, asked as a team": {checkReview(41, "changed_since_review", "team", 2), 1},
+		"only a merge of the base landed":           {checkReview(41, "changed_since_review", "direct", 0), 1},
+		"nothing changed since the review":          {checkReview(41, "clear", "direct", 0), 1},
+		"blocked on its author":                     {checkReview(41, "blocked_on_author", "direct", 0), 1},
+	} {
+		scene := checkLaunch(t, []string{c.review}, "", "")
+		if status, _, errOut := checkRun(scene.box); status != c.want || errOut != "" {
+			t.Errorf("%s: status %d, stderr %q, want %d", name, status, errOut, c.want)
+		}
+	}
+
+	// A repository with no clone on this machine cannot host a review, so its pull request is no work.
+	other := strings.ReplaceAll(never, "acme/widget", "acme/elsewhere")
+	c = checkLaunch(t, []string{other}, "", "")
+	if status, _, errOut := checkRun(c.box); status != 1 || errOut != "" {
+		t.Errorf("no clone: status %d, stderr %q, want 1", status, errOut)
+	}
+}
+
+func TestTheCheckJudgesAReviewAsThePlanDoes(t *testing.T) {
+	never := checkReview(40, "never_reviewed", "direct", 0)
+	row := func(path, state string) string {
+		return `[{"worktreeId":"r1::` + path + `","repoId":"r1","path":"` + path + `","liveTerminalCount":1,` +
+			`"agents":[{"paneKey":"tab40:leaf40","state":"` + state + `","interrupted":false}]}]`
+	}
+
+	// An agent already runs in the review's worktree: a second one would fight it over one index.
+	c := checkLaunch(t, []string{never}, row(filepath.Join(t.TempDir(), "ws", "review-wi-40"), "working"), "")
+	if status, _, errOut := checkRun(c.box); status != 1 || errOut != "" {
+		t.Errorf("a live agent: status %d, stderr %q, want 1", status, errOut)
+	}
+
+	// A published review at the pull request's head: it was reviewed where it now stands.
+	published := `[{"ref":"acme/widget#40@1","state":"published","round":1}]`
+	c = checkLaunch(t, []string{never}, "", published)
+	c.head(40, "aaaa")
+	c.show("acme/widget#40@1", "aaaa", "done")
+	if status, _, errOut := checkRun(c.box); status != 1 || errOut != "" {
+		t.Errorf("reviewed at its head: status %d, stderr %q, want 1", status, errOut)
+	}
+	if !checkCalled(c.box, "gh", "pr", "view", "40") || !checkCalled(c.box, "loupe", "show", "--run", "acme/widget#40@1") {
+		t.Errorf("the lookups: gh %q, loupe %q", c.Stand.Calls("gh"), c.Stand.Calls("loupe"))
+	}
+	// The same review, with --force, is launched again.
+	if status, _, _ := checkRun(c.box, "--force"); status != 0 {
+		t.Errorf("reviewed at its head, with --force: status %d, want 0", status)
+	}
+	// A push since that review makes it work.
+	c = checkLaunch(t, []string{never}, "", published)
+	c.head(40, "bbbb")
+	c.show("acme/widget#40@1", "aaaa", "done")
+	if status, _, errOut := checkRun(c.box); status != 0 || errOut != "" {
+		t.Errorf("a new head since the review: status %d, stderr %q, want 0", status, errOut)
+	}
+
+	// A finished draft that nobody has read stops every launch, of the pull request that has it and of
+	// every other one in the queue.
+	draft := `[{"ref":"acme/widget#41@1","state":"draft","round":1}]`
+	second := checkReview(41, "changed_since_review", "team", 1)
+	c = checkLaunch(t, []string{never, second}, "", draft)
+	c.head(41, "cccc")
+	c.show("acme/widget#41@1", "cccc", "done")
+	if status, _, errOut := checkRun(c.box); status != 1 || errOut != "" {
+		t.Errorf("an unread draft: status %d, stderr %q, want 1", status, errOut)
+	}
+	// A draft that is not finished stops nothing: the review of its pull request goes on in it.
+	c = checkLaunch(t, []string{never, second}, "", draft)
+	c.head(41, "cccc")
+	c.show("acme/widget#41@1", "cccc", "")
+	if status, _, errOut := checkRun(c.box); status != 0 || errOut != "" {
+		t.Errorf("a draft with no summary: status %d, stderr %q, want 0", status, errOut)
+	}
+
+	// A lookup that fails is a check that cannot tell.
+	c = checkLaunch(t, []string{never}, "", published)
+	c.Stand.Add("gh", standin.Answer{Stderr: "gh: rate limited\n", Status: 1})
+	if status, _, errOut := checkRun(c.box); status != 0 || !strings.Contains(errOut, "rate limited") {
+		t.Errorf("a lookup that fails: status %d, stderr %q, want 0 and gh's words", status, errOut)
+	}
+	// So is a review command that needs loupe on a machine that has none, which stops the sweep too.
+	c = checkLaunch(t, []string{never}, "", "")
+	if err := os.Remove(filepath.Join(c.Stand.Path(), "loupe")); err != nil {
+		t.Fatal(err)
+	}
+	if status, _, errOut := checkRun(c.box); status != 0 || !strings.Contains(errOut, "needs loupe") {
+		t.Errorf("no loupe: status %d, stderr %q, want 0 and the line that names loupe", status, errOut)
+	}
+}
+
+func TestTheCheckWithoutLoupeReadsTheViewersReviewsOnGitHub(t *testing.T) {
+	never := checkReview(40, "never_reviewed", "direct", 0)
+	scene := func(reviews string) *checkScene {
+		c := checkLaunch(t, []string{never}, "", "")
+		c.head(40, "aaaa")
+		c.Stand.Add("gh",
+			standin.Answer{When: []string{"api", "user"}, Stdout: "octo\n"},
+			standin.Answer{When: []string{"api", "repos/acme/widget/pulls/40/reviews"}, Stdout: reviews},
+		)
+		return c
+	}
+	// The viewer approved this head on GitHub: the pull request was reviewed where it stands.
+	c := scene(`{"id":7,"login":"octo","commit":"aaaa","state":"APPROVED","submittedAt":"2026-08-27T10:00:00Z"}` + "\n")
+	if status, _, errOut := checkRun(c.box, "--review-cmd", "/code-review"); status != 1 || errOut != "" {
+		t.Errorf("reviewed on GitHub at its head: status %d, stderr %q, want 1", status, errOut)
+	}
+	// loupe is not asked for a review command that writes no loupe runs, but for the housekeeping's one read.
+	if checkCalled(c.box, "loupe", "--version") || checkCalled(c.box, "loupe", "show") {
+		t.Errorf("loupe was asked: %q", c.Stand.Calls("loupe"))
+	}
+	// Somebody else's review, and the viewer's review of an older head, are no review at this head.
+	for name, reviews := range map[string]string{
+		"no review":              "",
+		"another person's":       `{"id":7,"login":"someone","commit":"aaaa","state":"APPROVED","submittedAt":"2026-08-27T10:00:00Z"}` + "\n",
+		"the viewer's, older":    `{"id":7,"login":"octo","commit":"0000","state":"APPROVED","submittedAt":"2026-08-27T10:00:00Z"}` + "\n",
+		"the viewer's a comment": `{"id":7,"login":"octo","commit":"aaaa","state":"COMMENTED","submittedAt":"2026-08-27T10:00:00Z"}` + "\n",
+	} {
+		c = scene(reviews)
+		if status, _, errOut := checkRun(c.box, "--review-cmd", "/code-review"); status != 0 || errOut != "" {
+			t.Errorf("%s: status %d, stderr %q, want 0", name, status, errOut)
+		}
+	}
+}
+
+func TestWithChangedOnlyTheCheckFirstAsksWhetherAnythingChanged(t *testing.T) {
+	never := checkReview(40, "never_reviewed", "direct", 0)
+	// scene makes a machine whose last sweep read its queue at 11:00 and left this many reviews waiting.
+	scene := func(state string, changed bool, fault error) *checkScene {
+		c := checkLaunch(t, []string{never}, "", "")
+		writeFile(t, settings.FilePath(c.Env.Settings), `{"sweep": {"checkChangedOnly": true}}`)
+		if state != "" {
+			writeFile(t, sweepStatePath(c.box), state)
+		}
+		c.Env.QueueChanged = func(_ context.Context, since time.Time) (bool, error) {
+			c.changedAsked++
+			if want := time.Date(2026, 8, 28, 11, 0, 0, 0, time.UTC); !since.Equal(want) {
+				t.Errorf("GitHub was asked what changed since %s, want %s", since, want)
+			}
+			return changed, fault
+		}
+		return c
+	}
+	swept := `{"queue": [], "queue_at": "2026-08-28T11:00:00.000Z", "waiting": 0}`
+
+	// Nothing changed since the last sweep, which left nothing waiting: nothing to do, and the queue is not
+	// read. The full check of the same machine finds the review, which is what this way gives up.
+	c := scene(swept, false, nil)
+	if status, _, errOut := checkRun(c.box); status != 1 || errOut != "" || c.asked != 0 || c.changedAsked != 1 {
+		t.Errorf("nothing changed: status %d, stderr %q, the queue read %d times, the question asked %d times", status, errOut, c.asked, c.changedAsked)
+	}
+	// Something changed: the full check runs, and gives the full check's answer.
+	c = scene(swept, true, nil)
+	if status, _, _ := checkRun(c.box); status != 0 || c.asked != 1 || c.changedAsked != 1 {
+		t.Errorf("something changed: status %d, the queue read %d times", status, c.asked)
+	}
+	// It falls back to the full check when its answer is not certain: the question failed, the last sweep
+	// left a review that it could have started, the file gives no count or no time, or there is no file.
+	for name, c := range map[string]*checkScene{
+		"the question failed":     scene(swept, false, errors.New("gh: rate limited")),
+		"a review was left":       scene(`{"queue": [], "queue_at": "2026-08-28T11:00:00.000Z", "waiting": 2}`, false, nil),
+		"no count in the file":    scene(`{"queue": [], "queue_at": "2026-08-28T11:00:00.000Z"}`, false, nil),
+		"no time in the file":     scene(`{"queue": [], "waiting": 0}`, false, nil),
+		"a time that is no time":  scene(`{"queue": [], "queue_at": "yesterday", "waiting": 0}`, false, nil),
+		"no state file":           scene("", false, nil),
+		"the script's state file": scene(`{"queue": [], "nudges": {}, "held": {}, "updated_at": "2026-08-28T11:00:00.000Z"}`, false, nil),
+	} {
+		if status, _, errOut := checkRun(c.box); status != 0 || errOut != "" || c.asked != 1 {
+			t.Errorf("%s: status %d, stderr %q, the queue read %d times; want the full check, which finds the review", name, status, errOut, c.asked)
+		}
+	}
+	// With no way to ask, the check reads the queue.
+	c = scene(swept, false, nil)
+	c.Env.QueueChanged = nil
+	if status, _, _ := checkRun(c.box); status != 0 || c.asked != 1 {
+		t.Errorf("no way to ask: status %d, the queue read %d times", status, c.asked)
+	}
+	// Housekeeping that is due is found before the question is asked.
+	s := sweepScenario(t, map[int]sweepCase{7: {state: "OPEN", runs: []string{"published"}}})
+	writeFile(t, settings.FilePath(s.Env.Settings), `{"sweep": {"checkChangedOnly": true}}`)
+	writeFile(t, sweepStatePath(s.box), swept)
+	asked := 0
+	s.Env.QueueChanged = func(context.Context, time.Time) (bool, error) { asked++; return false, nil }
+	if status, _, _ := checkRun(s.box); status != 0 || asked != 0 {
+		t.Errorf("housekeeping with the setting on: status %d, the question asked %d times", status, asked)
+	}
+	// Without the setting, the question is never asked.
+	c = scene(swept, false, nil)
+	writeFile(t, settings.FilePath(c.Env.Settings), `{}`)
+	if status, _, _ := checkRun(c.box); status != 0 || c.changedAsked != 0 {
+		t.Errorf("the setting off: status %d, the question asked %d times", status, c.changedAsked)
+	}
+}
+
+func TestASweepRecordsWhenItReadItsQueueAndWhatItLeftWaiting(t *testing.T) {
+	// Two reviews that launch by themselves, and room for one at a time.
+	reviews := []string{checkReview(40, "never_reviewed", "direct", 0), checkReview(41, "never_reviewed", "direct", 0)}
+	c := checkLaunch(t, reviews, "", "")
+	for _, n := range []int{40, 41} {
+		number := strconv.Itoa(n)
+		c.head(n, "aaaa")
+		c.Stand.Add("gh",
+			standin.Answer{When: []string{"api", "repos/acme/widget/pulls/" + number + "/files"}, Stdout: "README.md\n"},
+			standin.Answer{When: []string{"api", "repos/acme/widget/pulls/" + number}, Stdout: `{"author_association":"MEMBER","head":{"repo":{"full_name":"acme/widget"}},"base":{"repo":{"full_name":"acme/widget"}}}` + "\n"},
+		)
+	}
+	c.Stand.Add("gh",
+		standin.Answer{When: []string{"api", "user"}, Stdout: "octo\n"},
+		standin.Answer{When: []string{"repo", "view"}, Stdout: "main\n"},
+		standin.Answer{When: []string{"pr", "list"}, Stdout: "[]\n"},
+	)
+	c.Stand.Add("lsof", standin.Answer{})
+	if status := c.run("sweep", "--max", "1"); status != 0 {
+		t.Fatalf("the sweep ended with status %d: %s", status, c.Err)
+	}
+	state := sweepStateOf(t, c.box)
+	if state.queueAt != "2026-08-28T12:00:00.000Z" || !state.hasWaiting || state.waiting != 1 {
+		t.Errorf("queue_at %q, waiting %d (there: %v), want the time of the sweep and one review", state.queueAt, state.waiting, state.hasWaiting)
+	}
+	// A dry run records nothing.
+	c = checkLaunch(t, nil, "", "")
+	if status := c.run("sweep", "--dry-run"); status != 0 || exists(sweepStatePath(c.box)) {
+		t.Errorf("a dry run: status %d, and the state file is there: %v", status, exists(sweepStatePath(c.box)))
+	}
+}

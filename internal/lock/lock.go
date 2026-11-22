@@ -37,7 +37,24 @@ type Busy struct {
 	Reason string
 	// Fix says what a person can do when nothing is running.
 	Fix string
+	// Why says which case it is, for a caller that words the refusal itself.
+	Why Why
 }
+
+// Why is the case of a busy lock.
+type Why int
+
+// The four cases.
+const (
+	// Unreadable is a lock whose file cannot be read as a holder.
+	Unreadable Why = iota + 1
+	// TakingOver is another process that is taking a stale lock over at this moment.
+	TakingOver
+	// TakenWhileChecked is another process that took the lock while this one checked a stale holder.
+	TakenWhileChecked
+	// TakenWhileCleared is another process that took the lock after this one cleared a stale one.
+	TakenWhileCleared
+)
 
 func (b *Busy) Error() string { return b.Reason }
 
@@ -117,7 +134,7 @@ func Take(path string, o Options) (*Lock, error) {
 		}
 		held, err := read(path)
 		if err != nil {
-			return nil, &Busy{Path: path, Reason: fmt.Sprintf("the lock at %s is unreadable (%v)", path, err), Fix: "if nothing is running, delete " + path}
+			return nil, &Busy{Path: path, Why: Unreadable, Reason: fmt.Sprintf("the lock at %s is unreadable (%v)", path, err), Fix: "if nothing is running, delete " + path}
 		}
 		if o.alive(held.Pid) {
 			return nil, &Held{Path: path, Pid: held.Pid, StartedAt: held.StartedAt}
@@ -126,7 +143,7 @@ func Take(path string, o Options) (*Lock, error) {
 			return nil, err
 		}
 	}
-	return nil, &Busy{Path: path, Reason: "another process took " + path + " while this one cleared a stale lock"}
+	return nil, &Busy{Path: path, Why: TakenWhileCleared, Reason: "another process took " + path + " while this one cleared a stale lock"}
 }
 
 // takeOver removes a lock whose holder is gone. Two processes that both read the same dead holder would each
@@ -135,7 +152,7 @@ func takeOver(path string, held holder, o Options) error {
 	takeover := path + ".takeover"
 	if err := os.Mkdir(takeover, 0o755); err != nil {
 		if errors.Is(err, fs.ErrExist) {
-			return &Busy{Path: path, Reason: "another process is taking over the stale lock at " + path, Fix: "if nothing is running, delete " + takeover}
+			return &Busy{Path: path, Why: TakingOver, Reason: "another process is taking over the stale lock at " + path, Fix: "if nothing is running, delete " + takeover}
 		}
 		return fmt.Errorf("cannot take over the lock at %s: %w", path, err)
 	}
@@ -149,7 +166,7 @@ func takeOver(path string, held holder, o Options) error {
 	case err != nil:
 		return fmt.Errorf("cannot take over the lock at %s: %w", path, err)
 	case now.Pid != held.Pid:
-		return &Busy{Path: path, Reason: "another process took " + path + " while this one checked a stale lock"}
+		return &Busy{Path: path, Why: TakenWhileChecked, Reason: "another process took " + path + " while this one checked a stale lock"}
 	}
 	if o.Log != nil {
 		_, _ = fmt.Fprintf(o.Log, "taking over the lock at %s from pid %d (started %s), which is no longer running\n", path, held.Pid, held.StartedAt)

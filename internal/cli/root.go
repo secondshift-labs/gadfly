@@ -149,7 +149,7 @@ docs/cli.md in gadfly's repository describes each command at length.`,
 		commands []*cobra.Command
 	}{
 		{setup, []*cobra.Command{newDoctor(deps), newSettings(deps), newUpdate(deps)}},
-		{pullRequests, []*cobra.Command{newQueue(deps)}},
+		{pullRequests, []*cobra.Command{newQueue(deps), newBatch(deps), newSweep(deps)}},
 		{skillGuides, []*cobra.Command{newSkills(deps)}},
 	} {
 		for _, cmd := range group.commands {

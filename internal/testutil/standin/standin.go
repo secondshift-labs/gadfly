@@ -47,15 +47,25 @@ func New(t *testing.T) *Dir {
 	return d
 }
 
+// first is the PATH of the test process when it started, before any test changed it.
+var first = os.Getenv("PATH")
+
 // Only makes the folder the whole of PATH, so that a program with no stand-in is missing. Keep names the real
 // programs that stay reachable, each through a link in the folder.
 func Only(t *testing.T, keep ...string) *Dir {
 	t.Helper()
+	// A kept program is looked for on the PATH that the test process started with. An earlier call in the
+	// same test made its own folder the whole of PATH, and that folder holds only what that call kept.
+	t.Setenv("PATH", first)
 	paths := make([]string, len(keep))
 	for i, name := range keep {
 		p, err := exec.LookPath(name)
 		if err != nil {
 			t.Fatalf("standin: the real %s is not on PATH: %v", name, err)
+		}
+		// The link points at the program itself, and never at another link to it.
+		if real, err := filepath.EvalSymlinks(p); err == nil {
+			p = real
 		}
 		paths[i] = p
 	}

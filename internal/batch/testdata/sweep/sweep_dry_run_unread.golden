@@ -1,0 +1,75 @@
+## Unread reviews (1) — nothing launched
+
+- [**widget#43**](https://github.com/acme/widget/pull/43) — Cache the export for an hour
+  octo-other · +64/−12, 2 files
+  `loupe review acme/widget#43@1`
+
+1 other PR is launchable. Read these first, then sweep again.
+
+## Left the queue since the last sweep (2)
+
+- widget#3 — Retire the old importer
+- gizmo#4
+
+## Would nudge (2)
+
+- widget#20 — stopped on an API error (⎿ API Error: 529 {"type":"overloaded_error","message":"Overloaded"}); would send `/gadfly:gadfly-review-pr 20` to term-20
+- widget#22 — session limit reset at <time> has passed; would send `/gadfly:gadfly-review-pr 22` to term-22
+
+## Held for a session limit (1)
+
+- widget#21 — held until <time> (term-21)
+
+## Closed finished review tabs — 11 would be closed, 8 kept, 1 failed
+
+- would close acme/widget#11 review tab (review-wi-11)
+- would close acme/widget#13 review tab (review-wi-13)
+- would close acme/widget#14 review tab (review-wi-14)
+- would close acme/widget#15 review tab (review-wi-15)
+- would close acme/widget#16 review tab (review-wi-16)
+- would close acme/widget#18 review tab (review-wi-18)
+- would close acme/widget#21 review tab (review-wi-21)
+- would close acme/widget#27 review tab (review-wi-27)
+- would close acme/widget#31 review tab (review-wi-31)
+- would close acme/widget#31 review tab (review-wi-31)
+- would close acme/widget#7 review tab (review-wi-7)
+- kept acme/widget#12 review tab (review-wi-12) — the agent is working
+- kept acme/widget#17 review tab (review-wi-17) — at rest for 30m
+- kept acme/widget#19 review tab (review-wi-19) — the turn was interrupted
+- kept acme/widget#20 review tab (review-wi-20) — nudged in this sweep
+- kept acme/widget#22 review tab (review-wi-22) — nudged in this sweep
+- kept acme/widget#23 review tab (review-wi-23) — no loupe round for this PR
+- kept acme/widget#28 review tab (review-wi-28) — the agent is waiting on you
+- kept acme/widget#8 review tab (review-wi-8) — an unpublished loupe round
+- FAILED acme/widget#29 review tab (review-wi-29) — orca terminal list failed: no worktree has the id wt-29
+
+## Retired merged or closed reviews — 12 would be removed, 9 kept, 1 failed
+
+- would remove acme/widget#13 worktree <root>/ws/review-wi-13
+- would remove ref refs/review-batch/pr13 in <root>/widget
+- would remove acme/widget#21 worktree <root>/ws/review-wi-21
+- would remove branch t/review-wi-21 in <root>/widget
+- would remove ref refs/review-batch/pr21 in <root>/widget
+- would remove acme/widget#24 worktree <root>/ws/review-wi-24
+- would remove branch t/review-wi-24 in <root>/widget
+- would remove ref refs/review-batch/pr24 in <root>/widget
+- would remove acme/widget#7 worktree <root>/ws/review-wi-7
+- would remove branch t/review-wi-7 in <root>/widget
+- would remove ref refs/review-batch/pr7 in <root>/widget
+- would remove ref refs/review-batch/pr9 in <root>/widget
+- kept branch t/review-wi-13 in <root>/widget — it holds commits found on no other ref, so deleting it would lose them
+- kept acme/widget#14 worktree <root>/ws/review-wi-14 — it holds commits found on no other ref, so deleting it would lose them
+- kept acme/widget#15 worktree <root>/ws/review-wi-15 — uncommitted changes
+- kept acme/widget#16 worktree <root>/ws/review-wi-16 — modified 30m ago
+- kept acme/widget#22 worktree <root>/ws/review-wi-22 — its agent was nudged in this sweep
+- kept acme/widget#27 worktree <root>/ws/review-wi-27 — locked
+- kept acme/widget#8 worktree <root>/ws/review-wi-8 — an unpublished loupe round
+- kept ref refs/review-batch/pr10 in <root>/widget — the PR is open
+- kept ref refs/review-batch/pr25 in <root>/widget — an unpublished loupe round
+- FAILED acme/widget#18 worktree <root>/ws/review-wi-18 — gh pr view failed: GraphQL: Could not resolve to a PullRequest with the number of 18. (repository.pullRequest)
+
+## Cleaned up subagent worktrees — 0 would be removed, 3 kept
+
+- kept <root>/widget-agent-0123abcd — a review agent is working in this repo (review-wi-12)
+- kept <root>/widget/.claude/worktrees/agent-beef01 — uncommitted changes
+- kept <root>/widget/.claude/worktrees/agent-cafe02 — HEAD is on no other ref, so removing it would lose a commit

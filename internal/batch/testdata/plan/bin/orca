@@ -1,0 +1,16 @@
+#!/bin/sh
+# A stand-in for orca, for the recorded plan. It answers the two calls that a plan makes, from the files in
+# ../answers/orca, with the folder of the recording in the place of each @ROOT@. It reaches no Orca.
+set -eu
+# shellcheck source-path=SCRIPTDIR source=lib.sh
+. "${0%/*}/lib.sh"
+record orca "$@"
+
+case "${1-} ${2-}" in
+"repo list") fill orca/repo-list.json ;;
+"worktree ps") fill orca/worktree-ps.json ;;
+*)
+	printf '{"ok":false,"error":{"code":"no_answer","message":"stand-in orca: no answer for %s"}}\n' "$*"
+	exit 1
+	;;
+esac
