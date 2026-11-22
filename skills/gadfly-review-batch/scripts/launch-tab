@@ -174,17 +174,20 @@ if [[ -n $existing ]]; then
   # check stops a re-review and the reset leaves them behind. Only the files
   # that carry the mark: `ls-files -v` tags a skip-worktree entry `S`, or `s`
   # when it is also assume-unchanged. A checkout of files runs the
-  # `post-checkout` hook, so the restore runs with hooks off for every PR.
+  # `post-checkout` hook, and a write of the index runs `post-index-change`,
+  # so the unmarking and the restore run with hooks off for every PR. The tree
+  # can hold an untrusted PR's files here, and a hook can call tracked scripts.
   locks=(${(M)${(0)"$(git -C $worktree ls-files -v -z -- 'mise*.lock' ':(glob)**/mise*.lock')"}:#[Ss] *})
   locks=(${locks#[Ss] })
   if (( $#locks )); then
-    { git -C $worktree update-index --no-skip-worktree -- $locks &&
+    { git -C $worktree -c core.hooksPath=/dev/null update-index --no-skip-worktree -- $locks &&
       git -C $worktree -c core.hooksPath=/dev/null checkout -q -- $locks; } ||
       die "cannot restore the mise lockfiles in $worktree"
   fi
   # `reset --hard` throws away uncommitted work, so a dirty worktree is a stop,
-  # not something to clean up on someone's behalf.
-  if [[ -n $(git -C $worktree status --porcelain) ]]; then
+  # not something to clean up on someone's behalf. `status` refreshes the
+  # index, which runs `post-index-change`, so it runs with hooks off too.
+  if [[ -n $(git -C $worktree -c core.hooksPath=/dev/null status --porcelain) ]]; then
     die "$worktree has uncommitted changes — deal with them before re-reviewing pr$pr"
   fi
   untrust_mise $worktree
@@ -224,9 +227,10 @@ orca_json worktree set --worktree id:$wt_id --display-name "$tab_label review" \
 # changes is one that Orca will not remove in one step. So the terminal marks
 # each tracked one with skip-worktree after the setup and before the agent, and
 # git then ignores the rewrite. The reuse path above undoes it. The marking
-# starts nothing, so it runs for a trusted and for an untrusted PR.
+# writes the index, which runs the `post-index-change` hook, so it runs with
+# hooks off: it then starts nothing, for a trusted and for an untrusted PR.
 locks=(${(0)"$(git -C $worktree ls-files -z -- 'mise*.lock' ':(glob)**/mise*.lock')"})
-(( $#locks )) && cmd="git update-index --skip-worktree -- ${(j: :)${(@q)locks}} && $cmd"
+(( $#locks )) && cmd="git -c core.hooksPath=/dev/null update-index --skip-worktree -- ${(j: :)${(@q)locks}} && $cmd"
 
 # The setup runs in a child bash so its `set -e` cannot kill the terminal's
 # shell, and `&&` means a setup that fails leaves its error on screen instead of
