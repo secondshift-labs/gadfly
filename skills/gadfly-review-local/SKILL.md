@@ -31,12 +31,12 @@ Edge cases:
 - Arg is a number or starts with `pr` → reply "use /gadfly:gadfly-review-pr <number> instead"; MUST NOT proceed.
 - Huge diff (>2000 lines meaningful) → MUST NOT ask the user to pick focus areas; picking is the reviewer's job. Auto-escalate to the parallel role-lensed team, which splits the diff by area — see `<root>/core/references/parallel-review.md`; say you're escalating, and note the scale in Coverage.
 
-**Single-reviewer path.** Without a team request or a huge diff, you orchestrate one reviewer. What you read is paid again each later turn, so on this path:
+**Single-reviewer path.** Without a team request or a huge diff, you orchestrate one reviewer, and what you read is paid again each turn:
 
-- MUST NOT read the diff or a changed source file before the report. Use `git diff --stat`, file names and commit messages.
-- Read only the frontmatter of checklist and recon files. Pass the kept ones and `footguns.md` by absolute path, and keep any the stat cannot settle.
-- Work a kept recon axis only when its `worked-by` is `orchestrator`. Pass the rest as reviewer tasks.
-- Read `parallel-review.md` only on escalation. Write routing's raise sentence from the report.
+- MUST NOT read the diff or a changed source file before the report, unless an `orchestrator` axis or a grounding file needs it. Use `git diff --stat`, file names and commit messages.
+- Read only checklist and recon frontmatter. Pass kept checklists, `footguns.md` and kept `reviewer` axes by absolute path. Keep any the stat cannot settle.
+- Read the body of each kept `orchestrator` axis, and work it yourself.
+- Read `parallel-review.md` only on escalation. Take routing's step 3 facts from the report.
 
 ## Step 2 — Identify the stack & load checklists
 

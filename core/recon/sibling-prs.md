@@ -1,7 +1,7 @@
 ---
 skills: [gadfly-review-pr]
 when: "the diff is a normative doc (a contract, an ADR, an API spec), or another open PR carries its own copy of this PR's files"
-worked-by: reviewer
+worked-by: orchestrator
 ---
 
 # A contract, an ADR, or files another PR copies → the sibling PRs

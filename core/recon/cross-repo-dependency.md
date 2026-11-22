@@ -1,7 +1,7 @@
 ---
 skills: [gadfly-review-local, gadfly-review-pr]
 when: "the PR body, a commit message, or the diff names a PR, a pinned build, an ADR or a doc in another repo"
-worked-by: reviewer
+worked-by: orchestrator
 ---
 
 # A cross-repo dependency → its diff, its pin, its merge time, and what it cites
