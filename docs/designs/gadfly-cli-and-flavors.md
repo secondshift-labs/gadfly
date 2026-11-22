@@ -859,6 +859,7 @@ Each is one JSON object. Each but `settings.json` has a `version` key, which is 
 | A warning of the launch | `launch-tab: warning: ...` | `review-batch: warning: ...` | There is no launch script to name |
 | A call to Orca that fails in the launch | `orca X Y refused: <message>`, or `orca X Y failed: <the whole answer>` | `orca X Y failed: <Orca's message>` | One reader of Orca's answers |
 | Time limits | None for `git`, `lsof`, the housekeeping's read of loupe and the launch's calls to Orca | Ten minutes for a `git` call, two for `lsof` and for that read of loupe, and `batch.orcaSeconds` for every call to Orca | A program that hangs would hold the sweep's lock |
+| A row of Orca's list of worktrees that `wait` cannot read as a worktree | Read member by member | Dropped by itself, and the other rows count | The rows are read into typed fields, one at a time |
 | The sweep's three checks of the queue's answer | Messages that name `gadfly queue` | The same messages, with `the queue` in that place | The queue is inside the binary |
 | The folders under a clone root | Searched in the order that the file system gave | Searched in the order of their names | An order that is the same on every machine |
 | The worker of `close-session`, with a prompt variable that holds JSON which is neither a text nor null | Logs that a new message arrived, and leaves the tab open | Stops with one line, and leaves the tab open | Only `close-session` sets the variable, and always to a text or null |

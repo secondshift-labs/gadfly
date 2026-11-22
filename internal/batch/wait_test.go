@@ -240,6 +240,28 @@ func TestWaitPrintsOneLineForEachPaneThatSettles(t *testing.T) {
 			polls:  2,
 		},
 		{
+			// Each row is read by itself. A member of another type than Orca gives today, in the row of a
+			// worktree that the wave does not watch, is that row's alone. Read as one list, it would empty
+			// the list, and every pane of the wave would read as gone while its agent runs.
+			name: "an odd row of another worktree does not hide the wave's panes",
+			plan: waitNoLoupe(waitPlan(795)),
+			orca: []standin.Answer{
+				waitPs(`{"worktreeId":"wt_1","liveTerminalCount":1.5,"agents":[{"paneKey":"t:l","prompt":{"a":1}}]}`, waitRow(795, waitWorking)),
+				waitPs(`{"worktreeId":"wt_1","liveTerminalCount":1.5}`, waitRow(795, `"state":"idle"`)),
+			},
+			stdout: "acme/widget#795: done (term_795)\n",
+			polls:  2,
+		},
+		{
+			// A pane whose own row cannot be read is a pane that is not there: one miss for each poll.
+			name:   "a pane whose own row cannot be read is gone at the third miss",
+			plan:   waitNoLoupe(waitPlan(795)),
+			orca:   []standin.Answer{waitPs(`{"worktreeId":"wt_795","liveTerminalCount":"one","agents":[]}`)},
+			stdout: "acme/widget#795: pane term_795 is gone\n",
+			status: 1,
+			polls:  3,
+		},
+		{
 			// A turn that ended on a background watch. The first poll finds a round with no summary, so the
 			// pane stays pending, and the second finds the summary.
 			name: "a monitoring pane is done once its loupe run is finished",
