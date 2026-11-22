@@ -657,31 +657,53 @@ func TestASecondLaunchThatFailsIsRecordedAndTheWaveGoesOn(t *testing.T) {
 
 func TestALaunchThatAnotherPlanRecordsHoldsThisOneBack(t *testing.T) {
 	g := launchRigNew(t)
-	g.orca()
+	// What Orca answers when it is asked for the terminals of the review's worktree: first the terminal of
+	// the earlier launch is open, and from then on it is gone.
+	g.orca(launchTerminals(t, g.id(), "term_agent"))
+	g.b.Stand.Add("orca", standin.Answer{When: []string{"worktree", "ps"}, Stdout: orcaOK(`{"truncated":false,"worktrees":[]}`)})
 	// Another batch launched pull request 7 at this head five minutes ago. Its plan is in the plan folder.
 	head, cmd := g.head, "/gadfly:gadfly-review-pr"
 	other := g.record()
 	other.LaunchedAt, other.HeadSHA, other.ReviewCmd = "2026-08-28T11:55:00Z", &head, &cmd
 	sweepPlanOf(t, g.b, "abcdef", other.object())
 	planPath := launchPlanFile(t, g.entry(7, g.head))
-	if status := g.b.run("launch", planPath, "--wave", "1", "--prompt-dir", filepath.Dir(g.prompt), "--no-confirm"); status != 0 {
-		t.Fatalf("status %d: %s", status, g.b.Err)
+	run := func() string {
+		t.Helper()
+		g.b.reset()
+		if status := g.b.run("launch", planPath, "--wave", "1", "--prompt-dir", filepath.Dir(g.prompt), "--no-confirm"); status != 0 {
+			t.Fatalf("status %d: %s", status, g.b.Err)
+		}
+		return g.b.Out.String()
 	}
-	if got, want := g.b.Out.String(), "acme/widget#7: already launched — skipping\n"; got != want {
-		t.Errorf("stdout = %q, want %q", got, want)
+	passedOver := "acme/widget#7: already launched — skipping\n"
+	if got := run(); got != passedOver {
+		t.Errorf("stdout = %q, want %q", got, passedOver)
 	}
 	if names := launchCallNames(g.b); len(names) != 0 {
 		t.Errorf("the launch called Orca: %v", names)
 	}
-	// The same record at another head is the record of another review.
+	// A launch at an older head was into the same worktree: a review's worktree belongs to the pull request
+	// and not to a head. Five minutes old, its agent can still be on its way.
 	old := "0000000000000000000000000000000000000000"
 	other.HeadSHA = &old
 	sweepPlanOf(t, g.b, "abcdef", other.object())
-	g.b.reset()
-	if status := g.b.run("launch", planPath, "--wave", "1", "--prompt-dir", filepath.Dir(g.prompt), "--no-confirm"); status != 0 {
-		t.Fatalf("status %d: %s", status, g.b.Err)
+	if got := run(); got != passedOver || len(launchCallNames(g.b)) != 0 {
+		t.Errorf("a launch of five minutes ago at an older head: %q, and Orca was called: %v", got, launchCallNames(g.b))
 	}
-	if got, want := g.b.Out.String(), "acme/widget#7: term_agent (wi#7, "+g.worktree()+")\n"; got != want {
-		t.Errorf("stdout = %q, want %q", got, want)
+	// An hour old, with its terminal still open, it holds the launch back all the same.
+	other.LaunchedAt = "2026-08-28T11:00:00Z"
+	sweepPlanOf(t, g.b, "abcdef", other.object())
+	open := "acme/widget#7: already launched — skipping (its terminal term_agent is still open; close that tab to launch the review again)\n"
+	if got := run(); got != open {
+		t.Errorf("a launch at an older head whose terminal is open: %q, want %q", got, open)
+	}
+	// Once that terminal is gone, the review is started. It is the first launch of this head, so the line
+	// of a second launch is not printed, and the record carries no mark of one.
+	started := "acme/widget#7: term_agent (wi#7, " + g.worktree() + ")\n"
+	if got := run(); got != started {
+		t.Errorf("a launch at an older head whose terminal is gone: %q, want %q", got, started)
+	}
+	if records := launchRecorded(t, planPath); len(records) != 1 || records[0].Attempt != 0 {
+		t.Errorf("the record of the launch at the new head is %+v", records)
 	}
 }

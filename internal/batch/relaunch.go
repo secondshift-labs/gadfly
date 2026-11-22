@@ -20,13 +20,15 @@ import (
 // launch passed it over, and nobody was told. It also held it back only in the one plan file, so a batch of
 // other pull requests opened a second terminal on it.
 //
-// The rule here asks whether that launch can still be at work. A record holds a launch back while its agent
-// is on its way, while its terminal is open, and while an agent is in the review's worktree. A second
-// terminal beside any of those would share one worktree with it. Once the terminal is gone, `launch` starts
-// the review again. The sweep, which launches with nobody watching, does that once for a head: a review
-// that was launched twice is not planned again. What the sweep holds back for good, it names in its report
-// once a day, so that a person can close a dead tab or name the pull request. The records of every plan file
-// of this user count, so that the answer does not depend on which pull requests a batch holds.
+// The rule here asks whether a launch can still be at work. The newest launch of a pull request, at any
+// head, holds a new one back while its agent is on its way, while its terminal is open, and while an agent
+// is in the review's worktree: a review's worktree belongs to the pull request and not to a head, so a
+// second terminal beside any of those would share one worktree with it. Once the terminal is gone,
+// `launch` starts the review again. The sweep, which launches with nobody watching, does that once for a
+// head: a review that was launched twice at its head is not planned again. What the sweep holds back for
+// good, it names in its report once a day, so that a person can close a dead tab or name the pull request.
+// The records of every plan file of this user count, so that the answer does not depend on which pull
+// requests a batch holds.
 
 // launchAttempts is how often the sweep has a review launched at one head: once, and once more when the
 // first launch's terminal is gone. A person who names the pull request can launch it again after that.
@@ -102,7 +104,46 @@ func earlierLaunch(records []launchRecord, pr planEntry, reviewCmd string) *laun
 	return newest
 }
 
-// past is what an earlier launch at the same head means for a new one.
+// newestLaunch returns the newest record of a launch of a pull request, at any head and for any review
+// command, or nil. It is the launch whose terminal can still be open in the review's worktree.
+func newestLaunch(records []launchRecord, ref string) *launchRecord {
+	var newest *launchRecord
+	newestAt := math.Inf(-1)
+	for i, l := range records {
+		if keyOf(l.Ref) != keyOf(ref) {
+			continue
+		}
+		at := dateParse(l.LaunchedAt)
+		if math.IsNaN(at) {
+			at = math.Inf(-1)
+		}
+		if newest == nil || at > newestAt {
+			newest, newestAt = &records[i], at
+		}
+	}
+	return newest
+}
+
+// standing is what the launches on record mean for a new launch of a pull request.
+type standing struct {
+	// last is the newest launch of the pull request at any head, and was is what it means now. A launch
+	// that is starting or whose terminal is open holds every new one back, whatever its head was.
+	last *launchRecord
+	was  past
+	// same is the newest launch at the pull request's present head and for this review command, or nil.
+	// It says which launch of that head a new one is.
+	same *launchRecord
+}
+
+// standingOf reads what the launches on record mean for a pull request.
+func (r *run) standingOf(records []launchRecord, pr planEntry, reviewCmd string) (standing, error) {
+	st := standing{last: newestLaunch(records, pr.Ref), same: earlierLaunch(records, pr, reviewCmd)}
+	var err error
+	st.was, err = r.pastOf(st.last)
+	return st, err
+}
+
+// past is what an earlier launch means for a new one.
 type past int
 
 const (
@@ -132,12 +173,13 @@ func (r *run) pastOf(earlier *launchRecord) (past, error) {
 	switch {
 	case earlier == nil:
 		return pastNone, nil
-	case earlier.Failed != "" || earlier.TerminalHandle == "":
-		// A launch that failed, or a record from before the terminal's handle was kept, has no terminal.
-		return pastGone, nil
 	case r.launchStarting(earlier):
+		// This holds for a launch that failed too. One that failed after its terminal was created has an
+		// agent on its way all the same, behind a record that names no terminal.
 		return pastStarting, nil
-	case earlier.WorktreeID == "":
+	case earlier.Failed != "" || earlier.TerminalHandle == "" || earlier.WorktreeID == "":
+		// A launch that failed, or a record from before the terminal's handle was kept, has no terminal
+		// to look for.
 		return pastGone, nil
 	}
 	answer := r.orcaClient().Call(r.ctx, r.cfg.orcaLimit, "terminal list", orca.With("worktree", "id:"+earlier.WorktreeID))
@@ -218,25 +260,22 @@ func (r *run) settleLaunches(plan *planFile, auto map[string]bool, o options) ([
 	var stay []planEntry
 	var given []gaveUp
 	for _, entry := range plan.Launch {
-		earlier := earlierLaunch(records, entry, o.reviewCmd)
-		if earlier == nil || !auto[keyOf(entry.Ref)] {
+		if !auto[keyOf(entry.Ref)] {
 			stay = append(stay, entry)
 			continue
 		}
-		was, err := r.pastOf(earlier)
+		st, err := r.standingOf(records, entry, o.reviewCmd)
 		if err != nil {
 			return nil, err
 		}
-		held := gaveUp{Ref: entry.Ref, Head: entry.HeadSHA, Attempts: attemptOf(earlier), Terminal: earlier.TerminalHandle, At: launchedWhen(earlier), Failed: earlier.Failed}
 		switch {
-		case was == pastStarting:
-			entry.SkipReason = "launched at " + launchedWhen(earlier) + ", and its agent is still on its way"
+		case st.was == pastStarting:
+			entry.SkipReason = "launched at " + launchedWhen(st.last) + ", and its agent is still on its way"
 			plan.Skipped = append(plan.Skipped, entry)
-		case was == pastOpen:
-			held.Open = true
-			given = append(given, held)
-		case attemptOf(earlier) >= launchAttempts && !o.force:
-			given = append(given, held)
+		case st.was == pastOpen:
+			given = append(given, gaveUp{Ref: entry.Ref, Head: entry.HeadSHA, Attempts: attemptOf(st.last), Terminal: st.last.TerminalHandle, At: launchedWhen(st.last), Open: true})
+		case st.same != nil && attemptOf(st.same) >= launchAttempts && !o.force:
+			given = append(given, gaveUp{Ref: entry.Ref, Head: entry.HeadSHA, Attempts: attemptOf(st.same), Terminal: st.same.TerminalHandle, At: launchedWhen(st.same), Failed: st.same.Failed})
 		default:
 			stay = append(stay, entry)
 		}

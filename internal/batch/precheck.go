@@ -639,6 +639,23 @@ func (c *checker) launchDue(reviews []queueReview, worktrees []orcaWorktree, sta
 		return true, at, nil
 	}
 
+	// ownDraft reports whether a pull request has a finished draft of its own at its head that nobody has
+	// read. Only one with a round that is not published can have one.
+	ownDraft := func(review queueReview, at string) (bool, error) {
+		unpublished := false
+		for _, round := range roundsOf(runs, review.Repo, review.Number) {
+			unpublished = unpublished || round.State != "published"
+		}
+		if !unpublished {
+			return false, nil
+		}
+		factsByRef, err := facts(review)
+		if err != nil {
+			return false, err
+		}
+		return runCollision(runs, review.Repo, review.Number, factsByRef, at) != nil, nil
+	}
+
 	// The launches that the plan files record, and the reviews that the last sweep named today as held back
 	// for a person.
 	records := r.recordedLaunches("")
@@ -682,17 +699,18 @@ func (c *checker) launchDue(reviews []queueReview, worktrees []orcaWorktree, sta
 			if err != nil || !launch {
 				return false, err
 			}
-			earlier := earlierLaunch(records, planEntry{Ref: ref, HeadSHA: at}, o.reviewCmd)
-			if earlier == nil {
-				return !unread, nil
+			// A finished draft of this very pull request comes first in the plan: the plan skips the
+			// review for it, so the sweep neither launches it nor names it as held back.
+			if draft, err := ownDraft(cand.review, at); err != nil || draft {
+				return false, err
 			}
-			was, err := r.pastOf(earlier)
+			st, err := r.standingOf(records, planEntry{Ref: ref, HeadSHA: at}, o.reviewCmd)
 			switch {
 			case err != nil:
 				return false, err
-			case was == pastStarting:
+			case st.was == pastStarting:
 				return false, nil
-			case was == pastOpen, attemptOf(earlier) >= launchAttempts && !o.force:
+			case st.was == pastOpen, st.same != nil && attemptOf(st.same) >= launchAttempts && !o.force:
 				// The sweep holds it back for a person, and names it once on a day.
 				return !told[toldOf(ref, at)], nil
 			}
