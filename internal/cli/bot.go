@@ -12,6 +12,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/secondshift-labs/gadfly/internal/bot"
+	"github.com/secondshift-labs/gadfly/internal/settings"
 )
 
 const botNotes = `The bot runs the review sweep every hour, and gadfly update once a day.
@@ -165,10 +166,15 @@ func (d Deps) precheckPath() {
 // botUpdate is the last step of an update: the bot's automations get the prompt and the precheck that this
 // binary writes. A machine with no Orca, no bot or no automation has nothing to do here.
 func (d Deps) botUpdate(ctx context.Context) error {
-	// As for the update's other steps, a flavor that cannot be read does not stop this one.
-	env := d.botEnv()
-	env.Settings = env.Settings.Lenient(nil)
-	if _, err := bot.Update(ctx, env); err != nil {
+	// A flavor that cannot be read does not fail an update, and it does not run this step either. A flavor
+	// can give the bot's name, its automations' names and the precheck's time limit. Without it this step
+	// would compare the automations with gadfly's own defaults, and rewrite what the flavor had set.
+	var dropped error
+	if _, err := settings.Load(d.settingsEnv().Lenient(func(err error) { dropped = err })); err == nil && dropped != nil {
+		d.warn("the bot's automations were not looked at, because the flavor cannot be read: %s", dropped)
+		return nil
+	}
+	if _, err := bot.Update(ctx, d.botEnv()); err != nil {
 		return refused("the bot's automations were not brought up to date: "+err.Error(), "run `gadfly bot update`")
 	}
 	return nil

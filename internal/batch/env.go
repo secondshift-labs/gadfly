@@ -97,6 +97,22 @@ func (r *run) labels() (map[string]string, error) {
 	return abbrevOverrides(dirs)
 }
 
+// labelTable returns the label table that is in effect: batch/abbrev.json of the first flavor that has one.
+// With none it returns the place of the chosen flavor's, which is where a first table goes. It returns no
+// text for no flavor.
+func labelTable(flavors []string) string {
+	for _, dir := range flavors {
+		path := filepath.Join(dir, "batch", "abbrev.json")
+		if _, err := os.Stat(path); err == nil {
+			return path
+		}
+	}
+	if len(flavors) == 0 {
+		return ""
+	}
+	return filepath.Join(flavors[0], "batch", "abbrev.json")
+}
+
 // abbrevOverrides returns the labels of the repositories whose initials collide, from a flavor's optional
 // file batch/abbrev.json, with each repository's name in small letters. flavors holds the folder of each
 // flavor in effect, the chosen one first, and the table is the file of the first flavor that has one: a

@@ -14,6 +14,7 @@ import (
 	"github.com/secondshift-labs/gadfly/internal/flavor"
 	"github.com/secondshift-labs/gadfly/internal/orca"
 	"github.com/secondshift-labs/gadfly/internal/proc"
+	"github.com/secondshift-labs/gadfly/internal/settings"
 )
 
 // The launch code. It puts one review agent in one Orca worktree, in a terminal that runs the repository's Orca
@@ -98,11 +99,18 @@ func (r *run) launchTab(req launchRequest) (launchResult, error) {
 		}
 	}
 	// The flavor goes the same way, for the same reason: the review resolves the flavor at its first step,
-	// and has to find the one that this session has. With a flavor in effect the agent gets its folder, the
-	// folder of this gadfly first on its PATH, so that it resolves with the binary that launched it, and
-	// leave to read the folder that holds every resolved folder. --add-dir takes a list, so it stands after
-	// the prompt, where nothing follows it. A session that has the flavor turned off, with a variable that
-	// is set and empty, hands that on, or the agent's settings file could choose a flavor again.
+	// and has to find the one that this session has. With a flavor in effect the agent gets its folder, this
+	// gadfly first on its PATH, so that it resolves with the binary that launched it, and leave to read the
+	// folder that holds every resolved folder. --add-dir takes a list, so it stands after the prompt, where
+	// nothing follows it. A session that has the flavor turned off, with a variable that is set and empty,
+	// hands that on, or the agent's settings file could choose a flavor again.
+	//
+	// The folder on PATH holds a link to this gadfly and nothing else. The binary's own folder can hold other
+	// programs, a claude among them, and in front of PATH each would take the place of the terminal's own.
+	//
+	// An untrusted pull request's agent gets no added folder. A session can edit a folder that it was given
+	// that way, and the resolved folders are what every later review of the flavor reads. The review skill's
+	// own grant lets it read them.
 	chain, err := r.flavorChain()
 	if err != nil {
 		return launchResult{}, err
@@ -110,10 +118,12 @@ func (r *run) launchTab(req launchRequest) (launchResult, error) {
 	switch {
 	case len(chain) > 0:
 		agentEnv = append(agentEnv, "GADFLY_FLAVOR="+shQuote(chain[0].Dir))
-		if r.e.Executable != "" {
-			agentEnv = append(agentEnv, "PATH="+shQuote(filepath.Dir(r.e.Executable))+`:"$PATH"`)
+		if dir := r.gadflyAlone(req.DryRun); dir != "" {
+			agentEnv = append(agentEnv, "PATH="+shQuote(dir)+`:"$PATH"`)
 		}
-		command += " --add-dir " + shQuote(flavor.ResolvedDir(r.e.Settings.Home))
+		if !req.Untrusted {
+			command += " --add-dir " + shQuote(flavor.ResolvedDir(r.e.Settings.Home))
+		}
 	case r.flavorTurnedOff():
 		agentEnv = append(agentEnv, "GADFLY_FLAVOR=''")
 	}
@@ -698,4 +708,37 @@ func (r *run) flavorTurnedOff() bool {
 		}
 	}
 	return false
+}
+
+// gadflyAlone returns a folder that holds one thing, a link named gadfly to the binary that runs, and makes
+// it where it is not there or names another binary. It is launch-bin in gadfly's state folder. A dry run
+// makes nothing, and names the folder that a launch would make. With no path of the binary, and where the
+// folder cannot be made, it returns no text, and the agent finds gadfly on its own PATH.
+func (r *run) gadflyAlone(dryRun bool) string {
+	if !filepath.IsAbs(r.e.Executable) {
+		return ""
+	}
+	dir := filepath.Join(settings.StateDir(r.e.Settings), "launch-bin")
+	link := filepath.Join(dir, "gadfly")
+	if dryRun {
+		return dir
+	}
+	if target, err := os.Readlink(link); err == nil && target == r.e.Executable {
+		return dir
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return ""
+	}
+	// A link under a name of its own, moved into place, so that a launch at the same time never finds the
+	// name with no link behind it.
+	tmp := filepath.Join(dir, ".gadfly."+strconv.Itoa(os.Getpid()))
+	_ = os.Remove(tmp)
+	if err := os.Symlink(r.e.Executable, tmp); err != nil {
+		return ""
+	}
+	if err := os.Rename(tmp, link); err != nil {
+		_ = os.Remove(tmp)
+		return ""
+	}
+	return dir
 }

@@ -305,8 +305,68 @@ func TestAFlavorThatCannotBeUsedStopsTheReviewAndNamesItsFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	if out, errOut, status := gadfly(t, deps, "method", "resolve", "--root", root); status != 3 || out != "" ||
-		!strings.Contains(errOut, "is not there and cannot be written") || !strings.HasSuffix(errOut, "fix: gadfly flavor resolve\n") {
+		!strings.Contains(errOut, "is not there and cannot be written") ||
+		!strings.HasSuffix(errOut, "fix: run `gadfly flavor resolve --root "+root+"` in a terminal, where the folder can be written\n") {
 		t.Errorf("a folder that cannot be written: status %d, stdout %q, stderr %q", status, out, errOut)
+	}
+	// Ahead of a review, with no plugin's folder to name, the fix is the plain command.
+	if _, errOut, status := gadfly(t, deps, "flavor", "resolve"); status != 3 || !strings.HasSuffix(errOut, "fix: gadfly flavor resolve\n") {
+		t.Errorf("flavor resolve with a folder that cannot be written: status %d, stderr %q", status, errOut)
+	}
+}
+
+func TestFlavorResolveWithARootWritesTheFolderOfThatPluginsReview(t *testing.T) {
+	standin.Only(t)
+	// A plugin at another release than this gadfly: one of its flow steps differs from the binary's copy.
+	// The folder's name comes from the files, so a review of that plugin looks for another folder than the
+	// one that the binary's copy gives.
+	root := repoRoot(t)
+	plugin := t.TempDir()
+	for _, name := range []string{"package.json"} {
+		text, err := os.ReadFile(filepath.Join(root, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(plugin, name), text, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.CopyFS(filepath.Join(plugin, "core"), os.DirFS(filepath.Join(root, "core"))); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(plugin, "core", "references", "slots.md"), []byte("The slots step of another release.\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	deps := flavorDeps(t, flavorFolder(t, "acme", map[string]string{"lenses/ledger.md": "A lens.\n"}))
+	folder := func(args ...string) string {
+		t.Helper()
+		out, errOut, status := gadfly(t, deps, args...)
+		if status != 0 {
+			t.Fatalf("gadfly %q: status %d, stderr %q", args, status, errOut)
+		}
+		for _, line := range strings.Split(out, "\n") {
+			if rest, found := strings.CutPrefix(line, "resolved: "); found {
+				return rest
+			}
+			if rest, found := strings.CutPrefix(line, "core: "); found {
+				return filepath.Dir(rest)
+			}
+		}
+		t.Fatalf("gadfly %q named no folder:\n%s", args, out)
+		return ""
+	}
+	fromBinary := folder("flavor", "resolve")
+	fromPlugin := folder("flavor", "resolve", "--root", plugin)
+	if fromBinary == fromPlugin {
+		t.Fatalf("both give %s, though the plugin's files differ", fromBinary)
+	}
+	// The review of that plugin reads the folder that the command with --root wrote, and writes nothing.
+	if err := os.Chmod(filepath.Dir(fromPlugin), 0o555); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(filepath.Dir(fromPlugin), 0o755) })
+	if got := folder("method", "resolve", "--root", plugin); got != fromPlugin {
+		t.Errorf("the review looks for %s, and --root wrote %s", got, fromPlugin)
 	}
 }
 
@@ -445,5 +505,11 @@ func TestAnUpdateDoesNotStopOnAFlavorThatCannotBeRead(t *testing.T) {
 	if strings.Contains(out, "pi:") || strings.Contains(errOut, "pi:") {
 		t.Errorf("the flavor's defaults were read:\n%s%s", out, errOut)
 	}
-	_ = d
+	// The bot's step does not run without the flavor. A flavor can give the bot's name and the precheck's
+	// time limit, and with gadfly's own defaults in their place the step would rewrite what the flavor set.
+	botOrca(d, botAutomation("an older sentence", "an older precheck"))
+	out, errOut, status = gadfly(t, deps, "update", "--finish")
+	if status != 0 || !strings.Contains(errOut, "warning: the bot's automations were not looked at, because the flavor cannot be read: ") || len(d.Calls("orca")) != 0 {
+		t.Errorf("the bot's step: status %d, stdout %q, stderr %q, and orca was asked %q", status, out, errOut, d.Calls("orca"))
+	}
 }

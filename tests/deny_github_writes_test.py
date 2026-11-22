@@ -50,7 +50,7 @@ class DeniedInsideAnAgent(unittest.TestCase):
 
     def test_each_verb_of_gh_pr_that_writes(self):
         for verb in ("review", "comment", "merge", "edit", "close", "ready", "reopen", "create", "checkout",
-                     "update-branch", "lock", "unlock"):
+                     "update-branch", "lock", "unlock", "revert"):
             self.denied(f"gh pr {verb} 7", "gh pr")
 
     def test_each_verb_of_the_other_gh_groups_that_writes(self):
@@ -77,7 +77,7 @@ class DeniedInsideAnAgent(unittest.TestCase):
 
     def test_gh_api_graphql_with_a_mutation_or_a_file(self):
         self.denied("gh api graphql -f query='mutation { addComment(input: {}) { clientMutationId } }'", "mutation")
-        self.denied("gh api graphql --input query.json", "--input")
+        self.denied("gh api graphql --input query.json", "from a file")
 
     def test_gh_api_with_a_body_field_and_no_get(self):
         for flag in ("-f", "-F", "--field", "--raw-field", "--input"):
@@ -104,6 +104,34 @@ class DeniedInsideAnAgent(unittest.TestCase):
             decision, _, _, _ = run_hook(command)
             self.assertEqual(decision, "deny", command)
 
+    def test_a_flag_between_the_words_of_a_command_is_seen_through(self):
+        # A flag before the group or the verb, with its value as the next word or behind an equals sign.
+        for command in ("gh -R acme/widget pr merge 7", "gh --repo=acme/widget pr review 7 --approve",
+                        "gh pr -R acme/widget merge 7", "gh -R acme/widget issue comment 3 -b hi",
+                        'gh --repo "acme/widget" pr close 7', "gh pr --repo acme/widget -R acme/widget edit 7",
+                        "gh -R acme/widget release --repo acme/widget delete v1", "gh pr revert 7"):
+            decision, _, _, _ = run_hook(command)
+            self.assertEqual(decision, "deny", command)
+
+    def test_a_value_that_follows_its_flag_at_once_is_seen(self):
+        for command in ("gh api -XDELETE repos/acme/widget/issues/comments/9", "gh api -XPUT repos/acme/widget/pulls/7/merge",
+                        "gh api -X 'POST' repos/acme/widget/issues", 'gh api --method "PATCH" repos/acme/widget/pulls/7',
+                        "gh api repos/acme/widget/issues/7/comments -fbody=hi", "gh api repos/acme/widget/issues -Ftitle=x",
+                        "gh -R acme/widget api -XDELETE repos/acme/widget/git/refs/heads/x"):
+            decision, _, _, _ = run_hook(command)
+            self.assertEqual(decision, "deny", command)
+
+    def test_a_graphql_query_from_a_file_is_denied(self):
+        # A mutation in a file cannot be read here.
+        for command in ("gh api graphql -F query=@q.graphql", "gh api graphql -f query=@q.txt",
+                        "gh api graphql --field query=@q.graphql", "gh api -H 'X: y' graphql --input q.json"):
+            self.denied(command, "from a file")
+
+    def test_git_push_behind_a_quoted_or_an_attached_option(self):
+        for command in ('git -C "/work/my repo" push', "git -C '/work/my repo' push origin main", "git -C/work/widget push",
+                        "git --git-dir=/work/widget/.git push", 'git -c "user.name=An Agent" push'):
+            self.denied(command, "git push")
+
     def test_each_of_the_three_agents_is_covered(self):
         for agent in ("gadfly:reviewer", "gadfly:verifier", "gadfly:codebase-reviewer"):
             decision, _, _, _ = run_hook("git push", agent=agent)
@@ -126,7 +154,12 @@ class Allowed(unittest.TestCase):
                         "gh api repos/acme/widget/pulls/7/files", "gh api -X GET search/issues -f q=is:pr",
                         "gh api graphql -f query='query { viewer { login } }'", "gh release view v1.0.0", "gh run view 9",
                         "git status", "git diff main...HEAD", "git log --oneline -5", "git fetch origin", "git stash push",
-                        "loupe show --run acme/widget#7@1", "loupe list", "echo push", "grep -rn 'git push' docs"):
+                        "loupe show --run acme/widget#7@1", "loupe list", "echo push", "grep -rn 'git push' docs",
+                        # A flag before the group or the verb does not turn a read into a write.
+                        "gh -R acme/widget pr view 7", "gh pr -R acme/widget list --search merge", "gh --repo=acme/widget pr diff 7",
+                        "gh -R acme/widget issue list", "gh api -XGET search/issues -fq=is:pr", "gh api -X 'GET' search/issues -f q=x",
+                        "gh api graphql -f query='query { viewer { login } }' -F first=5",
+                        'git -C "/work/my repo" status', "git -C/work/widget log --oneline", "git -c core.pager=cat diff"):
             self.allowed(command)
 
     def test_the_main_session_is_left_alone(self):

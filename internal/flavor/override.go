@@ -27,6 +27,10 @@ var folders = []string{"core/checklists", "core/lenses", "core/recon", "core/ref
 // slots are the folders of a flavor that add files, each to the folder of the same name under core.
 var slots = []string{"lenses", "checklists", "recon", "grounding", "after-review"}
 
+// overridable are the folders that an override can replace a file of: the four of the default flavor, and
+// the two that only a flavor fills. A child flavor replaces its parent's grounding step there.
+var overridable = append(append([]string{}, folders...), "core/grounding", "core/after-review")
+
 // overridesDir is the folder of a flavor that holds its overrides, each at the path of the file that it
 // replaces.
 const overridesDir = "overrides"
@@ -154,8 +158,14 @@ func buildWith(source fs.FS, chain Chain, unrecorded bool) (*Tree, [][]byte, err
 	sort.Slice(tree.Entries, func(a, b int) bool { return tree.Entries[a].Path < tree.Entries[b].Path })
 
 	h := sha256.New()
+	// The chain is in the name too, and each file's source. Two chains with the same files, such as two
+	// flavors that only give defaults, are two folders: the manifest names the flavors and where each file
+	// came from, and a skill reads that.
+	for _, layer := range chain {
+		h.Write([]byte("flavor " + layer.Name + " " + layer.Dir + "\n"))
+	}
 	for _, e := range tree.Entries {
-		h.Write([]byte(e.Path + " " + e.Sum + "\n"))
+		h.Write([]byte(e.Path + " " + e.Sum + " " + e.From + "\n"))
 	}
 	for _, r := range tree.Records {
 		// The hash of the file that it replaces now is in the line too. A default file that changed under an
@@ -205,13 +215,15 @@ func applyOverrides(files map[string]Entry, layer Layer, unrecorded bool) (recor
 		}
 		keys, _ := frontmatter(string(b))
 		inFolder := false
-		for _, folder := range folders {
+		for _, folder := range overridable {
 			inFolder = inFolder || path.Dir(target) == folder
 		}
 		below, exists := files[target]
 		switch {
 		case !inFolder:
-			return nil, nil, fault(file, "an override replaces a file of "+strings.Join(folders, ", ")+", and "+target+" is in none of them")
+			return nil, nil, fault(file, "an override replaces a file of "+strings.Join(overridable, ", ")+", and "+target+" is in none of them")
+		case unreadable(string(b)) != "":
+			return nil, nil, fault(file, unreadable(string(b)))
 		case keys["replaces"] == "" && !unrecorded:
 			return nil, nil, fault(file, "is in the overrides folder and records no `replaces`: an override names the file that it replaces, with `replaces`, `replaces-sha256` and `replaces-version`")
 		case keys["replaces"] != target && keys["replaces"] != "":

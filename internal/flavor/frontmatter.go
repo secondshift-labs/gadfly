@@ -16,6 +16,20 @@ var (
 	frontmatterLine  = regexp.MustCompile(`^([A-Za-z][A-Za-z0-9_-]*):\s*(.*)`)
 )
 
+// unreadable says why a file's frontmatter cannot be read though the file starts with one: it has Windows
+// line endings, or a byte-order mark before its first line. The reader takes plain line breaks alone, as the
+// package check's does. Such a file would otherwise pass for one with no frontmatter, and `keep` would put a
+// second block in front of the first. It returns no text for a file that the reader can read.
+func unreadable(text string) string {
+	switch {
+	case strings.HasPrefix(text, "\ufeff"):
+		return "starts with a byte-order mark, which the frontmatter cannot be read behind: save the file without one"
+	case strings.HasPrefix(text, "---\r\n"):
+		return "has Windows line endings, which the frontmatter cannot be read with: save the file with plain line breaks"
+	}
+	return ""
+}
+
 // frontmatter returns the plain keys of a file's frontmatter, each with its value: bare, or without the pair
 // of quotes around it. has is false for a file with no frontmatter. A key whose value is a list or a block
 // is left out, because no key that the flavor code reads has one.
@@ -47,8 +61,9 @@ func frontmatter(text string) (keys map[string]string, has bool) {
 }
 
 // setFrontmatter returns the text with the value of each named key replaced, and changes nothing else in
-// it. A key that the frontmatter lacks is added as its last line. ok is false for a text with no
-// frontmatter.
+// it. A key that comes twice is replaced in each place: the reader takes the last line of a key, so a first
+// line alone would leave the old value in effect. A key that the frontmatter lacks is added as its last
+// line. ok is false for a text with no frontmatter.
 func setFrontmatter(text string, values map[string]string) (out string, ok bool) {
 	at := frontmatterBlock.FindStringSubmatchIndex(text)
 	if at == nil {
@@ -64,7 +79,7 @@ func setFrontmatter(text string, values map[string]string) (out string, ok bool)
 		if parts == nil {
 			continue
 		}
-		if value, named := left[parts[1]]; named {
+		if value, named := values[parts[1]]; named {
 			lines[i] = parts[1] + ": " + value
 			delete(left, parts[1])
 		}

@@ -4,7 +4,7 @@
 
 `core` holds the shared review method that the gadfly skills read. Only the scripts folder holds code, so only that folder has a contract file. The other four folders hold Markdown that a skill reads at a fixed step.
 
-Three of the four are slot folders: lenses, checklists, and recon. A skill finds the members of a slot by listing its folder, as `core/references/slots.md` describes. Every Markdown file in a slot folder is therefore a slot member:
+Three of the four are slot folders: lenses, checklists, and recon. A skill finds the members of a slot by listing its folder, or with a flavor on top by the list in the resolved folder's manifest, as `core/references/slots.md` describes. Every Markdown file in a slot folder is therefore a slot member:
 
 - The package check requires frontmatter in every `*.md` file in a slot folder. `[scripts/check_package.py:check_frontmatter]`
 - The routing script loads every `*.md` file in the lenses folder as a lens, and it stops on a file with no frontmatter. `[core/scripts/route.py:load_lenses]`

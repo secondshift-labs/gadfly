@@ -25,7 +25,7 @@ The setting `flavor` names the folder. The variables `GADFLY_FLAVOR` and `GADFLY
 
 A review asks the `gadfly` binary for the flavor at its first step, so a flavor needs nothing set in a harness. A review that `gadfly sweep` or `gadfly batch launch` starts gets the flavor of the session that started it.
 
-The flavor controls review instructions, so trust it like an installed plugin. gadfly reads a flavor only from a folder that your own settings or variables name, and never from the repository under review.
+The flavor controls review instructions, so trust it like an installed plugin. gadfly reads a flavor only from a folder that your own settings or variables name, and never from the repository under review. So the chosen folder MUST be a full path, or one that starts with `~`: a path that starts in the working folder is refused, because at a review that folder is the repository under review. Set `GADFLY_FLAVOR` only in user-level settings or through a plugin that you installed yourself.
 
 ## The folder
 
@@ -37,7 +37,7 @@ A flavor MUST have `gadfly-flavor.md` at its top, with these frontmatter fields:
 | `supports` | the gadfly major version that the flavor was written for, such as `4` |
 | `parent` | optional: the folder of the flavor that this one sits on. A relative path starts from this flavor's folder |
 
-A folder that has `gadfly-overlay.md` and no `gadfly-flavor.md` is read the same way, so an overlay that exists keeps working.
+A folder that has `gadfly-overlay.md` and no `gadfly-flavor.md` is read the same way, so an overlay's folder needs no new file. [From an overlay](#from-an-overlay) says what does change.
 
 A flavor with no `parent` sits on the default flavor. With one, flavors form a chain, such as a team's flavor on its organization's: `flavor: team on org on default`. Each flavor is applied on what is below it.
 
@@ -57,9 +57,11 @@ A flavor MAY hold any slot folder. A file in one is added to the files of the sa
 
 An added file MUST NOT have the name of a file below it in the same slot. To change such a file, override it.
 
+gadfly copies the files that sit directly in a slot folder, and nothing else of the flavor: no folder inside a slot folder, and no file beside the slot folders. A step that needs a script or a data file of the flavor names it by a path from the flavor's own folder, which the review finds in the resolved folder's `manifest.json`.
+
 ## Replace a file with an override
 
-An override replaces one file of what is below the flavor: a lens, a checklist, a recon step, or a flow step in `core/references/`. It sits at `overrides/<the file's path in gadfly>`, such as `overrides/core/lenses/security.md`, and its frontmatter records the file that it replaced:
+An override replaces one file of what is below the flavor: a lens, a checklist, a recon step, a flow step in `core/references/`, or a grounding or after-review step of a parent flavor. It sits at `overrides/<the file's path in gadfly>`, such as `overrides/core/lenses/security.md`, and its frontmatter records the file that it replaced:
 
 ```markdown
 ---
@@ -107,8 +109,17 @@ A flavor MAY also hold `batch/abbrev.json`, a JSON object such as `{ "widget-api
 
 With a flavor on top of the default one, `gadfly` writes the files in effect into one folder under `~/.local/state/gadfly/resolved`: the default files, each override in the place of the file that it replaces, and each added file. The folder's name is a hash of those files and records, so the same flavor gives the same folder. The review reads its material from there, and its Coverage section names the chain and each override.
 
-A review writes that folder itself where it can. `gadfly settings set flavor`, `gadfly update` and a sweep write it ahead of time, and so does `gadfly flavor resolve`. Codex's sandbox refuses the write during a review, so run `gadfly flavor resolve` there after the flavor or gadfly changed. A folder that nobody used for `flavors.keepDays` days, seven by default, is removed.
+A review writes that folder itself where it can. `gadfly settings set flavor`, `gadfly update` and a sweep write it ahead of time, and so does `gadfly flavor resolve`. Codex's sandbox refuses the write during a review. The review then stops, and its error gives the command to run in a terminal: `gadfly flavor resolve --root <the plugin's folder>`, which names the folder from the plugin's own files, as the review does. A folder that nobody used for `flavors.keepDays` days, seven by default, is removed. The files of a resolved folder are read-only, and a resolve writes a folder again when one of them changed.
 
 `gadfly doctor` has a row `flavor`. A flavor that cannot be used is its gap, with the file's name. An override that is behind is a note.
+
+## From an overlay
+
+An overlay is a flavor that only adds files, and its folder works as it is. Four things change with the release that brings flavors:
+
+- **`supports` has to be gadfly's major version.** That is `4` from the release that made every skill need the `gadfly` binary. An overlay that still says `3` stops every review, and every `gadfly` command that reads a setting, with an error that names its top file.
+- **`gadfly` reads the folder, and no skill does.** `GADFLY_OVERLAY` still names it. Set it where `gadfly` sees it at a terminal too, or run `gadfly settings set flavor <folder>` once and remove the variable from each harness's settings. `gadfly flavor` shows what a review will use.
+- **A review stops when its flavor cannot be resolved.** A review in Claude Code that could not read the overlay used to go on with the core alone.
+- **Coverage says `flavor:`** where it said `overlay:`, with the chain of flavors and each override.
 
 [The command reference](../skill-guides/gadfly-cli.md#gadfly-flavor) describes each `gadfly flavor` command, and `core/references/slots.md` gives the procedure that a skill follows.

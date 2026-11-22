@@ -2,6 +2,7 @@ package flavor
 
 import (
 	"encoding/json"
+	"errors"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -97,7 +98,7 @@ func Resolve(req Request) (*Result, error) {
 	}
 	// A defaults file with a fault stops a review like any other fault of a flavor, also where the review
 	// reads no setting that the file could give.
-	if _, err = Defaults(out.Chain); err != nil {
+	if _, err = Defaults(out.Chain, req.Settings); err != nil {
 		return nil, err
 	}
 	if len(out.Chain) == 0 {
@@ -108,6 +109,12 @@ func Resolve(req Request) (*Result, error) {
 		return nil, err
 	}
 	if out.Dir, err = out.Tree.Write(req.Settings.Home, req.Now); err != nil {
+		// The folder's name came from the files at Root, so the command that writes it ahead of time has
+		// to read those files too.
+		var notWritten *NotWritten
+		if errors.As(err, &notWritten) {
+			notWritten.Root = req.Root
+		}
 		return nil, err
 	}
 	out.CoreDir = filepath.Join(out.Dir, "core")

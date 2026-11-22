@@ -719,10 +719,36 @@ func TestTheFlavorRow(t *testing.T) {
 	// name. The settings row judges the file and the variables alone, and the row behind this one waits.
 	e, dir := flavorMachine(t, map[string]string{"gadfly-flavor.md": "---\nname: acme\nsupports: 0\n---\n"})
 	out, gaps, err = doctor(t, e, Queue, rows)
+	// A variable chose the flavor, and it wins over the settings file, so the fix names the variable: the
+	// file's key would turn nothing off.
 	if err != nil || gaps != 1 || !strings.HasPrefix(out, "ok    settings  ") ||
-		!strings.Contains(out, "gap   flavor    the flavor in effect can be used\nerror: "+filepath.Join(dir, "gadfly-flavor.md")+": supports gadfly 0, and this is gadfly "+major+"\nfix: mend that file, or turn the flavor off with `gadfly settings unset flavor`\n") ||
+		!strings.Contains(out, "gap   flavor    the flavor in effect can be used\nerror: "+filepath.Join(dir, "gadfly-flavor.md")+": supports gadfly 0, and this is gadfly "+major+"\nfix: mend that file, or change the variable GADFLY_FLAVOR, which chose the flavor: set and empty, it turns the flavor off\n") ||
 		!strings.HasSuffix(out, "skip  orgs      the queue has organizations to search (needs flavor)\n") {
 		t.Errorf("a flavor of another major version: gaps %d, err %v\n%s", gaps, err, out)
+	}
+	// Where the settings file chose the flavor, the fix is the command that removes the key.
+	filed := Env{Run: proc.OS{}, Version: e.Version, PluginVersion: e.PluginVersion, Settings: settings.Env{
+		Home: e.Settings.Home, Lookup: func(name string) (string, bool) {
+			return filepath.Join(e.Settings.Home, "config"), name == "XDG_CONFIG_HOME"
+		}, Flavor: e.Settings.Flavor,
+	}}
+	path := settings.FilePath(filed.Settings)
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(`{"flavor": "`+dir+`"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if out, _, err = doctor(t, filed, Queue, rows); err != nil || !strings.Contains(out, "\nfix: mend that file, or turn the flavor off with `gadfly settings unset flavor`\n") {
+		t.Errorf("a flavor from the settings file: err %v\n%s", err, out)
+	}
+	// A default of the flavor that is no value of its key is the flavor's fault, and this row's gap: the
+	// settings row judges the file and the variables alone.
+	e, dir = flavorMachine(t, map[string]string{"gadfly-flavor.md": top, "defaults.json": `{"batch": {"max": 0}}`})
+	out, gaps, err = doctor(t, e, Queue, rows)
+	if err != nil || gaps != 1 || !strings.HasPrefix(out, "ok    settings  ") ||
+		!strings.Contains(out, "gap   flavor    the flavor in effect can be used\nerror: "+filepath.Join(dir, "defaults.json")+": gives batch.max a value that is not valid: must be at least 1\n") {
+		t.Errorf("a default that is no value: gaps %d, err %v\n%s", gaps, err, out)
 	}
 	// An override that is behind is a note: a review still runs with it.
 	e, _ = flavorMachine(t, map[string]string{"gadfly-flavor.md": top,

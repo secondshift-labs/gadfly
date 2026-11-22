@@ -1118,6 +1118,26 @@ class TestCorePlaceholder(unittest.TestCase):
         self.assertTrue(any("gone.md" in f[3] for f in fails), fails)
         self.assertFalse(any("real.md" in f[3] for f in fails), fails)
 
+    def test_a_path_through_the_core_placeholder_that_no_resolved_folder_holds_fails(self):
+        # With a flavor on top, <core> is a resolved folder, which holds the slot folders and the flow steps
+        # and nothing else. A script is in the plugin, under <root>/core/scripts.
+        r = tmp()
+        minimal_tree(r)
+        write(r, "core/scripts/route.py", "print('x')\n")
+        write(r, "core/EGM.md", "# core\n")
+        write(r, "core/references/real.md", "# real\n")
+        write(r, "skills/alpha/SKILL.md",
+              "---\nname: alpha\nversion: 3.0.0\ndescription: >-\n  Fine.\n---\n\n"
+              "Run `<core>/scripts/route.py`, read `<core>/EGM.md`, then `<core>/references/real.md`.\n")
+        fails = rule_fails(r, "paths")
+        self.assertEqual(len(fails), 2, fails)
+        self.assertTrue(all("and nothing else" in f[3] for f in fails), fails)
+        # The same files under the plugin's root are fine.
+        write(r, "skills/alpha/SKILL.md",
+              "---\nname: alpha\nversion: 3.0.0\ndescription: >-\n  Fine.\n---\n\n"
+              "Run `<root>/core/scripts/route.py`, and read `<core>/references/real.md`.\n")
+        self.assertFalse(rule_fails(r, "paths"))
+
     def test_core_placeholder_path_to_a_slot_file_fails(self):
         r = tmp()
         minimal_tree(r)

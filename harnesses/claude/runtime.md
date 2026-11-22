@@ -36,7 +36,7 @@ A lens's `model-tier` maps to a model:
 
 In `gadfly-review-local`, a single reviewer for a change under 700 meaningful lines, by Step 4's routing line, runs on Sonnet: pass `model: sonnet`. At 700 lines or more, or when routing failed, it keeps its frontmatter model. Measured under 700 lines, 24 runs each: a Sonnet reviewer scored within noise of Opus (+0.012 against +0.017 F1 over the baseline) at about a third of the cost. Local review runs no verification panel, so the verifier rule below does not apply.
 
-Pass the tier's model as the spawn's `model`. A `model.<tier>:` line that the resolve command printed, which the settings or a flavor set, wins over the table. Where Fable is unavailable, run the lens on Opus and say so in Coverage. The verifier stays on a model other than the reviewer's, as `<core>/references/verification-panel.md` requires.
+Pass the tier's model as the spawn's `model`. A `model.<tier>:` line that the resolve command printed, which the settings or a flavor set, wins over the table. One exception: a line that names the verifier's model is not used, because the verifier MUST stay on another model than the reviewer's. Keep the table's model for that tier, and say so in Coverage. Where Fable is unavailable, run the lens on Opus and say so in Coverage. The verifier stays on a model other than the reviewer's, as `<core>/references/verification-panel.md` requires.
 
 ## Mechanics
 

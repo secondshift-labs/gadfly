@@ -130,9 +130,9 @@ The skill names differ by harness:
 
 A setting is a value in a file, or an environment variable. `gadfly settings` prints each key, its value and where the value came from, and [the command reference](../skill-guides/gadfly-cli.md#gadfly-settings) describes its commands.
 
-**Most skills still read the variables.** `gadfly` stores every key below, and a key takes effect in the release whose command first reads it. Four commands read keys today. `gadfly update` reads the keys under `update`. `gadfly queue`, which the `gadfly-pr-queue` skill calls, reads `orgs` and `queue.exclude`. `gadfly batch` and `gadfly sweep`, which the `gadfly-review-batch` skill calls, read `cloneRoots` and the keys under `batch` and `sweep`, and a sweep's queue follows `orgs` and `queue.exclude` too. The three review skills read no file yet, so keep each variable that you use for them.
+**A command reads the keys that it needs.** `gadfly` stores every key below, and a key takes effect in the release whose command first reads it. `gadfly update` reads the keys under `update`. `gadfly queue`, which the `gadfly-pr-queue` skill calls, reads `orgs` and `queue.exclude`. `gadfly batch` and `gadfly sweep`, which the `gadfly-review-batch` skill calls, read `cloneRoots` and the keys under `batch` and `sweep`, and a sweep's queue follows `orgs` and `queue.exclude` too. The three review skills read `flavor` and `lensModels` through `gadfly method resolve`, at their first step. A flavor that only a harness's settings name, through a variable, is one that `gadfly` does not see at a terminal: `gadfly settings set flavor <folder>` gives every reader the same one.
 
-### The variables that the skills read today
+### The variables that the skills read
 
 | Variable | Read by | Default |
 |---|---|---|

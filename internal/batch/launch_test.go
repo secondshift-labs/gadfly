@@ -66,6 +66,21 @@ func TestTwoReposThatAbbreviateAlikeStopTheWaveAndPointAtTheOverlaysLabelTable(t
 	if got := b.Err.String(); got != want || b.Out.Len() != 0 {
 		t.Errorf("stderr = %q\nwant     %q\nstdout = %q", got, want, b.Out)
 	}
+	// The team's flavor sits on the organization's, and only the organization's has a table. A new table in
+	// the team's flavor would take the place of that one whole, and drop its labels. So the line names the
+	// table that is in effect.
+	org := flavorAt(t, t.TempDir(), "org")
+	writeFile(t, filepath.Join(org, "batch", "abbrev.json"), `{"other": "oth"}`)
+	team := t.TempDir()
+	writeFile(t, filepath.Join(team, "gadfly-flavor.md"), "---\nname: team\nsupports: 9\nparent: "+org+"\n---\n")
+	b.Vars["GADFLY_FLAVOR"] = team
+	b.reset()
+	if status := b.run("launch", planPath, "--wave", "1", "--prompt-dir", dir); status == 0 {
+		t.Error("the wave was not refused")
+	}
+	if got := b.Err.String(); !strings.Contains(got, "its own label in "+filepath.Join(org, "batch", "abbrev.json")+", as") {
+		t.Errorf("with a table in the parent flavor alone, stderr = %q", got)
+	}
 }
 
 func TestAPromptFileIsNamedByItsPullRequestsTabLabel(t *testing.T) {
