@@ -526,3 +526,96 @@ func TestAPlanAtAnotherPathThanItNamesIsRefusedBeforeAnythingOpens(t *testing.T)
 		t.Errorf("status %d, stderr = %q", status, b.Err)
 	}
 }
+
+func TestAReviewIsLaunchedAgainOnceItsAgentIsGone(t *testing.T) {
+	g := launchRigNew(t)
+	g.orca()
+	g.b.Stand.Add("orca", g.listed())
+	// Orca's rows at the two later runs: an agent in the review's worktree, and then none.
+	rows := func(live int, agents ...obj) standin.Answer {
+		return standin.Answer{When: []string{"worktree", "ps"}, Stdout: orcaOK(launchJSON(t, obj{"truncated": false, "worktrees": []obj{
+			{"worktreeId": g.id(), "repoId": "r1", "path": g.worktree(), "liveTerminalCount": live, "agents": agents},
+		}}))}
+	}
+	g.b.Stand.Add("orca", rows(1, obj{"paneKey": "tab1:leaf1", "state": "done"}), rows(0))
+	planPath := launchPlanFile(t, g.entry(7, g.head))
+	prompts := filepath.Dir(g.prompt)
+	start := g.b.Now
+	run := func(after time.Duration) string {
+		t.Helper()
+		g.b.Now = start.Add(after)
+		g.b.reset()
+		if status := g.b.run("launch", planPath, "--wave", "1", "--prompt-dir", prompts, "--no-confirm"); status != 0 {
+			t.Fatalf("status %d: %s", status, g.b.Err)
+		}
+		return g.b.Out.String()
+	}
+	asked := func() int {
+		n := 0
+		for _, name := range launchCallNames(g.b) {
+			if name == "worktree ps" {
+				n++
+			}
+		}
+		return n
+	}
+	started, passedOver := "acme/widget#7: term_agent (wi#7, "+g.worktree()+")\n", "acme/widget#7: already launched — skipping\n"
+
+	if got := run(0); got != started {
+		t.Fatalf("the first launch printed %q, want %q", got, started)
+	}
+	// Ten minutes later the agent can still be on its way, behind the repository's setup. Orca is not asked.
+	if got := run(10 * time.Minute); got != passedOver || asked() != 0 {
+		t.Errorf("after ten minutes: %q, and Orca's rows were read %d times", got, asked())
+	}
+	// An hour later an agent is in the review's worktree, as Orca's rows say.
+	if got := run(time.Hour); got != passedOver || asked() != 1 {
+		t.Errorf("after an hour, with an agent: %q, and Orca's rows were read %d times", got, asked())
+	}
+	if records := launchRecorded(t, planPath); len(records) != 1 || records[0].Attempt != 0 || strings.Contains(readFile(t, planPath), "attempt") {
+		t.Errorf("the record of the first launch is %+v", records)
+	}
+	// Later no agent is left. The review is started again, and the record says that it is the second launch.
+	again := "acme/widget#7: launched before at " + sweepTime(float64(start.UnixMilli())) + ", and no agent is left in its worktree — launching again\n" + started
+	if got := run(2 * time.Hour); got != again {
+		t.Errorf("after two hours, with no agent: %q, want %q", got, again)
+	}
+	records := launchRecorded(t, planPath)
+	if len(records) != 1 || records[0].Attempt != 2 || records[0].LaunchedAt != "2026-08-28T14:00:00Z" {
+		t.Errorf("the record after the second launch is %+v", records)
+	}
+	if !strings.Contains(readFile(t, planPath), `"attempt": 2`) {
+		t.Errorf("the plan holds no mark of the second launch:\n%s", readFile(t, planPath))
+	}
+}
+
+func TestALaunchThatAnotherPlanRecordsHoldsThisOneBack(t *testing.T) {
+	g := launchRigNew(t)
+	g.orca()
+	// Another batch launched pull request 7 at this head five minutes ago. Its plan is in the plan folder.
+	head, cmd := g.head, "/gadfly:gadfly-review-pr"
+	other := g.record()
+	other.LaunchedAt, other.HeadSHA, other.ReviewCmd = "2026-08-28T11:55:00Z", &head, &cmd
+	sweepPlanOf(t, g.b, "abcdef", other.object())
+	planPath := launchPlanFile(t, g.entry(7, g.head))
+	if status := g.b.run("launch", planPath, "--wave", "1", "--prompt-dir", filepath.Dir(g.prompt), "--no-confirm"); status != 0 {
+		t.Fatalf("status %d: %s", status, g.b.Err)
+	}
+	if got, want := g.b.Out.String(), "acme/widget#7: already launched — skipping\n"; got != want {
+		t.Errorf("stdout = %q, want %q", got, want)
+	}
+	if names := launchCallNames(g.b); len(names) != 0 {
+		t.Errorf("the launch called Orca: %v", names)
+	}
+	// The same record at another head is the record of another review.
+	old := "0000000000000000000000000000000000000000"
+	other.HeadSHA = &old
+	sweepPlanOf(t, g.b, "abcdef", other.object())
+	g.b.reset()
+	if status := g.b.run("launch", planPath, "--wave", "1", "--prompt-dir", filepath.Dir(g.prompt), "--no-confirm"); status != 0 {
+		t.Fatalf("status %d: %s", status, g.b.Err)
+	}
+	if got, want := g.b.Out.String(), "acme/widget#7: term_agent (wi#7, "+g.worktree()+")\n"; got != want {
+		t.Errorf("stdout = %q, want %q", got, want)
+	}
+}

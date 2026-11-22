@@ -4,6 +4,7 @@ import (
 	"math"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -76,13 +77,40 @@ func (r *run) launch(planPath string, wave float64, o options) error {
 		return fail("no prompt file for %s — expected %s", strings.Join(missingRefs, ", "), strings.Join(missingFiles, ", "))
 	}
 
+	// The launches that are on record: this plan's, and those of every other plan file of this user. A pull
+	// request that another batch launched is as much under review as one that this batch launched.
+	records := append(slices.Clone(plan.Launched), r.recordedLaunches(planPath)...)
+	var worktrees []orcaWorktree
+	listed := false
 	var opened []launchRecord
 	for _, pr := range wanted {
 		// A second run of a wave, after one launch failed part of the way, must not open a second tab on the
-		// pull requests that already started.
-		if launchedFor(plan.Launched, pr, plan.ReviewCmd) != nil {
-			r.say("%s: already launched — skipping\n", pr.Ref)
-			continue
+		// pull requests that already started. So an earlier launch at this head holds this one back while
+		// its agent can still be there: while it is on its way, and while an agent is in the review's
+		// worktree. Once that agent is gone the review is started again, or it would wait for good.
+		attempt := 1
+		if earlier := earlierLaunch(records, pr, plan.ReviewCmd); earlier != nil {
+			held := r.launchStarting(earlier)
+			if !held {
+				// Orca is asked once, and only for a wave that has such a pull request.
+				if !listed {
+					if worktrees, err = r.planWorktrees(); err != nil {
+						return err
+					}
+					listed = true
+				}
+				held = findLiveTab(findReviewWorktree(worktrees, pr.RepoID, pr.Number, pr.WorktreeName)) != nil
+			}
+			if held {
+				r.say("%s: already launched — skipping\n", pr.Ref)
+				continue
+			}
+			attempt = attemptOf(earlier) + 1
+			when := ""
+			if at := launchedWhen(earlier); at != "" {
+				when = " at " + at
+			}
+			r.say("%s: launched before%s, and no agent is left in its worktree — launching again\n", pr.Ref, when)
 		}
 		req := launchRequest{
 			RepoRoot:     pr.RepoRoot,
@@ -115,6 +143,7 @@ func (r *run) launch(planPath string, wave float64, o options) error {
 			rec.ReviewCmd = &plan.ReviewCmd
 		}
 		rec.Untrusted = !pr.Trusted
+		rec.Attempt = attempt
 		// The plan is written after every launch, and not once at the end: a failure on the next pull request
 		// must still leave `wait` able to see this one.
 		if err := plan.record(planPath, rec); err != nil {

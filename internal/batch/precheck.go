@@ -2,14 +2,8 @@ package batch
 
 import (
 	"context"
-	"encoding/json"
-	"errors"
 	"io"
-	"io/fs"
 	"math"
-	"os"
-	"path/filepath"
-	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -266,7 +260,7 @@ func (c *checker) decide() (work bool, err error) {
 	if err != nil {
 		return false, err
 	}
-	return c.launchDue(reviews, worktrees)
+	return c.launchDue(reviews, worktrees, state)
 }
 
 // checkMargin is how far before the last sweep's read of its queue the question of what changed reaches.
@@ -433,42 +427,6 @@ type checkCandidate struct {
 	existing *orcaWorktree
 }
 
-// launchedRefs returns the pull requests that a plan file in the plan folder records a launch of, each by
-// keyOf. certain is false when the folder or one of its plans cannot be read as a plan: a record may then be
-// there that this did not see.
-func (r *run) launchedRefs() (refs map[string]bool, certain bool) {
-	dir := r.planDir()
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		return nil, false
-	}
-	refs = map[string]bool{}
-	for _, entry := range entries {
-		if !sweepPlanName.MatchString(entry.Name()) {
-			continue
-		}
-		text, err := os.ReadFile(filepath.Join(dir, entry.Name()))
-		if errors.Is(err, fs.ErrNotExist) {
-			continue
-		}
-		if err != nil {
-			return nil, false
-		}
-		var plan struct {
-			Launched []struct {
-				Ref string `json:"ref"`
-			} `json:"launched"`
-		}
-		if json.Unmarshal(text, &plan) != nil {
-			return nil, false
-		}
-		for _, launch := range plan.Launched {
-			refs[keyOf(launch.Ref)] = true
-		}
-	}
-	return refs, true
-}
-
 // launchDue reports whether the sweep would start a review with no pick by the user. The sweep starts none
 // while a finished draft waits for a read, so the drafts are judged first. Then each review that launches by
 // itself is judged with the plan's own rules, in the order of the queue: an agent that already works on it,
@@ -477,12 +435,12 @@ func (r *run) launchedRefs() (refs map[string]bool, certain bool) {
 // A pull request is looked up on GitHub only where the answer depends on its head. A review with no round in
 // loupe, and no agent in its worktree, is work without a lookup.
 //
-// One more thing holds a review back, and it is the launch's rule and not the plan's: `launch` opens no
-// second terminal on a pull request that its plan file already records at the same head, for the same review
-// command. A review whose agent ended before it left a round is in that state: each sweep plans it, and each
-// launch passes it over. So when a plan file records a launch of one of these reviews, the check works out
-// the plan that the sweep would hand to the launch, and reads the records of that plan's file.
-func (c *checker) launchDue(reviews []queueReview, worktrees []orcaWorktree) (bool, error) {
+// An earlier launch at the same head holds a review back as it does in the sweep: while that agent is still
+// on its way, and once the sweep has given up on the review, which was then launched as often as the sweep
+// launches one head and has no agent left. A review that the sweep has given up on is work once on a day, so
+// that the sweep's report names it, and the sweep records that it did. A review whose first agent is gone is
+// work: the launch starts it once more.
+func (c *checker) launchDue(reviews []queueReview, worktrees []orcaWorktree, state *sweepState) (bool, error) {
 	r, o := c.r, c.o
 	candidates := false
 	for _, review := range reviews {
@@ -671,15 +629,23 @@ func (c *checker) launchDue(reviews []queueReview, worktrees []orcaWorktree) (bo
 		return true, at, nil
 	}
 
-	recorded, certain := r.launchedRefs()
-	mayBeRecorded := !certain
-	for _, cand := range open {
-		mayBeRecorded = mayBeRecorded || recorded[keyOf(refOf(cand.review))]
+	// The launches that the plan files record, and the reviews that the last sweep gave up on today.
+	records := r.recordedLaunches("")
+	recorded := map[string]bool{}
+	for _, l := range records {
+		recorded[keyOf(l.Ref)] = true
 	}
-	if !mayBeRecorded {
-		// No plan records a launch of any of them, so the first that the plan launches is work.
-		var lookups []func() (bool, error)
-		for _, cand := range open {
+	toldToday := map[string]bool{}
+	for _, k := range state.keptToday(r.e.now()) {
+		if k.Worktree == "" {
+			toldToday[keyOf(k.Ref)] = true
+		}
+	}
+	var lookups []func() (bool, error)
+	for _, cand := range open {
+		ref := refOf(cand.review)
+		if !recorded[keyOf(ref)] {
+			// No launch of it is on record, so it is work as soon as the plan launches it.
 			if settled(cand) {
 				return true, nil
 			}
@@ -687,74 +653,31 @@ func (c *checker) launchDue(reviews []queueReview, worktrees []orcaWorktree) (bo
 				launch, _, err := launches(cand)
 				return launch, err
 			})
-		}
-		return c.firstOf(lookups)
-	}
-
-	// The sweep's own steps. The first reviews that the plan launches, as many as run at one time, get a plan
-	// of their own, whose file is named from them. So every one of them has to be judged, and not only the
-	// first that launches.
-	type verdict struct {
-		launch bool
-		head   string
-	}
-	verdicts := make([]verdict, len(open))
-	var lookups []func() (bool, error)
-	for i, cand := range open {
-		if settled(cand) {
-			verdicts[i].launch = true
 			continue
 		}
+		// A launch of it is on record. Whether that launch was at the present head needs the head.
 		lookups = append(lookups, func() (bool, error) {
-			launch, at, err := launches(cand)
-			verdicts[i] = verdict{launch: launch, head: at}
-			return false, err
-		})
-	}
-	if _, err := c.firstOf(lookups); err != nil {
-		return false, err
-	}
-	var auto []int
-	for i := range open {
-		if verdicts[i].launch && len(auto) < o.max {
-			auto = append(auto, i)
-		}
-	}
-	if len(auto) == 0 {
-		return false, nil
-	}
-	refs := make([]string, len(auto))
-	for i, at := range auto {
-		refs[i] = refOf(open[at].review)
-	}
-	planPath := r.planPath(batchId(refs))
-	text, err := os.ReadFile(planPath)
-	if errors.Is(err, fs.ErrNotExist) {
-		return true, nil
-	}
-	if err != nil {
-		return false, fail("the check cannot read the plan at %s — %s", planPath, err.Error())
-	}
-	plan, err := readPlan(text)
-	if err != nil {
-		return false, fail("the check cannot read the plan at %s (%s)", planPath, err.Error())
-	}
-	for _, at := range auto {
-		review := open[at].review
-		ref, sha := refOf(review), verdicts[at].head
-		// A record that names a head needs the pull request's head, which a settled review was not asked for.
-		if sha == "" && slices.ContainsFunc(plan.Launched, func(l launchRecord) bool { return l.Ref == ref }) {
-			end := c.times.begin(partLookups)
-			sha, err = head(review)
-			end(1)
-			if err != nil {
+			launch, at := true, ""
+			var err error
+			if settled(cand) {
+				at, err = head(cand.review)
+			} else {
+				launch, at, err = launches(cand)
+			}
+			if err != nil || !launch {
 				return false, err
 			}
-		}
-		if launchedFor(plan.Launched, planEntry{Ref: ref, HeadSHA: sha}, o.reviewCmd) == nil {
+			earlier := earlierLaunch(records, planEntry{Ref: ref, HeadSHA: at}, o.reviewCmd)
+			switch {
+			case earlier == nil:
+				return true, nil
+			case r.launchStarting(earlier):
+				return false, nil
+			case attemptOf(earlier) >= launchAttempts && !o.force:
+				return !toldToday[keyOf(ref)], nil
+			}
 			return true, nil
-		}
+		})
 	}
-	// Every review that the sweep would hand to the launch is one that the launch passes over.
-	return false, nil
+	return c.firstOf(lookups)
 }

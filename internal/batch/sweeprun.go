@@ -11,7 +11,6 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/secondshift-labs/gadfly/internal/ghcli"
@@ -240,23 +239,39 @@ func (r *run) sweepLocked(o options, state *sweepState) error {
 		}
 	}
 	full.Skipped = append(full.Skipped, hostSkips...)
-	result := classifySweep(reviews, full, o.max)
-	// What is left to start, as far as this sweep can tell: each review that launches by itself and that the
-	// plan did not skip, and each that has no clone or no Orca repository on this machine. The first kind
-	// holds the reviews that this sweep plans, because only a later `launch` starts them, and that launch
-	// can fail or never run. It also holds the ones past the number that runs at one time, and the ones
-	// that an unread draft holds back. The second kind is mended on this machine, where GitHub sees no
-	// change. While any is left, the hourly check reads the whole queue, and does not trust that nothing
-	// changed.
-	startable := map[string]bool{}
-	for _, entry := range full.Launch {
-		startable[keyOf(entry.Ref)] = true
+	// A review that an earlier launch holds back leaves the launch list here, before the places of the
+	// reviews that launch with no pick are given out, so that it takes none of them.
+	given := r.settleLaunches(&full, o)
+	settled := map[string]bool{}
+	for _, g := range given {
+		settled[keyOf(g.Ref)] = true
+		// It is on the record of what only a person can clear, with no worktree: the hourly check then
+		// leaves it alone for the day, and the report names it once on each day.
+		if !o.dryRun {
+			state.kept = append(state.kept, sweepKept{Ref: g.Ref, Reason: gaveUpReason, Day: sweepDay(r.e.now())})
+		}
 	}
-	for _, entry := range hostSkips {
-		startable[keyOf(entry.Ref)] = true
+	given, said = state.freshGaveUp(given)
+	pending = append(pending, said...)
+	if section := renderGaveUp(given); section != "" {
+		sections = append(sections, section)
+	}
+	result := classifySweep(reviews, full, o.max)
+	// What is left to start, as far as this sweep can tell: each review that launches by itself, but for the
+	// ones that are settled. A review is settled when it was reviewed at its head, which only a push
+	// undoes, and when the sweep has given up on it, which only a person undoes. Every other one can start
+	// with no change on GitHub: the ones that this sweep plans, because only a later `launch` starts them,
+	// and that launch can fail or never run. The ones past the number that runs at one time. The ones that
+	// an unread draft holds back. The ones with an agent at work, which can end with no round. And the ones
+	// with no clone or no Orca repository on this machine. While any is left, the hourly check reads the
+	// whole queue, and does not trust that nothing changed.
+	for _, entry := range full.Skipped {
+		if entry.PublishedRun != nil || entry.GithubReview != nil {
+			settled[keyOf(entry.Ref)] = true
+		}
 	}
 	for _, review := range reviews {
-		if autoLaunches(review) && startable[keyOf(refOf(review))] {
+		if autoLaunches(review) && !settled[keyOf(refOf(review))] {
 			waiting++
 		}
 	}
@@ -591,8 +606,7 @@ func (r *run) earlierAgents(state *sweepState) ([]sweepAgent, error) {
 		if err != nil {
 			return nil, fail("cannot read the plan at %s for the stall check — %s", planPath, err.Error())
 		}
-		owner, known := info.Sys().(*syscall.Stat_t)
-		if !info.Mode().IsRegular() || !known || int(owner.Uid) != os.Getuid() || info.Mode().Perm()&0o022 != 0 {
+		if !planFileIsOwn(info) {
 			r.sweepWarn(state, "skipping the plan at %s for the stall check — not a regular file only you can write", planPath)
 			continue
 		}

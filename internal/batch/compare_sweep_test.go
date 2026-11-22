@@ -275,8 +275,9 @@ func TestTheSweepPrintsTheScriptsBytesAndLeavesWhatTheScriptLeft(t *testing.T) {
 	// The state file. The script's four keys come first, as the script wrote them, and the four that the Go
 	// sweep adds come after them: the reviews that it kept for a reason that only a person can clear, what a
 	// sweep with --quiet-repeats said, which this one is not, when it read its queue, and how many reviews
-	// it left to start. That is six: the two that it planned, which only a later launch starts, gadget#3, which
-	// is past the two that run at one time, and the three that have no clone or no Orca repository here.
+	// it left to start. That is seven: the two that it planned, which only a later launch starts, gadget#3, which
+	// is past the two that run at one time, the three that have no clone or no Orca repository here, and
+	// widget#12, whose agent is at work and can end with no round.
 	script := sweepGolden(t, "sweep.state.golden.json")
 	day := sweepDay(s.Now)
 	kept := func(number int, reason string) string {
@@ -299,7 +300,7 @@ func TestTheSweepPrintsTheScriptsBytesAndLeavesWhatTheScriptLeft(t *testing.T) {
     "lines": []
   },
   "queue_at": "` + sweepISO(float64(s.Now.UnixMilli())) + `",
-  "waiting": 6
+  "waiting": 7
 }
 `
 	sweepSame(t, "the state file", s.marked(readFile(t, filepath.Join(s.stateDir(), stateName))), want)
