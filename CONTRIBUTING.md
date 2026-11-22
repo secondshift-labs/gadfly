@@ -15,7 +15,7 @@ mise exec -- lefthook install
 
 ## Layout
 
-- `skill-guides/` holds the seven skills' text, one file for each: `skill-guides/<name>.md`. The file's frontmatter is what a harness reads about the skill, and its body is the guide that `gadfly skills get <name>` prints. The binary carries each guide, so every skill needs the binary.
+- `skill-guides/` holds the skills' text, one file for each: `skill-guides/<name>.md`. The file's frontmatter is what a harness reads about the skill, and its body is the guide that `gadfly skills get <name>` prints. The binary carries each guide, so every skill needs the binary.
 - `skills/` holds what a harness loads. `skills/<name>/SKILL.md` is a stub that tells the agent to run `gadfly skills get <name>`. `scripts/skill_stubs.py` writes each stub from the skill's guide and from `skill-stubs/stub.md`, the one text of every stub. You MUST NOT edit a `SKILL.md`. A reference that one skill reads stays in that skill's `references/` folder.
 - `core/` holds the shared method: `references/` for the flow steps, `scripts/` for routing, and the slot folders `lenses/`, `checklists/`, and `recon/`. A slot is a folder that a review loads files from by their frontmatter.
 - `agents/` holds the agent contracts. Claude Code loads them as agents. Pi and Codex read them by path.
@@ -23,7 +23,7 @@ mise exec -- lefthook install
 - `.claude-plugin/`, `.codex-plugin/`, `.agents/plugins/`, and `package.json` are the manifests for Claude Code, Codex, and Pi.
 - `scripts/check_package.py` checks the package. `scripts/skill_stubs.py` writes the skills' stubs with `--write`, and checks them with no option. `scripts/release_gate.py` and `scripts/release.sh` run the release. `scripts/check_commit_msg.py` is the commit-msg hook.
 - `bench/` runs the regression check, and `bench/passes.txt` records each pass. `bench/results.jsonl` is the results ledger, one row per recorded run, and `bench/RESULTS.md` is its generated view. `bench/experiments/` records one-off measurements of the method, with their result.
-- `cmd/gadfly/` holds the entry point of the `gadfly` binary, and `internal/` holds its Go packages, one folder for each area. `guides.go` at the root embeds the skills' guides, because Go embeds a file only from a Go file's own folder or from below it. A Go file that holds logic has its test beside it. `mise run build` writes `dist/gadfly`, and `docs/cli.md` is the reference for the commands.
+- `cmd/gadfly/` holds the entry point of the `gadfly` binary, and `internal/` holds its Go packages, one folder for each area. `guides.go` at the root embeds the skills' guides, because Go embeds a file only from a Go file's own folder or from below it. A Go file that holds logic has its test beside it. `mise run build` writes `dist/gadfly`. The reference for the commands is the guide of the skill `gadfly-cli`, `skill-guides/gadfly-cli.md`: a change to a command changes that guide in the same commit.
 - `tests/` holds the Python tests that `mise run check` runs.
 - `docs/` holds the user guides that the README links to, plus `releasing.md`. `assets/` holds the logo and the Slack emoji.
 

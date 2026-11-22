@@ -10,7 +10,7 @@ import (
 
 // Every command's help has one shape, which is the one that Orca's command-line program uses: the command, a
 // usage line, one sentence, and then short lists. It is made to be scanned. What a command does at length is
-// in docs/cli.md.
+// in the guide of the skill gadfly-cli, which `gadfly skills get gadfly-cli` prints.
 //
 //	gadfly queue
 //

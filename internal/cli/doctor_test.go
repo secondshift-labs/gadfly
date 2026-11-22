@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/secondshift-labs/gadfly/internal/skills"
 	"github.com/secondshift-labs/gadfly/internal/testutil/standin"
 )
 
@@ -36,7 +37,8 @@ func prMachine(t *testing.T) *standin.Dir {
 	return d
 }
 
-// doctorExample is the recorded example of the command's output. docs/cli.md shows the same text.
+// doctorExample is the recorded example of the command's output. The guide of the skill gadfly-cli shows the
+// same text.
 const doctorExample = `ok    git             git runs
 ok    python3         python3 runs
 ok    jq              jq runs
@@ -61,12 +63,12 @@ func TestDoctorPrintsItsRowsAndExitsOneForAGap(t *testing.T) {
 }
 
 func TestTheGuideShowsTheRecordedExample(t *testing.T) {
-	guide, err := os.ReadFile(filepath.Join("..", "..", "docs", "cli.md"))
+	guide, err := skills.Get("gadfly-cli")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(guide), doctorExample) {
-		t.Error("docs/cli.md does not hold the recorded example of `gadfly doctor`; change the two together")
+	if !strings.Contains(guide.Body, doctorExample) {
+		t.Error("the guide gadfly-cli does not hold the recorded example of `gadfly doctor`; change the two together")
 	}
 }
 

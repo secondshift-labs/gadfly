@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/secondshift-labs/gadfly/internal/settings"
+	"github.com/secondshift-labs/gadfly/internal/skills"
 	"github.com/secondshift-labs/gadfly/internal/style"
 )
 
@@ -38,7 +39,8 @@ func settingsMachine(t *testing.T, file string, set map[string]string) Deps {
 	return deps
 }
 
-// settingsExample is the recorded example of the command's output. docs/cli.md shows the same text.
+// settingsExample is the recorded example of the command's output. The guide of the skill gadfly-cli shows
+// its first lines.
 const settingsExample = `flavor                        -                                                 built-in
 cloneRoots                    ["/home/octo/code"]                               variable
 orgs                          ["acme"]                                          file
@@ -102,14 +104,14 @@ func TestSettingsPrintsEachKeyItsValueAndItsSource(t *testing.T) {
 }
 
 func TestTheGuideShowsTheRecordedSettingsExample(t *testing.T) {
-	guide, err := os.ReadFile(filepath.Join("..", "..", "docs", "cli.md"))
+	guide, err := skills.Get("gadfly-cli")
 	if err != nil {
 		t.Fatal(err)
 	}
 	// The guide shows the first lines, down to the first key of the batch group.
 	head := settingsExample[:strings.Index(settingsExample, "batch.reviewCommand")]
-	if !strings.Contains(string(guide), head) {
-		t.Error("docs/cli.md does not hold the recorded example of `gadfly settings`; change the two together")
+	if !strings.Contains(guide.Body, head) {
+		t.Error("the guide gadfly-cli does not hold the recorded example of `gadfly settings`; change the two together")
 	}
 }
 

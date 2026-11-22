@@ -30,11 +30,12 @@ const (
 	Queue       = "gadfly-pr-queue"
 	Feedback    = "gadfly-pr-feedback"
 	Description = "gadfly-pr-description"
+	CLI         = "gadfly-cli"
 	Bot         = "bot"
 )
 
 // Skills lists the skills, in the order that the guide names them.
-var Skills = []string{Local, PR, Repo, Batch, Queue, Feedback, Description}
+var Skills = []string{Local, PR, Repo, Batch, Queue, Feedback, Description, CLI}
 
 // Targets lists every name that --for takes.
 var Targets = append(append([]string{}, Skills...), Bot)

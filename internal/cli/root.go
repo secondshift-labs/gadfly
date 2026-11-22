@@ -127,7 +127,7 @@ func newRoot(deps Deps) *cobra.Command {
 		Use:   "gadfly",
 		Short: "The command-line program of the gadfly review skills",
 		Long: `Run gadfly doctor first. It says what this machine is missing, and how to mend each gap.
-docs/cli.md in gadfly's repository describes each command at length.`,
+gadfly skills get gadfly-cli prints a guide that describes each command at length.`,
 		Version: deps.version(),
 		// Each error is printed once, by Execute, in gadfly's own two lines.
 		SilenceErrors: true,
