@@ -241,14 +241,23 @@ func (r *run) sweepLocked(o options, state *sweepState) error {
 	full.Skipped = append(full.Skipped, hostSkips...)
 	// A review that an earlier launch holds back leaves the launch list here, before the places of the
 	// reviews that launch with no pick are given out, so that it takes none of them.
-	given := r.settleLaunches(&full, o)
+	auto := map[string]bool{}
+	for _, review := range reviews {
+		if autoLaunches(review) {
+			auto[keyOf(refOf(review))] = true
+		}
+	}
+	given, err := r.settleLaunches(&full, auto, o)
+	if err != nil {
+		return err
+	}
 	settled := map[string]bool{}
 	for _, g := range given {
 		settled[keyOf(g.Ref)] = true
-		// It is on the record of what only a person can clear, with no worktree: the hourly check then
-		// leaves it alone for the day, and the report names it once on each day.
+		// It is on the record of what only a person can clear, with its head and no worktree: the hourly
+		// check then leaves it alone for the day, and the report names it once on each day.
 		if !o.dryRun {
-			state.kept = append(state.kept, sweepKept{Ref: g.Ref, Reason: gaveUpReason, Day: sweepDay(r.e.now())})
+			state.kept = append(state.kept, sweepKept{Ref: g.Ref, Head: g.Head, Reason: g.reason(), Day: sweepDay(r.e.now())})
 		}
 	}
 	given, said = state.freshGaveUp(given)
@@ -259,7 +268,7 @@ func (r *run) sweepLocked(o options, state *sweepState) error {
 	result := classifySweep(reviews, full, o.max)
 	// What is left to start, as far as this sweep can tell: each review that launches by itself, but for the
 	// ones that are settled. A review is settled when it was reviewed at its head, which only a push
-	// undoes, and when the sweep has given up on it, which only a person undoes. Every other one can start
+	// undoes, and when the sweep holds it back until a person acts. Every other one can start
 	// with no change on GitHub: the ones that this sweep plans, because only a later `launch` starts them,
 	// and that launch can fail or never run. The ones past the number that runs at one time. The ones that
 	// an unread draft holds back. The ones with an agent at work, which can end with no round. And the ones

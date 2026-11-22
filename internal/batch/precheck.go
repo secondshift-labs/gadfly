@@ -281,6 +281,13 @@ func (c *checker) unchanged(state *sweepState) bool {
 	if err != nil {
 		return false
 	}
+	// A review that the last sweep held back for a person is named once on each day. On a new day that
+	// takes the full check, which finds it, whatever changed on GitHub.
+	for _, k := range state.kept {
+		if k.Worktree == "" && k.Day != sweepDay(r.e.now()) {
+			return false
+		}
+	}
 	end := c.times.begin(partChanged)
 	changed, err := r.e.QueueChanged(r.ctx, since.Add(-checkMargin))
 	end(0)
@@ -435,11 +442,12 @@ type checkCandidate struct {
 // A pull request is looked up on GitHub only where the answer depends on its head. A review with no round in
 // loupe, and no agent in its worktree, is work without a lookup.
 //
-// An earlier launch at the same head holds a review back as it does in the sweep: while that agent is still
-// on its way, and once the sweep has given up on the review, which was then launched as often as the sweep
-// launches one head and has no agent left. A review that the sweep has given up on is work once on a day, so
-// that the sweep's report names it, and the sweep records that it did. A review whose first agent is gone is
-// work: the launch starts it once more.
+// An earlier launch at the same head holds a review back as it does in the sweep: while its agent is still
+// on its way, while its terminal is still open, and once the review was launched as often as the sweep
+// launches one head. A review that the sweep holds back for a person is work once on a day, so that the
+// sweep's report names it, and the sweep records that it did. That holds with an unread draft too, which
+// stops every launch and no line of the report. A review whose first launch is gone is work: the launch
+// starts it once more.
 func (c *checker) launchDue(reviews []queueReview, worktrees []orcaWorktree, state *sweepState) (bool, error) {
 	r, o := c.r, c.o
 	candidates := false
@@ -557,7 +565,9 @@ func (c *checker) launchDue(reviews []queueReview, worktrees []orcaWorktree, sta
 			return runCollision(runs, review.Repo, review.Number, factsByRef, at) != nil, nil
 		})
 	}
-	if unread, err := c.firstOf(drafts); unread || err != nil {
+	// With one, no review is started. What is left to find is a review that the sweep would name.
+	unread, err := c.firstOf(drafts)
+	if err != nil {
 		return false, err
 	}
 
@@ -629,23 +639,28 @@ func (c *checker) launchDue(reviews []queueReview, worktrees []orcaWorktree, sta
 		return true, at, nil
 	}
 
-	// The launches that the plan files record, and the reviews that the last sweep gave up on today.
+	// The launches that the plan files record, and the reviews that the last sweep named today as held back
+	// for a person.
 	records := r.recordedLaunches("")
 	recorded := map[string]bool{}
 	for _, l := range records {
 		recorded[keyOf(l.Ref)] = true
 	}
-	toldToday := map[string]bool{}
+	told := map[string]bool{}
 	for _, k := range state.keptToday(r.e.now()) {
 		if k.Worktree == "" {
-			toldToday[keyOf(k.Ref)] = true
+			told[toldOf(k.Ref, k.Head)] = true
 		}
 	}
 	var lookups []func() (bool, error)
 	for _, cand := range open {
 		ref := refOf(cand.review)
 		if !recorded[keyOf(ref)] {
-			// No launch of it is on record, so it is work as soon as the plan launches it.
+			// No launch of it is on record, so it is work as soon as the plan launches it, unless an unread
+			// draft holds every launch back.
+			if unread {
+				continue
+			}
 			if settled(cand) {
 				return true, nil
 			}
@@ -668,15 +683,20 @@ func (c *checker) launchDue(reviews []queueReview, worktrees []orcaWorktree, sta
 				return false, err
 			}
 			earlier := earlierLaunch(records, planEntry{Ref: ref, HeadSHA: at}, o.reviewCmd)
-			switch {
-			case earlier == nil:
-				return true, nil
-			case r.launchStarting(earlier):
-				return false, nil
-			case attemptOf(earlier) >= launchAttempts && !o.force:
-				return !toldToday[keyOf(ref)], nil
+			if earlier == nil {
+				return !unread, nil
 			}
-			return true, nil
+			was, err := r.pastOf(earlier)
+			switch {
+			case err != nil:
+				return false, err
+			case was == pastStarting:
+				return false, nil
+			case was == pastOpen, attemptOf(earlier) >= launchAttempts && !o.force:
+				// The sweep holds it back for a person, and names it once on a day.
+				return !told[toldOf(ref, at)], nil
+			}
+			return !unread, nil
 		})
 	}
 	return c.firstOf(lookups)

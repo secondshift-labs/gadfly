@@ -63,7 +63,7 @@ A release carries the binary when its page lists `gadfly_*.tar.gz` files. The ma
 
 ### Shell completion
 
-`gadfly completion <shell>` prints a script that completes gadfly's commands, flags, skill names and setting keys at the tab key. Load it where your shell starts: `source <(gadfly completion zsh)` after `compinit`, `source <(gadfly completion bash)`, or `gadfly completion fish | source`. [The command reference](../skill-guides/gadfly-cli.md#gadfly-completion) has the line for PowerShell.
+`gadfly completion <shell>` prints a script that completes gadfly's commands, flags, skill names and setting keys at the tab key. Load it where your shell starts: `source <(gadfly completion zsh)` after `compinit`, `source <(gadfly completion bash)` with the bash-completion package, or `gadfly completion fish | source`. The bash 3.2 that macOS ships needs `eval "$(gadfly completion bash)"`. [The command reference](../skill-guides/gadfly-cli.md#gadfly-completion) has the line for PowerShell.
 
 ### From a clone
 

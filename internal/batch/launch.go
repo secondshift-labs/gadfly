@@ -83,14 +83,25 @@ func (r *run) launch(planPath string, wave float64, o options) error {
 	var worktrees []orcaWorktree
 	listed := false
 	var opened []launchRecord
+	// againFailed counts the launches of a review that was launched before and that failed this time.
+	againFailed := 0
 	for _, pr := range wanted {
 		// A second run of a wave, after one launch failed part of the way, must not open a second tab on the
 		// pull requests that already started. So an earlier launch at this head holds this one back while
-		// its agent can still be there: while it is on its way, and while an agent is in the review's
-		// worktree. Once that agent is gone the review is started again, or it would wait for good.
+		// it can still be at work: while its agent is on its way, while its terminal is open, and while an
+		// agent is in the review's worktree. Once the terminal is gone the review is started again, or it
+		// would wait for good.
 		attempt := 1
 		if earlier := earlierLaunch(records, pr, plan.ReviewCmd); earlier != nil {
-			held := r.launchStarting(earlier)
+			was, err := r.pastOf(earlier)
+			if err != nil {
+				return err
+			}
+			if was == pastOpen {
+				r.say("%s: already launched — skipping (its terminal %s is still open; close that tab to launch the review again)\n", pr.Ref, earlier.TerminalHandle)
+				continue
+			}
+			held := was == pastStarting
 			if !held {
 				// Orca is asked once, and only for a wave that has such a pull request.
 				if !listed {
@@ -110,7 +121,7 @@ func (r *run) launch(planPath string, wave float64, o options) error {
 			if at := launchedWhen(earlier); at != "" {
 				when = " at " + at
 			}
-			r.say("%s: launched before%s, and no agent is left in its worktree — launching again\n", pr.Ref, when)
+			r.say("%s: launched before%s, and its terminal is gone — launching again\n", pr.Ref, when)
 		}
 		req := launchRequest{
 			RepoRoot:     pr.RepoRoot,
@@ -126,6 +137,25 @@ func (r *run) launch(planPath string, wave float64, o options) error {
 		}
 		launchFlags(&req, append(stackArgs(pr), trustArgs(pr)...))
 		res, err := r.launchTab(req)
+		if err != nil && attempt > 1 && !o.dryRun {
+			// A second launch of a head that fails is recorded, so that it counts: the sweep would
+			// otherwise plan the review again every hour, and fail on it every hour. The rest of the wave
+			// is launched all the same, and the status says that a launch failed.
+			failed := launchRecord{Ref: pr.Ref, Wave: pr.Wave, LaunchedAt: r.e.now().UTC().Format("2006-01-02T15:04:05Z"),
+				Attempt: attempt, Failed: err.Error()}
+			if pr.HeadSHA != "" {
+				failed.HeadSHA = &pr.HeadSHA
+			}
+			if plan.ReviewCmd != "" {
+				failed.ReviewCmd = &plan.ReviewCmd
+			}
+			if recErr := plan.record(planPath, failed); recErr != nil {
+				return recErr
+			}
+			r.say("%s: the launch failed — %s\n", pr.Ref, err.Error())
+			againFailed++
+			continue
+		}
 		if err != nil {
 			return fail("launch failed for %s — %s", pr.Ref, err.Error())
 		}
@@ -156,14 +186,13 @@ func (r *run) launch(planPath string, wave float64, o options) error {
 		r.say("%s: %s (%s, %s)%s\n", pr.Ref, rec.TerminalHandle, rec.TabLabel, rec.Worktree, untrusted)
 		opened = append(opened, rec)
 	}
-	if len(opened) == 0 || o.noConfirm {
-		return nil
+	unconfirmed := 0
+	if len(opened) > 0 && !o.noConfirm {
+		if unconfirmed, err = r.confirmPickup(opened); err != nil {
+			return err
+		}
 	}
-	unconfirmed, err := r.confirmPickup(opened)
-	if err != nil {
-		return err
-	}
-	if unconfirmed > 0 {
+	if unconfirmed > 0 || againFailed > 0 {
 		return errStopped
 	}
 	return nil

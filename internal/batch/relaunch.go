@@ -10,6 +10,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"github.com/secondshift-labs/gadfly/internal/orca"
 )
 
 // What an earlier launch of a pull request means for a new one. The scripts had one rule: a pull request
@@ -18,18 +20,21 @@ import (
 // launch passed it over, and nobody was told. It also held it back only in the one plan file, so a batch of
 // other pull requests opened a second terminal on it.
 //
-// The rule here asks whether that agent can still be there. A record holds a launch back while its agent is
-// on its way or is in the review's worktree. Once it is gone, `launch` starts the review again. The sweep,
-// which launches with nobody watching, does that once for a head: a review that was launched twice and that
-// has no agent left is not planned again, and the report names it once a day. The records of every plan file
+// The rule here asks whether that launch can still be at work. A record holds a launch back while its agent
+// is on its way, while its terminal is open, and while an agent is in the review's worktree. A second
+// terminal beside any of those would share one worktree with it. Once the terminal is gone, `launch` starts
+// the review again. The sweep, which launches with nobody watching, does that once for a head: a review
+// that was launched twice is not planned again. What the sweep holds back for good, it names in its report
+// once a day, so that a person can close a dead tab or name the pull request. The records of every plan file
 // of this user count, so that the answer does not depend on which pull requests a batch holds.
 
 // launchAttempts is how often the sweep has a review launched at one head: once, and once more when the
-// first agent is gone. A person who names the pull request can launch it again after that.
+// first launch's terminal is gone. A person who names the pull request can launch it again after that.
 const launchAttempts = 2
 
-// launchGrace is the least time for which a launch holds another one back. A new agent is in none of Orca's
-// rows while the repository's setup runs, so the time of the launch is all that says that it is on its way.
+// launchGrace is the least time for which a launch holds another one back with nothing asked of Orca. A
+// second run of a wave, a moment after the first failed part of the way, opens no second terminal by this
+// alone.
 const launchGrace = 15 * time.Minute
 
 // planFileIsOwn reports whether a plan file is one to trust: a regular file of this user that nobody else
@@ -97,11 +102,66 @@ func earlierLaunch(records []launchRecord, pr planEntry, reviewCmd string) *laun
 	return newest
 }
 
+// past is what an earlier launch at the same head means for a new one.
+type past int
+
+const (
+	// pastNone: there is no such launch, so the review is started.
+	pastNone past = iota
+	// pastStarting: the launch is so new that its agent may still be on its way.
+	pastStarting
+	// pastOpen: the launch's terminal is still open. It can hold a setup that runs long, one that waits on
+	// a question, a setup that failed, or the shell that an agent left behind. Orca lists no agent for any
+	// of them, and a second terminal would share the worktree with the first.
+	pastOpen
+	// pastGone: the launch's terminal is gone, or the launch failed before it had one.
+	pastGone
+)
+
 // launchStarting reports whether a launch is so new that its agent may still be on its way: younger than
 // the time that a launch waits for an agent to take up its prompt, and than launchGrace.
 func (r *run) launchStarting(l *launchRecord) bool {
 	at := dateParse(l.LaunchedAt)
 	return !math.IsNaN(at) && r.e.nowMs()-at < sweepMs(max(r.cfg.confirm, launchGrace))
+}
+
+// pastOf says what an earlier launch means now. For a launch that is no longer new, Orca is asked whether
+// its terminal is still open. An Orca that cannot say stops the caller: to guess "gone" would open a second
+// terminal on a review that is at work.
+func (r *run) pastOf(earlier *launchRecord) (past, error) {
+	switch {
+	case earlier == nil:
+		return pastNone, nil
+	case earlier.Failed != "" || earlier.TerminalHandle == "":
+		// A launch that failed, or a record from before the terminal's handle was kept, has no terminal.
+		return pastGone, nil
+	case r.launchStarting(earlier):
+		return pastStarting, nil
+	case earlier.WorktreeID == "":
+		return pastGone, nil
+	}
+	answer := r.orcaClient().Call(r.ctx, r.cfg.orcaLimit, "terminal list", orca.With("worktree", "id:"+earlier.WorktreeID))
+	switch {
+	case answer.TimedOut:
+		return pastNone, fail("orca terminal list did not answer within %ss, so the terminal of the earlier launch of %s cannot be looked for — check `orca status`", seconds(r.cfg.orcaLimit), earlier.Ref)
+	case answer.Code == "selector_not_found":
+		// The worktree is gone, and its terminals with it.
+		return pastGone, nil
+	case answer.Error != "":
+		return pastNone, fail("the terminal of the earlier launch of %s cannot be looked for — orca terminal list failed: %s", earlier.Ref, answer.Error)
+	}
+	var listed struct {
+		Terminals []orcaTerminal `json:"terminals"`
+	}
+	if !decoded(answer.Result, &listed) {
+		return pastNone, fail("the terminal of the earlier launch of %s cannot be looked for — orca terminal list gave an answer that cannot be read", earlier.Ref)
+	}
+	for _, t := range listed.Terminals {
+		if t.Handle == earlier.TerminalHandle && !t.Orphaned {
+			return pastOpen, nil
+		}
+	}
+	return pastGone, nil
 }
 
 // attemptOf is which launch of its head a record is. A record from before that member is the first.
@@ -116,52 +176,77 @@ func launchedWhen(l *launchRecord) string {
 	return ""
 }
 
-// gaveUp is a review that the sweep does not plan again: it was launched launchAttempts times at its head,
-// and no agent is left.
+// gaveUp is a review that the sweep holds back until a person acts: its earlier launch's terminal is still
+// open, or it was launched launchAttempts times at its head.
 type gaveUp struct {
-	Ref      string
+	Ref string
+	// Head is the head that the launch was at.
+	Head     string
 	Attempts int
 	// Terminal is the terminal of the last launch, and At is when that was, as the report prints a time.
 	// Either can be no text.
 	Terminal string
 	At       string
+	// Open says that the terminal is still open, which is why the review is held back. Failed is why the
+	// last launch failed, for one that did.
+	Open   bool
+	Failed string
 }
 
-// gaveUpReason is why such a review is on the sweep's record of what only a person can clear.
-const gaveUpReason = "launched as often as the sweep launches one head, and no agent is left"
+// The two reasons that such a review is on the sweep's record of what only a person can clear.
+const (
+	gaveUpReason = "launched as often as the sweep launches one head, and not started again"
+	openReason   = "the terminal of its earlier launch is still open, with no agent in it"
+)
 
-// settleLaunches takes out of a plan's launch list each review that an earlier launch holds back. One whose
-// agent is still on its way goes to the skipped list. One that the sweep has given up on is returned, for
-// the report's own section. What stays is launched: a review with no launch at its head, and one whose first
-// agent is gone, which the launch starts once more. --force lifts the giving up, as it lifts every skip for
-// finished work.
-//
-// No row of Orca is read here: the plan has just read them, and skipped each review with an agent in its
-// worktree.
-func (r *run) settleLaunches(plan *planFile, o options) []gaveUp {
+func (g gaveUp) reason() string {
+	if g.Open {
+		return openReason
+	}
+	return gaveUpReason
+}
+
+// settleLaunches takes out of a plan's launch list each review that an earlier launch holds back. Only the
+// reviews that the sweep launches with no pick are looked at, which auto names: the others are the user's
+// to start, and stay in the report as they are. A review whose launch is minutes old goes to the skipped
+// list. One whose terminal is still open, and one that was launched launchAttempts times, are returned for
+// the report's own section. What stays is launched: a review with no launch at its head, and one whose
+// first launch is gone, which the launch starts once more. --force lifts the limit of launches, as it lifts
+// every skip for finished work. It does not lift an open terminal.
+func (r *run) settleLaunches(plan *planFile, auto map[string]bool, o options) ([]gaveUp, error) {
 	records := r.recordedLaunches("")
 	var stay []planEntry
 	var given []gaveUp
 	for _, entry := range plan.Launch {
 		earlier := earlierLaunch(records, entry, o.reviewCmd)
-		switch {
-		case earlier == nil:
+		if earlier == nil || !auto[keyOf(entry.Ref)] {
 			stay = append(stay, entry)
-		case r.launchStarting(earlier):
+			continue
+		}
+		was, err := r.pastOf(earlier)
+		if err != nil {
+			return nil, err
+		}
+		held := gaveUp{Ref: entry.Ref, Head: entry.HeadSHA, Attempts: attemptOf(earlier), Terminal: earlier.TerminalHandle, At: launchedWhen(earlier), Failed: earlier.Failed}
+		switch {
+		case was == pastStarting:
 			entry.SkipReason = "launched at " + launchedWhen(earlier) + ", and its agent is still on its way"
 			plan.Skipped = append(plan.Skipped, entry)
+		case was == pastOpen:
+			held.Open = true
+			given = append(given, held)
 		case attemptOf(earlier) >= launchAttempts && !o.force:
-			given = append(given, gaveUp{Ref: entry.Ref, Attempts: attemptOf(earlier), Terminal: earlier.TerminalHandle, At: launchedWhen(earlier)})
+			given = append(given, held)
 		default:
 			stay = append(stay, entry)
 		}
 	}
 	plan.Launch = stay
-	return given
+	return given, nil
 }
 
-// renderGaveUp writes the section of the reviews that the sweep does not plan again, or no text when there
-// is none.
+// renderGaveUp writes the section of the reviews that the sweep holds back until a person acts, or no text
+// when there is none.
 func renderGaveUp(given []gaveUp) string {
 	if len(given) == 0 {
 		return ""
@@ -175,11 +260,19 @@ func renderGaveUp(given []gaveUp) string {
 		if g.Terminal != "" {
 			last += " in " + g.Terminal
 		}
-		if last != "" {
-			last = ", last" + last
+		line := "- " + shortRepo(g.Ref) + " — "
+		switch {
+		case g.Open:
+			line += "launched" + last + ", which is still open with no agent in it. Close that tab, and the next sweep launches it again."
+		case g.Failed != "":
+			line += "launched " + strconv.Itoa(g.Attempts) + " times at this head, and the last launch failed (" + g.Failed + "). It is not planned again. Name it to launch it once more."
+		default:
+			if last != "" {
+				last = ", last" + last
+			}
+			line += "launched " + strconv.Itoa(g.Attempts) + " times at this head" + last + ", and not planned again. Name it to launch it once more."
 		}
-		out = append(out, "- "+shortRepo(g.Ref)+" — launched "+strconv.Itoa(g.Attempts)+" times at this head"+last+
-			", and not planned again. Name it to launch it once more.")
+		out = append(out, line)
 	}
 	return strings.Join(out, "\n")
 }
@@ -199,3 +292,7 @@ func (s *sweepState) freshGaveUp(given []gaveUp) ([]gaveUp, []string) {
 	}
 	return fresh, lines
 }
+
+// toldOf names a review that the sweep told of today, by its pull request and the head that the launch was
+// at. A push gives the review a new head, and a review that is held back there is a new thing to tell.
+func toldOf(ref, head string) string { return keyOf(ref) + "\x00" + head }

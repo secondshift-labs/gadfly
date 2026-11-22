@@ -231,6 +231,9 @@ func (l launchRecord) object() jscompat.Object {
 	if l.Attempt > 1 {
 		o = append(o, jscompat.Member{Key: "attempt", Value: float64(l.Attempt)})
 	}
+	if l.Failed != "" {
+		o = append(o, jscompat.Member{Key: "failed", Value: l.Failed})
+	}
 	return o
 }
 

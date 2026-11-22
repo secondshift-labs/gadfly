@@ -527,17 +527,29 @@ func TestAPlanAtAnotherPathThanItNamesIsRefusedBeforeAnythingOpens(t *testing.T)
 	}
 }
 
-func TestAReviewIsLaunchedAgainOnceItsAgentIsGone(t *testing.T) {
+// launchTerminals is Orca's answer to the list of a worktree's terminals, with these handles.
+func launchTerminals(t *testing.T, id string, handles ...string) standin.Answer {
+	t.Helper()
+	terminals := []obj{}
+	for _, handle := range handles {
+		terminals = append(terminals, obj{"handle": handle, "tabId": "tab1", "leafId": "leaf1", "orphaned": false})
+	}
+	return standin.Answer{When: []string{"terminal", "list", "--worktree", "id:" + id}, Stdout: orcaOK(launchJSON(t, obj{"terminals": terminals}))}
+}
+
+func TestAReviewIsLaunchedAgainOnceItsTerminalIsGone(t *testing.T) {
 	g := launchRigNew(t)
 	g.orca()
 	g.b.Stand.Add("orca", g.listed())
-	// Orca's rows at the two later runs: an agent in the review's worktree, and then none.
+	// What Orca answers at the three later runs. The launch's terminal is still open, with no agent in it.
+	// Then it is gone, and an agent is in the review's worktree. Then neither is there.
 	rows := func(live int, agents ...obj) standin.Answer {
 		return standin.Answer{When: []string{"worktree", "ps"}, Stdout: orcaOK(launchJSON(t, obj{"truncated": false, "worktrees": []obj{
 			{"worktreeId": g.id(), "repoId": "r1", "path": g.worktree(), "liveTerminalCount": live, "agents": agents},
 		}}))}
 	}
-	g.b.Stand.Add("orca", rows(1, obj{"paneKey": "tab1:leaf1", "state": "done"}), rows(0))
+	g.b.Stand.Add("orca", launchTerminals(t, g.id(), "term_other", "term_agent"), launchTerminals(t, g.id(), "term_other"),
+		rows(1, obj{"paneKey": "tab9:leaf9", "state": "done"}), rows(0))
 	planPath := launchPlanFile(t, g.entry(7, g.head))
 	prompts := filepath.Dir(g.prompt)
 	start := g.b.Now
@@ -550,10 +562,11 @@ func TestAReviewIsLaunchedAgainOnceItsAgentIsGone(t *testing.T) {
 		}
 		return g.b.Out.String()
 	}
-	asked := func() int {
+	// asked counts the calls to Orca of one kind.
+	asked := func(kind string) int {
 		n := 0
 		for _, name := range launchCallNames(g.b) {
-			if name == "worktree ps" {
+			if name == kind {
 				n++
 			}
 		}
@@ -564,28 +577,81 @@ func TestAReviewIsLaunchedAgainOnceItsAgentIsGone(t *testing.T) {
 	if got := run(0); got != started {
 		t.Fatalf("the first launch printed %q, want %q", got, started)
 	}
+	lists := asked("terminal list")
 	// Ten minutes later the agent can still be on its way, behind the repository's setup. Orca is not asked.
-	if got := run(10 * time.Minute); got != passedOver || asked() != 0 {
-		t.Errorf("after ten minutes: %q, and Orca's rows were read %d times", got, asked())
+	if got := run(10 * time.Minute); got != passedOver || asked("terminal list") != lists || asked("worktree ps") != 0 {
+		t.Errorf("after ten minutes: %q, and Orca was asked for terminals %d times and for its rows %d times", got, asked("terminal list")-lists, asked("worktree ps"))
 	}
-	// An hour later an agent is in the review's worktree, as Orca's rows say.
-	if got := run(time.Hour); got != passedOver || asked() != 1 {
-		t.Errorf("after an hour, with an agent: %q, and Orca's rows were read %d times", got, asked())
+	// An hour later the launch's terminal is still open, and Orca lists no agent in it: a setup that runs
+	// long or that failed, or the shell that an agent left. A second terminal would share the worktree with
+	// it, so the review is passed over, and the line says what clears that.
+	open := "acme/widget#7: already launched — skipping (its terminal term_agent is still open; close that tab to launch the review again)\n"
+	if got := run(time.Hour); got != open || asked("worktree ps") != 0 {
+		t.Errorf("after an hour, with the terminal open: %q, and Orca's rows were read %d times", got, asked("worktree ps"))
+	}
+	// Later the terminal is gone, and an agent is in the review's worktree, as Orca's rows say.
+	if got := run(2 * time.Hour); got != passedOver || asked("worktree ps") != 1 {
+		t.Errorf("after two hours, with an agent: %q, and Orca's rows were read %d times", got, asked("worktree ps"))
 	}
 	if records := launchRecorded(t, planPath); len(records) != 1 || records[0].Attempt != 0 || strings.Contains(readFile(t, planPath), "attempt") {
 		t.Errorf("the record of the first launch is %+v", records)
 	}
-	// Later no agent is left. The review is started again, and the record says that it is the second launch.
-	again := "acme/widget#7: launched before at " + sweepTime(float64(start.UnixMilli())) + ", and no agent is left in its worktree — launching again\n" + started
-	if got := run(2 * time.Hour); got != again {
-		t.Errorf("after two hours, with no agent: %q, want %q", got, again)
+	// At last neither is there. The review is started again, and the record says that it is the second launch.
+	again := "acme/widget#7: launched before at " + sweepTime(float64(start.UnixMilli())) + ", and its terminal is gone — launching again\n" + started
+	if got := run(3 * time.Hour); got != again {
+		t.Errorf("after three hours, with no terminal and no agent: %q, want %q", got, again)
 	}
 	records := launchRecorded(t, planPath)
-	if len(records) != 1 || records[0].Attempt != 2 || records[0].LaunchedAt != "2026-08-28T14:00:00Z" {
+	if len(records) != 1 || records[0].Attempt != 2 || records[0].LaunchedAt != "2026-08-28T15:00:00Z" {
 		t.Errorf("the record after the second launch is %+v", records)
 	}
 	if !strings.Contains(readFile(t, planPath), `"attempt": 2`) {
 		t.Errorf("the plan holds no mark of the second launch:\n%s", readFile(t, planPath))
+	}
+}
+
+func TestASecondLaunchThatFailsIsRecordedAndTheWaveGoesOn(t *testing.T) {
+	g := launchRigNew(t)
+	g.orca()
+	g.b.Stand.Add("orca", g.listed())
+	eight := g.second()
+	tree8 := filepath.Join(g.trees, "review-wi-8")
+	g.b.Stand.Add("orca", launchTerminals(t, g.id()),
+		standin.Answer{When: []string{"worktree", "ps"}, Stdout: orcaOK(`{"truncated":false,"worktrees":[]}`)})
+	prompts := filepath.Dir(g.prompt)
+	first := launchPlanFile(t, g.entry(7, g.head))
+	if status := g.b.run("launch", first, "--wave", "1", "--prompt-dir", prompts, "--no-confirm"); status != 0 {
+		t.Fatalf("status %d: %s", status, g.b.Err)
+	}
+	// The agent ended and left a file of its own in the review's worktree. Two hours later a wave holds
+	// that pull request and another one.
+	writeFile(t, filepath.Join(g.worktree(), "notes.txt"), "the agent's notes\n")
+	head7, cmd := g.head, "/gadfly:gadfly-review-pr"
+	earlier := g.record()
+	earlier.HeadSHA, earlier.ReviewCmd = &head7, &cmd
+	sweepPlanOf(t, g.b, "abcdef", earlier.object())
+	both := launchPlanFile(t, g.entry(7, g.head), g.entry(8, eight))
+	g.b.Now = g.b.Now.Add(2 * time.Hour)
+	g.b.reset()
+	status := g.b.run("launch", both, "--wave", "1", "--prompt-dir", prompts, "--no-confirm")
+	// The second launch of pull request 7 fails on the worktree that holds work. The wave goes on to pull
+	// request 8, and the status says that a launch failed.
+	want := "acme/widget#7: launched before at " + sweepTime(dateParse("2026-08-28T12:00:00Z")) + ", and its terminal is gone — launching again\n" +
+		"acme/widget#7: the launch failed — " + g.worktree() + " has uncommitted changes — deal with them before re-reviewing pr7\n" +
+		"acme/widget#8: term_agent2 (wi#8, " + tree8 + ")\n"
+	if got := g.b.Out.String(); status != 1 || got != want || g.b.Err.Len() != 0 {
+		t.Errorf("status %d, stderr %q, stdout =\n%s\nwant\n%s", status, g.b.Err, got, want)
+	}
+	// The failed launch is on record as the second of its head, with why it failed and no terminal, so that
+	// the sweep counts it and does not plan the review a third time.
+	records := launchRecorded(t, both)
+	if len(records) != 2 || records[0].Ref != "acme/widget#7" || records[0].Attempt != 2 || records[0].TerminalHandle != "" ||
+		!strings.HasSuffix(records[0].Failed, "has uncommitted changes — deal with them before re-reviewing pr7") || !is(records[0].HeadSHA, g.head) || records[1].Ref != "acme/widget#8" {
+		t.Errorf("the records = %+v", records)
+	}
+	// The agent's file is still there.
+	if !exists(filepath.Join(g.worktree(), "notes.txt")) {
+		t.Error("the file in the worktree is gone")
 	}
 }
 
