@@ -4,12 +4,16 @@
 Each of the three runs for each subject becomes its own tool entry, so the
 judge treats runs independently and pass_rule.py can compute per-run F1.
 
-Output: {bench_crb_run_workspace}/{label}/results/benchmark_data.json
+Output: {bench_crb_run_workspace}/{label}/results/benchmark_data.json, and
+runs-from.txt beside it, which names the folder the runs came from.
+
+--store reads the runs from the fetched copy's store/ instead of the workspace.
+The label still goes to the workspace, because the pinned copy stays clean.
 
 Usage:
     python3 bench/export.py --bench-dir ~/.local/share/gadfly-bench/bench \\
         --gadfly-dir /path/to/gadfly --label gadfly-bench-20260101-120000 \\
-        --cases bench/cases.txt
+        --cases bench/cases.txt [--store]
 """
 import argparse
 import json
@@ -24,6 +28,17 @@ RERUN_RUNS = (4, 5, 6)
 ARM = "delegated"
 FENCED = re.compile(r"```.*?```", re.DOTALL)
 PROSE_FLOOR = 500
+RUNS_FROM = "runs-from.txt"
+
+
+def runs_root(bench_dir: Path, store: bool) -> Path:
+    """The folder whose variance/ holds a label's runs: the workspace, or the copy's store/."""
+    if not store:
+        return bench_dir / "evals" / ".workspace"
+    root = bench_dir.parent / "store"
+    if not (root / "variance").is_dir():
+        raise SystemExit(f"--store: no stored runs at {root / 'variance'}, beside the copy's bench folder")
+    return root
 
 
 def _captured_prose(md_path: Path) -> str | None:
@@ -185,10 +200,14 @@ def main() -> int:
                     help="the candidate subject id, which run.sh keys by commit")
     ap.add_argument("--rerun", action="store_true",
                     help="export only the candidate's runs 4 to 6, for a lost finding's rerun")
+    ap.add_argument("--store", action="store_true",
+                    help="read the runs from the fetched copy's store/; the label still goes to the workspace")
     args = ap.parse_args()
+    if args.store and args.rerun:
+        raise SystemExit("export.py: --rerun reads new runs 4 to 6, which only the workspace holds; drop --store")
 
     bench_dir = args.bench_dir.expanduser().resolve()
-    variance_ws = bench_dir / "evals" / ".workspace" / "variance"
+    variance_ws = runs_root(bench_dir, args.store) / "variance"
     crb_run_ws = bench_dir / "evals" / ".workspace" / "crb-run"
 
     cases = load_cases(args.cases, bench_dir)
@@ -204,9 +223,11 @@ def main() -> int:
     out_path.write_text(json.dumps(data, indent=2) + "\n")
     routing = collect_routing(cases, variance_ws, subjects, run_numbers)
     (out_dir / "routing.json").write_text(json.dumps(routing, indent=2) + "\n")
+    # pass_rule.py reads this to refuse scoring the label against the other folder's runs.
+    (out_dir / RUNS_FROM).write_text(("store" if args.store else "workspace") + "\n")
 
     tools = {r["tool"] for entry in data.values() for r in entry["reviews"]}
-    print(f"export.py: wrote {len(data)} cases, {len(tools)} tools to {out_path}",
+    print(f"export.py: wrote {len(data)} cases, {len(tools)} tools to {out_path}, from the runs in {variance_ws}",
           file=sys.stderr)
     return 0
 

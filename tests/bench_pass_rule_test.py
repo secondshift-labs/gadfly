@@ -4,6 +4,7 @@ import importlib.util
 import io
 import json
 import os
+import shutil
 import sys
 import tempfile
 import unittest
@@ -334,6 +335,74 @@ class TestRow(PassRuleCase):
         code, out = self.main(evaluations(), json_out=False)
         self.assertEqual(code, 0, out)
         self.assertFalse(self.row_path.exists())
+
+
+class TestStore(PassRuleCase):
+    """A label in the fetched copy's store/, beside its bench folder, with its runs in store/variance."""
+
+    def setUp(self):
+        super().setUp()
+        self.store_root = self.tmp / "store"
+        self.eval_dir = self.store_root / "crb-run" / LABEL / "results" / SLUG
+        self.eval_dir.mkdir(parents=True)
+        for subject in (BASE, CAND):
+            for case in CASES:
+                sandbox = self.store_root / "variance" / subject / case / "delegated"
+                sandbox.mkdir(parents=True)
+                for n in (1, 2, 3):
+                    (sandbox / f"run-{n}.json").write_text("{}")
+
+    def refusal(self, evals, *extra):
+        with self.assertRaises(SystemExit) as cm:
+            self.main(evals, *extra)
+        return str(cm.exception.code)
+
+    def test_a_stored_label_scores_as_a_workspace_label_and_names_the_store(self):
+        code, out = self.main(evaluations(base=(4, 1, 1), cand=(3, 2, 1)), "--store")
+        self.assertEqual(code, 1, out)
+        self.assertEqual(self.line(out, "Mean F1:"), "Mean F1:         0.8000")
+        self.assertEqual(self.line(out, "Mean F1:", 1), "Mean F1:         0.6667")
+        runs_line = self.line(out, "Runs from:")
+        self.assertIn("store", runs_line)
+        self.assertIn(str((self.store_root / "variance").resolve()), runs_line)
+        self.assertEqual(self.row()["runs_from"], "store")
+        results.validate(self.row(), set(CASES))
+
+    def test_stored_runs_are_never_joined_to_launcher_records(self):
+        self.store_all()
+        code, out = self.main(evaluations(), "--store")
+        for arm in ("baseline", "candidate"):
+            self.assertIsNone(self.row()["arms"][arm]["cost"])
+            self.assertEqual(self.row()["arms"][arm]["cost_reason"], "stored-run")
+            self.assertEqual(self.row()["arms"][arm]["versions"], ["unknown"])
+
+    def test_a_stored_label_without_store_is_refused(self):
+        self.assertIn("pass --store", self.refusal(evaluations()))
+
+    def test_a_label_exported_from_the_store_needs_store(self):
+        self.eval_dir = self.bench / "evals" / ".workspace" / "crb-run" / LABEL / "results" / SLUG
+        (self.eval_dir.parent / "runs-from.txt").write_text("store\n")
+        self.assertIn("pass --store", self.refusal(evaluations()))
+        (self.eval_dir.parent / "runs-from.txt").write_text("workspace\n")
+        self.assertIn("drop --store", self.refusal(evaluations(), "--store"))
+
+    def test_store_needs_the_stored_runs(self):
+        shutil.rmtree(self.store_root / "variance")
+        self.assertIn("store", self.refusal(evaluations(), "--store"))
+
+    def test_a_row_is_never_written_into_the_store(self):
+        inside = self.store_root / "crb-run" / LABEL / "results-row.json"
+        with self.assertRaises(SystemExit) as cm:
+            self.main(evaluations(), "--store", "--json-out", str(inside), json_out=False)
+        self.assertIn("store", str(cm.exception.code))
+        self.assertFalse(inside.exists())
+
+    def test_a_workspace_label_names_the_workspace_and_its_row_is_unchanged(self):
+        self.eval_dir = self.bench / "evals" / ".workspace" / "crb-run" / LABEL / "results" / SLUG
+        code, out = self.main(evaluations())
+        self.assertEqual(code, 0, out)
+        self.assertIn("workspace", self.line(out, "Runs from:"))
+        self.assertNotIn("runs_from", self.row())
 
 
 if __name__ == "__main__":
