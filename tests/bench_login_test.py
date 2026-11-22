@@ -9,14 +9,7 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
 
-FAKE_DOCKER = """#!/usr/bin/env python3
-import json, os, sys
-argv = sys.argv[1:]
-with open(os.environ["DOCKER_LOG"], "a") as log:
-    log.write(json.dumps(argv) + "\\n")
-if argv[:2] == ["image", "inspect"]:
-    sys.exit(0 if argv[2] == "gadfly-bench:test" else 1)
-"""
+FAKE_DOCKER = REPO / "tests" / "fake_docker.py"
 
 
 class LoginTest(unittest.TestCase):
@@ -35,9 +28,7 @@ class LoginTest(unittest.TestCase):
         subprocess.run(git + ["add", "-A"], check=True)
         subprocess.run(git + ["commit", "-q", "-m", "x"], check=True)
         self.sha = subprocess.run(git + ["rev-parse", "HEAD"], capture_output=True, text=True, check=True).stdout.strip()
-        self.docker = self.tmp / "docker"
-        self.docker.write_text(FAKE_DOCKER)
-        self.docker.chmod(0o755)
+        self.docker = FAKE_DOCKER
         self.log = self.tmp / "docker.jsonl"
         self.home = self.tmp / "home"
         self.home.mkdir()
@@ -50,7 +41,7 @@ class LoginTest(unittest.TestCase):
                                    "GADFLY_BENCH_DOCKER": str(self.docker), "DOCKER_LOG": str(self.log), **env})
 
     def runs(self):
-        calls = [json.loads(line) for line in self.log.read_text().splitlines()] if self.log.exists() else []
+        calls = [json.loads(line)["argv"] for line in self.log.read_text().splitlines()] if self.log.exists() else []
         return [c for c in calls if c[0] == "run"]
 
     def command(self, call):
@@ -111,6 +102,71 @@ class LoginTest(unittest.TestCase):
         _, add, _ = self.runs()
         self.assertEqual(self.command(add)[-1], str(root))
         self.assertTrue((root / "bench" / "login.sh").is_file())
+
+    def rev_root(self):
+        return self.tmp / "state" / "gadfly-bench" / "rev-src" / self.sha[:12]
+
+    def candidate_cfg(self):
+        return self.tmp / "state" / "gadfly-bench" / "candidate"
+
+    def write_record(self, root):
+        plugins = self.candidate_cfg() / "plugins"
+        plugins.mkdir(parents=True)
+        (plugins / "known_marketplaces.json").write_text(json.dumps(
+            {"gadfly": {"source": {"source": "directory", "path": str(root)}, "installLocation": str(root)}}))
+        (plugins / "installed_plugins.json").write_text(json.dumps({"version": 2, "plugins": {"gadfly@gadfly": [{}]}}))
+
+    def test_plugin_only_installs_with_no_login_and_no_tty_and_prints_the_root(self):
+        for args in (("candidate", "--plugin-only"), ("--plugin-only", "candidate")):
+            with self.subTest(args=args):
+                self.log.unlink(missing_ok=True)
+                shutil.rmtree(self.candidate_cfg() / "plugins", ignore_errors=True)
+                p = self.login(*args, BENCH_CANDIDATE_REV="HEAD")
+                self.assertEqual(p.returncode, 0, p.stderr)
+                add, install = self.runs()
+                self.assertEqual(self.command(add), ["claude", "plugin", "marketplace", "add", str(self.rev_root())])
+                self.assertEqual(self.command(install), ["claude", "plugin", "install", "gadfly@gadfly"])
+                self.assertNotIn("-it", add + install)
+                self.assertEqual(p.stdout, f"{self.rev_root()}\n")
+
+    def test_plugin_only_skips_a_folder_whose_record_names_the_arm_folder(self):
+        self.write_record(self.rev_root())
+        p = self.login("candidate", "--plugin-only", BENCH_CANDIDATE_REV="HEAD")
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertEqual(self.runs(), [])
+        self.assertEqual(p.stdout, f"{self.rev_root()}\n")
+
+    def test_plugin_only_replaces_a_record_that_names_another_rev(self):
+        self.write_record(self.tmp / "state" / "gadfly-bench" / "rev-src" / "0e2fd3801e41")
+        p = self.login("candidate", "--plugin-only", BENCH_CANDIDATE_REV="HEAD")
+        self.assertEqual(p.returncode, 0, p.stderr)
+        add, _ = self.runs()
+        self.assertEqual(self.command(add)[-1], str(self.rev_root()))
+        record = json.loads((self.candidate_cfg() / "plugins" / "known_marketplaces.json").read_text())
+        self.assertEqual(record["gadfly"]["installLocation"], str(self.rev_root()))
+
+    def test_a_record_that_still_names_another_folder_is_a_named_error(self):
+        stale = self.tmp / "state" / "gadfly-bench" / "rev-src" / "0e2fd3801e41"
+        self.write_record(stale)
+        p = self.login("candidate", "--plugin-only", BENCH_CANDIDATE_REV="HEAD", FAKE_DOCKER_NO_RECORD="1")
+        self.assertEqual(p.returncode, 1, p.stderr)
+        self.assertIn("known_marketplaces.json", p.stderr)
+        self.assertIn(str(stale), p.stderr)
+        self.assertIn(str(self.rev_root()), p.stderr)
+        self.assertEqual(p.stdout, "")
+
+    def test_the_full_login_also_checks_the_record(self):
+        p = self.login("candidate", BENCH_CANDIDATE_REV="HEAD", FAKE_DOCKER_NO_RECORD="1")
+        self.assertEqual(p.returncode, 1, p.stderr)
+        self.assertIn("known_marketplaces.json", p.stderr)
+
+    def test_plugin_only_does_nothing_for_an_arm_without_the_plugin(self):
+        p = self.login("judge", "--plugin-only")
+        self.assertEqual((p.returncode, p.stdout), (0, ""), p.stderr)
+        self.point_at_the_skill_folder()
+        p = self.login("baseline", "--plugin-only")
+        self.assertEqual((p.returncode, p.stdout), (0, ""), p.stderr)
+        self.assertEqual(self.runs(), [])
 
     def test_refusals(self):
         p = self.login("reviewer")

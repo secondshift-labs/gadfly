@@ -328,6 +328,21 @@ config_build() {
     python3 "${SCRIPT_DIR}/config.py" build "$@"
 }
 
+# plugin_register ROLE ROOT: make the folder's plugin record name ROOT before any review reads it.
+# A session loads gadfly from the folder that record names, not from settings.json, so a new rev
+# needs this step. A host run has no image to run it in, so it keeps the hand install.
+plugin_register() {
+    [[ -n "${BENCH_IMAGE:-}" ]] || return 0
+    local got
+    got="$(BASELINE_CONFIG_DIR="${BASELINE_CONFIG_DIR}" CANDIDATE_CONFIG_DIR="${CANDIDATE_CONFIG_DIR}" \
+        JUDGE_CONFIG_DIR="${JUDGE_CONFIG_DIR}" BENCH_BASELINE_ID="${BASELINE_ID}" \
+        BENCH_CANDIDATE_REV="${CANDIDATE_REV}" "${SCRIPT_DIR}/login.sh" --plugin-only "$1")" || exit 1
+    if [[ "${got}" != "$2" ]]; then
+        echo "run.sh: login.sh registered ${got:-no folder} for the $1 arm, but the arm mounts $2" >&2
+        exit 1
+    fi
+}
+
 BASELINE_PLUGIN_ROOT=""
 if [[ "${BENCH_ARMS}" != "candidate" ]]; then
     case "${BASELINE_KIND}" in
@@ -351,10 +366,12 @@ if [[ "${BENCH_ARMS}" != "candidate" ]]; then
             BASELINE_PLUGIN_ROOT="$(python3 "${SCRIPT_DIR}/config.py" export-rev --rev "${BASELINE_REV}" \
                 --gadfly-dir "${GADFLY_DIR}" --out-root "${STATE_ROOT}/rev-src")"
             config_build --dir "${BASELINE_CONFIG_DIR}" --kind plugin-at-rev --plugin-root "${BASELINE_PLUGIN_ROOT}"
+            plugin_register baseline "${BASELINE_PLUGIN_ROOT}"
             ;;
         plugin-from-checkout)
             BASELINE_PLUGIN_ROOT="${GADFLY_DIR}"
             config_build --dir "${BASELINE_CONFIG_DIR}" --kind plugin-from-checkout --plugin-root "${GADFLY_DIR}"
+            plugin_register baseline "${BASELINE_PLUGIN_ROOT}"
             ;;
     esac
 fi
@@ -367,6 +384,7 @@ if [[ "${BENCH_ARMS}" != "baseline" ]]; then
     else
         config_build --dir "${CANDIDATE_CONFIG_DIR}" --kind plugin-from-checkout --plugin-root "${GADFLY_DIR}"
     fi
+    plugin_register candidate "${CANDIDATE_PLUGIN_ROOT}"
 fi
 config_build --dir "${JUDGE_CONFIG_DIR}" --kind judge
 
@@ -708,10 +726,10 @@ if [ "${DRY_RUN}" = "1" ]; then
                 if [ -n "${plugin_root}" ] && [ -n "${BENCH_IMAGE:-}" ]; then
                     local role=baseline
                     [ "${config_dir}" = "${CANDIDATE_CONFIG_DIR}" ] && role=candidate
-                    echo "  The plugin likely was not installed in ${config_dir}." >&2
-                    echo "  Install it in the image with: mise run bench:login ${role}" >&2
+                    echo "  The plugin record in ${config_dir} named ${plugin_root} before the review, so check" >&2
+                    echo "  the init event's plugins in the run's events. If the folder lost its login: mise run bench:login ${role}" >&2
                 elif [ -n "${plugin_root}" ]; then
-                    echo "  The plugin likely was not installed in ${config_dir}." >&2
+                    echo "  The plugin record in ${config_dir} may name another folder. A host run does not register it." >&2
                     echo "  Run an interactive Claude Code session with:" >&2
                     echo "    CLAUDE_CONFIG_DIR=${config_dir} claude" >&2
                     echo "  then: /plugin marketplace add ${plugin_root}" >&2
