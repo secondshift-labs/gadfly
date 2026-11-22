@@ -169,6 +169,19 @@ if [[ -n $existing ]]; then
   on=$(git -C $worktree rev-parse --abbrev-ref HEAD 2>/dev/null)
   [[ $on == $wt_name || $on == */$wt_name ]] ||
     die "$worktree exists but is on '$on', not Orca's branch for '$wt_name'"
+  # A review rewrites the repo's mise lockfiles, which the launch below hides
+  # from git with skip-worktree. Unhide and restore them first, or the dirty
+  # check stops a re-review and the reset leaves them behind. Only the files
+  # that carry the mark: `ls-files -v` tags a skip-worktree entry `S`, or `s`
+  # when it is also assume-unchanged. A checkout of files runs the
+  # `post-checkout` hook, so the restore runs with hooks off for every PR.
+  locks=(${(M)${(0)"$(git -C $worktree ls-files -v -z -- 'mise*.lock' ':(glob)**/mise*.lock')"}:#[Ss] *})
+  locks=(${locks#[Ss] })
+  if (( $#locks )); then
+    { git -C $worktree update-index --no-skip-worktree -- $locks &&
+      git -C $worktree -c core.hooksPath=/dev/null checkout -q -- $locks; } ||
+      die "cannot restore the mise lockfiles in $worktree"
+  fi
   # `reset --hard` throws away uncommitted work, so a dirty worktree is a stop,
   # not something to clean up on someone's behalf.
   if [[ -n $(git -C $worktree status --porcelain) ]]; then
@@ -206,6 +219,14 @@ nest_under=$parent
 [[ -n $dispatcher && $dispatcher != $wt_id ]] && nest_under="id:$dispatcher"
 orca_json worktree set --worktree id:$wt_id --display-name "$tab_label review" \
   --workspace-status in-review --comment "$ref" --parent-worktree $nest_under >/dev/null || exit 1
+
+# Something in a review rewrites the repo's mise lockfiles, and a worktree with
+# changes is one that Orca will not remove in one step. So the terminal marks
+# each tracked one with skip-worktree after the setup and before the agent, and
+# git then ignores the rewrite. The reuse path above undoes it. The marking
+# starts nothing, so it runs for a trusted and for an untrusted PR.
+locks=(${(0)"$(git -C $worktree ls-files -z -- 'mise*.lock' ':(glob)**/mise*.lock')"})
+(( $#locks )) && cmd="git update-index --skip-worktree -- ${(j: :)${(@q)locks}} && $cmd"
 
 # The setup runs in a child bash so its `set -e` cannot kill the terminal's
 # shell, and `&&` means a setup that fails leaves its error on screen instead of
