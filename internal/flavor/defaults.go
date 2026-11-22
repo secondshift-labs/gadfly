@@ -95,7 +95,7 @@ func Unknown(chain Chain) []string {
 // is the major version that each flavor has to support.
 func SettingsDefaults(major string) func(env settings.Env, chosen string) (func(key string) (any, string, bool), error) {
 	return func(env settings.Env, chosen string) (func(key string) (any, string, bool), error) {
-		chain, err := Load(chosen, major, env.Home)
+		chain, err := Load(chosen, major, env)
 		if err != nil {
 			return nil, err
 		}

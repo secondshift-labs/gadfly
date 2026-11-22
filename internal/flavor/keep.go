@@ -5,6 +5,9 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/secondshift-labs/gadfly/internal/extension"
+	"github.com/secondshift-labs/gadfly/internal/settings"
 )
 
 // Keep records that an override was compared with the file that it replaces now, and stays as it is. It
@@ -16,7 +19,7 @@ import (
 // file is the override's own file, in the flavor's source. The flavor is the folder above its overrides
 // folder, whatever flavor the settings name, so that a maintainer can run this in a flavor that is not in
 // use on the machine. core holds the default flavor's files of this version.
-func Keep(file, pluginVersion, home string, core fs.FS) (Record, error) {
+func Keep(file, pluginVersion string, env settings.Env, core fs.FS) (Record, error) {
 	abs, err := filepath.Abs(file)
 	if err != nil {
 		return Record{}, fault(file, err.Error())
@@ -34,7 +37,18 @@ func Keep(file, pluginVersion, home string, core fs.FS) (Record, error) {
 		dir = parent
 	}
 	flavorDir := filepath.Dir(dir)
-	chain, err := Load(flavorDir, Major(pluginVersion), home)
+	// A flavor that an extension supplies is a copy that the extension brings up to date. A record that
+	// was written there would be gone at the next sync, so the override is kept in the extension's source.
+	entries, err := extension.List(env)
+	if err != nil {
+		return Record{}, err
+	}
+	for _, e := range entries {
+		if rec, _, err := extension.ReadRecord(env, e.Name); err == nil && rec.Folder != "" && sameFolder(rec.Folder, flavorDir) {
+			return Record{}, fault(file, "is in the flavor that the extension "+e.Name+" supplies, which that extension writes: keep the override in the extension's own source")
+		}
+	}
+	chain, err := Load(flavorDir, Major(pluginVersion), env)
 	if err != nil {
 		return Record{}, err
 	}
@@ -72,4 +86,15 @@ func Keep(file, pluginVersion, home string, core fs.FS) (Record, error) {
 		return r, nil
 	}
 	return Record{}, fault(file, "is not an override of the flavor at "+flavorDir)
+}
+
+// sameFolder reports whether two paths name one folder, through any links.
+func sameFolder(a, b string) bool {
+	if real, err := filepath.EvalSymlinks(a); err == nil {
+		a = real
+	}
+	if real, err := filepath.EvalSymlinks(b); err == nil {
+		b = real
+	}
+	return filepath.Clean(a) == filepath.Clean(b)
 }

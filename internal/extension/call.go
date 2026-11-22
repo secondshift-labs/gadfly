@@ -1,0 +1,232 @@
+package extension
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/secondshift-labs/gadfly/internal/proc"
+	"github.com/secondshift-labs/gadfly/internal/settings"
+)
+
+// The calls. gadfly starts an extension's program with its arguments and one more, the name of the call.
+// For `describe`, `flavor` and `checks` the program prints one JSON object and exits 0. For `run` it does
+// what its command does, with gadfly's own input and output.
+
+// API is the version of the extension API that this gadfly speaks.
+const API = 1
+
+// The three things that an extension can provide, as `describe` names them.
+const (
+	ProvidesFlavor   = "flavor"
+	ProvidesChecks   = "checks"
+	ProvidesCommands = "commands"
+)
+
+// Description is the answer of `describe`.
+type Description struct {
+	Name    string `json:"name"`
+	Version string `json:"version"`
+	// API is the version of the API that the extension answers.
+	API      int           `json:"api"`
+	Provides []string      `json:"provides"`
+	Commands []CommandInfo `json:"commands"`
+}
+
+// CommandInfo is one command of an extension: its name and a summary of one line.
+type CommandInfo struct {
+	Name    string `json:"name"`
+	Summary string `json:"summary"`
+}
+
+// Gives reports whether the extension provides one of the three things.
+func (d Description) Gives(what string) bool { return slices.Contains(d.Provides, what) }
+
+// Check is one check of an extension, as `checks` gives it. Error and Fix are for one that did not pass.
+type Check struct {
+	ID      string `json:"id"`
+	Summary string `json:"summary"`
+	OK      bool   `json:"ok"`
+	Error   string `json:"error"`
+	Fix     string `json:"fix"`
+}
+
+// Failed is a call that gave no answer: the program is missing, it ran past its limit, it exited with a
+// status other than 0, or what it printed is not the answer of the call. It is never a reason to stop what
+// gadfly was doing: the caller keeps what the last good call gave.
+type Failed struct {
+	Name   string
+	Call   string
+	Reason string
+}
+
+func (f *Failed) Error() string {
+	return "the extension " + f.Name + " did not answer " + f.Call + ": " + f.Reason
+}
+
+// Limits holds the time that each call may take. `run` has none.
+type Limits struct {
+	Describe, Checks, Flavor time.Duration
+}
+
+// LimitsFrom reads the three limits from the settings.
+func LimitsFrom(s *settings.Settings) (Limits, error) {
+	var out Limits
+	for key, into := range map[string]*time.Duration{
+		"extensions.describeSeconds": &out.Describe,
+		"extensions.checksSeconds":   &out.Checks,
+		"extensions.flavorSeconds":   &out.Flavor,
+	} {
+		seconds, err := s.Int(key)
+		if err != nil {
+			return Limits{}, err
+		}
+		*into = time.Duration(seconds) * time.Second
+	}
+	return out, nil
+}
+
+// Caller makes the calls.
+type Caller struct {
+	Run    proc.Runner
+	Limits Limits
+}
+
+// answer runs one call and reads its one JSON object into a value.
+func (c Caller) answer(ctx context.Context, e Entry, limit time.Duration, into any, call string) error {
+	failed := func(reason string) error { return &Failed{Name: e.Name, Call: call, Reason: reason} }
+	args := append(slices.Clone(e.Args), call)
+	res, err := c.Run.Capture(ctx, proc.Cmd{Name: e.Program, Args: args, Limit: limit})
+	switch {
+	case errors.Is(err, proc.ErrNotFound):
+		return failed("its program " + e.Program + " is not on PATH")
+	case errors.Is(err, proc.ErrTimeout):
+		return failed(fmt.Sprintf("it ran past its limit of %s", limit))
+	case err != nil:
+		return failed(err.Error())
+	case res.Status != 0:
+		reason := fmt.Sprintf("`%s %s` exited with status %d", e.Program, strings.Join(args, " "), res.Status)
+		if line := firstLine(res.Stderr); line != "" {
+			reason += ": " + line
+		}
+		return failed(reason)
+	}
+	dec := json.NewDecoder(bytes.NewReader(res.Stdout))
+	if err := dec.Decode(into); err != nil {
+		return failed("what it printed is not one JSON object: " + err.Error())
+	}
+	if dec.More() {
+		return failed("it printed more than one JSON object")
+	}
+	return nil
+}
+
+func firstLine(b []byte) string {
+	line, _, _ := strings.Cut(strings.TrimSpace(string(b)), "\n")
+	return line
+}
+
+// Describe asks an extension what it is. An answer of another API version than this gadfly's is a fault:
+// gadfly cannot tell what such an extension expects of it.
+func (c Caller) Describe(ctx context.Context, e Entry) (Description, error) {
+	var d Description
+	if err := c.answer(ctx, e, c.Limits.Describe, &d, "describe"); err != nil {
+		return Description{}, err
+	}
+	if d.API != API {
+		return Description{}, &Fault{Msg: fmt.Sprintf("the extension %s answers version %d of the extension API, and this gadfly speaks version %d", e.Name, d.API, API),
+			Fix: "update gadfly, or the tool that the extension belongs to"}
+	}
+	for _, what := range d.Provides {
+		if !slices.Contains([]string{ProvidesFlavor, ProvidesChecks, ProvidesCommands}, what) {
+			return Description{}, &Failed{Name: e.Name, Call: "describe", Reason: fmt.Sprintf("it says that it provides %q, which is none of flavor, checks and commands", what)}
+		}
+	}
+	return d, nil
+}
+
+// Flavor asks an extension for the folder of its flavor, which the extension brings up to date first. It
+// makes describe before it. The answer has to be the absolute path of a folder that is there.
+func (c Caller) Flavor(ctx context.Context, e Entry) (folder string, d Description, err error) {
+	if d, err = c.Describe(ctx, e); err != nil {
+		return "", d, err
+	}
+	if !d.Gives(ProvidesFlavor) {
+		return "", d, &Failed{Name: e.Name, Call: "flavor", Reason: "it says that it provides no flavor"}
+	}
+	folder, err = c.flavorCall(ctx, e)
+	return folder, d, err
+}
+
+// flavorCall is the `flavor` call alone, for a caller that has made describe.
+func (c Caller) flavorCall(ctx context.Context, e Entry) (string, error) {
+	failed := func(reason string) error { return &Failed{Name: e.Name, Call: "flavor", Reason: reason} }
+	var answer struct {
+		Path string `json:"path"`
+	}
+	if err := c.answer(ctx, e, c.Limits.Flavor, &answer, "flavor"); err != nil {
+		return "", err
+	}
+	switch info, statErr := os.Stat(answer.Path); {
+	case answer.Path == "":
+		return "", failed("its answer has no path")
+	case !filepath.IsAbs(answer.Path):
+		return "", failed("the path " + answer.Path + " that it gave does not start at the root")
+	case statErr != nil || !info.IsDir():
+		return "", failed("the path " + answer.Path + " that it gave is no folder")
+	}
+	return filepath.Clean(answer.Path), nil
+}
+
+// Checks asks an extension for its checks, after describe. An extension that provides none gives none.
+func (c Caller) Checks(ctx context.Context, e Entry) ([]Check, Description, error) {
+	d, err := c.Describe(ctx, e)
+	if err != nil || !d.Gives(ProvidesChecks) {
+		return nil, d, err
+	}
+	var answer struct {
+		Checks []Check `json:"checks"`
+	}
+	if err := c.answer(ctx, e, c.Limits.Checks, &answer, "checks"); err != nil {
+		return nil, d, err
+	}
+	for _, check := range answer.Checks {
+		if check.ID == "" || check.Summary == "" {
+			return nil, d, &Failed{Name: e.Name, Call: "checks", Reason: "a check of its answer has no id or no summary"}
+		}
+	}
+	return answer.Checks, d, nil
+}
+
+// Pass runs one command of an extension with gadfly's own input and output, and returns the command's
+// exit status. It makes describe before it, and refuses a command that the extension does not name. The
+// command itself has no time limit.
+func (c Caller) Pass(ctx context.Context, e Entry, command string, args []string) (int, error) {
+	d, err := c.Describe(ctx, e)
+	if err != nil {
+		return 0, err
+	}
+	names := make([]string, len(d.Commands))
+	for i, info := range d.Commands {
+		names[i] = info.Name
+	}
+	if !slices.Contains(names, command) {
+		fix := "the extension " + e.Name + " has no command"
+		if len(names) > 0 {
+			fix = "its commands are " + strings.Join(names, ", ")
+		}
+		return 0, &Refusal{Msg: "the extension " + e.Name + " has no command named " + command, Fix: fix}
+	}
+	status, err := c.Run.Pass(ctx, proc.Cmd{Name: e.Program, Args: append(append(slices.Clone(e.Args), "run", command), args...)})
+	if err != nil {
+		return 0, &Failed{Name: e.Name, Call: "run " + command, Reason: err.Error()}
+	}
+	return status, nil
+}

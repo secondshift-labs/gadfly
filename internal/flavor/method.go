@@ -93,7 +93,7 @@ func Resolve(req Request) (*Result, error) {
 		source = os.DirFS(req.Root)
 		out.CoreDir = filepath.Join(req.Root, "core")
 	}
-	if out.Chain, err = Load(chosen, Major(out.PluginVersion), req.Settings.Home); err != nil {
+	if out.Chain, err = Load(chosen, Major(out.PluginVersion), req.Settings); err != nil {
 		return nil, err
 	}
 	// A defaults file with a fault stops a review like any other fault of a flavor, also where the review

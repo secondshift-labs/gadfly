@@ -5,11 +5,13 @@ import (
 	"errors"
 	"fmt"
 	"runtime"
+	"strings"
 	"time"
 
 	"github.com/spf13/cobra"
 
 	"github.com/secondshift-labs/gadfly/internal/bot"
+	"github.com/secondshift-labs/gadfly/internal/extension"
 	"github.com/secondshift-labs/gadfly/internal/settings"
 	"github.com/secondshift-labs/gadfly/internal/update"
 )
@@ -111,6 +113,13 @@ func updateCheck(ctx context.Context, deps Deps, env update.Env) error {
 	defer cancel()
 	// Orca gives a precheck a short PATH. The folders that the bot's setup recorded come after it.
 	deps.precheckPath()
+	// With precheck in the setting extensions.syncOn, which is the default, each extension is asked for its
+	// flavor first. On a machine that has the bot, a flavor is then as old as the last day of the daily
+	// schedule. The sync gets two thirds of the check's time at most, so that the decision below keeps
+	// the rest, and a sync that fails or runs out changes nothing of the answer.
+	syncCtx, stop := context.WithTimeout(ctx, time.Duration(seconds)*time.Second*2/3)
+	deps.syncWhen(syncCtx, extension.OnPrecheck)
+	stop()
 	due, err := update.Check(ctx, env)
 	// An automation whose prompt, precheck or precheck time limit differs from what this gadfly writes is
 	// a reason to run too: the run ends with the bot's update, which rewrites it.
@@ -139,6 +148,13 @@ func updateCheck(ctx context.Context, deps Deps, env update.Env) error {
 func updateFinish(ctx context.Context, deps Deps, env update.Env) error {
 	plugins := updatePlugins(ctx, env)
 	bots := deps.botUpdate(ctx)
+	// An update always asks each extension for its flavor. One that does not answer is said in a line, and
+	// stops nothing: the folder of its last answer is kept.
+	if lines, _, err := deps.syncExtensions(ctx, 0); err != nil {
+		deps.warn("the extensions were not asked for their flavors: %s", err)
+	} else if len(lines) > 0 {
+		_, _ = fmt.Fprintln(deps.Stdout, strings.Join(lines, "\n"))
+	}
 	// The folder that a review of the flavor reads is written now, from this binary's copy of the default
 	// flavor's files, so that the first review after an update finds it there.
 	deps.flavorAheadQuietly()
