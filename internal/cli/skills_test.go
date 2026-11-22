@@ -124,10 +124,10 @@ func TestSkillsReadsTheBinaryAlone(t *testing.T) {
 
 func TestSkillsRefusesWrongWords(t *testing.T) {
 	for want, args := range map[string][]string{
-		"error: gadfly has no guide named 'pr-queues'\nfix: gadfly skills list prints the names\n":             {"skills", "get", "pr-queues"},
+		"error: gadfly has no guide named 'gadfly-pr-queues'\nfix: gadfly skills list prints the names\n":      {"skills", "get", "gadfly-pr-queues"},
 		"error: gadfly has no guide named ''\nfix: gadfly skills list prints the names\n":                      {"skills", "get", ""},
-		"error: gadfly has no guide named 'PR-QUEUE'\nfix: gadfly skills list prints the names\n":              {"skills", "get", "PR-QUEUE"},
-		"error: gadfly has no guide named '../pr-queue'\nfix: gadfly skills list prints the names\n":           {"skills", "get", "../pr-queue"},
+		"error: gadfly has no guide named 'GADFLY-PR-QUEUE'\nfix: gadfly skills list prints the names\n":       {"skills", "get", "GADFLY-PR-QUEUE"},
+		"error: gadfly has no guide named '../gadfly-pr-queue'\nfix: gadfly skills list prints the names\n":    {"skills", "get", "../gadfly-pr-queue"},
 		"error: skills get takes the name of one skill, and got 0\nfix: gadfly skills list prints the names\n": {"skills", "get"},
 		"error: skills get takes the name of one skill, and got 2\nfix: gadfly skills list prints the names\n": {"skills", "get", "gadfly-pr-queue", "gadfly-pr-feedback"},
 		"error: unknown command \"show\" for \"gadfly skills\"\n":                                              {"skills", "show"},

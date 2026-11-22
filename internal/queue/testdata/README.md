@@ -4,7 +4,7 @@ This folder holds what the queue skill's script printed for a fixed queue. `inte
 
 ## What was recorded
 
-- **The script:** `skills/gadfly-pr-queue/scripts/pr-queue` with its two modules, `lib/classify.js` and `lib/report.js`, as they are at commit `d49be89`, the commit that added them. They did not change between that commit and the recording.
+- **The script:** `scripts/pr-queue` of the queue skill with its two modules, `lib/classify.js` and `lib/report.js`, as they are at commit `d49be89`, the commit that added them. They did not change between that commit and the recording. The skill's folder was `skills/pr-queue` then, and is `skills/gadfly-pr-queue` now.
 - **The tools:** Node v26.10.0 and jq 1.6.
 - **The time:** 2026-08-28T12:00:00Z. The script reads the time from `date`, so the recording puts the stand-in [bin/date](./bin/date) first on `PATH`. The Go test hands the same time to the code.
 - **The organizations:** `GITHUB_ORGS='acme acme-internal'`.

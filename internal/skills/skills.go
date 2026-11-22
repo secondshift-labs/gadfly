@@ -34,8 +34,8 @@ const (
 )
 
 // MaxPrinted is the most bytes that a printed guide may have. Pi keeps the last 50 KB of a command's output, and
-// Codex 0.171 was seen to deliver a guide of 43.7 KB whole, so a guide of this size arrives whole in both. A
-// guide that outgrows it has to be split, or printed in parts.
+// Codex 0.171 delivered an output of exactly this size whole, made of the largest guide's own text. So a guide
+// of this size arrives whole in both. A guide that outgrows it has to be split, or printed in parts.
 const MaxPrinted = 45_000
 
 // Unknown is the error for a name that no guide has. Names holds the names that exist.
