@@ -25,12 +25,16 @@ import (
 
 func TestAValueIsQuotedAsOneWordThatAShellExpandsNothingIn(t *testing.T) {
 	for value, want := range map[string]string{
-		"":                "''",
-		"plain":           "'plain'",
-		"two words":       "'two words'",
-		"it's":            `'it'\''s'`,
-		"''":              `''\'''\'''`,
-		`a "b" $(c) \ ;`:  `'a "b" $(c) \ ;'`,
+		"":          "''",
+		"plain":     "'plain'",
+		"two words": "'two words'",
+		// A quote and a backslash never stand inside the single quotes: fish reads a backslash there as an
+		// escape. Each is in double quotes of its own, between the single-quoted parts.
+		"it's":            `'it'"'"'s'`,
+		"''":              `"'""'"`,
+		`a "b" $(c) \ ;`:  `'a "b" $(c) '"\\"' ;'`,
+		`\`:               `"\\"`,
+		`\'`:              `"\\""'"`,
 		"line\nand line":  "'line\nand line'",
 		"-starts a flag":  "'-starts a flag'",
 		"`tick` !bang *?": "'`tick` !bang *?'",
@@ -207,7 +211,7 @@ func TestTheTwoLinesOfADryRunAreTheScriptsButForTheSingleQuotes(t *testing.T) {
 
 	d = launchDryRunOf(t, launchSelectorNotFound, "pnpm install", launchUntrusted)
 	want = "would fetch pull/7/head and origin/feat, then ensure Orca worktree 'review-wi-7' in repo r1 at origin/feat, then reset to pull/7/head with git hooks off, and mark its mise config untrusted, nested under id:r1::" + d.repo + "\n" +
-		`untrusted PR: would skip the repo setup and open terminal 'wi#7' running: claude --setting-sources user "$(cat '` + d.prompt + `')"`
+		`untrusted PR: would skip the repo setup and open terminal 'wi#7' running: env GIT_CONFIG_COUNT=2 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0=/dev/null GIT_CONFIG_KEY_1=core.fsmonitor GIT_CONFIG_VALUE_1=false claude --setting-sources user "$(cat '` + d.prompt + `')"`
 	if d.err != nil || d.out != want {
 		t.Errorf("untrusted: %v\n%s\nwant\n%s", d.err, d.out, want)
 	}
@@ -262,7 +266,8 @@ func TestTheLoupeStoreOfThisProcessIsHandedToTheAgent(t *testing.T) {
 	b.Vars["LOUPE_HOME"] = `/tmp/lo upe's "home"`
 	b.Vars["XDG_DATA_HOME"] = "/x/$(id)/data"
 	res, err := b.verbs().launchTab(req)
-	if want := `running: env LOUPE_HOME='/tmp/lo upe'\''s "home"' XDG_DATA_HOME='/x/$(id)/data' claude "$(cat '` + prompt + `')"`; err != nil || !strings.HasSuffix(res.DryRun, want) {
+	// The quote in the value stands in double quotes of its own, between the single-quoted parts.
+	if want := `running: env LOUPE_HOME='/tmp/lo upe'"'"'s "home"' XDG_DATA_HOME='/x/$(id)/data' claude "$(cat '` + prompt + `')"`; err != nil || !strings.HasSuffix(res.DryRun, want) {
 		t.Errorf("both: %v\n%s\nwant the end\n%s", err, res.DryRun, want)
 	}
 	// A variable that is set and empty is not handed on.
@@ -900,7 +905,7 @@ func TestATrustedLaunchEndsAtThePullRequestsHead(t *testing.T) {
 	wantCommand := "{ env ORCA_ROOT_PATH='" + g.repo + "' ORCA_WORKTREE_PATH='" + g.worktree() + "' ORCA_WORKSPACE_NAME='review-wi-7'" +
 		" CONDUCTOR_ROOT_PATH='" + g.repo + "' GHOSTX_ROOT_PATH='" + g.repo + "' bash '" + setupFile + "'" +
 		` || { echo "review-batch: setup failed (exit $?)"; false; }; }` +
-		" && git -c core.hooksPath=/dev/null update-index --skip-worktree -- 'mise.lock' 'tools/mise.local.lock'" +
+		" && git -c core.hooksPath=/dev/null -c core.fsmonitor=false update-index --skip-worktree -- 'mise.lock' 'tools/mise.local.lock'" +
 		` && claude "$(cat '` + g.prompt + `')"`
 	if command != wantCommand {
 		t.Errorf("the command is\n%s\nwant\n%s", command, wantCommand)
@@ -970,10 +975,15 @@ func TestAnUntrustedLaunchRunsNoHookWhileTheTreeHoldsThePullRequestsFiles(t *tes
 	if calls := launchCalls(g.b); len(calls) < 4 || calls[3] != "worktree create --repo id:r1 --name review-wi-7 --base-branch refs/remotes/origin/feat --parent-worktree id:r1::"+g.repo+" --setup skip --json" {
 		t.Errorf("the calls were\n%s", strings.Join(calls, "\n"))
 	}
-	wantCommand := "git -c core.hooksPath=/dev/null update-index --skip-worktree -- 'mise.lock' 'tools/mise.local.lock'" +
-		` && claude --setting-sources user "$(cat '` + g.prompt + `')"`
+	// The command holds no name of a file of the pull request: the lock files were marked from here, with
+	// hooks off, and not by the terminal. And git's hooks are off for the agent and for all that it starts.
+	wantCommand := "env GIT_CONFIG_COUNT=2 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0=/dev/null GIT_CONFIG_KEY_1=core.fsmonitor GIT_CONFIG_VALUE_1=false " +
+		`claude --setting-sources user "$(cat '` + g.prompt + `')"`
 	if command := g.command(); command != wantCommand {
 		t.Errorf("the command is\n%s\nwant\n%s", command, wantCommand)
+	}
+	if marks := g.marks(); !reflect.DeepEqual(marks, []string{"S mise.lock", "S tools/mise.local.lock"}) {
+		t.Errorf("the lock files of an untrusted launch are %q, want both marked before the terminal starts", marks)
 	}
 	t.Logf("the terminal's command of an untrusted launch:\n%s", wantCommand)
 	if left, err := os.ReadDir(g.b.Vars["TMPDIR"]); err != nil || len(left) != 0 {
@@ -1170,27 +1180,33 @@ func TestTheLockFilesAreMarkedByTheTerminalAndRestoredByTheNextLaunch(t *testing
 		t.Errorf("the worktree has changes: %q", status)
 	}
 	// The second terminal marks them again.
-	if command := g.command(); !strings.HasPrefix(command, "git -c core.hooksPath=/dev/null update-index --skip-worktree -- 'mise.lock' 'tools/mise.local.lock' && ") {
+	if command := g.command(); !strings.HasPrefix(command, "git -c core.hooksPath=/dev/null -c core.fsmonitor=false update-index --skip-worktree -- 'mise.lock' 'tools/mise.local.lock' && ") {
 		t.Errorf("the second command is %s", command)
 	}
 }
 
 func TestAReusedWorktreeOfAnUntrustedPullRequestIsRestoredWithNoHookRun(t *testing.T) {
-	g := launchRigNew(t, "cat")
+	g := launchRigNew(t, "cat", "env")
 	g.orca()
 	g.b.Stand.Add("orca", g.listed())
 	g.b.Stand.Add("claude", standin.Answer{})
 	req := g.request()
 	req.Untrusted = true
-	g.launch(req)
-	// The terminal marks the lock files, which writes the index of a tree that holds the pull request's
-	// files. That write would run the post-index-change hook, so the marking runs with hooks off.
+	// The launch marks the lock files itself, which writes the index of a tree that holds the pull
+	// request's files. That write would run the post-index-change hook, so the marking runs with hooks off.
+	// The hook does run while the worktree is made at the base, where the pull request's file is not there.
 	log := g.hooks("post-index-change")
+	g.launch(req)
+	for _, line := range launchLog(t, log) {
+		if line != "post-index-change: clean" {
+			t.Errorf("a hook ran while the launch marked the lock files: %q", line)
+		}
+	}
+	if marks := g.marks(); !reflect.DeepEqual(marks, []string{"S mise.lock", "S tools/mise.local.lock"}) {
+		t.Fatalf("after the launch: %q", marks)
+	}
 	if out, err := g.shell("sh", g.command()); err != nil {
 		t.Fatalf("the terminal's command failed: %v\n%s", err, out)
-	}
-	if ran := launchLog(t, log); len(ran) != 0 {
-		t.Errorf("a hook ran while the terminal marked the lock files: %q", ran)
 	}
 	if calls := g.b.Stand.Calls("claude"); !reflect.DeepEqual(calls, [][]string{{"--setting-sources", "user", "review acme/widget#7"}}) {
 		t.Errorf("claude was started with %q", calls)
@@ -1204,12 +1220,14 @@ func TestAReusedWorktreeOfAnUntrustedPullRequestIsRestoredWithNoHookRun(t *testi
 	// the reference-transaction hook, and each write of the index the post-index-change hook: the unmarking,
 	// the restore, the status that looks for uncommitted work, and the move to the new head. All of them run
 	// with hooks off. The fetch runs the second hook too, in the clone, whose tree is not the pull request's.
+	// The marking of the lock files after the move is the launch's own too, with hooks off.
+	before := len(launchLog(t, log))
 	log = g.hooks("post-checkout", "reference-transaction", "post-index-change")
 	head := g.push(map[string]string{"pr-only.txt": "a second commit\n"})
 	g.launch(req)
 	ran := launchLog(t, log)
-	t.Logf("the hooks of the second launch recorded %q", ran)
-	for _, line := range ran {
+	t.Logf("the hooks of the second launch recorded %q", ran[before:])
+	for _, line := range ran[before:] {
 		if line != "reference-transaction: clean" {
 			t.Errorf("a hook ran in the pull request's tree: %q", line)
 		}
@@ -1217,7 +1235,8 @@ func TestAReusedWorktreeOfAnUntrustedPullRequestIsRestoredWithNoHookRun(t *testi
 	if at := git(t, g.worktree(), "rev-parse", "HEAD"); at != head {
 		t.Errorf("the worktree is at %s, want the new head %s", at, head)
 	}
-	if marks := g.marks(); !reflect.DeepEqual(marks, []string{"H mise.lock", "H tools/mise.local.lock"}) {
+	// The review's rewrite was restored, and the files are marked again for the review that starts now.
+	if marks := g.marks(); !reflect.DeepEqual(marks, []string{"S mise.lock", "S tools/mise.local.lock"}) {
 		t.Errorf("after the second launch: %q", marks)
 	}
 	if text := readFile(t, filepath.Join(g.worktree(), "mise.lock")); text != "lock 1\n" {
@@ -1226,6 +1245,7 @@ func TestAReusedWorktreeOfAnUntrustedPullRequestIsRestoredWithNoHookRun(t *testi
 
 	// The planted hooks are live: the same checkout of the same file, and the same status, with hooks on, run
 	// both of them in that tree.
+	git(t, g.worktree(), "-c", "core.hooksPath=/dev/null", "update-index", "--no-skip-worktree", "--", "mise.lock")
 	writeFile(t, filepath.Join(g.worktree(), "mise.lock"), "rewritten again\n")
 	git(t, g.worktree(), "checkout", "-q", "--", "mise.lock")
 	writeFile(t, filepath.Join(g.worktree(), "README.md"), readFile(t, filepath.Join(g.worktree(), "README.md")))
@@ -1589,5 +1609,86 @@ func TestTheTerminalsCommandDeliversEachValueWholeInZshBashAndSh(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestTheAgentOfAnUntrustedPullRequestRunsNoHookOfThePullRequest(t *testing.T) {
+	// The clone keeps its hooks in a folder of the tree, as husky sets one up, and names a script of the tree
+	// for core.fsmonitor. So the hooks are files of the pull request, which a fork can write. A review runs
+	// git itself in its worktree: a status, and a checkout of the head for each reviewer.
+	run := func(t *testing.T, untrusted bool) (duringLaunch, afterAgent []string) {
+		t.Helper()
+		g := launchRigNew(t, "cat", "env")
+		log := filepath.Join(g.root, "hooks.log")
+		for _, name := range []string{"post-checkout", "post-index-change", "reference-transaction", "fsmonitor"} {
+			path := filepath.Join(g.seed, ".husky", name)
+			writeFile(t, path, "#!/bin/sh\necho "+name+" >> "+shQuote(log)+"\necho\n")
+			if err := os.Chmod(path, 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}
+		g.head = g.push(nil)
+		git(t, g.repo, "config", "core.hooksPath", ".husky")
+		git(t, g.repo, "config", "core.fsmonitor", ".husky/fsmonitor")
+		g.orca()
+		g.b.Stand.Add("claude", standin.Answer{Run: "git status --porcelain >/dev/null && git checkout -q --detach HEAD"})
+		req := g.request()
+		req.Untrusted = untrusted
+		g.launch(req)
+		duringLaunch = launchLog(t, log)
+		// The review touches a file, so that its status has an index to write.
+		writeFile(t, filepath.Join(g.worktree(), "README.md"), readFile(t, filepath.Join(g.worktree(), "README.md")))
+		if out, err := g.shell("sh", g.command()); err != nil {
+			t.Fatalf("the terminal's command failed: %v\n%s", err, out)
+		}
+		if calls := g.b.Stand.Calls("claude"); len(calls) != 1 {
+			t.Fatalf("claude was started %d times", len(calls))
+		}
+		return duringLaunch, launchLog(t, log)[len(duringLaunch):]
+	}
+
+	duringLaunch, afterAgent := run(t, true)
+	if len(duringLaunch) != 0 {
+		t.Errorf("a hook of the pull request ran while it was launched: %q", duringLaunch)
+	}
+	if len(afterAgent) != 0 {
+		t.Errorf("a hook of the pull request ran for the agent's own git calls: %q", afterAgent)
+	}
+
+	// The hooks are live: the agent of a trusted pull request, whose code may run, does start them.
+	_, afterAgent = run(t, false)
+	for _, want := range []string{"post-index-change", "post-checkout", "fsmonitor"} {
+		if !slices.Contains(afterAgent, want) {
+			t.Errorf("the agent of a trusted pull request ran %q, which lacks %s, so this test cannot tell a hook that is off from one that is not there", afterAgent, want)
+		}
+	}
+}
+
+func TestALockFileWhoseNameIsAPathspecRestoresNothingElse(t *testing.T) {
+	// `git checkout -- <names>` reads each name as a pathspec. A pull request can name a lock file so that
+	// it reads as "every file but this one", and the restore would then throw away uncommitted work in the
+	// worktree, which the launch exists to stop for.
+	g := launchRigNew(t)
+	g.orca()
+	g.b.Stand.Add("orca", g.listed())
+	// It is the pull request's only lock file. With another one beside it, the odd name would only leave
+	// itself out of the restore of the others.
+	odd := ":(exclude)x/mise.lock"
+	git(t, g.seed, "rm", "-q", "mise.lock", "tools/mise.local.lock")
+	g.head = g.push(map[string]string{odd: "a lock file of the pull request\n"})
+	req := g.request()
+	req.Untrusted = true
+	g.launch(req)
+	if marks := g.marks(); !reflect.DeepEqual(marks, []string{"S " + odd}) {
+		t.Fatalf("the lock files are %q, want the odd one alone, and marked", marks)
+	}
+	// Uncommitted work of the reviewer's own, in another tracked file.
+	writeFile(t, filepath.Join(g.worktree(), "README.md"), "work that is not committed\n")
+	_, err := g.b.verbs().launchTab(req)
+	if got, want := failureOf(t, err), g.worktree()+" has uncommitted changes — deal with them before re-reviewing pr7"; got != want {
+		t.Errorf("the second launch: %q, want %q", got, want)
+	}
+	if text := readFile(t, filepath.Join(g.worktree(), "README.md")); text != "work that is not committed\n" {
+		t.Errorf("the uncommitted work is gone: README.md holds %q", text)
 	}
 }

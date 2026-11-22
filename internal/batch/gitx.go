@@ -60,7 +60,7 @@ func (r *run) treeFacts(t gitTree, root string, lsof cwdList) keepFacts {
 	}
 	// Before `git status`, which refreshes the index, and would make every tree read as touched a moment
 	// ago.
-	gitDir, err := r.git("-C", t.Path, "rev-parse", "--absolute-git-dir")
+	gitDir, err := r.git(inTree(t.Path, "rev-parse", "--absolute-git-dir")...)
 	if err != nil {
 		return keepFacts{Error: err.Error()}
 	}
@@ -73,7 +73,7 @@ func (r *run) treeFacts(t gitTree, root string, lsof cwdList) keepFacts {
 	}
 	// The tree can hold an untrusted pull request's files, and `status` writes the index, so it runs with
 	// hooks off.
-	status, err := r.git(append(append([]string{"-C", t.Path}, gitNoHooks...), "status", "--porcelain")...)
+	status, err := r.git(inTree(t.Path, "status", "--porcelain")...)
 	if err != nil {
 		return keepFacts{Error: err.Error()}
 	}

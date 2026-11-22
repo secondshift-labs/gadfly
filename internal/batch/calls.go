@@ -17,14 +17,32 @@ import (
 // tryRun. A call to gh goes through r.gh(), whose errors carry the script's line already, so a verb returns
 // failure(err) for one.
 
-// gitNoHooks is git's option that turns every hook off for one command. It goes before the subcommand.
+// gitNoHooks holds git's options that turn off, for one command, every program that a repository can have git
+// start: its hooks, and the script that core.fsmonitor can name, which `status` runs. They go before the
+// subcommand.
 //
 // A review's worktree, and a subagent's tree, can hold the files of a pull request from a fork or from an
-// outside author, and a repository's hooks can call tracked scripts. So each git call that writes the index
-// of such a tree, moves it, or checks files out in it runs with this option: `status`, `update-index`,
+// outside author. A repository's hooks can call tracked scripts, and a hooks folder that is set as a path
+// inside the tree, as husky sets it, is the pull request's own. So each git call that writes the index of
+// such a tree, moves it, or checks files out in it runs with these options: `status`, `update-index`,
 // `checkout`, `reset`, and `worktree remove`, which runs a `status` of its own in the tree. A call that only
-// reads, such as `rev-parse` or `ls-files`, runs no hook.
-var gitNoHooks = []string{"-c", "core.hooksPath=/dev/null"}
+// reads is not safe by that alone: `ls-files` asks the fsmonitor script too. So every git call that works
+// inside such a tree goes through inTree.
+var gitNoHooks = []string{"-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false"}
+
+// inTree returns the arguments of a git call that works inside a review's worktree or a subagent's tree: the
+// folder, the options of gitNoHooks, and the call itself.
+func inTree(tree string, args ...string) []string {
+	return append(append([]string{"-C", tree}, gitNoHooks...), args...)
+}
+
+// gitNoHooksEnv is the same two settings as variables, for a process whose git calls are not this package's:
+// the agent of an untrusted pull request, and every program that it starts. git reads them before any file.
+var gitNoHooksEnv = []string{
+	"GIT_CONFIG_COUNT=2",
+	"GIT_CONFIG_KEY_0=core.hooksPath", "GIT_CONFIG_VALUE_0=/dev/null",
+	"GIT_CONFIG_KEY_1=core.fsmonitor", "GIT_CONFIG_VALUE_1=false",
+}
 
 // gitLimit is the longest that one git call may take. The script set no limit. A fetch of a large repository
 // over a slow line takes minutes, and a git that hangs for longer than this is one that never ends.
