@@ -1,6 +1,9 @@
 ---
 name: gadfly-review-local
-description: Review the changes in the working tree or on the branch
+summary: Review the changes in the working tree or on the branch
+description: >-
+  Review local uncommitted or unpushed code changes — auto-detects mode (pre-commit or pre-push), identifies the stack, loads relevant checklists, and delegates to a read-only reviewer agent — or, on request, a team of role-lensed reviewers running in parallel. Trigger on: "review my changes", "review local", "check my code", "look over my branch", "review with parallel agents", "in-depth review with multiple agents / different roles", or any variant. For pull requests use /gadfly:gadfly-review-pr and for a whole repository use gadfly-review-repo; this skill targets the working tree and branch, not a PR. It reports and stops.
+argument-hint: "[file path, 'staged', 'branch', or 'branch against <base>']"
 ---
 
 <!-- cap: 1373 -->

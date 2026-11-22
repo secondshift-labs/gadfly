@@ -260,7 +260,7 @@ gadfly skills list
 gadfly skills get <name>
 ```
 
-Each gadfly skill has two files. `SKILL.md` is a stub, which is what a harness loads. `guide.md` is the skill's text, and the binary carries a copy of it. The stub tells the agent to run `gadfly skills get <name>` and to follow what that prints. So the guide that an agent follows is the guide of the `gadfly` that it runs, and the commands that the guide names are the commands of that binary.
+Each gadfly skill has two files. `skills/<name>/SKILL.md` is a stub, which is what a harness loads. `skill-guides/<name>.md` is the skill's text, and the binary carries it. The stub tells the agent to run `gadfly skills get <name>` and to follow what that prints. So the guide that an agent follows is the guide of the `gadfly` that it runs, and the commands that the guide names are the commands of that binary.
 
 `skills list` prints one line for each guide: its name, and what the skill does.
 
@@ -292,6 +292,6 @@ Both commands read the binary alone. They read no file and no setting, and they 
 
 A guide still names files of the plugin: the flow steps and checklists under `core/`, and the references of its own skill. Those are read from the plugin's folder. Keep the plugin and the binary at one version, which `gadfly update` does. `gadfly doctor` reports a plugin at another version.
 
-Every skill needs the binary. When `gadfly` is not on `PATH`, a stub tells the agent to stop and to print the command that installs it. When the command fails for any other reason, the agent stops and prints the command's error. The `guide.md` beside a stub is the source that the binary is built from, and a stub tells the agent not to read it in the guide's place.
+Every skill needs the binary. When `gadfly` is not on `PATH`, a stub tells the agent to stop and to print the command that installs it. When the command fails for any other reason, the agent stops and prints the command's error. A stub tells the agent not to work from a copy of the guide in a file, because the guide is what the binary prints.
 
 `skills` exits `0` when it printed, and `2` for wrong arguments, which includes a name that no guide has.

@@ -21,6 +21,8 @@ MANIFEST = ".release-please-manifest.json"
 PASSES = "bench/passes.txt"
 METHOD_PATHS = [
     "skills",
+    # A skill's text is its guide. Its SKILL.md under skills/ is a stub that is written from the guide.
+    "skill-guides",
     "core",
     "agents",
     "harnesses",
@@ -29,6 +31,7 @@ METHOD_PATHS = [
     ".codex-plugin/plugin.json",
     # The bench and its manual checks never run the batch skill, so a pass says nothing about it.
     ":(exclude)skills/gadfly-review-batch",
+    ":(exclude)skill-guides/gadfly-review-batch.md",
     # No skill, agent or harness reads an EGM.md contract file, so a pass says nothing about one.
     ":(exclude,glob)**/EGM.md",
 ]

@@ -1,6 +1,9 @@
 ---
 name: gadfly-review-repo
-description: Review a whole codebase, one folder at a time
+summary: Review a whole codebase, one folder at a time
+description: >-
+  Review an entire codebase in directory-based chunks. Identifies the stack, loads relevant checklists, and delegates to the codebase-reviewer agent per chunk. Aggregates findings into a structured report. Trigger on: "review codebase", "review everything", "codebase review", "review this repo", "review the whole thing", or any variant. For uncommitted or branch changes use gadfly-review-local; for a PR use /gadfly:gadfly-review-pr — this skill reviews the whole codebase, not a diff.
+argument-hint: "[directory path, 'depth=N', or 'focus <area>']"
 ---
 
 # Codebase Review

@@ -912,32 +912,32 @@ class TestSkillRules(unittest.TestCase):
         fails = self._fails(r)
         self.assertTrue(any("emoji" in f[3] for f in fails), fails)
 
-    # A skill's text can be in guide.md, beside a SKILL.md that is a stub. The rules read both files.
+    # A skill's text is in its guide, skill-guides/<name>.md, and its SKILL.md is a stub. The rules read both files.
 
     def test_emoji_in_a_guide_fails_and_names_the_guide(self):
         r = tmp()
         minimal_tree(r)
         self._deny(r)
         skill_md(r, "alpha", body="Run the guide.\n")
-        write(r, "skills/alpha/guide.md", "---\nname: alpha\ndescription: Do a thing\n---\n\n# alpha\n\nShip it \U0001F680 now.\n")
+        write(r, "skill-guides/alpha.md", "---\nname: alpha\ndescription: Do a thing\n---\n\n# alpha\n\nShip it \U0001F680 now.\n")
         fails = self._fails(r)
-        self.assertEqual([(f[0], f[1]) for f in fails if "emoji" in f[3]], [("skills/alpha/guide.md", 8)], fails)
+        self.assertEqual([(f[0], f[1]) for f in fails if "emoji" in f[3]], [("skill-guides/alpha.md", 8)], fails)
 
     def test_a_guide_without_a_trailing_newline_fails(self):
         r = tmp()
         minimal_tree(r)
         self._deny(r)
         skill_md(r, "alpha", body="Run the guide.\n")
-        write(r, "skills/alpha/guide.md", "---\nname: alpha\ndescription: Do a thing\n---\n\n# alpha\n\nNo newline.")
+        write(r, "skill-guides/alpha.md", "---\nname: alpha\ndescription: Do a thing\n---\n\n# alpha\n\nNo newline.")
         fails = self._fails(r)
-        self.assertTrue(any(f[0] == "skills/alpha/guide.md" and "does not end with a newline" in f[3] for f in fails), fails)
+        self.assertTrue(any(f[0] == "skill-guides/alpha.md" and "does not end with a newline" in f[3] for f in fails), fails)
 
     def test_a_fork_in_the_stub_with_fanout_in_the_guide_fails(self):
         r = tmp()
         minimal_tree(r)
         self._deny(r)
         skill_md(r, "alpha", extra_fm="context: fork\n", body="Run the guide.\n")
-        write(r, "skills/alpha/guide.md", "---\nname: alpha\ndescription: Do a thing\n---\n\n# alpha\n\n"
+        write(r, "skill-guides/alpha.md", "---\nname: alpha\ndescription: Do a thing\n---\n\n# alpha\n\n"
               "Spawn three reviewer agents.\n\nAfter the agents return, merge their findings.\n")
         fails = self._fails(r)
         self.assertTrue(any("context: fork" in f[3] for f in fails), fails)
@@ -947,10 +947,27 @@ class TestSkillRules(unittest.TestCase):
         minimal_tree(r)
         self._deny(r)
         skill_md(r, "alpha", body="Run the guide.\n")
-        write(r, "skills/alpha/guide.md", "---\nname: alpha\ndescription: Do a thing\n---\n\n# alpha\n\n"
+        write(r, "skill-guides/alpha.md", "---\nname: alpha\ndescription: Do a thing\n---\n\n# alpha\n\n"
               "Spawn three reviewer agents.\n\nAfter the agents return, merge their findings.\n")
         fails = self._fails(r)
         self.assertFalse(fails, fails)
+
+    def test_a_guide_names_its_skills_files_by_a_path_under_the_skills_folder(self):
+        """references/ and scripts/ in a guide resolve against skills/<name>/, as they do in a SKILL.md."""
+        r = tmp()
+        minimal_tree(r)
+        self._deny(r)
+        skill_md(r, "alpha", body="Run the guide.\n")
+        write(r, "skills/alpha/references/notes.md", "Notes.\n")
+        guide = "---\nname: alpha\nsummary: Do a thing\ndescription: x\n---\n\n# alpha\n\nRead [the notes](references/{}).\n"
+        write(r, "skill-guides/alpha.md", guide.format("notes.md"))
+        fails = []
+        MOD.check_paths(r, fails)
+        self.assertFalse(fails, fails)
+        write(r, "skill-guides/alpha.md", guide.format("gone.md"))
+        fails = []
+        MOD.check_paths(r, fails)
+        self.assertTrue(any(f[0] == "skill-guides/alpha.md" and "path not found: references/gone.md" in f[3] for f in fails), fails)
 
     def test_typographic_marks_pass(self):
         """Dingbats and check marks in prose are not emoji."""

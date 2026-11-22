@@ -59,8 +59,11 @@ ALL_ROOT_PREFIXES = (
 )
 SKILL_PREFIXES = ("references/", "scripts/", "${CLAUDE_SKILL_DIR}/")
 SLOT_FOLDERS = frozenset({"lenses", "checklists", "recon", "grounding", "after-review"})
-SCAN_DIRS = ("skills", "core", "agents", "harnesses")
-CAP_ROOTS = ("core", "skills", "agents")
+# A skill's text is its guide, in skill-guides/<name>.md. The SKILL.md in the skill's folder is a stub that
+# scripts/skill_stubs.py writes.
+GUIDES_DIR = "skill-guides"
+SCAN_DIRS = ("skills", GUIDES_DIR, "core", "agents", "harnesses")
+CAP_ROOTS = ("core", "skills", GUIDES_DIR, "agents")
 DESCRIPTION_WORD_CAP = 200
 
 
@@ -268,6 +271,11 @@ def check_paths(root, failures):
                 return sd
             except ValueError:
                 pass
+        # A guide names its skill's own files as the skill does: by a path under the skill's folder.
+        if md_file.parent == root / GUIDES_DIR:
+            for sd in sdirs:
+                if sd.name == md_file.stem:
+                    return sd
         return None
 
     def add(file_path, lineno, msg):
@@ -949,9 +957,9 @@ def check_skill_rules(root, deny_patterns, failures):
                 f"over the {DESCRIPTION_WORD_CAP}-word cap"
             )
 
-        # A skill's text can be in guide.md beside a SKILL.md that is a stub. The rules that read the text
-        # read both files, or a stub would hide the text from them.
-        guide_md = sd / "guide.md"
+        # A skill's text is in its guide, and its SKILL.md is a stub. The rules that read the text read both
+        # files, or a stub would hide the text from them.
+        guide_md = root / GUIDES_DIR / f"{sd.name}.md"
         files = [(rel, text)]
         if guide_md.is_file():
             files.append((str(guide_md.relative_to(root)), guide_md.read_text(encoding="utf-8")))
