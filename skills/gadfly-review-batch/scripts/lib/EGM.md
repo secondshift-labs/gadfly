@@ -23,7 +23,7 @@ Every symbol below is in its file's `module.exports`. "Internal" marks an export
   - `LOUPE_REVIEW_CMDS` is the list of review commands that write loupe runs: `['/gadfly:gadfly-review-pr', '/gadfly-review-pr']`, or the comma-separated value of `REVIEW_BATCH_LOUPE_CMDS` when that variable is defined. [commands.js:LOUPE_REVIEW_CMDS]
 - `env.js`: configuration read from an environment object that the caller passes in.
   - `cloneRoots({ env, cwd, repoRootFrom })` returns the clone search roots in order: the colon-separated entries of `GADFLY_CLONE_ROOT` (or `REVIEW_BATCH_CLONE_ROOT` as a fallback), then the parent of the repo root and the repo root, or `cwd` when there is no repo root. [env.js:cloneRoots]
-  - `prQueueBin(env)` returns `env.PR_QUEUE_BIN`, and throws when it is unset or empty. [env.js:prQueueBin]
+  - `queueCommand()` returns the command that prints the queue of reviews as JSON: `gadfly` with the arguments `queue requested --format json`. `INSTALL_GADFLY` is the command that installs gadfly, for the message of a sweep that finds none. [env.js:queueCommand] [env.js:INSTALL_GADFLY]
   - `abbrevOverrides(env)` returns the label table from `$GADFLY_OVERLAY/batch/abbrev.json`, keyed by lowercase repo name, or `{}` when the variable is unset or the file is absent. [env.js:abbrevOverrides]
 - `overlap.js`: relations between PRs, read from GitHub metadata only.
   - `projectKeysFromBranches(branchNames, extra)` returns the `Set` of ticket project prefixes seen as `KEY-nnn` in the branch names, plus every token of `extra`, split on whitespace or commas and upper-cased. [overlap.js:projectKeysFromBranches]
@@ -74,7 +74,7 @@ Every symbol below is in its file's `module.exports`. "Internal" marks an export
   - `nudgeKey(handle, headSha)` returns `<handle>@<headSha>`, the key that a nudge is recorded under. [stall.js:nudgeKey]
   - Internal: `parseReset(line)` returns `{ hour, minute, tz }` or `null`. [stall.js:parseReset]
 - `sweep.js`: the sweep's queue classification and report text.
-  - `queueRefs(reviews)` returns `<repo>#<number>` for each entry of the pr-queue `reviews` array. [sweep.js:queueRefs]
+  - `queueRefs(reviews)` returns `<repo>#<number>` for each entry of the queue's `reviews` array. [sweep.js:queueRefs]
   - `classifySweep(reviews, plan, max)` returns `{ unread, auto, rest, skipped }`. [sweep.js:classifySweep]
   - `renderSweep({ unread, rest, skipped }, { reviews, launched = [], lateSkips = [], autoPlan = null, sections = [] })` returns the report as markdown. [sweep.js:renderSweep]
   - `queueSnapshot(reviews)` returns `{ ref, title }` entries for the next sweep to compare against. [sweep.js:queueSnapshot]
@@ -95,7 +95,7 @@ This folder has no subdirectories.
 - `closeArgs` adds `--tab` only when `tabId` is set, the list is not truncated and shows this terminal, and no other non-orphaned terminal shares the tab. [closer.js:closeArgs]
 - `REVIEW_BATCH_LOUPE_CMDS` replaces the default list and does not extend it. The list is fixed when the module loads. [commands.js:LOUPE_REVIEW_CMDS]
 - `abbrevOverrides` throws for a file that is present but unreadable, not valid JSON, not a plain object, or holds a label that does not match `/^[a-z0-9]+$/`. It does not fall back, because a dropped label renames that repo's review worktrees. [env.js:abbrevOverrides]
-- `prQueueBin` has no default path. [env.js:prQueueBin]
+- `queueCommand` reads no variable. `PR_QUEUE_BIN`, which once named the queue's program, is not read. [env.js:queueCommand]
 - Ticket prefixes in `NEVER_A_PROJECT` (for example `UTF`, `SHA`, `HTTP`, `CVE`) never yield a ticket key. [overlap.js:ticketKeys]
 - A PR is a stack parent only when it is not cross-repository and its head is not the default branch. [overlap.js:stackEdges]
 - `buildOverlaps` adds a stack edge only when both PRs are in the batch, a `shared-files` edge only within one repo, and a `cross-repo-project` edge only when no other edge links the pair. `buildNeighbors` never emits `shared-files`. [overlap.js:buildOverlaps] [overlap.js:buildNeighbors]
@@ -127,7 +127,7 @@ This folder has no subdirectories.
 
 - Reads `process.env.REVIEW_BATCH_LOUPE_CMDS` once, when the module loads. This is the only direct `process.env` read in the folder. [commands.js:LOUPE_REVIEW_CMDS]
 - Reads the file `$GADFLY_OVERLAY/batch/abbrev.json` with `readFileSync`. [env.js:abbrevOverrides]
-- Reads `GADFLY_CLONE_ROOT`, `REVIEW_BATCH_CLONE_ROOT` and `PR_QUEUE_BIN` from the `env` object that the caller passes, and calls the caller's `repoRootFrom(cwd)`. [env.js:cloneRoots] [env.js:prQueueBin]
+- Reads `GADFLY_CLONE_ROOT` and `REVIEW_BATCH_CLONE_ROOT` from the `env` object that the caller passes, and calls the caller's `repoRootFrom(cwd)`. [env.js:cloneRoots]
 - Calls `realpathSync` on the folder of each of the two paths it compares. It reads the file system and changes nothing. [placement.js:planPathMismatch]
 - Uses `Intl.DateTimeFormat`, with the zone that the screen named, or the process's local time zone when it named none. [stall.js:resetInstant]
 - Mutates the caller's state object: it writes `s.misses` and `s.everWorked`. [settle.js:paneOutcome]

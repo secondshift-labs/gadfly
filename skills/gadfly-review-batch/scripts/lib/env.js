@@ -16,11 +16,17 @@ function cloneRoots({ env, cwd, repoRootFrom }) {
   return roots;
 }
 
-// Path to the pr-queue binary. Reads PR_QUEUE_BIN; throws when unset.
-function prQueueBin(env) {
-  if (env.PR_QUEUE_BIN) return env.PR_QUEUE_BIN;
-  throw new Error('pr-queue not found: set PR_QUEUE_BIN to the pr-queue script');
+// The command that prints the queue of reviews as JSON. It is the gadfly
+// binary's, which every skill needs. The sweep once started the program that
+// PR_QUEUE_BIN named: that was a path into the plugin's folder, which moved
+// with every version, and the variable is no longer read.
+function queueCommand() {
+  return { cmd: 'gadfly', args: ['queue', 'requested', '--format', 'json'] };
 }
+
+// What to print when gadfly is not on PATH.
+const INSTALL_GADFLY =
+  'gh release download --repo github.com/secondshift-labs/gadfly --pattern install.sh --output - | sh';
 
 // Labels for repos whose initials collide, from the overlay's optional
 // `batch/abbrev.json`, keyed by lowercase repo name. A file that is present but
@@ -55,4 +61,4 @@ function abbrevOverrides(env) {
   return table;
 }
 
-module.exports = { cloneRoots, prQueueBin, abbrevOverrides };
+module.exports = { cloneRoots, queueCommand, INSTALL_GADFLY, abbrevOverrides };

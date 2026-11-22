@@ -292,6 +292,6 @@ Both commands read the binary alone. They read no file and no setting, and they 
 
 A guide still names files of the plugin: the flow steps and checklists under `core/`, and the references of its own skill. Those are read from the plugin's folder. Keep the plugin and the binary at one version, which `gadfly update` does. `gadfly doctor` reports a plugin at another version.
 
-When `gadfly` is not on `PATH`, or the command fails for any other reason, the stubs of the review skills, `gadfly-pr-description` and `gadfly-pr-feedback` tell the agent to read the `guide.md` beside the stub, which is the plugin's copy, and to say that gadfly was not found, or why the command failed. The stub of `gadfly-pr-queue` stops, and prints the install command or the command's error, because every step of that skill is a command of the binary.
+Every skill needs the binary. When `gadfly` is not on `PATH`, a stub tells the agent to stop and to print the command that installs it. When the command fails for any other reason, the agent stops and prints the command's error. The `guide.md` beside a stub is the source that the binary is built from, and a stub tells the agent not to read it in the guide's place.
 
 `skills` exits `0` when it printed, and `2` for wrong arguments, which includes a name that no guide has.
