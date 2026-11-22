@@ -12,6 +12,7 @@ A Go file that holds logic has a test file beside it. The tests run the real com
 - doctor: [doctor/EGM.md](./doctor/EGM.md) - The checks table of `gadfly doctor`, the runner that prints one line for each check, and the step that installs loupe.
 - queue: [queue/EGM.md](./queue/EGM.md) - The pull-request queue: the searches, the classifier and the report, as the Go version of the queue skill's script, with the script's recorded output to compare with.
 - skills: [skills/EGM.md](./skills/EGM.md) - The skills' guides, which the binary carries and `gadfly skills get` prints, and the rules that tie each skill's stub to its guide.
+- jscompat: [jscompat/EGM.md](./jscompat/EGM.md) - The rules that make Go print what Node prints: JSON, whitespace, lengths in UTF-16 units, and the order of two texts.
 - update: [update/EGM.md](./update/EGM.md) - `gadfly update`: the install of a release over the binary that runs, with its three checks and its way back, the plugin in each harness, and the notice of a newer release.
 - harness: [harness/EGM.md](./harness/EGM.md) - What gadfly knows about each harness's plugin commands: how to read the installed version, and how to install the plugin at a tag.
 - lock: [lock/EGM.md](./lock/EGM.md) - The sweep's lock, which lets one sweep or one update run at a time. It writes the file that the batch script writes.
@@ -27,10 +28,10 @@ A Go file that holds logic has a test file beside it. The tests run the real com
 ## Invariants
 
 - Only `proc` starts a process. Every other package goes through a `proc.Runner`. `standin` is the one exception in spirit: it writes programs for a test and starts none. [proc/proc.go:Runner]
-- The packages depend in one direction: `cli` on `doctor`, `update`, `queue`, `skills`, `settings`, `settingsui` and `style`; `skills` on the package at the repository's root, which holds the embedded guides and imports nothing; `queue` on `settings`, `ghcli` and `proc`; `settingsui` on `settings` and `style`; `style` on none of the others; `doctor` on `settings`, `harness`, `ghcli`, `orca`, `loupe` and `proc`; `update` on `settings`, `harness`, `lock`, `ghcli` and `proc`; `harness` and the three wrappers on `proc`. `settings` and `lock` import none of the others, and no package imports `cli`. [skills/skills.go:All] [cli/doctor.go:newDoctor] [cli/settings.go:newSettings] [cli/update.go:newUpdate] [doctor/checks.go:Checks] [update/install.go:Install]
+- The packages depend in one direction: `cli` on `doctor`, `update`, `queue`, `skills`, `settings`, `settingsui` and `style`; `skills` on the package at the repository's root, which holds the embedded guides and imports nothing; `queue` on `settings`, `ghcli` and `proc`; `settingsui` on `settings` and `style`; `style` on none of the others; `doctor` on `settings`, `harness`, `ghcli`, `orca`, `loupe` and `proc`; `update` on `settings`, `harness`, `lock`, `ghcli` and `proc`; `harness` and the three wrappers on `proc`. `settings`, `lock` and `jscompat` import none of the others, and no package imports `cli`. [skills/skills.go:All] [cli/doctor.go:newDoctor] [cli/settings.go:newSettings] [cli/update.go:newUpdate] [doctor/checks.go:Checks] [update/install.go:Install]
 - A wrapper returns an ordinary error. `cli` decides the exit status. [cli/errors.go:report]
 
 ## Verification
 
 - Run: `mise run check` from the repository root. Its Go steps are `go vet ./...`, `golangci-lint run` and `go test ./...`.
-- `go test ./internal/...` runs these packages' tests alone. They start `sh` programs and need `git` on `PATH`, and they call nothing on the network. One package holds recordings of what Node printed, `queue`, and it has a script that records them again.
+- `go test ./internal/...` runs these packages' tests alone. They start `sh` programs and need `git` on `PATH`, and they call nothing on the network. Two packages hold recordings of what Node printed, `jscompat` and `queue`, and each has a script that records them again.
