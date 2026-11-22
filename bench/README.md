@@ -44,7 +44,20 @@ The pointer names `gadfly-baseline-0e2fd3801e41-20261121`, gadfly 3.3.0 at `v3.3
 
 `bench/source.json` pins the bench data repository, `secondshift-labs/gadfly-bench`, by commit. `mise run bench:fetch` clones it at that commit into `${XDG_DATA_HOME:-~/.local/share}/gadfly-bench-src/<sha12>` and prints the folder. A copy that is already at the pinned commit with a clean tree is reused, and any other copy there is refused. `run.sh` reads that copy unless `BENCH_DIR` names another.
 
-The copy's `bench/evals/.workspace` links to `${XDG_STATE_HOME:-~/.local/state}/gadfly-bench/workspace`, so the runs, the judge results and the CRB clone stay when a new pin makes a new copy. The repository's stored runs under `store/` are not linked in, and a new copy starts with none of them.
+The copy's `bench/evals/.workspace` links to `${XDG_STATE_HOME:-~/.local/state}/gadfly-bench/workspace`, so the runs, the judge results and the CRB clone stay when a new pin makes a new copy. The repository's stored runs and judged labels under `store/` are not linked in. New runs and labels always go to the workspace, never into the copy.
+
+`--store` makes `pass_rule.py` and `export.py` read the runs from the copy's `store/variance` instead of the workspace. One label reads its runs from one folder only, and `pass_rule.py` prints that folder on its first line, `Runs from:`. To score a stored label, such as a seed label, on a fresh copy:
+
+```bash
+COPY=$(python3 bench/fetch.py)
+python3 bench/pass_rule.py --store --bench-dir "$COPY/bench" --cases bench/cases.txt \
+    --eval-dir "$COPY/store/crb-run/gadfly-bench-20261117-215501/results/claude-opus-4-5-20251101-batched-cli" \
+    --baseline-id gadfly-baseline-68c6c35 --candidate-id gadfly-candidate-2d6ab2a4ae60
+```
+
+A stored run has no launcher record, and the clone resets its file times. So with `--store` the cost join does not run, and each run's cost is unknown with the reason `stored-run`. The F1 values, the verdict and the lost findings do not change. With `--store`, the row records `runs_from: store`. `pass_rule.py` refuses a label in `store/` without `--store`, and refuses `--json-out` inside `store/`, because `fetch.py` refuses a copy with local changes.
+
+To re-judge stored runs, run `export.py --store --label <new label>`. The label goes to the workspace, and `results/runs-from.txt` records `store`. `pass_rule.py` then refuses to score that label without `--store`, and refuses `--store` on a label whose `runs-from.txt` names the workspace. `export.py` refuses `--store` with `--rerun`, because runs 4 to 6 are new runs in the workspace.
 
 `mise run bench:prepare` builds what a first run reads in that copy: the CRB clone at the harness's pin, and a checkout of each `pr` case. Pass `--cases <file>` to build only those cases. Each case fetches its pull request from github.com. The bench data repository has no builder for the five padded cases (`-pad`), because `pad_cases.py` is not in it. `prepare` keeps a padded checkout that was copied in with its `base` and `eval-case` branches, and refuses any other by name. Until then, a run on this copy uses `BENCH_CASES=bench/cases-pilot.txt`, the 10 small cases.
 

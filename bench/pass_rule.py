@@ -31,7 +31,10 @@ Usage:
         --cases bench/cases.txt \\
         [--rerun-eval-dir ~/.local/share/.../crb-run/<rerun label>/results/<slug>/] \\
         [--runs-dir ~/.local/state/gadfly-bench/runs] [--json-out <label>/results-row.json] \\
-        [--gadfly-commit <sha>] [--image-id <id>]
+        [--gadfly-commit <sha>] [--image-id <id>] [--store]
+
+--store scores a label whose runs are in the fetched copy's store/. Those runs have
+no launcher records, so their cost and versions are unknown.
 """
 import argparse
 import datetime
@@ -49,6 +52,8 @@ SUBJECTS_FILE = Path(__file__).resolve().parent / "subjects.json"
 RUNS = 3
 RERUN_RUNS = (4, 5, 6)
 ARM = "delegated"
+# export.py writes this file beside each label's judge input.
+RUNS_FROM = "runs-from.txt"
 
 
 def f1(tp: int, fp: int, fn: int) -> float:
@@ -165,11 +170,10 @@ def still_lost(rerun: dict, lost: list[dict], candidate: str) -> list[dict]:
     return out
 
 
-def join_runs(bench_dir: Path, runs_dir: Path, subjects: list[str], case_ids: list[str]) -> dict:
-    """Cost, Claude Code version and tokens by model for each stored run, or None with a reason."""
-    idx = usage.index(runs_dir) if runs_dir.is_dir() else None
+def join_runs(ws: Path, runs_dir: Path, subjects: list[str], case_ids: list[str], stored: bool = False) -> dict:
+    """Cost, Claude Code version and tokens by model for each run under ws, or None with a reason."""
+    idx = usage.index(runs_dir) if runs_dir.is_dir() and not stored else None
     first = min((e[0] for es in idx.values() for e in es), default=None) if idx else None
-    ws = bench_dir / "evals" / ".workspace" / "variance"
     out = {}
     for subject in subjects:
         for case_id in case_ids:
@@ -178,6 +182,10 @@ def join_runs(bench_dir: Path, runs_dir: Path, subjects: list[str], case_ids: li
                 run_json = ws / subject / case_id / ARM / f"run-{run_no}.json"
                 if not run_json.is_file():
                     info["reason"] = "no-run-record"
+                elif stored:
+                    # The store keeps no launcher records, and a clone resets run-N.json's mtime,
+                    # so the timestamp join could pick a workspace record for the same sandbox.
+                    info["reason"] = "stored-run"
                 elif idx is None:
                     info["reason"] = "no-run-store"
                 else:
@@ -320,6 +328,8 @@ def write_row(args, eval_dir: Path, case_ids, cases, joined, baseline, candidate
         row["image_id"], row["image_id_reason"] = None, "includes-host-runs"
     if args.gadfly_commit is None:
         row["gadfly_commit_reason"] = "not-given"
+    if args.store:
+        row["runs_from"] = "store"
     for key in ("threshold", "delta_f1", "delta_cost"):
         row[key] = fields.pop(key, None)
         reason = fields.pop(f"{key}_reason", "incomplete")
@@ -343,6 +353,22 @@ def print_arm_extras(scores: dict, cost: dict) -> None:
     print(f"  {'Cost:':<17}{format_arm_cost(cost)}")
 
 
+def check_runs_from(args, eval_dir: Path, store_dir: Path) -> None:
+    """Refuse to score a label against the runs of the other folder, so its runs come from one root."""
+    marker = eval_dir.parent / RUNS_FROM
+    if marker.is_file():
+        recorded = marker.read_text().strip()
+    else:
+        recorded = "store" if eval_dir.is_relative_to(store_dir) else None
+    chosen = "store" if args.store else "workspace"
+    if recorded is not None and recorded != chosen:
+        fix = "pass --store" if recorded == "store" else "drop --store"
+        raise SystemExit(f"pass_rule.py: the runs of {eval_dir.parents[1].name} are in the {recorded}; {fix}")
+    # fetch.py refuses a copy with local changes, so a row written into store/ blocks the next fetch.
+    if args.json_out is not None and args.json_out.expanduser().resolve().is_relative_to(store_dir):
+        raise SystemExit(f"pass_rule.py: --json-out {args.json_out} is inside {store_dir}; write the row elsewhere")
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--eval-dir", required=True, type=Path)
@@ -361,18 +387,26 @@ def main() -> int:
     ap.add_argument("--json-out", type=Path, default=None, help="write the ledger row here")
     ap.add_argument("--gadfly-commit", default=None, help="the gadfly commit that ran the bench")
     ap.add_argument("--image-id", default=None, help="the agent image's ID, for a container run")
+    ap.add_argument("--store", action="store_true",
+                    help="read the runs from the fetched copy's store/; stored runs have no cost or version")
     args = ap.parse_args()
     baseline = args.baseline_id or json.loads(SUBJECTS_FILE.read_text())["baseline"]
     candidate = args.candidate_id
 
     eval_dir = args.eval_dir.expanduser().resolve()
     bench_dir = args.bench_dir.expanduser().resolve()
+    store_dir = (bench_dir.parent / "store").resolve()
+    check_runs_from(args, eval_dir, store_dir)
+    ws = (store_dir if args.store else bench_dir / "evals" / ".workspace") / "variance"
+    if args.store and not ws.is_dir():
+        raise SystemExit(f"pass_rule.py: --store: no stored runs at {ws}, beside the copy's bench folder")
+    print(f"Runs from: {'store' if args.store else 'workspace'}, {ws.resolve()}")
 
     case_ids = load_cases(args.cases)
     if not case_ids:
         raise SystemExit(f"pass_rule.py: no cases in {args.cases}")
     cases = by_case(load_evaluations(eval_dir))
-    joined = join_runs(bench_dir, args.runs_dir.expanduser(), [baseline, candidate], case_ids)
+    joined = join_runs(ws, args.runs_dir.expanduser(), [baseline, candidate], case_ids, stored=args.store)
     costs = {s: arm_cost(joined, s, case_ids) for s in (baseline, candidate)}
     row_args = (args, eval_dir, case_ids, cases, joined, baseline, candidate, costs)
     problems = completeness_problems(cases, case_ids, [baseline, candidate])
