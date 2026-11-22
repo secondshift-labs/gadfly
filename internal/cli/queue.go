@@ -59,10 +59,11 @@ func newQueue(deps Deps) *cobra.Command {
 	var format string
 	var exclude []string
 	cmd := &cobra.Command{
-		Use:     "queue [requested|mine|all]",
-		Short:   "Show the pull requests that wait on you, and your own that need you",
-		Long:    queueNotes,
-		Example: queueExamples,
+		Use:               "queue [requested|mine|all]",
+		Short:             "Show the pull requests that wait on you, and your own that need you",
+		Long:              queueNotes,
+		Example:           queueExamples,
+		ValidArgsFunction: words("requested", "mine", "all"),
 		Args: func(_ *cobra.Command, args []string) error {
 			if len(args) > 1 {
 				return usage("queue takes one word, requested, mine or all, and got " + fmt.Sprint(len(args)))

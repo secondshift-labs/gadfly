@@ -149,7 +149,8 @@ func updateError(err error) error {
 // notice prints, on stderr, that a newer release exists. It runs after a command's own output, only when
 // stderr is a terminal, and never after a command that is marked as printing none.
 func notice(ctx context.Context, deps Deps, cmd *cobra.Command) {
-	if cmd == nil || cmd.Annotations[noNotice] != "" || deps.StderrIsTerminal == nil || !deps.StderrIsTerminal() {
+	// A shell asks what can follow at each press of the tab key. That is no command that a person ran.
+	if cmd == nil || cmd.Annotations[noNotice] != "" || completing(cmd) || deps.StderrIsTerminal == nil || !deps.StderrIsTerminal() {
 		return
 	}
 	env := deps.updateEnv()

@@ -61,8 +61,9 @@ func newSkills(deps Deps) *cobra.Command {
 			Short: "Print a skill's guide as Markdown",
 			Long: `The first line starts with ` + skills.StartPrefix + `, and the last with ` + skills.EndPrefix + `.
 Output without both was cut short. The last line names the gadfly that printed the guide.`,
-			Example:     `gadfly skills get gadfly-review-pr`,
-			Annotations: map[string]string{noNotice: "true"},
+			Example:           `gadfly skills get gadfly-review-pr`,
+			Annotations:       map[string]string{noNotice: "true"},
+			ValidArgsFunction: skillNames,
 			Args: func(_ *cobra.Command, args []string) error {
 				if len(args) != 1 {
 					return &Error{Kind: Usage, Msg: "skills get takes the name of one skill, and got " + fmt.Sprint(len(args)),

@@ -88,7 +88,8 @@ func newSettingsSet(deps Deps) *cobra.Command {
 		Long: `A list key takes one argument for each item, and none for an empty list.
 A model for a lens tier is set by the path lensModels.<harness>.<tier>.
 It refuses a key that is not a setting, and a value that fails the key's check.`,
-		Args: cobra.MinimumNArgs(1),
+		Args:              cobra.MinimumNArgs(1),
+		ValidArgsFunction: settingKeys,
 		RunE: run(func(_ *cobra.Command, args []string) error {
 			value, variable, err := settings.Set(deps.settingsEnv(), args[0], args[1:])
 			if err != nil {
@@ -111,7 +112,8 @@ func newSettingsUnset(deps Deps) *cobra.Command {
 		Short: "Remove one key from the settings file",
 		Long: `Exits 0 when the key was not set.
 It also removes a key that this gadfly does not know, such as one that a newer gadfly wrote.`,
-		Args: cobra.ExactArgs(1),
+		Args:              cobra.ExactArgs(1),
+		ValidArgsFunction: settingKeys,
 		RunE: run(func(_ *cobra.Command, args []string) error {
 			removed, err := settings.Unset(deps.settingsEnv(), args[0])
 			if err != nil {

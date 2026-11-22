@@ -61,6 +61,10 @@ A release carries the binary when its page lists `gadfly_*.tar.gz` files. The ma
 - At most once a day, a command says on stderr that a newer release exists. `gadfly settings set update.notice false` turns that off.
 - `gadfly update` installs a release over a release. A binary that mise or Homebrew installed is updated with that tool.
 
+### Shell completion
+
+`gadfly completion <shell>` prints a script that completes gadfly's commands, flags, skill names and setting keys at the tab key. Load it where your shell starts: `source <(gadfly completion zsh)` after `compinit`, `source <(gadfly completion bash)`, or `gadfly completion fish | source`. [The command reference](../skill-guides/gadfly-cli.md#gadfly-completion) has the line for PowerShell.
+
 ### From a clone
 
 ```
