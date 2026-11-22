@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/secondshift-labs/gadfly/internal/jscompat"
 	"github.com/secondshift-labs/gadfly/internal/settings"
 	"github.com/secondshift-labs/gadfly/internal/testutil/standin"
 )
@@ -262,6 +263,60 @@ func TestTheCheckGivesUpWhenItsTimeRunsOut(t *testing.T) {
 	if took := time.Since(start); took > 10*time.Second {
 		t.Errorf("the check took %s, with a limit of one second", took)
 	}
+
+	// With --timing, the part that the check was in when its time ran out says so. It is the part to look at,
+	// and it is the same line whether the stopped call came back before the times were printed or after.
+	status, out, errOut = checkRun(b, "--timing")
+	lines := strings.Split(strings.TrimSuffix(out, "\n"), "\n")
+	if status != 0 || errOut != want || len(lines) != 4 {
+		t.Fatalf("with --timing: status %d, stderr %q, stdout:\n%s", status, errOut, out)
+	}
+	for i, pattern := range []string{
+		`^timing: the queue was not asked$`,
+		`^timing: orca still ran after \d+\.\d\ds, when the check gave up$`,
+		`^timing: loupe was not asked$`,
+		`^timing: no pull request was looked up$`,
+	} {
+		sweepMatch(t, "line "+strconv.Itoa(i+1), lines[i], pattern)
+	}
+}
+
+func TestAnAgentOnALimitThatNoSweepHasRecordedIsWorkOnce(t *testing.T) {
+	// The agent stopped on a session limit that ends at 15:00 UTC, three hours after the box's time. The pull
+	// request is open and has no round in loupe, so nothing else is due.
+	s := sweepScenario(t, map[int]sweepCase{20: {state: "OPEN"}})
+	sweepPlanOf(t, s.box, "aaaaaa", s.launch(20))
+	s.screen(20, "⏺ Reading the diff.", "  ⎿  You've hit your session limit · resets 3pm (UTC)", "", "│ >  │")
+	s.send("")
+
+	// No sweep has recorded the hold. The check writes nothing, so it cannot keep the time itself: a sweep
+	// has to run once, and record when the limit ends.
+	if status, out, errOut := checkRun(s.box); status != 0 || out != "" || errOut != "" {
+		t.Errorf("before any sweep: status %d, stdout %q, stderr %q, want 0 and nothing", status, out, errOut)
+	}
+	if exists(s.stateDir()) || checkCalled(s.box, "orca", "terminal", "send") {
+		t.Errorf("the check made the state folder, or sent a message:\n%s", s.orcaLog())
+	}
+	s.sweep()
+	if held := sweepStateOf(t, s.box).held; len(held) != 1 {
+		t.Fatalf("the sweep recorded the holds %+v, want one", held)
+	}
+	// With the hold on record, the agent is no work until its limit ends.
+	if status, _, errOut := checkRun(s.box); status != 1 || errOut != "" {
+		t.Errorf("after the sweep: status %d, stderr %q, want 1", status, errOut)
+	}
+	s.Now = time.Date(2026, 8, 28, 14, 59, 0, 0, time.UTC)
+	if status, _, errOut := checkRun(s.box); status != 1 || errOut != "" {
+		t.Errorf("a minute before the reset: status %d, stderr %q, want 1", status, errOut)
+	}
+	// Once it has ended, the nudge is due.
+	s.Now = time.Date(2026, 8, 28, 15, 0, 1, 0, time.UTC)
+	if status, _, errOut := checkRun(s.box); status != 0 || errOut != "" {
+		t.Errorf("after the reset: status %d, stderr %q, want 0", status, errOut)
+	}
+	if checkCalled(s.box, "orca", "terminal", "send") {
+		t.Errorf("the check sent a message:\n%s", s.orcaLog())
+	}
 }
 
 func TestTimingPrintsOneLineForEachPartOfTheCheck(t *testing.T) {
@@ -340,6 +395,25 @@ func checkLaunch(t *testing.T, reviews []string, rows, runs string) *checkScene 
 // a round with the head that it was captured at. A round with a summary and no open note is finished.
 func (c *checkScene) head(number int, sha string) {
 	c.Stand.Add("gh", standin.Answer{When: []string{"pr", "view", strconv.Itoa(number)}, Stdout: `{"number":` + strconv.Itoa(number) + `,"headRefOid":"` + sha + `"}` + "\n"})
+}
+
+// plannable makes gh answer what a plan asks of these pull requests, each at the head aaaa, so that a sweep
+// of the scene can plan them.
+func (c *checkScene) plannable(numbers ...int) {
+	for _, n := range numbers {
+		number := strconv.Itoa(n)
+		c.head(n, "aaaa")
+		c.Stand.Add("gh",
+			standin.Answer{When: []string{"api", "repos/acme/widget/pulls/" + number + "/files"}, Stdout: "README.md\n"},
+			standin.Answer{When: []string{"api", "repos/acme/widget/pulls/" + number}, Stdout: `{"author_association":"MEMBER","head":{"repo":{"full_name":"acme/widget"}},"base":{"repo":{"full_name":"acme/widget"}}}` + "\n"},
+		)
+	}
+	c.Stand.Add("gh",
+		standin.Answer{When: []string{"api", "user"}, Stdout: "octo\n"},
+		standin.Answer{When: []string{"repo", "view"}, Stdout: "main\n"},
+		standin.Answer{When: []string{"pr", "list"}, Stdout: "[]\n"},
+	)
+	c.Stand.Add("lsof", standin.Answer{})
 }
 
 func (c *checkScene) show(ref, sha, summary string) {
@@ -505,7 +579,9 @@ func TestWithChangedOnlyTheCheckFirstAsksWhetherAnythingChanged(t *testing.T) {
 		}
 		c.Env.QueueChanged = func(_ context.Context, since time.Time) (bool, error) {
 			c.changedAsked++
-			if want := time.Date(2026, 8, 28, 11, 0, 0, 0, time.UTC); !since.Equal(want) {
+			// Five minutes before that read: GitHub's search learns of a change a little after it happened,
+			// so a pull request that changed just before the read can be missing from the queue that was read.
+			if want := time.Date(2026, 8, 28, 10, 55, 0, 0, time.UTC); !since.Equal(want) {
 				t.Errorf("GitHub was asked what changed since %s, want %s", since, want)
 			}
 			return changed, fault
@@ -567,30 +643,142 @@ func TestASweepRecordsWhenItReadItsQueueAndWhatItLeftWaiting(t *testing.T) {
 	// Two reviews that launch by themselves, and room for one at a time.
 	reviews := []string{checkReview(40, "never_reviewed", "direct", 0), checkReview(41, "never_reviewed", "direct", 0)}
 	c := checkLaunch(t, reviews, "", "")
-	for _, n := range []int{40, 41} {
-		number := strconv.Itoa(n)
-		c.head(n, "aaaa")
-		c.Stand.Add("gh",
-			standin.Answer{When: []string{"api", "repos/acme/widget/pulls/" + number + "/files"}, Stdout: "README.md\n"},
-			standin.Answer{When: []string{"api", "repos/acme/widget/pulls/" + number}, Stdout: `{"author_association":"MEMBER","head":{"repo":{"full_name":"acme/widget"}},"base":{"repo":{"full_name":"acme/widget"}}}` + "\n"},
-		)
-	}
-	c.Stand.Add("gh",
-		standin.Answer{When: []string{"api", "user"}, Stdout: "octo\n"},
-		standin.Answer{When: []string{"repo", "view"}, Stdout: "main\n"},
-		standin.Answer{When: []string{"pr", "list"}, Stdout: "[]\n"},
-	)
-	c.Stand.Add("lsof", standin.Answer{})
+	c.plannable(40, 41)
 	if status := c.run("sweep", "--max", "1"); status != 0 {
 		t.Fatalf("the sweep ended with status %d: %s", status, c.Err)
 	}
 	state := sweepStateOf(t, c.box)
-	if state.queueAt != "2026-08-28T12:00:00.000Z" || !state.hasWaiting || state.waiting != 1 {
-		t.Errorf("queue_at %q, waiting %d (there: %v), want the time of the sweep and one review", state.queueAt, state.waiting, state.hasWaiting)
+	// Both reviews are left to start: the one past the number that runs at one time, and the one that the
+	// sweep planned, which only a later launch starts.
+	if state.queueAt != "2026-08-28T12:00:00.000Z" || !state.hasWaiting || state.waiting != 2 {
+		t.Errorf("queue_at %q, waiting %d (there: %v), want the time of the sweep and two reviews", state.queueAt, state.waiting, state.hasWaiting)
 	}
 	// A dry run records nothing.
 	c = checkLaunch(t, nil, "", "")
 	if status := c.run("sweep", "--dry-run"); status != 0 || exists(sweepStatePath(c.box)) {
 		t.Errorf("a dry run: status %d, and the state file is there: %v", status, exists(sweepStatePath(c.box)))
+	}
+}
+
+func TestAReviewThatTheLaunchWouldPassOverIsNoWork(t *testing.T) {
+	// Two reviews that launch by themselves. With room for one at a time the sweep plans the first alone.
+	reviews := []string{checkReview(40, "never_reviewed", "direct", 0), checkReview(41, "never_reviewed", "direct", 0)}
+	const first, command = "acme/widget#40", "/gadfly:gadfly-review-pr"
+	c := checkLaunch(t, reviews, "", "")
+	c.plannable(40, 41)
+	if status := c.run("sweep", "--max", "1"); status != 0 {
+		t.Fatalf("the sweep ended with status %d: %s", status, c.Err)
+	}
+	// The check names the plan's file as the sweep does: from the reviews that it hands to the launch.
+	auto := c.verbs().planPath(batchId([]string{first}))
+	if !exists(auto) {
+		t.Fatalf("the sweep wrote no plan of its first review at %s: the plans are %q", auto, checkFiles(t, c.box))
+	}
+	// The plan is there and records no launch, so the review is work.
+	if status, _, errOut := checkRun(c.box, "--max", "1"); status != 0 || errOut != "" {
+		t.Errorf("planned and not launched: status %d, stderr %q, want 0", status, errOut)
+	}
+
+	// The launch starts the agent and records it. Then the agent ends before it leaves a round: Orca lists
+	// no terminal of it, and loupe no run. Each sweep plans the review anew, and each launch passes it over.
+	plan, err := c.verbs().loadPlan(auto)
+	if err != nil || len(plan.Launch) != 1 || plan.ReviewCmd != command {
+		t.Fatalf("the plan at %s: %+v, %v", auto, plan, err)
+	}
+	head, cmd := "aaaa", plan.ReviewCmd
+	if err := plan.record(auto, launchRecord{Ref: first, Wave: 1, TerminalHandle: "term-40", PaneKey: "tab40:leaf40",
+		LaunchedAt: "2026-08-28T12:00:00.000Z", WorktreeID: "r1::/ws/review-wi-40", Worktree: "/ws/review-wi-40",
+		TabLabel: plan.Launch[0].TabLabel, HeadSHA: &head, ReviewCmd: &cmd}); err != nil {
+		t.Fatal(err)
+	}
+	if status, out, errOut := checkRun(c.box, "--max", "1"); status != 1 || out != "" || errOut != "" {
+		t.Errorf("launched at this head: status %d, stdout %q, stderr %q, want 1 and nothing", status, out, errOut)
+	}
+	if !checkCalled(c.box, "gh", "pr", "view", "40") {
+		t.Errorf("the head of the pull request was not looked up: %q", c.Stand.Calls("gh"))
+	}
+	// The check told the truth: the sweep that runs plans it, and the launch of that plan starts nothing.
+	c.reset()
+	if status := c.run("sweep", "--max", "1"); status != 0 {
+		t.Fatalf("the second sweep ended with status %d: %s", status, c.Err)
+	}
+	prompts := t.TempDir()
+	writeFile(t, filepath.Join(prompts, promptName(plan.Launch[0])), "review it\n")
+	c.reset()
+	if status := c.run("launch", auto, "--wave", "1", "--prompt-dir", prompts); status != 0 || c.Out.String() != first+": already launched — skipping\n" {
+		t.Errorf("the launch: status %d, stdout %q, stderr %q", status, c.Out, c.Err)
+	}
+	if checkCalled(c.box, "orca", "worktree", "create") || checkCalled(c.box, "orca", "terminal", "create") {
+		t.Errorf("the launch started something: %q", c.Stand.Calls("orca"))
+	}
+
+	// What makes a record count is the launch's own rule: the same head, and the same review command.
+	record := func(ref string, head, cmd any) jscompat.Object {
+		return jscompat.Object{{Key: "ref", Value: ref}, {Key: "head_sha", Value: head}, {Key: "review_cmd", Value: cmd}}
+	}
+	both := batchId([]string{first, "acme/widget#41"})
+	for name, c := range map[string]struct {
+		id      string
+		records []jscompat.Object
+		flags   []string
+		want    int
+	}{
+		"a record with no head and no command, from before both were kept": {batchId([]string{first}), []jscompat.Object{record(first, nil, nil)}, []string{"--max", "1"}, 1},
+		"recorded at an older head":                                        {batchId([]string{first}), []jscompat.Object{record(first, "0000", command)}, []string{"--max", "1"}, 0},
+		"recorded for another review command":                              {batchId([]string{first}), []jscompat.Object{record(first, "aaaa", "/code-review")}, []string{"--max", "1"}, 0},
+		// With room for both, the sweep plans both, in a file of its own that records nothing yet.
+		"recorded in the plan of the first alone, with room for both": {batchId([]string{first}), []jscompat.Object{record(first, "aaaa", command)}, nil, 0},
+		"one of the two is recorded":                                  {both, []jscompat.Object{record(first, "aaaa", command)}, nil, 0},
+		"both are recorded":                                           {both, []jscompat.Object{record(first, "aaaa", command), record("acme/widget#41", "aaaa", command)}, nil, 1},
+		"recorded in the plan of another batch":                       {"abcdef", []jscompat.Object{record(first, "aaaa", command)}, []string{"--max", "1"}, 0},
+	} {
+		scene := checkLaunch(t, reviews, "", "")
+		scene.plannable(40, 41)
+		sweepPlanOf(t, scene.box, c.id, c.records...)
+		if status, out, errOut := checkRun(scene.box, c.flags...); status != c.want || out != "" || errOut != "" {
+			t.Errorf("%s: status %d, stdout %q, stderr %q, want %d and nothing", name, status, out, errOut, c.want)
+		}
+		if files := checkFiles(t, scene.box); len(files) != 1 {
+			t.Errorf("%s: the check wrote a file: %q", name, files)
+		}
+	}
+
+	// A plan that cannot be read is a check that cannot tell. The sweep stops on the same file.
+	scene := checkLaunch(t, reviews, "", "")
+	writeFile(t, scene.verbs().planPath(batchId([]string{first})), "{")
+	if status, _, errOut := checkRun(scene.box, "--max", "1"); status != 0 || !strings.HasPrefix(errOut, "review-batch: the check cannot read the plan at ") {
+		t.Errorf("a plan that is no JSON: status %d, stderr %q", status, errOut)
+	}
+	// With no plan that records one of the reviews, the first that launches is work, and nothing is looked up.
+	scene = checkLaunch(t, reviews, "", "")
+	sweepPlanOf(t, scene.box, "abcdef", record("acme/widget#99", "aaaa", command))
+	if status, _, errOut := checkRun(scene.box, "--max", "1"); status != 0 || errOut != "" || len(scene.Stand.Calls("gh")) != 0 {
+		t.Errorf("no record of these reviews: status %d, stderr %q, gh asked %q", status, errOut, scene.Stand.Calls("gh"))
+	}
+}
+
+func TestAPartThatTheEndOfTheChecksTimeStoppedSaysSoWheneverItCameBack(t *testing.T) {
+	// The call that the end of the check's time stops comes back a moment later: before the times are
+	// printed, or after them. The first is the case here, and the line is the one of a call that is still out.
+	ctx, cancel := context.WithCancel(context.Background())
+	times := &checkTimes{ctx: ctx, parts: map[string]*checkPart{}}
+	inTime := times.begin(partLoupe)
+	inTime(1)
+	stopped := times.begin(partOrca)
+	cancel()
+	stopped(1)
+	b := newBox(t)
+	(&checker{r: b.verbs(), times: times}).printTiming()
+	lines := strings.Split(strings.TrimSuffix(b.Out.String(), "\n"), "\n")
+	if len(lines) != 4 {
+		t.Fatalf("the times:\n%s", b.Out)
+	}
+	for i, pattern := range []string{
+		`^timing: the queue was not asked$`,
+		`^timing: orca still ran after \d+\.\d\ds, when the check gave up$`,
+		`^timing: loupe \d+\.\d\ds, 1 call$`,
+		`^timing: no pull request was looked up$`,
+	} {
+		sweepMatch(t, "line "+strconv.Itoa(i+1), lines[i], pattern)
 	}
 }

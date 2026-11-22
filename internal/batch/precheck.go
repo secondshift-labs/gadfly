@@ -2,8 +2,14 @@ package batch
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"io"
+	"io/fs"
 	"math"
+	"os"
+	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -20,50 +26,94 @@ import (
 //
 // Work is a review that the sweep would start, or housekeeping that is due: a stalled agent to nudge, a
 // finished review's tab to close, or a merged or closed pull request's review to retire. The check decides
-// each with the sweep's own functions, on what Orca, loupe and GitHub answer. It takes no lock and writes no
-// file, and it does not look inside a worktree for uncommitted work or for a process: the sweep records each
-// review that it kept for such a reason, and the check does not count that review again on the same day.
-// Leftover trees of subagents are not counted. The next sweep that runs removes them.
+// each with the sweep's own functions, on what Orca, loupe and GitHub answer and on what the plan files
+// record. It takes no lock and writes no file, and it does not look inside a worktree for uncommitted work
+// or for a process: the sweep records each review that it kept for such a reason, and the check does not
+// count that review again on the same day. Leftover trees of subagents are not counted. The next sweep that
+// runs removes them.
 
 // checker is one run of the check: a copy of the run that prints no warning and that ends with the check's
 // time, and what the check measures for --timing.
 type checker struct {
 	r     *run
 	o     options
-	clock *checkClock
-
-	mu sync.Mutex
-	// queue and lookups are how long the queue and the lookups of pull requests took. A time below zero
-	// marks a part that the check never reached.
-	queue, lookups time.Duration
-	// pulls counts the pull requests that were looked up.
-	pulls int
+	times *checkTimes
 }
 
-// checkClock is a runner that adds up the time of each program's calls, for --timing.
+// The parts of the check that --timing names, in the order that it prints them.
+const (
+	partQueue   = "the queue"
+	partChanged = "what changed since the last sweep"
+	partOrca    = "orca"
+	partLoupe   = "loupe"
+	partLookups = "lookups"
+)
+
+// checkPart is the time that one part of the check took. A part that never began was not asked. A part that
+// is still open when the times are printed, or that ended only once the check's time was over, is one that
+// the check was in when its time ran out.
+type checkPart struct {
+	asked bool
+	// cut is true for a part that the end of the check's time stopped.
+	cut bool
+	// open counts the spans that began and have not ended, and since is when the first of them began.
+	open  int
+	since time.Time
+	// took is the time of the spans that ended, and count is what they counted: calls, or pull requests.
+	took  time.Duration
+	count int
+}
+
+// checkTimes holds the time of each part. The lookups of pull requests run side by side, and so do their
+// calls to loupe, so every change is made under the lock.
+type checkTimes struct {
+	// ctx ends with the check's time.
+	ctx   context.Context
+	mu    sync.Mutex
+	parts map[string]*checkPart
+}
+
+// begin starts a span of a part, and returns the function that ends it with what the span counted.
+func (t *checkTimes) begin(name string) (end func(count int)) {
+	start := time.Now()
+	t.mu.Lock()
+	part := t.parts[name]
+	if part == nil {
+		part = &checkPart{}
+		t.parts[name] = part
+	}
+	part.asked = true
+	if part.open == 0 {
+		part.since = start
+	}
+	part.open++
+	t.mu.Unlock()
+	return func(count int) {
+		t.mu.Lock()
+		part.open--
+		part.took += time.Since(start)
+		part.count += count
+		// A call that the end of the check's time stopped returns a moment after it. Whether that moment is
+		// before the times are printed or after them is chance, and the line has to be the same.
+		part.cut = part.cut || t.ctx.Err() != nil
+		t.mu.Unlock()
+	}
+}
+
+// checkClock is a runner that times each call to Orca and to loupe, for --timing.
 type checkClock struct {
 	proc.Runner
-	mu    sync.Mutex
-	took  map[string]time.Duration
-	calls map[string]int
+	times *checkTimes
 }
 
 // Capture implements proc.Runner.
 func (c *checkClock) Capture(ctx context.Context, cmd proc.Cmd) (proc.Result, error) {
-	start := time.Now()
-	res, err := c.Runner.Capture(ctx, cmd)
-	c.mu.Lock()
-	c.took[cmd.Name] += time.Since(start)
-	c.calls[cmd.Name]++
-	c.mu.Unlock()
-	return res, err
-}
-
-// of returns the time and the count of one program's calls.
-func (c *checkClock) of(name string) (time.Duration, int) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return c.took[name], c.calls[name]
+	if cmd.Name != partOrca && cmd.Name != partLoupe {
+		return c.Runner.Capture(ctx, cmd)
+	}
+	end := c.times.begin(cmd.Name)
+	defer end(1)
+	return c.Runner.Capture(ctx, cmd)
 }
 
 // precheck answers whether a sweep has work. It returns nil for work, errStopped for nothing to do, and any
@@ -73,11 +123,11 @@ func (r *run) precheck(o options) error {
 	defer cancel()
 	inner := *r
 	inner.ctx = ctx
-	clock := &checkClock{Runner: r.e.Run, took: map[string]time.Duration{}, calls: map[string]int{}}
-	inner.e.Run = clock
+	times := &checkTimes{ctx: ctx, parts: map[string]*checkPart{}}
+	inner.e.Run = &checkClock{Runner: r.e.Run, times: times}
 	// The housekeeping's warnings are the sweep's to print. Each would come back every hour here.
 	inner.e.Stderr = io.Discard
-	c := &checker{r: &inner, o: o, clock: clock, queue: -1, lookups: -1}
+	c := &checker{r: &inner, o: o, times: times}
 
 	type answer struct {
 		work bool
@@ -116,35 +166,42 @@ func (c *checker) outOfTime() error {
 }
 
 // printTiming prints one line for each part of the check: the queue, Orca, loupe and the lookups of pull
-// requests. A part that the check never reached says so, because the check stops at the first work that it
-// finds.
+// requests, and the question of what changed when it was asked. A part that the check never reached says so,
+// because the check stops at the first work that it finds. A part that was still running when the check's
+// time ran out says that, with the time that it had taken: it is the part to look at.
 func (c *checker) printTiming() {
-	c.mu.Lock()
-	queue, lookups, pulls := c.queue, c.lookups, c.pulls
-	c.mu.Unlock()
 	took := func(d time.Duration) string { return strconv.FormatFloat(d.Seconds(), 'f', 2, 64) + "s" }
 	count := func(n int, one, many string) string {
 		if n == 1 {
-			return "1 " + one
+			return ", 1 " + one
 		}
-		return strconv.Itoa(n) + " " + many
+		return ", " + strconv.Itoa(n) + " " + many
 	}
-	if queue < 0 {
-		c.r.say("timing: the queue was not asked\n")
-	} else {
-		c.r.say("timing: the queue %s\n", took(queue))
-	}
-	for _, program := range []string{"orca", "loupe"} {
-		if d, calls := c.clock.of(program); calls == 0 {
-			c.r.say("timing: %s was not asked\n", program)
-		} else {
-			c.r.say("timing: %s %s, %s\n", program, took(d), count(calls, "call", "calls"))
+	c.times.mu.Lock()
+	defer c.times.mu.Unlock()
+	for _, name := range []string{partQueue, partChanged, partOrca, partLoupe, partLookups} {
+		part := c.times.parts[name]
+		switch {
+		case part == nil || !part.asked:
+			switch name {
+			case partChanged:
+				// The question is asked only with the setting sweep.checkChangedOnly.
+			case partLookups:
+				c.r.say("timing: no pull request was looked up\n")
+			default:
+				c.r.say("timing: %s was not asked\n", name)
+			}
+		case part.open > 0:
+			c.r.say("timing: %s still ran after %s, when the check gave up\n", name, took(part.took+time.Since(part.since)))
+		case part.cut:
+			c.r.say("timing: %s still ran after %s, when the check gave up\n", name, took(part.took))
+		case name == partOrca || name == partLoupe:
+			c.r.say("timing: %s %s%s\n", name, took(part.took), count(part.count, "call", "calls"))
+		case name == partLookups:
+			c.r.say("timing: %s %s%s\n", name, took(part.took), count(part.count, "pull request", "pull requests"))
+		default:
+			c.r.say("timing: %s %s\n", name, took(part.took))
 		}
-	}
-	if lookups < 0 {
-		c.r.say("timing: no pull request was looked up\n")
-	} else {
-		c.r.say("timing: lookups %s, %s\n", took(lookups), count(pulls, "pull request", "pull requests"))
 	}
 }
 
@@ -165,12 +222,25 @@ func (c *checker) decide() (work bool, err error) {
 	// The housekeeping, as the sweep does it with --dry-run: it says what it would do, and does none of it.
 	dry := c.o
 	dry.dryRun = true
+	recorded := map[string]bool{}
+	for _, hold := range state.held {
+		recorded[hold.Key] = true
+	}
 	nudged, err := r.nudgeStalled(worktrees, state, dry, r.e.nowMs())
 	if err != nil {
 		return false, err
 	}
 	if len(nudged.Nudged) > 0 {
 		return true, nil
+	}
+	// An agent that stopped on a session limit, and whose hold no sweep has recorded yet. The sweep records
+	// when the limit ends, once, and nudges after that time. The check writes nothing, so without that
+	// record it would work the time out anew each hour: from the present, where Orca gives no time for the
+	// stop, and then the time never comes. So one sweep has to run.
+	for _, hold := range state.held {
+		if !recorded[hold.Key] {
+			return true, nil
+		}
 	}
 	tabs, err := r.closeFinishedTabs(worktrees, loupe, sweepWokenBy(nudges{}), dry)
 	if err != nil {
@@ -190,21 +260,24 @@ func (c *checker) decide() (work bool, err error) {
 	if c.unchanged(state) {
 		return false, nil
 	}
-	start := time.Now()
+	end := c.times.begin(partQueue)
 	reviews, err := r.sweepQueue()
-	c.mu.Lock()
-	c.queue = time.Since(start)
-	c.mu.Unlock()
+	end(0)
 	if err != nil {
 		return false, err
 	}
 	return c.launchDue(reviews, worktrees)
 }
 
+// checkMargin is how far before the last sweep's read of its queue the question of what changed reaches.
+// GitHub's search learns of a change a little after it happened, so a pull request that changed just before
+// that read can be missing from the queue that the sweep saw. Asking from a few minutes earlier counts it.
+const checkMargin = 5 * time.Minute
+
 // unchanged reports whether the check may answer without the queue: the setting sweep.checkChangedOnly is on,
-// the last sweep left no review that it could have started, and no pull request in the queue's scope was
-// updated since that sweep. Anything that is not certain gives false, and the full check then runs: no time
-// of a last sweep, no count of what it left, and a question that failed.
+// the last sweep left no review to start, and no pull request in the queue's scope was updated since that
+// sweep read its queue. Anything that is not certain gives false, and the full check then runs: no time of a
+// last sweep, no count of what it left, and a question that failed.
 func (c *checker) unchanged(state *sweepState) bool {
 	r := c.r
 	if !r.cfg.checkChangedOnly || r.e.QueueChanged == nil || !state.hasWaiting || state.waiting != 0 {
@@ -214,11 +287,9 @@ func (c *checker) unchanged(state *sweepState) bool {
 	if err != nil {
 		return false
 	}
-	start := time.Now()
-	changed, err := r.e.QueueChanged(r.ctx, since)
-	c.mu.Lock()
-	c.queue = time.Since(start)
-	c.mu.Unlock()
+	end := c.times.begin(partChanged)
+	changed, err := r.e.QueueChanged(r.ctx, since.Add(-checkMargin))
+	end(0)
 	return err == nil && !changed
 }
 
@@ -229,7 +300,7 @@ func (c *checker) firstOf(jobs []func() (bool, error)) (found bool, err error) {
 	if len(jobs) == 0 {
 		return false, nil
 	}
-	start := time.Now()
+	end := c.times.begin(partLookups)
 	var stop atomic.Bool
 	var mu sync.Mutex
 	var wg sync.WaitGroup
@@ -261,10 +332,7 @@ func (c *checker) firstOf(jobs []func() (bool, error)) (found bool, err error) {
 		}()
 	}
 	wg.Wait()
-	c.mu.Lock()
-	c.lookups = max(c.lookups, 0) + time.Since(start)
-	c.pulls += started
-	c.mu.Unlock()
+	end(started)
 	if err != nil {
 		return false, err
 	}
@@ -358,6 +426,49 @@ type checkHost struct {
 	repoID string
 }
 
+// checkCandidate is a review of the queue that launches by itself and that no agent works on, with the
+// worktree that an earlier round of it left, or nil.
+type checkCandidate struct {
+	review   queueReview
+	existing *orcaWorktree
+}
+
+// launchedRefs returns the pull requests that a plan file in the plan folder records a launch of, each by
+// keyOf. certain is false when the folder or one of its plans cannot be read as a plan: a record may then be
+// there that this did not see.
+func (r *run) launchedRefs() (refs map[string]bool, certain bool) {
+	dir := r.planDir()
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil, false
+	}
+	refs = map[string]bool{}
+	for _, entry := range entries {
+		if !sweepPlanName.MatchString(entry.Name()) {
+			continue
+		}
+		text, err := os.ReadFile(filepath.Join(dir, entry.Name()))
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return nil, false
+		}
+		var plan struct {
+			Launched []struct {
+				Ref string `json:"ref"`
+			} `json:"launched"`
+		}
+		if json.Unmarshal(text, &plan) != nil {
+			return nil, false
+		}
+		for _, launch := range plan.Launched {
+			refs[keyOf(launch.Ref)] = true
+		}
+	}
+	return refs, true
+}
+
 // launchDue reports whether the sweep would start a review with no pick by the user. The sweep starts none
 // while a finished draft waits for a read, so the drafts are judged first. Then each review that launches by
 // itself is judged with the plan's own rules, in the order of the queue: an agent that already works on it,
@@ -365,6 +476,12 @@ type checkHost struct {
 //
 // A pull request is looked up on GitHub only where the answer depends on its head. A review with no round in
 // loupe, and no agent in its worktree, is work without a lookup.
+//
+// One more thing holds a review back, and it is the launch's rule and not the plan's: `launch` opens no
+// second terminal on a pull request that its plan file already records at the same head, for the same review
+// command. A review whose agent ended before it left a round is in that state: each sweep plans it, and each
+// launch passes it over. So when a plan file records a launch of one of these reviews, the check works out
+// the plan that the sweep would hand to the launch, and reads the records of that plan's file.
 func (c *checker) launchDue(reviews []queueReview, worktrees []orcaWorktree) (bool, error) {
 	r, o := c.r, c.o
 	candidates := false
@@ -486,68 +603,158 @@ func (c *checker) launchDue(reviews []queueReview, worktrees []orcaWorktree) (bo
 		return false, err
 	}
 
-	// The viewer's login decides which reviews on GitHub are the viewer's own. Only a plan without loupe
-	// reads them.
-	me := ""
-	var lookups []func() (bool, error)
+	// The reviews that launch by themselves and that no agent works on, in the order of the queue.
+	var open []checkCandidate
 	for _, host := range hosts {
 		review := host.review
 		if !autoLaunches(review) {
 			continue
 		}
 		existing := findReviewWorktree(worktrees, host.repoID, review.Number, worktreeNameFor(review.Repo, review.Number, labels))
-		if findLiveTab(existing) != nil {
-			continue
+		if findLiveTab(existing) == nil {
+			open = append(open, checkCandidate{review: review, existing: existing})
 		}
-		// --force lifts every skip but the live agent and the draft, which were both judged above.
+	}
+	if len(open) == 0 {
+		return false, nil
+	}
+	// The viewer's login decides which reviews on GitHub are the viewer's own. Only a plan without loupe
+	// reads them, and --force lifts what they decide.
+	me := ""
+	if withLoupe == "" && !o.force {
+		if me, err = r.gh().User(r.ctx); err != nil {
+			return false, failure(err)
+		}
+	}
+	// settled reports whether the plan launches a review whatever its head is. --force lifts every skip but
+	// the live agent and the draft, which were both judged above. With loupe, a review that has no published
+	// round has nothing else that could hold it back.
+	settled := func(cand checkCandidate) bool {
 		if o.force {
-			return true, nil
+			return true
+		}
+		if withLoupe == "" {
+			return false
+		}
+		for _, round := range roundsOf(runs, cand.review.Repo, cand.review.Number) {
+			if round.State == "published" {
+				return false
+			}
+		}
+		return true
+	}
+	// launches looks one pull request up, and reports whether the plan launches it, with its head.
+	launches := func(cand checkCandidate) (launch bool, at string, err error) {
+		review := cand.review
+		if at, err = head(review); err != nil {
+			return false, "", err
 		}
 		if withLoupe != "" {
-			published := false
-			for _, round := range roundsOf(runs, review.Repo, review.Number) {
-				published = published || round.State == "published"
+			factsByRef, err := facts(review)
+			if err != nil {
+				return false, "", err
 			}
-			if !published {
+			return publishedCollision(runs, review.Repo, review.Number, factsByRef, at) == nil, at, nil
+		}
+		onGitHub, err := r.githubReviews(review.Repo, review.Number)
+		if err != nil {
+			return false, "", err
+		}
+		if githubReviewAtHead(onGitHub, me, at) != nil {
+			return false, at, nil
+		}
+		if cand.existing != nil && cand.existing.Path != "" {
+			if treeAt, ok := r.tryGit(inTree(cand.existing.Path, "rev-parse", "HEAD")...); ok && treeAt == at {
+				return false, at, nil
+			}
+		}
+		return true, at, nil
+	}
+
+	recorded, certain := r.launchedRefs()
+	mayBeRecorded := !certain
+	for _, cand := range open {
+		mayBeRecorded = mayBeRecorded || recorded[keyOf(refOf(cand.review))]
+	}
+	if !mayBeRecorded {
+		// No plan records a launch of any of them, so the first that the plan launches is work.
+		var lookups []func() (bool, error)
+		for _, cand := range open {
+			if settled(cand) {
 				return true, nil
 			}
 			lookups = append(lookups, func() (bool, error) {
-				at, err := head(review)
-				if err != nil {
-					return false, err
-				}
-				factsByRef, err := facts(review)
-				if err != nil {
-					return false, err
-				}
-				return publishedCollision(runs, review.Repo, review.Number, factsByRef, at) == nil, nil
+				launch, _, err := launches(cand)
+				return launch, err
 			})
+		}
+		return c.firstOf(lookups)
+	}
+
+	// The sweep's own steps. The first reviews that the plan launches, as many as run at one time, get a plan
+	// of their own, whose file is named from them. So every one of them has to be judged, and not only the
+	// first that launches.
+	type verdict struct {
+		launch bool
+		head   string
+	}
+	verdicts := make([]verdict, len(open))
+	var lookups []func() (bool, error)
+	for i, cand := range open {
+		if settled(cand) {
+			verdicts[i].launch = true
 			continue
 		}
-		if me == "" {
-			if me, err = r.gh().User(r.ctx); err != nil {
-				return false, failure(err)
-			}
-		}
 		lookups = append(lookups, func() (bool, error) {
-			at, err := head(review)
-			if err != nil {
-				return false, err
-			}
-			onGitHub, err := r.githubReviews(review.Repo, review.Number)
-			if err != nil {
-				return false, err
-			}
-			if githubReviewAtHead(onGitHub, me, at) != nil {
-				return false, nil
-			}
-			if existing != nil && existing.Path != "" {
-				if at2, ok := r.tryGit("-C", existing.Path, "rev-parse", "HEAD"); ok && at2 == at {
-					return false, nil
-				}
-			}
-			return true, nil
+			launch, at, err := launches(cand)
+			verdicts[i] = verdict{launch: launch, head: at}
+			return false, err
 		})
 	}
-	return c.firstOf(lookups)
+	if _, err := c.firstOf(lookups); err != nil {
+		return false, err
+	}
+	var auto []int
+	for i := range open {
+		if verdicts[i].launch && len(auto) < o.max {
+			auto = append(auto, i)
+		}
+	}
+	if len(auto) == 0 {
+		return false, nil
+	}
+	refs := make([]string, len(auto))
+	for i, at := range auto {
+		refs[i] = refOf(open[at].review)
+	}
+	planPath := r.planPath(batchId(refs))
+	text, err := os.ReadFile(planPath)
+	if errors.Is(err, fs.ErrNotExist) {
+		return true, nil
+	}
+	if err != nil {
+		return false, fail("the check cannot read the plan at %s — %s", planPath, err.Error())
+	}
+	plan, err := readPlan(text)
+	if err != nil {
+		return false, fail("the check cannot read the plan at %s (%s)", planPath, err.Error())
+	}
+	for _, at := range auto {
+		review := open[at].review
+		ref, sha := refOf(review), verdicts[at].head
+		// A record that names a head needs the pull request's head, which a settled review was not asked for.
+		if sha == "" && slices.ContainsFunc(plan.Launched, func(l launchRecord) bool { return l.Ref == ref }) {
+			end := c.times.begin(partLookups)
+			sha, err = head(review)
+			end(1)
+			if err != nil {
+				return false, err
+			}
+		}
+		if launchedFor(plan.Launched, planEntry{Ref: ref, HeadSHA: sha}, o.reviewCmd) == nil {
+			return true, nil
+		}
+	}
+	// Every review that the sweep would hand to the launch is one that the launch passes over.
+	return false, nil
 }

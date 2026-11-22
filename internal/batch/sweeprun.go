@@ -241,10 +241,22 @@ func (r *run) sweepLocked(o options, state *sweepState) error {
 	}
 	full.Skipped = append(full.Skipped, hostSkips...)
 	result := classifySweep(reviews, full, o.max)
-	// What is left over: a review past the number that runs at one time, or one that an unread draft holds
-	// back. The hourly check then reads the whole queue, and does not trust that nothing changed.
-	for _, review := range result.Rest {
-		if autoLaunches(review) {
+	// What is left to start, as far as this sweep can tell: each review that launches by itself and that the
+	// plan did not skip, and each that has no clone or no Orca repository on this machine. The first kind
+	// holds the reviews that this sweep plans, because only a later `launch` starts them, and that launch
+	// can fail or never run. It also holds the ones past the number that runs at one time, and the ones
+	// that an unread draft holds back. The second kind is mended on this machine, where GitHub sees no
+	// change. While any is left, the hourly check reads the whole queue, and does not trust that nothing
+	// changed.
+	startable := map[string]bool{}
+	for _, entry := range full.Launch {
+		startable[keyOf(entry.Ref)] = true
+	}
+	for _, entry := range hostSkips {
+		startable[keyOf(entry.Ref)] = true
+	}
+	for _, review := range reviews {
+		if autoLaunches(review) && startable[keyOf(refOf(review))] {
 			waiting++
 		}
 	}
@@ -353,10 +365,13 @@ func (s *sweepState) report(result sweepClasses, report sweepReport) (text strin
 	return text, said, failure(err)
 }
 
-// sweepLastLine returns the last line of a section, which is the line of its one item where the section was
-// written for one item alone.
-func sweepLastLine(section string) string {
-	return section[strings.LastIndexByte(section, '\n')+1:]
+// sweepItem returns a section's text below its heading, which is the text of its one item where the section
+// was written for one item alone. An item is more than one line when its error is: git's words for a ref
+// that it could not lock are seven lines. The whole of it is the item, so that two items whose errors end
+// alike are still two.
+func sweepItem(section string) string {
+	_, item, _ := strings.Cut(section, "\n\n")
+	return strings.TrimRight(item, "\n")
 }
 
 // freshHouse is for --quiet-repeats. It leaves out of a step's result each failure whose line the sweep
@@ -370,7 +385,7 @@ func (s *sweepState) freshHouse(result housekeeping, render func(housekeeping, b
 	var failed []houseItem
 	var lines []string
 	for _, f := range result.Failed {
-		if line := sweepLastLine(render(housekeeping{Failed: []houseItem{f}}, dryRun)); !s.repeated(line) {
+		if line := sweepItem(render(housekeeping{Failed: []houseItem{f}}, dryRun)); !s.repeated(line) {
 			failed, lines = append(failed, f), append(lines, line)
 		}
 	}
@@ -390,7 +405,7 @@ func (s *sweepState) freshNudges(result nudges, dryRun bool) (nudges, []string) 
 			nudged = append(nudged, n)
 			continue
 		}
-		if line := sweepLastLine(renderNudges(nudges{Nudged: []nudge{n}}, dryRun)); !s.repeated(line) {
+		if line := sweepItem(renderNudges(nudges{Nudged: []nudge{n}}, dryRun)); !s.repeated(line) {
 			nudged, lines = append(nudged, n), append(lines, line)
 		}
 	}
@@ -406,7 +421,7 @@ func (s *sweepState) freshCleanup(result cleanupResult, dryRun bool) (cleanupRes
 	var failed []failedPath
 	var lines []string
 	for _, f := range result.Failed {
-		if line := sweepLastLine(renderCleanup(cleanupResult{Failed: []failedPath{f}}, dryRun)); !s.repeated(line) {
+		if line := sweepItem(renderCleanup(cleanupResult{Failed: []failedPath{f}}, dryRun)); !s.repeated(line) {
 			failed, lines = append(failed, f), append(lines, line)
 		}
 	}
@@ -1260,11 +1275,12 @@ func (r *run) retireClosedReviews(worktrees []orcaWorktree, loupe sweepLoupe, wo
 				check.Agents = item.row.Agents
 			}
 			reason = retireKeepReason(check)
-			// A reason that stays when no rest is asked of the tree is one of the tree's own: a lock,
-			// uncommitted work, a process inside it, or a check that could not run. No hour clears one.
-			facts := check.Facts
-			facts.Reachable = true
-			inside = reason != "" && reason == keepReason(facts, nowMs, math.Inf(-1), "")
+			// A lock and uncommitted work are the tree's own, and no hour clears either: a person has to.
+			// A check that could not run, and a process that works inside the tree, can both be gone by the
+			// next hour: an lsof that ran out of time, a lock file of git, an agent whose tab this sweep
+			// just closed. Neither is recorded, so that the hourly check counts the review again.
+			inside = check.Facts.Error == "" && (check.Facts.Locked || check.Facts.Dirty) &&
+				(reason == "locked" || reason == "uncommitted changes")
 		}
 		if reason != "" {
 			out.Kept = append(out.Kept, houseItem{What: what, Reason: reason})

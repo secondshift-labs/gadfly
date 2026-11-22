@@ -55,7 +55,8 @@ type sweepState struct {
 }
 
 // sweepKept is one review that a sweep kept for a reason that only a person can clear: uncommitted work, a
-// lock, a process that works inside it, a commit that no other ref holds, or a check that could not run.
+// lock, or a commit that no other ref holds. A reason that the next hour can clear is not one of them: a
+// check that could not run, or a process that works inside the tree.
 // The hourly check does not look inside a worktree, so without this record it would count such a review as
 // due every hour, and start a sweep that keeps it again.
 type sweepKept struct {
