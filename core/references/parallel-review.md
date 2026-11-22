@@ -12,7 +12,7 @@ Shared by `gadfly-review-local` and `gadfly-review-pr`: run a review as a **team
 
 ## Role lenses
 
-Each reviewer gets the **same** diff, checklists and context, plus a directive to review **primarily through one lens**, leaning on the others only for ripple effects — identical reviews are waste.
+Each reviewer gets the **same** diff, checklists and context, including the kinds of finding that the user asked for, plus a directive to review **primarily through one lens**, leaning on the others only for ripple effects — identical reviews are waste.
 
 The lenses are the `lenses` slot. List it per [slots.md](slots.md): every lens with `required: true` MUST run, and the rest are picked from the candidates whose `when` matches what the diff touches, up to the requested count.
 
@@ -40,9 +40,9 @@ Do this yourself after the agents return; it is the whole value of fanning out.
 
    The cap binds the **reviewers' own entries**, not the finished block: panel routings pass through uncapped, since step 4 forbids dropping an unverifiable-but-material finding. Trim by whether the answer would change what the change should be, and record what was trimmed in Coverage.
 
-6. **Re-apply the per-review caps at the merge.** The contract's caps bind one reviewer, so N lenses each stopping at the limit hand you N times it. Cap the *merged* review: **max 3 nitpicks total**, scaled to diff size as a solo run would.
+6. **Re-apply the per-review caps at the merge.** The contract's caps bind one reviewer, so N lenses each stopping at the limit hand you N times it. Cap the *merged* review: **max 3 nitpicks total** among findings that clear the bar, scaled to diff size as a solo run would.
 
-   **`issue (non-blocking)` is deliberately uncapped, and that cost MUST be paid by compression.** Each carries a full body wherever the review lands — measured, five lenses over 3400 lines gave 24 and a 30KB review. Capping them would delete real findings by quota. Run the merge-by-mechanism pass in the consuming skill's compression step over the merged list instead — the `file:line` dedupe above is an input to it, not a substitute, since the same mechanism at *different* sites survives that dedupe untouched. Where the consuming skill owns a posting step, that step owns compression — `gadfly-review-pr` runs it in Step 8; otherwise run it here. Trim what remains in the contract's order — below-bar items first, then nitpicks, then suggestions, within a label from the bottom of the exposure ranking — and never cut a blocking finding. Say in Coverage how many merged and how many were trimmed.
+   **`issue (non-blocking)` is deliberately uncapped, and that cost MUST be paid by compression.** Each carries a full body wherever the review lands — measured, five lenses over 3400 lines gave 24 and a 30KB review. Capping them would delete real findings by quota. Run the merge-by-mechanism pass in the consuming skill's compression step over the merged list instead — the `file:line` dedupe above is an input to it, not a substitute, since the same mechanism at *different* sites survives that dedupe untouched. Where the consuming skill owns a posting step, that step owns compression — `gadfly-review-pr` runs it in Step 8; otherwise run it here. A below-bar finding is never trimmed here: the consuming skill's selection step withdraws it and lists it with its reason. Trim what remains in the contract's order — nitpicks first, then suggestions, within a label from the bottom of the exposure ranking — and never cut a blocking finding. Say in Coverage how many merged and how many were trimmed.
 
    **Weigh each finding against what the change IS, not only whether it is true.** A panel-confirmed finding about production hardening otherwise rides at the same weight on a throwaway prototype as on the payments path. Read the stakes from the PR description, the ticket and the code it touches. Measured on a dev-prototype PR: 14 `issue`-class findings, all 3/3 confirmed, cut to 5 on severity.
 

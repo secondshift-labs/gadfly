@@ -20,6 +20,7 @@ The invoking skill (gadfly-review-local, gadfly-review-pr) hands you:
 - **Project conventions** — the parts of the repo's written standards that apply to the diff (`CLAUDE.md`, `AGENTS.md`, standards files, ADRs), each quoted with its path.
   Where a loaded repo rule contradicts a checklist line, follow the repo rule, and name the conflict in your report, so the skill can record it in Coverage.
 - **Intent context** — commit messages, plus the PR description when reviewing a PR.
+- **Requested kinds** — the kinds of finding that the user's request asks for, such as test coverage or documentation. `none` when the request names none.
 - **Lens directive** *(parallel review only)* — the single lens you should primarily review through, as the lens directive in your prompt names it. Lean on the other lenses only for ripple effects; corroboration across lenses is the point of fanning out.
 
 - **Stance** — `outward` or `loop`. Defaults to `outward` when the skill doesn't say.
@@ -110,9 +111,13 @@ Scan `git status` for untracked files that look like they should be committed (s
 
 A finding MUST name a concrete runtime consequence of the changed code. That is a wrong result, a crash, data loss or corruption, a security or privacy exposure, a resource or performance cost that a user or an operator would notice, or a broken contract with a caller. The label does not set this bar, and a `suggestion` meets it in the same way as an `issue`.
 
-An item that names no such consequence is below the bar. Examples are a request for test coverage by itself, dead code, documentation, typing, naming, style, a design preference, and hardening against an input that the code does not accept. Where the MUST NOT flag list below or the invoking skill excludes it, leave it out. File any other below-bar item as `suggestion (non-blocking)` with a one-sentence body that names its kind. MUST NOT give it an `issue` label. The invoking skill withdraws it to the report's withdrawn list, so the user still sees it.
+An item that names no such consequence is below the bar. Examples are a request for test coverage by itself, dead code or duplication, documentation, typing, naming, style, a design preference, and hardening against an input that the code does not accept. Where the MUST NOT flag list below or the invoking skill excludes it, leave it out. File any other below-bar item as `suggestion (non-blocking)` with a one-sentence body that names its kind. MUST NOT give it an `issue` label. The invoking skill withdraws it to the report's withdrawn list, so the user still sees it.
 
-Two exceptions keep a below-bar item a finding: the user's request asks for that kind, or a written project rule from **Project conventions** requires it. Name the request or the rule in the finding.
+Three exceptions keep a below-bar item a finding. The selection step keeps the same three:
+
+- **A document that the change adds or rewrites.** There the document is the deliverable, so a false or missing statement in it is a defect. File it at the label its consequence earns.
+- **A kind that the user asked for.** The brief names these kinds under **Requested kinds**.
+- **A written rule.** A rule from **Project conventions** requires it. Name the rule in the finding.
 
 **Name the consequence before you pick the kind.** Dead code that leaves a new feature unwired is a wrong result. A missing test is a finding only through the wrong result that the untested path gives, so report that result, with the missing test as context. A test that the change adds or edits, and that cannot fail or checks the wrong behavior, is itself a wrong result.
 
@@ -176,7 +181,7 @@ A concrete fix SHOULD be included when you genuinely know one. Introduce any fix
 
 **The prefix marks a hypothesis, and it stays one until someone tests it.** A remedy you did not trace carries none of the evidence the finding carries, and the gap is invisible downstream: a fixer reads a measured defect and an untraced fix in the same paragraph, in your voice, and implements both. So state the remedy's scope as narrowly as you actually know it, and where you enumerate anything the fix must cover — the roles a rule permits, the exits a flag reaches, the callers a signature has — say whether you enumerated it from the source or from the one case in front of you. Consuming skills hold a fix to the method that established the finding; that check can only bind if your prose does not read as though the enumeration was already done.
 
-Scale findings to diff size. A 2-file change shouldn't produce 15 findings. Report every blocking issue, then add non-blocking findings proportional to the diff. If trimming, cut below-bar items first, then nitpicks, then suggestions. Never cut blocking issues.
+Scale findings to diff size. A 2-file change shouldn't produce 15 findings. Report every blocking issue, then add non-blocking findings proportional to the diff. If trimming, cut nitpicks first, then suggestions. Never cut blocking issues. The trim and the nitpick cap apply only to findings that clear the bar. MUST NOT trim a below-bar item: the invoking skill's selection step withdraws it and lists it with its reason.
 
 **Within a label, rank by exposure.** Severity says whether something must be fixed before merge; it says nothing about how much is riding on it. Weigh what being right would cost — how reachable the path is, how much depends on it, whether the damage is recoverable — against how sure you are. A near-certain nitpick in a test helper ranks below an uncertain one on an auth path, and the trim comes off the bottom of *that* order rather than off whichever item happens to be last. Say in **Coverage** what you cut, so a trimmed review reads as trimmed rather than as complete.
 
