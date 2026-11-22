@@ -16,7 +16,7 @@ flowchart LR
 | Route | Flags risky areas, such as auth or payments, and gathers context that the diff cannot show. | local, PR |
 | Review | Reviewer agents with no edit tools. A local or PR review uses one reviewer, or a team with one lens each for a large or cross-cutting change or on request. A repository review uses one reviewer per directory chunk. | every skill |
 | Verify | Three blind verifiers on a different model vote on each checkable issue. | PR, repository |
-| Report | Merges duplicates and says what went unchecked. The local and PR skills also withdraw comments with no runtime effect. | every skill |
+| Report | Merges duplicates and says what went unchecked. The local and PR skills also withdraw comments that name no runtime consequence, such as a style nit or a bare request for tests. | every skill |
 
 ## Lenses
 
