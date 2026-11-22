@@ -1,6 +1,7 @@
 ---
 skills: [gadfly-review-pr]
 when: "the repo deploys on merge, so landing the change is the release"
+worked-by: reviewer
 ---
 
 # Merge-time CI ordering, where merging IS the deploy

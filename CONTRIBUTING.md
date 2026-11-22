@@ -59,7 +59,7 @@ Each extension MUST add exactly what its line below lists, with that frontmatter
 
 - **A stack checklist:** add `core/checklists/<stack>.md` with an `applies-to` list of path globs or short conditions. A checklist that loads with another one says so in its own `applies-to`.
 - **A lens:** add `core/lenses/<name>.md` with `name`, `when`, `required`, and `model-tier` (`default` or `second-opinion`). Each runtime file maps the tiers to models.
-- **A recon axis:** add `core/recon/<axis>.md` with `skills` (full skill names) and `when`.
+- **A recon axis:** add `core/recon/<axis>.md` with `skills` (full skill names), `when`, and `worked-by` (`orchestrator` or `reviewer`).
 - **A grounding or after-review step:** add it to an overlay. The core has none.
 - **A reviewer agent:** add `agents/<agent>.md`, `harnesses/pi/agents/<agent>.md`, an `[<agent>]` entry in `harnesses/codex/models.toml`, and the agent's name to the `--role` choices in `harnesses/codex/review-agent.py`. It runs only once a skill spawns it.
 - **A harness:** add `harnesses/<name>/runtime.md` with `agent-adapters` in its frontmatter (a path pattern with `<agent>`, or `none`), its adapters, and its manifest at the root.

@@ -1,6 +1,7 @@
 ---
 skills: [gadfly-review-local, gadfly-review-pr]
 when: "the diff alters how a service is scheduled, timed out, retried or resourced, rather than how it handles a request"
+worked-by: reviewer
 ---
 
 # Runtime or lifecycle behavior → the deploy tree, edge included
