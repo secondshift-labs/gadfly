@@ -58,11 +58,12 @@ func newBox(t *testing.T, keep ...string) *box {
 			v, set := b.Vars[name]
 			return v, set
 		}},
-		Stdout:     b.Out,
-		Stderr:     b.Err,
-		Dir:        t.TempDir(),
-		Version:    "9.9.9",
-		Executable: "gadfly",
+		Stdout:        b.Out,
+		Stderr:        b.Err,
+		Dir:           t.TempDir(),
+		Version:       "9.9.9",
+		PluginVersion: "9.9.9",
+		Executable:    "gadfly",
 		Environ: func() []string {
 			list := []string{"PATH=" + os.Getenv("PATH")}
 			for name, value := range b.Vars {
@@ -187,4 +188,12 @@ func (b *box) verbs() *run {
 		b.t.Fatal(err)
 	}
 	return &run{ctx: context.Background(), e: b.Env, cfg: cfg, settings: s, clones: map[string]string{}}
+}
+
+// flavorAt makes a folder a flavor that the box's gadfly can use: it writes the top file, with a name and the
+// major version of the box's plugin.
+func flavorAt(t *testing.T, dir, name string) string {
+	t.Helper()
+	writeFile(t, filepath.Join(dir, "gadfly-flavor.md"), "---\nname: "+name+"\nsupports: 9\n---\n\n# "+name+"\n")
+	return dir
 }

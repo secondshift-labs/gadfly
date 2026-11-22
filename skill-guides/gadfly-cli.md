@@ -82,6 +82,7 @@ error: loupe is not on PATH
 fix: gadfly doctor --fix
 skip  plugin-version  the gadfly plugin in each harness is at this binary's version (this build is not a release)
 ok    settings        the settings can be read and every key is known (no file)
+ok    flavor          the flavor in effect can be used (default)
 ```
 
 | Flag | Effect |
@@ -114,9 +115,11 @@ gadfly settings edit
 
 A setting is a value in the settings file, or an environment variable that feeds the same key. The file is `settings.json` in `${XDG_CONFIG_HOME:-~/.config}/gadfly`. `gadfly settings` lists every key with its value and where the value came from, and `gadfly settings edit` shows what each key is for, what it takes, its default and its variable.
 
-A key takes effect in the release whose command first reads it. `gadfly update` reads the keys under `update`, `gadfly queue` reads `orgs` and `queue.exclude`, and `gadfly batch` and `gadfly sweep` read `cloneRoots` and the keys under `batch` and `sweep`. The three review skills still read their variables, such as `GADFLY_OVERLAY`, so keep each variable that you use for them.
+A key takes effect in the release whose command first reads it. `gadfly update` reads the keys under `update`, `gadfly queue` reads `orgs` and `queue.exclude`, and `gadfly batch` and `gadfly sweep` read `cloneRoots` and the keys under `batch` and `sweep`. The three review skills read the flavor through `gadfly method resolve`, and `gadfly-review-pr` still reads `GADFLY_CLONE_ROOT` itself.
 
-`gadfly settings` prints one line for each key: the key, its value and its source. The source is `variable`, `file` or `built-in`. A key with no value prints `-`. The first lines, on a machine that sets `GADFLY_CLONE_ROOT` and whose file holds two keys:
+A value comes from the first of four sources that has one: a variable, the file, the defaults of the flavor in effect, and the built-in value. A flavor's `defaults.json` can give any key but `flavor` and `update.version`. A file that sets one model of `lensModels` keeps the flavor's other models.
+
+`gadfly settings` prints one line for each key: the key, its value and its source. The source is `variable`, `file`, `flavor <name>` or `built-in`. A key with no value prints `-`. The first lines, on a machine that sets `GADFLY_CLONE_ROOT` and whose file holds two keys:
 
 ```
 $ gadfly settings
@@ -171,7 +174,48 @@ The commands exit:
 - `0` when the command did what was asked. `unset` exits 0 when the key was not set.
 - `1` when `set` refused a key that is not a setting or a value that fails its check, `unset` refused a group's name or a removal that breaks the order of two keys, `init` refused a file that exists, or `edit` has no terminal.
 - `2` for wrong arguments, such as two values for a key that takes one.
-- `3` when the file cannot be read, or a value from a variable or the file fails its check. The error names the key and where the value came from.
+- `3` when the file cannot be read, or a value from a variable, the file or a flavor fails its check. The error names the key and where the value came from. A flavor that cannot be read is the same status for every key that no variable and no file sets, and the error names the flavor's file. `set flavor` and `unset flavor` still work then.
+
+## `gadfly flavor`
+
+```
+gadfly flavor
+gadfly flavor check
+gadfly flavor keep <file>
+gadfly flavor resolve
+```
+
+A flavor is a folder of a team's or an organization's review material and defaults, on top of gadfly's own, the default flavor. The setting `flavor` names it, and so do `GADFLY_FLAVOR` and `GADFLY_OVERLAY`. A variable that is set and empty turns it off. A flavor's top file can name a `parent`, so flavors form a chain. `docs/flavors.md` in gadfly's repository describes the folder.
+
+| Command | What it does |
+|---|---|
+| `flavor` | Prints the chain in effect, such as `flavor: team on org on default`, and each flavor's folder. |
+| `check` | Prints `current` or `behind` for each override. One is behind when the file that it replaces changed since the override recorded its hash. It shows how that file changed since the recorded version, which it fetches with `gh`, or else the override against the file as it is now. |
+| `keep <file>` | Writes the hash and version of the file that an override replaces now into the override's record. Run it in the flavor's source, after you compared the two. |
+| `resolve` | Writes the folder that a review of the flavor reads, under `~/.local/state/gadfly/resolved`. `settings set flavor`, `update` and a sweep write it too. Codex's sandbox refuses the write during a review, so run this first there. |
+
+It exits `0` when done, `1` when `check` found an override that is behind, and `3` for a fault in a flavor, with the file's name. `gadfly doctor` has a row `flavor`: a fault is its gap, and an override that is behind is a note.
+
+## `gadfly method resolve`
+
+```
+gadfly method resolve --root <folder> [--harness <claude|pi|codex>]
+```
+
+A review skill runs it once, at its first step, with the plugin's folder as `--root`. It prints lines of `key: value`:
+
+```
+flavor: acme on default
+core: /home/user/.local/state/gadfly/resolved/3f2a9c81b04e/core
+model.second-opinion: <a model>
+coverage: flavor: acme on default
+coverage: override: core/lenses/security.md by acme (current)
+coverage: gadfly: 4.1.0
+```
+
+`core:` names the folder that the review reads its material from. With the default flavor alone it is `<root>/core`, and nothing is written. With a flavor on top it is a folder of the files in effect, with a `manifest.json` beside it that lists each slot's files. A `model.<tier>` line appears only for a tier whose model is set for that harness. The review copies each `coverage:` line.
+
+It exits `0` when done, `1` when the plugin and gadfly are two major versions, and `3` for a fault in a flavor or a folder that cannot be written.
 
 ## `gadfly update`
 

@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -448,4 +449,26 @@ func firstLine(s string) string {
 		return s[:i]
 	}
 	return s
+}
+
+// fileLimit is how long the fetch of one file may take.
+const fileLimit = 2 * time.Minute
+
+// FileAtTag returns one file of a repository as it is at a tag. repo names the host and the repository, as
+// github.com/owner/name, so that gh does not take the repository from another host that the user is logged
+// in to. path is the file's path from the repository's root.
+func (c Client) FileAtTag(ctx context.Context, repo, tag, path string) ([]byte, error) {
+	host, slug, ok := strings.Cut(repo, "/")
+	if !ok {
+		return nil, fmt.Errorf("%q names no host and repository", repo)
+	}
+	args := []string{"api", "--hostname", host, "-H", "Accept: application/vnd.github.raw", "repos/" + slug + "/contents/" + path + "?ref=" + url.QueryEscape(tag)}
+	res, err := c.Run.Capture(ctx, proc.Cmd{Name: "gh", Args: args, Limit: fileLimit})
+	if err != nil {
+		return nil, err
+	}
+	if res.Status != 0 {
+		return nil, failed("gh api "+args[len(args)-1], res)
+	}
+	return res.Stdout, nil
 }

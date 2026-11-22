@@ -11,6 +11,8 @@ import (
 	"strings"
 	"testing"
 
+	shipped "github.com/secondshift-labs/gadfly"
+	"github.com/secondshift-labs/gadfly/internal/flavor"
 	"github.com/secondshift-labs/gadfly/internal/orca"
 	"github.com/secondshift-labs/gadfly/internal/proc"
 	"github.com/secondshift-labs/gadfly/internal/settings"
@@ -118,6 +120,7 @@ ok    orca-runtime    Orca's runtime is reachable
 ok    orca-schema     Orca has the commands and flags that gadfly uses
 skip  plugin-version  the gadfly plugin in each harness is at this binary's version (this build is not a release)
 ok    settings        the settings can be read and every key is known (no file)
+ok    flavor          the flavor in effect can be used (default)
 ok    orgs            the queue has organizations to search (acme)
 note  clone-roots     each folder of local clones is there (none set, so a batch looks among Orca's repositories and under the folder that it starts in)
 ok    sweep-lock      the folder of the sweep's lock can be written
@@ -179,16 +182,16 @@ func TestAPresentProgramThatFailsIsAFault(t *testing.T) {
 func TestForKeepsOnlyOneSkillsRows(t *testing.T) {
 	machine(t)
 	for target, want := range map[string][]string{
-		Local: {"python3", "jq", "plugin-version", "settings"},
-		PR:    {"python3", "jq", "gh", "gh-login", "loupe", "plugin-version", "settings"},
-		Repo:  {"python3", "jq", "plugin-version", "settings"},
-		Batch: {"bash", "gh", "gh-login", "loupe", "lsof", "mise", "claude", "orca", "orca-runtime", "orca-schema", "plugin-version", "settings", "orgs", "clone-roots", "sweep-lock"},
+		Local: {"python3", "jq", "plugin-version", "settings", "flavor"},
+		PR:    {"python3", "jq", "gh", "gh-login", "loupe", "plugin-version", "settings", "flavor"},
+		Repo:  {"python3", "jq", "plugin-version", "settings", "flavor"},
+		Batch: {"bash", "gh", "gh-login", "loupe", "lsof", "mise", "claude", "orca", "orca-runtime", "orca-schema", "plugin-version", "settings", "flavor", "orgs", "clone-roots", "sweep-lock"},
 		// The queue is Go, so its skill needs no jq, bash or node.
-		Queue:       {"gh", "gh-login", "plugin-version", "settings", "orgs"},
-		Feedback:    {"gh", "gh-login", "plugin-version", "settings"},
-		Description: {"gh", "gh-login", "plugin-version", "settings"},
+		Queue:       {"gh", "gh-login", "plugin-version", "settings", "flavor", "orgs"},
+		Feedback:    {"gh", "gh-login", "plugin-version", "settings", "flavor"},
+		Description: {"gh", "gh-login", "plugin-version", "settings", "flavor"},
 		// The bot runs the batch skill's sweep, so it gets each of that skill's rows.
-		Bot: {"bash", "gh", "gh-login", "loupe", "lsof", "mise", "claude", "orca", "orca-runtime", "orca-schema", "plugin-version", "settings", "orgs", "clone-roots", "sweep-lock"},
+		Bot: {"bash", "gh", "gh-login", "loupe", "lsof", "mise", "claude", "orca", "orca-runtime", "orca-schema", "plugin-version", "settings", "flavor", "orgs", "clone-roots", "sweep-lock"},
 	} {
 		out, _, err := doctor(t, env(), target, withoutGit())
 		if err != nil {
@@ -634,9 +637,76 @@ func TestTheOrgsRow(t *testing.T) {
 	if err := os.WriteFile(path, []byte(`{"orgs": `), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	out, gaps, err = doctor(t, filed, Queue, []Check{row("settings"), row("orgs")})
-	if err != nil || gaps != 1 || !strings.Contains(out, "skip  orgs      the queue has organizations to search (needs settings)\n") {
+	out, gaps, err = doctor(t, filed, Queue, []Check{row("settings"), row("flavor"), row("orgs")})
+	if err != nil || gaps != 1 || !strings.Contains(out, "skip  flavor    the flavor in effect can be used (needs settings)\n") ||
+		!strings.Contains(out, "skip  orgs      the queue has organizations to search (needs flavor)\n") {
 		t.Errorf("with settings that cannot be read: out %q, gaps %d, err %v", out, gaps, err)
+	}
+}
+
+// flavorMachine is a machine whose settings choose a flavor through the variable, with the flavor code wired
+// in as the command line wires it. files holds the flavor folder's files, by their path in it.
+func flavorMachine(t *testing.T, files map[string]string) (Env, string) {
+	t.Helper()
+	home, dir := t.TempDir(), filepath.Join(t.TempDir(), "acme")
+	for name, text := range files {
+		file := filepath.Join(dir, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(file, []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	version := shipped.PluginVersion()
+	vars := map[string]string{"GADFLY_FLAVOR": dir, "XDG_CONFIG_HOME": filepath.Join(home, "config")}
+	e := Env{Run: proc.OS{}, Version: version, PluginVersion: version, Settings: settings.Env{
+		Home: home, Lookup: func(name string) (string, bool) { v, set := vars[name]; return v, set },
+		Flavor: flavor.SettingsDefaults(flavor.Major(version)),
+	}}
+	return e, dir
+}
+
+func TestTheFlavorRow(t *testing.T) {
+	rows := func() []Check {
+		var out []Check
+		for _, c := range Checks {
+			if c.ID == "settings" || c.ID == "flavor" || c.ID == "orgs" {
+				out = append(out, c)
+			}
+		}
+		return out
+	}()
+	major := flavor.Major(shipped.PluginVersion())
+	top := "---\nname: acme\nsupports: " + major + "\n---\n"
+	// A flavor that can be used, whose defaults give the queue its organizations.
+	e, _ := flavorMachine(t, map[string]string{"gadfly-flavor.md": top, "defaults.json": `{"orgs": ["acme"]}`})
+	out, gaps, err := doctor(t, e, Queue, rows)
+	want := "ok    settings  the settings can be read and every key is known (no file)\n" +
+		"ok    flavor    the flavor in effect can be used (acme on default)\n" +
+		"ok    orgs      the queue has organizations to search (acme)\n"
+	if err != nil || gaps != 0 || out != want {
+		t.Errorf("a flavor that can be used: gaps %d, err %v\n%s\nwant\n%s", gaps, err, out, want)
+	}
+	// A flavor that supports another major version cannot be used. It is this row's gap, with the file's
+	// name. The settings row judges the file and the variables alone, and the row behind this one waits.
+	e, dir := flavorMachine(t, map[string]string{"gadfly-flavor.md": "---\nname: acme\nsupports: 0\n---\n"})
+	out, gaps, err = doctor(t, e, Queue, rows)
+	if err != nil || gaps != 1 || !strings.HasPrefix(out, "ok    settings  ") ||
+		!strings.Contains(out, "gap   flavor    the flavor in effect can be used\nerror: "+filepath.Join(dir, "gadfly-flavor.md")+": supports gadfly 0, and this is gadfly "+major+"\nfix: mend that file, or turn the flavor off with `gadfly settings unset flavor`\n") ||
+		!strings.HasSuffix(out, "skip  orgs      the queue has organizations to search (needs flavor)\n") {
+		t.Errorf("a flavor of another major version: gaps %d, err %v\n%s", gaps, err, out)
+	}
+	// An override that is behind is a note: a review still runs with it.
+	e, _ = flavorMachine(t, map[string]string{"gadfly-flavor.md": top,
+		"overrides/core/lenses/security.md": "---\nname: security\nreplaces: core/lenses/security.md\nreplaces-sha256: 0000\nreplaces-version: 1.0.0\n---\n\nOurs.\n"})
+	out, gaps, err = doctor(t, e, Local, rows)
+	if err != nil || gaps != 0 || !strings.Contains(out, "note  flavor    the flavor in effect can be used (acme on default; 1 override is behind, and `gadfly flavor check` shows each)\n") {
+		t.Errorf("an override that is behind: gaps %d, err %v\n%s", gaps, err, out)
+	}
+	// With no flavor chosen the row says so.
+	if out, gaps, err = doctor(t, env(), Local, rows); err != nil || gaps != 0 || !strings.Contains(out, "ok    flavor    the flavor in effect can be used (default)\n") {
+		t.Errorf("no flavor: gaps %d, err %v\n%s", gaps, err, out)
 	}
 }
 

@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/secondshift-labs/gadfly/internal/flavor"
 	"github.com/secondshift-labs/gadfly/internal/jscompat"
 	"github.com/secondshift-labs/gadfly/internal/settings"
 )
@@ -72,26 +73,58 @@ func dirname(path string) string {
 
 var labelForm = regexp.MustCompile(`^[a-z0-9]+$`)
 
-// abbrevOverrides returns the labels of the repositories whose initials collide, from the overlay's optional
-// file batch/abbrev.json, with each repository's name in small letters. It returns an empty table when
-// GADFLY_OVERLAY is not set or the file is not there. lookup reads a variable of the environment.
+// flavorChain returns the flavors in effect, from the chosen one down to the one that sits on the default
+// flavor. It is empty with the default flavor alone. A flavor that cannot be used is an error that names
+// its file.
+func (r *run) flavorChain() (flavor.Chain, error) {
+	chosen, err := flavor.Chosen(r.e.Settings)
+	if err != nil {
+		return nil, err
+	}
+	return flavor.Load(chosen, flavor.Major(r.e.PluginVersion), r.e.Settings.Home)
+}
+
+// labels returns the label table of the flavor in effect.
+func (r *run) labels() (map[string]string, error) {
+	chain, err := r.flavorChain()
+	if err != nil {
+		return nil, err
+	}
+	dirs := make([]string, len(chain))
+	for i, layer := range chain {
+		dirs[i] = layer.Dir
+	}
+	return abbrevOverrides(dirs)
+}
+
+// abbrevOverrides returns the labels of the repositories whose initials collide, from a flavor's optional
+// file batch/abbrev.json, with each repository's name in small letters. flavors holds the folder of each
+// flavor in effect, the chosen one first, and the table is the file of the first flavor that has one: a
+// team's table takes the place of its organization's. It returns an empty table when no flavor has the
+// file.
 //
 // A file that is there and is malformed is an error, and never a fall back to the initials: a label that is
 // dropped renames that repository's review worktrees without a word. A label is what prOfReviewName can read
 // back.
-func abbrevOverrides(lookup func(name string) (value string, set bool)) (map[string]string, error) {
+func abbrevOverrides(flavors []string) (map[string]string, error) {
 	table := map[string]string{}
-	overlay, _ := lookup("GADFLY_OVERLAY")
-	if overlay == "" {
-		return table, nil
+	var path string
+	var text []byte
+	for _, dir := range flavors {
+		path = filepath.Join(dir, "batch", "abbrev.json")
+		var err error
+		text, err = os.ReadFile(path)
+		if errors.Is(err, fs.ErrNotExist) {
+			text = nil
+			continue
+		}
+		if err != nil {
+			return nil, errors.New("cannot read " + path + ": " + err.Error())
+		}
+		break
 	}
-	path := filepath.Join(overlay, "batch", "abbrev.json")
-	text, err := os.ReadFile(path)
-	if errors.Is(err, fs.ErrNotExist) {
+	if text == nil {
 		return table, nil
-	}
-	if err != nil {
-		return nil, errors.New("cannot read " + path + ": " + err.Error())
 	}
 	// The whole text is checked first, so that the reading below meets no fault.
 	var whole json.RawMessage

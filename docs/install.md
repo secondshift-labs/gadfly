@@ -21,6 +21,7 @@
 | `orca-schema` | Orca still has the commands and flags that gadfly uses | the same two |
 | `plugin-version` | the gadfly plugin in each harness is at the binary's version; skipped for a build that is not a release | every skill |
 | `settings` | the settings file can be read, every key in it is known, and every value passes its check | every skill, and the Orca bot |
+| `flavor` | the flavor in effect can be used: each folder of its chain is there, each has its top file and supports this major version, and each override has its record. An override that is behind is a note and never a gap | every skill, and the Orca bot |
 | `orgs` | the setting `orgs` has a value, so the queue has organizations to search | `gadfly-pr-queue` and the Orca bot. For `gadfly-review-batch` it is a note and never a gap, because only a sweep reads the queue |
 | `clone-roots` | each folder that the setting `cloneRoots` names is there. With none set it is a note: a batch then looks among Orca's repositories and under the folder that it starts in | `gadfly-review-batch` |
 | `sweep-lock` | the folder that holds the sweep's lock can be written, so that a sweep and `gadfly update` can each take it | `gadfly-review-batch` |

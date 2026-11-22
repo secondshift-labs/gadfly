@@ -83,15 +83,36 @@ func overlayWith(t *testing.T, text *string) string {
 }
 
 func overridesIn(overlay string) (map[string]string, error) {
-	return abbrevOverrides(lookupIn(map[string]string{"GADFLY_OVERLAY": overlay}))
+	return abbrevOverrides([]string{overlay})
 }
 
 func TestNoOverlayOrAnOverlayWithoutBatchAbbrevJSONGivesAnEmptyLabelTable(t *testing.T) {
-	if got, err := abbrevOverrides(lookupIn(nil)); err != nil || got == nil || len(got) != 0 {
+	if got, err := abbrevOverrides(nil); err != nil || got == nil || len(got) != 0 {
 		t.Errorf("no overlay: %v, %v", got, err)
 	}
 	if got, err := overridesIn(overlayWith(t, nil)); err != nil || got == nil || len(got) != 0 {
 		t.Errorf("an overlay with no file: %v, %v", got, err)
+	}
+}
+
+func TestTheLabelTableIsTheOneOfTheFirstFlavorThatHasOne(t *testing.T) {
+	// A team's flavor on an organization's. The team's flavor has no table, so the organization's counts.
+	team, org := overlayWith(t, nil), overlayWith(t, str(`{ "widget-api": "wap" }`))
+	got, err := abbrevOverrides([]string{team, org})
+	if want := map[string]string{"widget-api": "wap"}; err != nil || !reflect.DeepEqual(got, want) {
+		t.Errorf("with a table in the parent alone: %v, %v, want %v", got, err, want)
+	}
+	// With a table of its own, the team's takes the place of the organization's whole: no label of the
+	// second is read.
+	team = overlayWith(t, str(`{ "web-app": "wbp" }`))
+	got, err = abbrevOverrides([]string{team, org})
+	if want := map[string]string{"web-app": "wbp"}; err != nil || !reflect.DeepEqual(got, want) {
+		t.Errorf("with a table in each: %v, %v, want %v", got, err, want)
+	}
+	// A malformed table of the first flavor is an error, and never a fall back to the table below it.
+	team = overlayWith(t, str(`["wbp"]`))
+	if got, err := abbrevOverrides([]string{team, org}); err == nil || !strings.Contains(err.Error(), filepath.Join(team, "batch", "abbrev.json")) {
+		t.Errorf("with a malformed table on top: %v, %v, want an error that names the file", got, err)
 	}
 }
 

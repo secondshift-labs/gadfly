@@ -283,6 +283,74 @@ func TestTheLoupeStoreOfThisProcessIsHandedToTheAgent(t *testing.T) {
 	}
 }
 
+func TestTheFlavorOfThisSessionIsHandedToTheAgent(t *testing.T) {
+	b := newBox(t)
+	root := t.TempDir()
+	repo, prompt := filepath.Join(root, "widget"), filepath.Join(root, "wi-7.md")
+	writeFile(t, filepath.Join(repo, ".git", "HEAD"), "ref: refs/heads/main\n")
+	writeFile(t, prompt, "review\n")
+	b.Stand.Add("orca",
+		standin.Answer{When: []string{"repo", "show"}, Stdout: orcaOK(`{"repo":{}}`)},
+		standin.Answer{When: []string{"worktree", "current"}, Stdout: launchSelectorNotFound},
+	)
+	req := launchRequest{
+		RepoRoot: repo, RepoID: "r1", WorktreeName: "review-wi-7", PR: "7", Base: "feat", Ref: "acme/widget#7",
+		Wave: "1", PromptFile: prompt, TabLabel: "wi#7", DryRun: true,
+	}
+	b.Env.Executable = "/opt/gad fly/bin/gadfly"
+	resolved := filepath.Join(b.Env.Settings.Home, ".local", "state", "gadfly", "resolved")
+	// With a flavor in effect, the agent gets three things: the flavor's folder, the folder of this gadfly
+	// first on its PATH, and leave to read the folder that holds every resolved folder. --add-dir takes a
+	// list, so it stands after the prompt.
+	chosen := flavorAt(t, filepath.Join(root, "the team's"), "team")
+	b.Vars["GADFLY_FLAVOR"] = chosen
+	b.Vars["LOUPE_HOME"] = "/tmp/loupe"
+	res, err := b.verbs().launchTab(req)
+	want := `running: env LOUPE_HOME='/tmp/loupe' GADFLY_FLAVOR='` + filepath.Join(root, "the team") + `'"'"'s' PATH='/opt/gad fly/bin':"$PATH" claude "$(cat '` + prompt + `')" --add-dir '` + resolved + `'`
+	if err != nil || !strings.HasSuffix(res.DryRun, want) {
+		t.Errorf("with a flavor: %v\n%s\nwant the end\n%s", err, res.DryRun, want)
+	}
+	// An untrusted pull request's agent gets them too, beside what turns git's hooks off.
+	untrusted := req
+	untrusted.Untrusted = true
+	delete(b.Vars, "LOUPE_HOME")
+	res, err = b.verbs().launchTab(untrusted)
+	if err != nil || !strings.Contains(res.DryRun, " GADFLY_FLAVOR='") || !strings.Contains(res.DryRun, `claude --setting-sources user "$(cat '`+prompt+`')" --add-dir '`+resolved+`'`) {
+		t.Errorf("untrusted, with a flavor: %v\n%s", err, res.DryRun)
+	}
+	// The older variable chooses a flavor too, and the agent is handed the newer one.
+	delete(b.Vars, "GADFLY_FLAVOR")
+	b.Vars["GADFLY_OVERLAY"] = chosen
+	if res, err = b.verbs().launchTab(req); err != nil || !strings.Contains(res.DryRun, "env GADFLY_FLAVOR='") || strings.Contains(res.DryRun, "GADFLY_OVERLAY") {
+		t.Errorf("with the older variable: %v\n%s", err, res.DryRun)
+	}
+	// A session that has the flavor turned off hands that on: the variable, empty, and nothing else. The
+	// agent's settings file could otherwise choose a flavor again.
+	for _, name := range []string{"GADFLY_FLAVOR", "GADFLY_OVERLAY"} {
+		delete(b.Vars, "GADFLY_FLAVOR")
+		delete(b.Vars, "GADFLY_OVERLAY")
+		b.Vars[name] = ""
+		res, err = b.verbs().launchTab(req)
+		if want := `running: env GADFLY_FLAVOR='' claude "$(cat '` + prompt + `')"`; err != nil || !strings.HasSuffix(res.DryRun, want) {
+			t.Errorf("with %s set and empty: %v\n%s\nwant the end\n%s", name, err, res.DryRun, want)
+		}
+	}
+	// With no flavor and no variable, the command is the script's.
+	delete(b.Vars, "GADFLY_FLAVOR")
+	delete(b.Vars, "GADFLY_OVERLAY")
+	res, err = b.verbs().launchTab(req)
+	if want := `running: claude "$(cat '` + prompt + `')"`; err != nil || !strings.HasSuffix(res.DryRun, want) {
+		t.Errorf("with no flavor: %v\n%s\nwant the end\n%s", err, res.DryRun, want)
+	}
+	// A flavor that cannot be used stops the launch, and names its file.
+	broken := filepath.Join(root, "broken")
+	writeFile(t, filepath.Join(broken, "notes.txt"), "no top file\n")
+	b.Vars["GADFLY_FLAVOR"] = broken
+	if _, err = b.verbs().launchTab(req); err == nil || !strings.Contains(err.Error(), broken) || !strings.Contains(err.Error(), "gadfly-flavor.md") {
+		t.Errorf("with a flavor that has no top file: err = %v", err)
+	}
+}
+
 func TestABadValueIsRefusedWithTheScriptsLineBeforeOrcaIsAsked(t *testing.T) {
 	for _, c := range []struct {
 		name   string

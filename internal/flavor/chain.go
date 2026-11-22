@@ -1,0 +1,158 @@
+// Package flavor reads flavors: a team's or an organization's review material and defaults, which sit on top
+// of the default flavor that the plugin ships. A flavor is a folder. It can add a file to a slot, replace a
+// file of what is below it with a recorded override, and give defaults for settings. A flavor names its
+// parent, and one that names none sits on the default flavor.
+//
+// The package builds the chain of flavors in effect, works out the tree of review material that the chain
+// gives, and writes that tree into one folder that a review reads.
+package flavor
+
+import (
+	"errors"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+
+	"github.com/secondshift-labs/gadfly/internal/settings"
+)
+
+// The two names of a flavor's top file. The second is the name from before flavors, and is read where the
+// first is absent.
+const (
+	TopFile       = "gadfly-flavor.md"
+	LegacyTopFile = "gadfly-overlay.md"
+)
+
+// extensionPrefix starts the value of a flavor that a registered extension supplies.
+const extensionPrefix = "extension:"
+
+// maxDepth is the longest chain that is followed. A longer one is a mistake in some `parent`.
+const maxDepth = 32
+
+// Fault is a flavor that cannot be used: the file or folder at fault, and what is wrong with it. A review
+// stops on it, and a command exits 3.
+type Fault struct {
+	File string
+	Msg  string
+}
+
+func (f *Fault) Error() string { return f.File + ": " + f.Msg }
+
+func fault(file, msg string) *Fault { return &Fault{File: file, Msg: msg} }
+
+// Layer is one flavor of a chain.
+type Layer struct {
+	// Name is the `name` of the flavor's top file.
+	Name string
+	// Dir is the flavor's folder, and Top its top file.
+	Dir string
+	Top string
+}
+
+// Chain holds the flavors in effect, from the chosen one down to the one that sits on the default flavor.
+// An empty chain is the default flavor alone.
+type Chain []Layer
+
+// String names the chain as Coverage does: `default`, or `acme on team on default`.
+func (c Chain) String() string {
+	names := make([]string, 0, len(c)+1)
+	for _, layer := range c {
+		names = append(names, layer.Name)
+	}
+	return strings.Join(append(names, "default"), " on ")
+}
+
+// Major returns the major version of a version: the digits before its first dot, without a leading v.
+func Major(version string) string {
+	major, _, _ := strings.Cut(strings.TrimPrefix(version, "v"), ".")
+	return major
+}
+
+// Chosen returns the flavor that the settings name: a folder, a value that names an extension, or no text
+// for the default flavor alone. A variable that is set and empty gives no text, whatever the file says.
+func Chosen(env settings.Env) (string, error) {
+	s, err := settings.Load(env)
+	if err != nil {
+		return "", err
+	}
+	return s.Text("flavor")
+}
+
+// Load builds the chain from the chosen flavor through each `parent` to the default flavor. chosen is the
+// value of the setting `flavor`, and major the major version of gadfly that each flavor has to support: the
+// plugin's at a review, and the binary's at a terminal. home expands a leading ~.
+//
+// These are faults: a folder that is not there, a folder with no top file, a top file with no name, a
+// `supports` that differs from major, a chain that comes back to a flavor that it holds, and, until
+// extensions exist, a flavor that an extension supplies.
+func Load(chosen, major, home string) (Chain, error) {
+	var chain Chain
+	seen := map[string]bool{}
+	value, namedBy, base := chosen, "the setting flavor", ""
+	for value != "" {
+		if len(chain) >= maxDepth {
+			return nil, fault(namedBy, "the chain of parents is longer than "+strconv.Itoa(maxDepth)+" flavors")
+		}
+		if strings.HasPrefix(value, extensionPrefix) {
+			return nil, fault(namedBy, "names the flavor "+value+", and a flavor from an extension comes with a later release of gadfly")
+		}
+		dir := settings.ExpandHome(value, home)
+		if !filepath.IsAbs(dir) {
+			// A parent's path starts from the folder of the flavor that names it.
+			dir = filepath.Join(base, dir)
+		}
+		dir = filepath.Clean(dir)
+		info, err := os.Stat(dir)
+		switch {
+		case errors.Is(err, fs.ErrNotExist):
+			return nil, fault(dir, "the flavor's folder does not exist ("+namedBy+" names it)")
+		case err != nil:
+			return nil, fault(dir, "the flavor's folder cannot be read: "+err.Error())
+		case !info.IsDir():
+			return nil, fault(dir, "a flavor is a folder, and this is a file ("+namedBy+" names it)")
+		}
+		real, err := filepath.EvalSymlinks(dir)
+		if err != nil {
+			real = dir
+		}
+		if seen[real] {
+			return nil, fault(namedBy, "the chain of parents comes back to "+dir)
+		}
+		seen[real] = true
+
+		top := filepath.Join(dir, TopFile)
+		text, err := os.ReadFile(top)
+		if errors.Is(err, fs.ErrNotExist) {
+			top = filepath.Join(dir, LegacyTopFile)
+			text, err = os.ReadFile(top)
+		}
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil, fault(dir, "the folder holds no "+TopFile)
+		}
+		if err != nil {
+			return nil, fault(top, "cannot be read: "+err.Error())
+		}
+		keys, has := frontmatter(string(text))
+		switch {
+		case !has:
+			return nil, fault(top, "has no frontmatter, which gives a flavor its name and the gadfly version that it supports")
+		case keys["name"] == "":
+			return nil, fault(top, "gives the flavor no name")
+		case keys["supports"] != major:
+			return nil, fault(top, "supports gadfly "+shown(keys["supports"])+", and this is gadfly "+major)
+		}
+		chain = append(chain, Layer{Name: keys["name"], Dir: dir, Top: top})
+		value, namedBy, base = keys["parent"], top, dir
+	}
+	return chain, nil
+}
+
+// shown writes a value, or the word nothing for no value.
+func shown(value string) string {
+	if value == "" {
+		return "nothing"
+	}
+	return value
+}

@@ -1,0 +1,73 @@
+package flavor
+
+import (
+	"io/fs"
+	"os"
+	"path/filepath"
+	"strings"
+)
+
+// Keep records that an override was compared with the file that it replaces now, and stays as it is. It
+// rewrites the override's record: `replaces` to the file's path, `replaces-sha256` to the hash of the file
+// that it replaces now, and `replaces-version` to the version of that file, which is pluginVersion for a
+// file of the default flavor and no text for a file of another flavor, which carries no version. Nothing
+// else in the file changes. It also writes the record of a new override, which has none yet.
+//
+// file is the override's own file, in the flavor's source. The flavor is the folder above its overrides
+// folder, whatever flavor the settings name, so that a maintainer can run this in a flavor that is not in
+// use on the machine. core holds the default flavor's files of this version.
+func Keep(file, pluginVersion, home string, core fs.FS) (Record, error) {
+	abs, err := filepath.Abs(file)
+	if err != nil {
+		return Record{}, fault(file, err.Error())
+	}
+	if real, err := filepath.EvalSymlinks(abs); err == nil {
+		abs = real
+	}
+	// The flavor's folder is the one that holds the overrides folder which the file is under.
+	dir := filepath.Dir(abs)
+	for filepath.Base(dir) != overridesDir {
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			return Record{}, fault(file, "is not under a flavor's "+overridesDir+" folder, so it is no override")
+		}
+		dir = parent
+	}
+	flavorDir := filepath.Dir(dir)
+	chain, err := Load(flavorDir, Major(pluginVersion), home)
+	if err != nil {
+		return Record{}, err
+	}
+	tree, err := build(core, chain, true)
+	if err != nil {
+		return Record{}, err
+	}
+	for _, r := range tree.Records {
+		recorded := r.File
+		if real, err := filepath.EvalSymlinks(recorded); err == nil {
+			recorded = real
+		}
+		if recorded != abs {
+			continue
+		}
+		version := `""`
+		if r.Below == DefaultName {
+			version = pluginVersion
+		}
+		text, err := os.ReadFile(abs)
+		if err != nil {
+			return Record{}, fault(file, "cannot be read: "+err.Error())
+		}
+		out, ok := setFrontmatter(string(text), map[string]string{"replaces": r.Path, "replaces-sha256": r.NowSum, "replaces-version": version})
+		if !ok {
+			// A file with no frontmatter gets one, which holds the record alone.
+			out = "---\nreplaces: " + r.Path + "\nreplaces-sha256: " + r.NowSum + "\nreplaces-version: " + version + "\n---\n" + string(text)
+		}
+		if err := os.WriteFile(abs, []byte(out), 0o644); err != nil {
+			return Record{}, fault(file, "cannot be written: "+err.Error())
+		}
+		r.ReplacesSum, r.ReplacesVersion, r.Behind = r.NowSum, strings.Trim(version, `"`), false
+		return r, nil
+	}
+	return Record{}, fault(file, "is not an override of the flavor at "+flavorDir)
+}

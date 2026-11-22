@@ -101,6 +101,11 @@ It refuses a key that is not a setting, and a value that fails the key's check.`
 			if variable != "" {
 				deps.warn("the variable %s is set and wins over the file", variable)
 			}
+			// A new flavor's folder for a review is written now, so that a review whose harness cannot
+			// write it finds it there. A flavor with a fault is said here, where its owner can mend it.
+			if args[0] == "flavor" {
+				deps.flavorAheadQuietly()
+			}
 			return nil
 		}),
 	}

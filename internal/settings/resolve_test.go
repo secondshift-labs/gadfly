@@ -100,6 +100,85 @@ func TestAFlavorCannotSetTheFlavorOrTheVersion(t *testing.T) {
 	}
 }
 
+func TestTheChosenFlavorGivesItsDefaultsThroughTheEnvironment(t *testing.T) {
+	chosen := t.TempDir()
+	file := `{"flavor": "` + chosen + `", "batch": {"max": 2}, "lensModels": {"claude": {"default": "from-file"}}}`
+	// The flavor's function is asked once for the flavor that the settings choose.
+	var asked []string
+	env := machine(t, file, nil)
+	env.Flavor = func(_ Env, flavor string) (func(string) (any, string, bool), error) {
+		asked = append(asked, flavor)
+		return func(key string) (any, string, bool) {
+			switch key {
+			case "bot.name":
+				return "Acme Reviewer", "acme", true
+			case "batch.max":
+				return float64(9), "acme", true
+			case "lensModels":
+				return map[string]any{"claude": map[string]any{"default": "from-flavor", "second-opinion": "from-flavor"}, "pi": map[string]any{"default": "pi-flavor"}}, "acme", true
+			}
+			return nil, "", false
+		}, nil
+	}
+	s := load(t, env)
+	if !reflect.DeepEqual(asked, []string{chosen}) {
+		t.Errorf("the flavor's function was asked %q, want once for %s", asked, chosen)
+	}
+	for path, want := range map[string]Value{
+		"bot.name":  {V: "Acme Reviewer", Source: "flavor acme"},
+		"batch.max": {V: 2, Source: "file"},
+		// The models are taken one by one: the file's model for one tier, and the flavor's for each other.
+		"lensModels": {V: map[string]map[string]string{"claude": {"default": "from-file", "second-opinion": "from-flavor"}, "pi": {"default": "pi-flavor"}}, Source: "file"},
+	} {
+		if got := resolve(t, s, path); !reflect.DeepEqual(got, want) {
+			t.Errorf("%s = %+v, want %+v", path, got, want)
+		}
+	}
+	// With no flavor chosen, the function is not asked.
+	asked = nil
+	none := machine(t, "", nil)
+	none.Flavor = env.Flavor
+	if s = load(t, none); len(asked) != 0 || resolve(t, s, "bot.name").Source != "built-in" {
+		t.Errorf("with no flavor, the function was asked %q, and bot.name is %+v", asked, resolve(t, s, "bot.name"))
+	}
+
+	// A flavor that cannot be read is no error of the load. A key that the file sets keeps its value, and
+	// the setting flavor can still be read. Every other key answers with the flavor's fault.
+	fault := errors.New("/flavors/acme/gadfly-flavor.md: gives the flavor no name")
+	env.Flavor = func(Env, string) (func(string) (any, string, bool), error) { return nil, fault }
+	s = load(t, env)
+	if got := resolve(t, s, "batch.max"); got != (Value{V: 2, Source: "file"}) {
+		t.Errorf("batch.max = %+v", got)
+	}
+	if got := resolve(t, s, "flavor"); got != (Value{V: chosen, Source: "file"}) {
+		t.Errorf("flavor = %+v", got)
+	}
+	for _, path := range []string{"bot.name", "orgs", "lensModels"} {
+		if _, err := s.Resolve(path); !errors.Is(err, fault) {
+			t.Errorf("%s: err = %v, want the flavor's fault", path, err)
+		}
+	}
+	// A lenient environment takes such a flavor as no flavor, and says why once.
+	var said []error
+	lenient := env.Lenient(func(err error) { said = append(said, err) })
+	for range 2 {
+		s = load(t, lenient)
+		if got := resolve(t, s, "bot.name"); got.Source != "built-in" {
+			t.Errorf("bot.name with a lenient environment = %+v", got)
+		}
+	}
+	if len(said) != 1 || !errors.Is(said[0], fault) {
+		t.Errorf("the lenient environment said %v, want the fault once", said)
+	}
+	// A flavor that can be read gives its defaults to a lenient environment as to any other.
+	env.Flavor = func(Env, string) (func(string) (any, string, bool), error) {
+		return func(key string) (any, string, bool) { return "Acme Reviewer", "acme", key == "bot.name" }, nil
+	}
+	if got := resolve(t, load(t, env.Lenient(nil)), "bot.name"); got.Source != "flavor acme" {
+		t.Errorf("bot.name with a lenient environment and a flavor that reads = %+v", got)
+	}
+}
+
 func TestAnEmptyVariableIsAValueForThreeAndNotSetForTheRest(t *testing.T) {
 	file := `{
 		"flavor": "` + t.TempDir() + `",

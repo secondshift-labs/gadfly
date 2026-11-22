@@ -12,6 +12,8 @@ import (
 	"github.com/spf13/cobra"
 	"golang.org/x/term"
 
+	shipped "github.com/secondshift-labs/gadfly"
+	"github.com/secondshift-labs/gadfly/internal/flavor"
 	"github.com/secondshift-labs/gadfly/internal/proc"
 	"github.com/secondshift-labs/gadfly/internal/settings"
 	"github.com/secondshift-labs/gadfly/internal/style"
@@ -86,15 +88,23 @@ func (d Deps) version() string {
 }
 
 // settingsEnv is what the settings read from the process.
+// The flavor that the settings choose gives its defaults to every key that no variable and no file sets, so
+// each command reads them. A flavor has to support the major version of the plugin that this binary was
+// built with.
 func (d Deps) settingsEnv() settings.Env {
-	return settings.Env{Lookup: d.LookupEnv, Home: d.Home}
+	return settings.Env{Lookup: d.LookupEnv, Home: d.Home, Flavor: flavor.SettingsDefaults(flavor.Major(d.pluginVersion()))}
 }
 
+// pluginVersion is the version of the plugin that this binary was built with: the one that the build
+// stamped, or else the one of the package.json that the binary carries, for a build that stamped none.
 func (d Deps) pluginVersion() string {
 	if d.PluginVersion != "" {
 		return d.PluginVersion
 	}
-	return pluginVersion
+	if pluginVersion != "" {
+		return pluginVersion
+	}
+	return shipped.PluginVersion()
 }
 
 // Execute runs the command that args name and returns the exit status: 0 when the command did what was asked,
@@ -153,10 +163,10 @@ gadfly skills get gadfly-cli prints a guide that describes each command at lengt
 		id       string
 		commands []*cobra.Command
 	}{
-		{setup, []*cobra.Command{newDoctor(deps), newSettings(deps), newUpdate(deps), newCompletion(deps)}},
+		{setup, []*cobra.Command{newDoctor(deps), newSettings(deps), newFlavor(deps), newUpdate(deps), newCompletion(deps)}},
 		{pullRequests, []*cobra.Command{newQueue(deps), newBatch(deps), newSweep(deps)}},
 		{orcaBot, []*cobra.Command{newBot(deps)}},
-		{skillGuides, []*cobra.Command{newSkills(deps)}},
+		{skillGuides, []*cobra.Command{newSkills(deps), newMethod(deps)}},
 	} {
 		for _, cmd := range group.commands {
 			cmd.GroupID = group.id

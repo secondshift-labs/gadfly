@@ -9,10 +9,13 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 
 	"golang.org/x/sys/unix"
 
+	shipped "github.com/secondshift-labs/gadfly"
+	"github.com/secondshift-labs/gadfly/internal/flavor"
 	"github.com/secondshift-labs/gadfly/internal/ghcli"
 	"github.com/secondshift-labs/gadfly/internal/harness"
 	"github.com/secondshift-labs/gadfly/internal/loupe"
@@ -133,9 +136,11 @@ var Checks = []Check{
 		Probe: probePluginVersion},
 	{ID: "settings", Summary: "the settings can be read and every key is known", Needs: Targets,
 		Probe: probeSettings},
-	{ID: "orgs", Summary: "the queue has organizations to search", Needs: []string{Batch, Queue, Bot}, After: "settings",
+	{ID: "flavor", Summary: "the flavor in effect can be used", Needs: Targets, After: "settings",
+		Probe: probeFlavor},
+	{ID: "orgs", Summary: "the queue has organizations to search", Needs: []string{Batch, Queue, Bot}, After: "flavor",
 		Probe: probeOrgs},
-	{ID: "clone-roots", Summary: "each folder of local clones is there", Needs: []string{Batch}, After: "settings",
+	{ID: "clone-roots", Summary: "each folder of local clones is there", Needs: []string{Batch}, After: "flavor",
 		Probe: probeCloneRoots},
 	{ID: "sweep-lock", Summary: "the folder of the sweep's lock can be written", Needs: []string{Batch},
 		Probe: probeSweepLock},
@@ -393,8 +398,38 @@ func probeSweepLock(_ context.Context, env Env) (Result, error) {
 
 // probeSettings reads the settings file and resolves every key, so that a file that cannot be read, a key that
 // the table lacks and a value that fails its check each show here before a command meets them.
+// probeFlavor runs the check of the flavor in effect. A flavor that cannot be used is a gap that names its
+// file: every command that reads a setting stops on it, and so does every review. An override that is
+// behind is a note and no gap, because a review still runs with it, and only the flavor's maintainer can
+// clear it.
+func probeFlavor(ctx context.Context, env Env) (Result, error) {
+	const fix = "mend that file, or turn the flavor off with `gadfly settings unset flavor`"
+	chosen, err := flavor.Chosen(env.Settings)
+	if err != nil {
+		return Result{Outcome: Gap, Error: err.Error(), Fix: fix}, nil
+	}
+	// No older file is fetched here: `gadfly flavor check` shows how a file changed.
+	report, err := flavor.Check(ctx, chosen, env.PluginVersion, env.Settings.Home, shipped.Core, nil)
+	var bad *flavor.Fault
+	switch {
+	case errors.As(err, &bad):
+		return Result{Outcome: Gap, Error: bad.Error(), Fix: fix}, nil
+	case err != nil:
+		return Result{}, &Fault{Msg: err.Error()}
+	case report.Behind > 0:
+		behind := "1 override is"
+		if report.Behind > 1 {
+			behind = strconv.Itoa(report.Behind) + " overrides are"
+		}
+		return Result{Outcome: Note, Detail: report.Chain.String() + "; " + behind + " behind, and `gadfly flavor check` shows each"}, nil
+	}
+	return Result{Outcome: OK, Detail: report.Chain.String()}, nil
+}
+
+// The settings row judges the file and the variables. A flavor that cannot be read is the flavor row's to
+// report, so it is taken here as no flavor.
 func probeSettings(_ context.Context, env Env) (Result, error) {
-	s, err := settings.Load(env.Settings)
+	s, err := settings.Load(env.Settings.Lenient(nil))
 	if err != nil {
 		return Result{Outcome: Gap, Error: err.Error(),
 			Fix: "mend " + settings.FilePath(env.Settings) + ", or move it away and run `gadfly settings init`"}, nil

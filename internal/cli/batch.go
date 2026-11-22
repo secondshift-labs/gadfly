@@ -114,7 +114,7 @@ func (d Deps) batchEnv() batch.Env {
 	exe, _ := executable()
 	env := batch.Env{
 		Run: d.Run, Settings: d.settingsEnv(), Stdout: d.Stdout, Stderr: d.Stderr, Dir: dir,
-		Version: d.version(), Executable: exe, Now: d.Now,
+		Version: d.version(), PluginVersion: d.pluginVersion(), Executable: exe, Now: d.Now,
 	}
 	// The sweep's queue is the queue of `gadfly queue requested --format json`, read inside the binary.
 	env.Queue = func(ctx context.Context) ([]byte, error) {
@@ -144,6 +144,11 @@ func (d Deps) batchRun(cmd *cobra.Command, args []string) error {
 		cmd.Annotations[noNotice] = "true"
 		// Orca gives a precheck a short PATH. The folders that the bot's setup recorded come after it.
 		d.precheckPath()
+	}
+	// A sweep that can launch a review first writes the folder that a review of the flavor reads. A flavor
+	// that cannot be resolved is not said here: the sweep stops on it, and says so itself.
+	if len(args) > 0 && args[0] == "sweep" && !slices.Contains(args, "--check") && !slices.Contains(args, "--dry-run") {
+		_, _ = d.flavorAhead()
 	}
 	if status := batch.Main(cmd.Context(), d.batchEnv(), args); status != 0 {
 		return &Error{Kind: Kind(status)}

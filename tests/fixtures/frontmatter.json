@@ -1,0 +1,94 @@
+{
+  "about": "Texts with a frontmatter, and the plain values that scripts/check_package.py and internal/flavor both read from each. tests/frontmatter_parity_test.py and internal/flavor/flavor_test.go read this one file, so the two readers cannot come apart.",
+  "cases": [
+    {
+      "about": "bare values",
+      "text": "---\nname: acme\nsupports: 4\n---\n\n# Acme\n",
+      "has": true,
+      "plain": {
+        "name": "acme",
+        "supports": "4"
+      }
+    },
+    {
+      "about": "values in double and in single quotes",
+      "text": "---\nname: \"Acme Co\"\nparent: '../company'\n---\n",
+      "has": true,
+      "plain": {
+        "name": "Acme Co",
+        "parent": "../company"
+      }
+    },
+    {
+      "about": "a value with a colon and a hash in it",
+      "text": "---\nparent: extension:acme\nreplaces: core/lenses/security.md\nreplaces-sha256: 0a1b2c # not a comment\n---\n",
+      "has": true,
+      "plain": {
+        "parent": "extension:acme",
+        "replaces": "core/lenses/security.md",
+        "replaces-sha256": "0a1b2c # not a comment"
+      }
+    },
+    {
+      "about": "comments, blank lines and spaces after the colon",
+      "text": "---\n# a comment\n\nname:    acme   \nreplaces-version:\t4.1.0\n---\n",
+      "has": true,
+      "plain": {
+        "name": "acme",
+        "replaces-version": "4.1.0"
+      }
+    },
+    {
+      "about": "a list, a block and a folded text beside plain keys",
+      "text": "---\nname: security\nwhen: >\n  a folded\n  text\napplies-to:\n  - \"*.go\"\nskills: [a, b]\nsupports: 4\n---\n",
+      "has": true,
+      "plain": {
+        "name": "security",
+        "supports": "4"
+      }
+    },
+    {
+      "about": "a quote on one side only stays",
+      "text": "---\nname: \"acme\nparent: it's\n---\n",
+      "has": true,
+      "plain": {
+        "name": "\"acme",
+        "parent": "it's"
+      }
+    },
+    {
+      "about": "a key that comes twice keeps its last value",
+      "text": "---\nname: one\nname: two\n---\n",
+      "has": true,
+      "plain": {
+        "name": "two"
+      }
+    },
+    {
+      "about": "a line that is no key is passed over",
+      "text": "---\nname: acme\n  indented: no\n9lives: no\n---\n",
+      "has": true,
+      "plain": {
+        "name": "acme"
+      }
+    },
+    {
+      "about": "no frontmatter",
+      "text": "# Acme\n\nname: acme\n",
+      "has": false,
+      "plain": {}
+    },
+    {
+      "about": "a frontmatter that never closes",
+      "text": "---\nname: acme\n",
+      "has": false,
+      "plain": {}
+    },
+    {
+      "about": "dashes that are not the first line",
+      "text": "\n---\nname: acme\n---\n",
+      "has": false,
+      "plain": {}
+    }
+  ]
+}

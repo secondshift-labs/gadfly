@@ -53,9 +53,12 @@ type Settings struct {
 	// Unknown lists each member of the file that the table lacks. Such a member is ignored, so that an older
 	// binary can read a file that a newer one wrote.
 	Unknown []string
-	// FlavorDefaults gives a key's value from the chosen flavor's chain, with the flavor's name. The flavor
-	// stage supplies it. Until then it is nil, and no flavor has defaults.
+	// FlavorDefaults gives a key's value from the chosen flavor's chain, with the flavor's name. Load sets
+	// it from Env.Flavor when a flavor is chosen. It is nil with the default flavor alone.
 	FlavorDefaults func(key string) (raw any, flavor string, ok bool)
+	// flavorErr is why the chosen flavor's defaults cannot be read. It is the answer for each key that a
+	// flavor could have set and that no variable and no file sets.
+	flavorErr error
 
 	file  map[string]any
 	world world
@@ -71,7 +74,52 @@ func Load(env Env) (*Settings, error) {
 	}
 	known, unknown := flatten(raw)
 	_, statErr := os.Stat(path)
-	return &Settings{env: env, Path: path, Exists: statErr == nil, Unknown: unknown, file: known, world: newWorld(env)}, nil
+	s := &Settings{env: env, Path: path, Exists: statErr == nil, Unknown: unknown, file: known, world: newWorld(env)}
+	s.bindFlavor()
+	return s, nil
+}
+
+// bindFlavor asks the flavor code for the defaults of the chosen flavor. A flavor that cannot be read is no
+// error of the load: a key that a variable or the file sets keeps its value, and `gadfly settings set
+// flavor` can still mend the choice. The fault is the answer for every other key, because nobody can say
+// what the flavor would have set.
+func (s *Settings) bindFlavor() {
+	if s.env.Flavor == nil {
+		return
+	}
+	key, _ := Find("flavor")
+	value, _, err := s.lookup(key)
+	if err != nil {
+		s.flavorErr = err
+		return
+	}
+	if chosen, _ := value.V.(string); chosen != "" {
+		s.FlavorDefaults, s.flavorErr = s.env.Flavor(s.env, chosen)
+	}
+}
+
+// fromFlavor returns the value that the chosen flavor's chain gives a key, checked by the key's row.
+func (s *Settings) fromFlavor(key Key) (v any, flavor string, ok bool, err error) {
+	if key.NoFlavor {
+		return nil, "", false, nil
+	}
+	if s.flavorErr != nil {
+		return nil, "", false, s.flavorErr
+	}
+	if s.FlavorDefaults == nil {
+		return nil, "", false, nil
+	}
+	raw, flavor, ok := s.FlavorDefaults(key.Path)
+	if !ok {
+		return nil, "", false, nil
+	}
+	if v, err = fromJSON(key, raw); err == nil {
+		v, err = s.checked(key, v)
+	}
+	if err != nil {
+		return nil, "", false, &Invalid{Key: key.Path, From: "the flavor " + flavor, Reason: err.Error()}
+	}
+	return v, flavor, true, nil
 }
 
 func newWorld(env Env) world {
@@ -115,22 +163,43 @@ func (s *Settings) lookup(key Key) (value Value, from string, err error) {
 		if err != nil {
 			return Value{}, "", &Invalid{Key: key.Path, From: from, Reason: err.Error()}
 		}
+		if key.Kind == Models {
+			// The models are set one at a time, so the file's models go over the flavor's one by one: a
+			// person who sets one tier's model keeps the flavor's model for another tier.
+			under, _, has, err := s.fromFlavor(key)
+			if err != nil {
+				return Value{}, "", err
+			}
+			if has {
+				v = mergeModels(under.(map[string]map[string]string), v.(map[string]map[string]string))
+			}
+		}
 		return Value{V: v, Source: FromFile}, from, nil
 	}
-	if s.FlavorDefaults != nil && !key.NoFlavor {
-		if raw, flavor, ok := s.FlavorDefaults(key.Path); ok {
-			from := "the flavor " + flavor
-			v, err := fromJSON(key, raw)
-			if err == nil {
-				v, err = s.checked(key, v)
-			}
-			if err != nil {
-				return Value{}, "", &Invalid{Key: key.Path, From: from, Reason: err.Error()}
-			}
-			return Value{V: v, Source: "flavor " + flavor}, from, nil
-		}
+	v, flavor, ok, err := s.fromFlavor(key)
+	if err != nil {
+		return Value{}, "", err
+	}
+	if ok {
+		return Value{V: v, Source: "flavor " + flavor}, "the flavor " + flavor, nil
 	}
 	return Value{V: key.Default, Source: FromBuiltIn}, builtInFrom, nil
+}
+
+// mergeModels returns the models of under with each model of over in its place.
+func mergeModels(under, over map[string]map[string]string) map[string]map[string]string {
+	out := map[string]map[string]string{}
+	for _, models := range []map[string]map[string]string{under, over} {
+		for harness, tiers := range models {
+			if out[harness] == nil {
+				out[harness] = map[string]string{}
+			}
+			for tier, model := range tiers {
+				out[harness][tier] = model
+			}
+		}
+	}
+	return out
 }
 
 // fromVariable returns the value that the key's variables give, with the name of the one that gave it. The

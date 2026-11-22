@@ -8,6 +8,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	shipped "github.com/secondshift-labs/gadfly"
 	"github.com/secondshift-labs/gadfly/internal/proc"
 )
 
@@ -94,7 +95,12 @@ func TestDepsPreferTheirOwnVersions(t *testing.T) {
 	if got := (Deps{Version: "1.2.3", PluginVersion: "1.2.3"}).pluginVersion(); got != "1.2.3" {
 		t.Errorf("pluginVersion() = %q", got)
 	}
-	if got := (Deps{}).pluginVersion(); got != pluginVersion {
-		t.Errorf("pluginVersion() = %q, want the stamped %q", got, pluginVersion)
+	// A build that stamped no plugin version reads it from the package.json that the binary carries.
+	want := pluginVersion
+	if want == "" {
+		want = shipped.PluginVersion()
+	}
+	if got := (Deps{}).pluginVersion(); got != want || got == "" {
+		t.Errorf("pluginVersion() = %q, want %q", got, want)
 	}
 }
