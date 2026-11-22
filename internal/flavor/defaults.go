@@ -5,6 +5,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"sort"
 
 	"github.com/secondshift-labs/gadfly/internal/settings"
 )
@@ -18,7 +19,10 @@ const defaultsName = "defaults.json"
 // but the two that say which flavor and which release a machine is held at, so either of them in a
 // defaults.json is a fault. A key that this gadfly does not know is passed over, so that a flavor which
 // was written for a newer gadfly still reads.
-func Defaults(chain Chain) (func(key string) (raw any, flavor string, ok bool), error) {
+//
+// A value that is no value of its key is a fault too, with the file and the key: a review stops on it like
+// on any other fault of a flavor, and does not go on with a default that every command would refuse.
+func Defaults(chain Chain, env settings.Env) (func(key string) (raw any, flavor string, ok bool), error) {
 	type layerDefaults struct {
 		name   string
 		values map[string]any
@@ -37,9 +41,12 @@ func Defaults(chain Chain) (func(key string) (raw any, flavor string, ok bool), 
 		if err != nil {
 			return nil, fault(file, err.Error())
 		}
-		for path := range values {
+		for _, path := range sortedKeys(values) {
 			if key, known := settings.Find(path); known && key.NoFlavor {
 				return nil, fault(file, "sets "+path+", which a flavor cannot default: it is the machine's own choice")
+			}
+			if err := settings.CheckDefault(env, path, values[path]); err != nil {
+				return nil, fault(file, "gives "+path+" a value that is not valid: "+err.Error())
 			}
 		}
 		layers = append(layers, layerDefaults{name: layer.Name, values: values})
@@ -62,6 +69,16 @@ func SettingsDefaults(major string) func(env settings.Env, chosen string) (func(
 		if err != nil {
 			return nil, err
 		}
-		return Defaults(chain)
+		return Defaults(chain, env)
 	}
+}
+
+// sortedKeys returns a map's keys in order, so that the first fault of a file is the same on every run.
+func sortedKeys(values map[string]any) []string {
+	keys := make([]string, 0, len(values))
+	for key := range values {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	return keys
 }

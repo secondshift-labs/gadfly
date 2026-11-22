@@ -99,7 +99,14 @@ func Load(chosen, major, home string) (Chain, error) {
 			return nil, fault(namedBy, "names the flavor "+value+", and a flavor from an extension comes with a later release of gadfly")
 		}
 		dir := settings.ExpandHome(value, home)
-		if !filepath.IsAbs(dir) {
+		switch {
+		case filepath.IsAbs(dir):
+		case base == "":
+			// The chosen flavor has no flavor that names it, so a path that is not full would start in the
+			// working folder. At a review that is the repository under review, and a pull request could
+			// then supply the review's own lenses.
+			return nil, fault(namedBy, "names the flavor "+value+", which is no full path: give the folder's whole path, or one that starts with ~")
+		default:
 			// A parent's path starts from the folder of the flavor that names it.
 			dir = filepath.Join(base, dir)
 		}
@@ -136,6 +143,8 @@ func Load(chosen, major, home string) (Chain, error) {
 		}
 		keys, has := frontmatter(string(text))
 		switch {
+		case unreadable(string(text)) != "":
+			return nil, fault(top, unreadable(string(text)))
 		case !has:
 			return nil, fault(top, "has no frontmatter, which gives a flavor its name and the gadfly version that it supports")
 		case keys["name"] == "":

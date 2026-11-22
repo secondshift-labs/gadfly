@@ -2,13 +2,15 @@
 name: gadfly-cli
 summary: Check a machine, change a setting, update gadfly, and look up any gadfly command
 description: >-
-  Operate the `gadfly` command-line program itself, and look up what any of its commands does: `gadfly doctor` to check what a machine is missing, `gadfly settings` to read or change a setting, `gadfly update`, `gadfly completion`, `gadfly queue`, `gadfly batch`, `gadfly sweep`, `gadfly bot` and `gadfly skills`, each with its flags, its output and its exit statuses. Trigger on: "set up gadfly", "is gadfly installed right", "what does gadfly doctor say", "why does gadfly doctor show a gap", "change the gadfly setting", "set my orgs for gadfly", "update gadfly", "how do I use the gadfly command", "what does gadfly sweep --check do", or any question about a gadfly command, flag, setting or exit status. This is the reference for the command, and it reviews nothing: to review code use gadfly-review-local, gadfly-review-pr or gadfly-review-repo, to see the review queue use gadfly-pr-queue, and to launch reviews as background agents, or to run a sweep of the review queue, use gadfly-review-batch.
+  Operate the `gadfly` command-line program itself, and look up what any of its commands does: `gadfly doctor` to check what a machine is missing, `gadfly settings` to read or change a setting, `gadfly flavor` to see and check a team's flavor and its overrides, `gadfly update`, `gadfly completion`, `gadfly queue`, `gadfly batch`, `gadfly sweep`, `gadfly bot`, `gadfly skills` and `gadfly method resolve`, each with its flags, its output and its exit statuses. Trigger on: "set up gadfly", "is gadfly installed right", "what does gadfly doctor say", "why does gadfly doctor show a gap", "change the gadfly setting", "set my orgs for gadfly", "update gadfly", "how do I use the gadfly command", "what does gadfly sweep --check do", or any question about a gadfly command, flag, setting or exit status. This is the reference for the command, and it reviews nothing: to review code use gadfly-review-local, gadfly-review-pr or gadfly-review-repo, to see the review queue use gadfly-pr-queue, and to launch reviews as background agents, or to run a sweep of the review queue, use gadfly-review-batch.
 allowed-tools:
   - Bash(gadfly --help)
   - Bash(gadfly --version)
   - Bash(gadfly doctor)
   - Bash(gadfly settings)
   - Bash(gadfly settings --format json)
+  - Bash(gadfly flavor)
+  - Bash(gadfly flavor check)
   - Bash(gadfly skills list)
 ---
 
@@ -22,7 +24,7 @@ allowed-tools:
 - `gadfly --help` lists every command, and `gadfly <command> --help` prints one command's usage and options. Read the help before you guess a flag: a flag that a command does not know is refused.
 - A command colors its lines only on a terminal, so what you read through a pipe is plain text. `gadfly settings --format json` and `gadfly queue --format json` print JSON for a program to read.
 - Nothing here needs a person at the keyboard but `gadfly settings edit` and `gadfly doctor --fix`. Use `gadfly settings set` and `gadfly settings unset` to change a setting.
-- Do not run `gadfly update`, `gadfly bot setup`, `gadfly bot update`, `gadfly batch launch`, `gadfly batch close-session`, or a sweep unless you were asked to: each one changes the machine, starts agents or closes a tab. A sweep is `gadfly sweep` or `gadfly batch sweep`, and the one form of it that you may run unasked is `--check`. A sweep with `--dry-run` still takes the sweep's lock and writes plan files, and an hourly sweep on the same machine shares both.
+- Do not run `gadfly update`, `gadfly bot setup`, `gadfly bot update`, `gadfly flavor keep`, `gadfly batch launch`, `gadfly batch close-session`, or a sweep unless you were asked to: each one changes the machine or a flavor's file, starts agents or closes a tab. A sweep is `gadfly sweep` or `gadfly batch sweep`, and the one form of it that you may run unasked is `--check`. A sweep with `--dry-run` still takes the sweep's lock and writes plan files, and an hourly sweep on the same machine shares both.
 
 ## Help
 
@@ -183,7 +185,7 @@ The commands exit:
 gadfly flavor
 gadfly flavor check
 gadfly flavor keep <file>
-gadfly flavor resolve
+gadfly flavor resolve [--root <folder>]
 ```
 
 A flavor is a folder of a team's or an organization's review material and defaults, on top of gadfly's own, the default flavor. The setting `flavor` names it, and so do `GADFLY_FLAVOR` and `GADFLY_OVERLAY`. A variable that is set and empty turns it off. A flavor's top file can name a `parent`, so flavors form a chain. `docs/flavors.md` in gadfly's repository describes the folder.
@@ -193,7 +195,7 @@ A flavor is a folder of a team's or an organization's review material and defaul
 | `flavor` | Prints the chain in effect, such as `flavor: team on org on default`, and each flavor's folder. |
 | `check` | Prints `current` or `behind` for each override. One is behind when the file that it replaces changed since the override recorded its hash. It shows how that file changed since the recorded version, which it fetches with `gh`, or else the override against the file as it is now. |
 | `keep <file>` | Writes the hash and version of the file that an override replaces now into the override's record. Run it in the flavor's source, after you compared the two. |
-| `resolve` | Writes the folder that a review of the flavor reads, under `~/.local/state/gadfly/resolved`. `settings set flavor`, `update` and a sweep write it too. Codex's sandbox refuses the write during a review, so run this first there. |
+| `resolve [--root <folder>]` | Writes the folder that a review of the flavor reads, under `~/.local/state/gadfly/resolved`. `settings set flavor`, `update` and a sweep write it too. Codex's sandbox refuses the write during a review: the review's error then gives this command with `--root`, the plugin's folder, to run in a terminal. |
 
 It exits `0` when done, `1` when `check` found an override that is behind, and `3` for a fault in a flavor, with the file's name. `gadfly doctor` has a row `flavor`: a fault is its gap, and an override that is behind is a note.
 

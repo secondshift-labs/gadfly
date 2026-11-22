@@ -81,6 +81,9 @@ func (t *Tree) manifest() Manifest {
 type NotWritten struct {
 	Dir string
 	Err error
+	// Root is the plugin's folder that the tree was built from, at a review. The folder's name comes from
+	// those files, so the command that writes it ahead of time has to read the same ones.
+	Root string
 }
 
 func (e *NotWritten) Error() string {
@@ -90,12 +93,18 @@ func (e *NotWritten) Error() string {
 func (e *NotWritten) Unwrap() error { return e.Err }
 
 // Write puts the tree into its resolved folder under ResolvedDir(home), and returns the folder. A folder
-// that is there already is used as it is, and only its time is set, which marks it as used. A new folder is
+// that is there and whole is used as it is, and only its time is set, which marks it as used. A new folder is
 // written under a temporary name and renamed, so that two writes at one time leave one whole folder.
+//
+// A folder is whole when it has its manifest and each of the tree's files with the tree's own bytes. One
+// that is not, such as a folder whose removal stopped half way or a file that somebody changed, is set
+// aside and written again: a review never reads a tree that differs from the one that its name stands for.
+// The files are written read-only, so that nothing changes one by accident. The folders stay open to
+// writes, so that the folder can be removed like any other.
 func (t *Tree) Write(home string, now time.Time) (string, error) {
 	base := ResolvedDir(home)
 	dir := filepath.Join(base, t.ID)
-	if _, err := os.Stat(filepath.Join(dir, manifestName)); err == nil {
+	if t.whole(dir) {
 		// A refused write of the time is ignored: the folder is whole, and a review can read it.
 		_ = os.Chtimes(dir, now, now)
 		return dir, nil
@@ -103,25 +112,61 @@ func (t *Tree) Write(home string, now time.Time) (string, error) {
 	if err := os.MkdirAll(base, 0o755); err != nil {
 		return "", &NotWritten{Dir: dir, Err: err}
 	}
-	var suffix [6]byte
-	if _, err := rand.Read(suffix[:]); err != nil {
+	tmp, err := tmpName(base, t.ID)
+	if err != nil {
 		return "", &NotWritten{Dir: dir, Err: err}
 	}
-	tmp := filepath.Join(base, "."+t.ID+"."+hex.EncodeToString(suffix[:])+".tmp")
 	if err := t.writeInto(tmp); err != nil {
-		_ = os.RemoveAll(tmp)
+		removeTree(tmp)
 		return "", &NotWritten{Dir: dir, Err: err}
 	}
 	if err := os.Rename(tmp, dir); err != nil {
-		_ = os.RemoveAll(tmp)
-		// Another resolve wrote the same folder first, which is the folder that this one would have written.
-		if _, statErr := os.Stat(filepath.Join(dir, manifestName)); statErr == nil {
+		// Something of that name is in the way. Another resolve wrote the same folder first, which is the
+		// folder that this one would have written, or what is there is not the tree.
+		if t.whole(dir) {
+			removeTree(tmp)
 			return dir, nil
 		}
-		return "", &NotWritten{Dir: dir, Err: err}
+		// What is not whole goes under a temporary name, so that what is left of it is removed whatever
+		// happens next, and the rename is tried once more.
+		if aside, asideErr := tmpName(base, t.ID); asideErr == nil && os.Rename(dir, aside) == nil {
+			removeTree(aside)
+		}
+		if err = os.Rename(tmp, dir); err != nil {
+			removeTree(tmp)
+			if t.whole(dir) {
+				return dir, nil
+			}
+			return "", &NotWritten{Dir: dir, Err: err}
+		}
 	}
 	_ = os.Chtimes(dir, now, now)
 	return dir, nil
+}
+
+// tmpName returns a new name under base for a folder that is being written or removed. Sweep removes a
+// folder of such a name that is older than a day.
+func tmpName(base, id string) (string, error) {
+	var suffix [6]byte
+	if _, err := rand.Read(suffix[:]); err != nil {
+		return "", err
+	}
+	return filepath.Join(base, "."+id+"."+hex.EncodeToString(suffix[:])+".tmp"), nil
+}
+
+// whole reports whether a folder holds the tree: its manifest, and each file with the bytes that the tree
+// has for it.
+func (t *Tree) whole(dir string) bool {
+	if _, err := os.Stat(filepath.Join(dir, manifestName)); err != nil {
+		return false
+	}
+	for _, e := range t.Entries {
+		b, err := os.ReadFile(filepath.Join(dir, filepath.FromSlash(e.Path)))
+		if err != nil || sum(b) != e.Sum {
+			return false
+		}
+	}
+	return true
 }
 
 func (t *Tree) writeInto(dir string) error {
@@ -130,7 +175,7 @@ func (t *Tree) writeInto(dir string) error {
 		if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
 			return err
 		}
-		if err := os.WriteFile(file, e.Bytes, 0o644); err != nil {
+		if err := os.WriteFile(file, e.Bytes, 0o444); err != nil {
 			return err
 		}
 	}
@@ -139,8 +184,11 @@ func (t *Tree) writeInto(dir string) error {
 		return err
 	}
 	// The manifest is written last: a folder that has one is whole.
-	return os.WriteFile(filepath.Join(dir, manifestName), append(b, '\n'), 0o644)
+	return os.WriteFile(filepath.Join(dir, manifestName), append(b, '\n'), 0o444)
 }
+
+// removeTree removes a folder. What cannot be removed is left.
+func removeTree(dir string) { _ = os.RemoveAll(dir) }
 
 // Sweep removes each resolved folder that was not used for keep, but for the one to spare, and each
 // temporary folder of a write that never finished and is older than a day. A folder that cannot be removed
@@ -164,9 +212,19 @@ func Sweep(home string, spare string, keep time.Duration, now time.Time) {
 		if filepath.Ext(d.Name()) == ".tmp" {
 			limit = 24 * time.Hour
 		}
-		if now.Sub(info.ModTime()) > limit {
-			_ = os.RemoveAll(dir)
+		if now.Sub(info.ModTime()) <= limit {
+			continue
 		}
+		// A folder goes under a temporary name before it is removed. A removal that stops half way then
+		// leaves a name that no resolve reads, and that a later sweep removes.
+		if filepath.Ext(d.Name()) != ".tmp" {
+			aside, err := tmpName(base, d.Name())
+			if err != nil || os.Rename(dir, aside) != nil {
+				continue
+			}
+			dir = aside
+		}
+		removeTree(dir)
 	}
 }
 

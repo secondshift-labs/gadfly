@@ -221,12 +221,45 @@ func TestAFlavorAddsFilesAndReplacesOneWithAnOverride(t *testing.T) {
 		t.Errorf("coverage = %q, want %q", res.Coverage, want)
 	}
 
-	// A second resolve of the same files is the same folder, and writes nothing into it.
-	marker := filepath.Join(res.Dir, "core", "lenses", "security.md")
-	w.write(marker, "changed by the test\n")
+	// A second resolve of the same files is the same folder, and writes nothing into it: a file that the
+	// test put beside the tree's own is still there.
+	marker := filepath.Join(res.Dir, "marker")
+	w.write(marker, "put here by the test\n")
 	again := w.mustResolve()
-	if again.Dir != res.Dir || read(t, marker) != "changed by the test\n" {
-		t.Errorf("the second resolve gave %s, and the folder was written again: %v", again.Dir, read(t, marker) != "changed by the test\n")
+	if again.Dir != res.Dir || read(t, marker) != "put here by the test\n" {
+		t.Errorf("the second resolve gave %s, and the folder was written again", again.Dir)
+	}
+	// The tree's files are read-only, so that nothing changes one by accident.
+	lens := filepath.Join(res.Dir, "core", "lenses", "security.md")
+	if info, err := os.Stat(lens); err != nil || info.Mode().Perm() != 0o444 {
+		t.Errorf("the mode of a file of the tree = %v, %v, want 0444", info.Mode().Perm(), err)
+	}
+	// A file of the tree that somebody changed all the same makes the folder another tree than its name
+	// stands for. The next resolve finds that, and writes the folder again.
+	if err := os.Chmod(lens, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	w.write(lens, "changed behind gadfly's back\n")
+	again = w.mustResolve()
+	if again.Dir != res.Dir || !strings.HasSuffix(read(t, lens), "Acme's security lens.\n") {
+		t.Errorf("after a file was changed: the resolve gave %s, and the file holds %q", again.Dir, read(t, lens))
+	}
+	if _, err := os.Stat(marker); err == nil {
+		t.Error("the folder with the changed file was kept, and not written again")
+	}
+	// So does a folder whose manifest is gone, such as one whose removal stopped half way.
+	if err := os.Remove(filepath.Join(res.Dir, manifestName)); err != nil {
+		t.Fatal(err)
+	}
+	if again, err := w.resolve(); err != nil || again.Dir != res.Dir {
+		t.Errorf("after the manifest was removed: %v", err)
+	}
+	if _, err := ReadManifest(res.Dir); err != nil {
+		t.Errorf("the folder has no manifest again: %v", err)
+	}
+	// Nothing is left of the folders that were set aside.
+	if listed, err := os.ReadDir(ResolvedDir(w.home)); err != nil || len(listed) != 1 {
+		t.Errorf("the resolved folders: %v, %v, want the one", listed, err)
 	}
 
 	// The default file changes under the override: the override is behind, which is said and is no fault,
@@ -292,7 +325,7 @@ func TestAChildFlavorOverridesItsParentsOverride(t *testing.T) {
 	}
 
 	// The defaults: the first flavor that gives a key decides, from the chosen one toward the default.
-	lookup, err := Defaults(res.Chain)
+	lookup, err := Defaults(res.Chain, w.env())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -414,7 +447,7 @@ func TestAFlavorsDefaultsCannotSetWhatIsTheMachinesOwn(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		_, err = Defaults(chain)
+		_, err = Defaults(chain, w.env())
 		if f := faultOf(t, err); f.File != filepath.Join(dir, defaultsName) || !strings.Contains(f.Msg, "which a flavor cannot default") {
 			t.Errorf("%s: the fault = %+v", name, f)
 		}
@@ -424,16 +457,186 @@ func TestAFlavorsDefaultsCannotSetWhatIsTheMachinesOwn(t *testing.T) {
 	dir := w.flavor("acme", "")
 	w.write(filepath.Join(dir, defaultsName), `[1, 2]`)
 	chain, _ := Load(dir, "4", w.home)
-	if _, err := Defaults(chain); faultOf(t, err).File != filepath.Join(dir, defaultsName) {
+	if _, err := Defaults(chain, w.env()); faultOf(t, err).File != filepath.Join(dir, defaultsName) {
 		t.Errorf("a list: %v", err)
 	}
 	w.write(filepath.Join(dir, defaultsName), `{"someday": {"key": 1}, "orgs": ["acme"]}`)
-	lookup, err := Defaults(chain)
+	lookup, err := Defaults(chain, w.env())
 	if err != nil {
 		t.Fatal(err)
 	}
 	if _, _, ok := lookup("orgs"); !ok {
 		t.Error("the known key of a file with an unknown one has no default")
+	}
+	// A value that is no value of its key is a fault of the file, with the key: a review stops on it, and
+	// does not go on with a default that every command would refuse.
+	for text, want := range map[string]string{
+		`{"batch": {"max": "two"}}`:                       "gives batch.max a value that is not valid: must be a whole number",
+		`{"batch": {"max": 0}}`:                           "gives batch.max a value that is not valid: must be at least 1",
+		`{"flavors": {"keepDays": 0}, "orgs": ["a"]}`:     "gives flavors.keepDays a value that is not valid: must be at least 1",
+		`{"cloneRoots": ["/a/folder/that/is/not/there"]}`: "",
+	} {
+		w.write(filepath.Join(dir, defaultsName), text)
+		_, err := Defaults(chain, w.env())
+		if want == "" {
+			if err != nil {
+				t.Errorf("%s: %v", text, err)
+			}
+			continue
+		}
+		if f := faultOf(t, err); f.File != filepath.Join(dir, defaultsName) || !strings.Contains(f.Msg, want) {
+			t.Errorf("%s: the fault = %+v, want %q", text, f, want)
+		}
+	}
+	// Such a file stops a resolve, though the resolve reads no setting that the file gives.
+	w.write(filepath.Join(dir, defaultsName), `{"batch": {"max": 0}}`)
+	w.vars["GADFLY_FLAVOR"] = dir
+	if _, err := w.resolve(); !strings.Contains(faultOf(t, err).Msg, "gives batch.max a value that is not valid") {
+		t.Errorf("a resolve with such a file: %v", err)
+	}
+}
+
+func TestTheChosenFlavorIsAFullPathAndAParentCanStartAtItsChild(t *testing.T) {
+	w := newWorld(t)
+	company := w.flavor("company", "")
+	team := w.flavor("team", "../company")
+	// A parent's path starts from the folder of the flavor that names it.
+	chain, err := Load(team, "4", w.home)
+	if err != nil || chain.String() != "team on company on default" || chain[1].Dir != company {
+		t.Fatalf("chain = %v, %v", chain, err)
+	}
+	// The chosen flavor has no flavor that names it. A path that is not full would start in the working
+	// folder, which at a review is the repository under review: a pull request could then supply the
+	// review's own lenses. So it is a fault, also where such a folder is there.
+	t.Chdir(filepath.Dir(team))
+	for _, value := range []string{"team", "./team", "../" + filepath.Base(filepath.Dir(team)) + "/team"} {
+		_, err := Load(value, "4", w.home)
+		if f := faultOf(t, err); !strings.Contains(f.Msg, "names the flavor "+value+", which is no full path") {
+			t.Errorf("%s: the fault = %+v", value, f)
+		}
+	}
+	// A path under the home folder is a full one.
+	w.write(filepath.Join(w.home, "flavors", "mine", TopFile), "---\nname: mine\nsupports: 4\n---\n")
+	if chain, err := Load("~/flavors/mine", "4", w.home); err != nil || chain.String() != "mine on default" {
+		t.Errorf("a path under ~: %v, %v", chain, err)
+	}
+}
+
+func TestAChildFlavorReplacesItsParentsGroundingStep(t *testing.T) {
+	w := newWorld(t)
+	company := w.flavor("company", "")
+	w.write(filepath.Join(company, "grounding", "tickets.md"), "---\nskills: [gadfly-review-pr]\n---\n\nThe company's ticket step.\n")
+	team := w.flavor("team", company)
+	w.vars["GADFLY_FLAVOR"] = team
+	// A file of the same name in the child's own slot folder is a fault, and the fault says where an
+	// override of it goes.
+	w.write(filepath.Join(team, "grounding", "tickets.md"), "The team's ticket step.\n")
+	_, err := w.resolve()
+	place := filepath.Join(overridesDir, "core", "grounding", "tickets.md")
+	if f := faultOf(t, err); !strings.Contains(f.Msg, place) {
+		t.Fatalf("the fault = %+v, want it to name %s", f, place)
+	}
+	// At that place, with a record of the parent's file, it replaces the parent's step.
+	if err := os.Remove(filepath.Join(team, "grounding", "tickets.md")); err != nil {
+		t.Fatal(err)
+	}
+	parent := sum([]byte(read(t, filepath.Join(company, "grounding", "tickets.md"))))
+	w.write(filepath.Join(team, place), "---\nskills: [gadfly-review-pr]\nreplaces: core/grounding/tickets.md\nreplaces-sha256: "+parent+"\n---\n\nThe team's ticket step.\n")
+	res := w.mustResolve()
+	if text := read(t, filepath.Join(res.CoreDir, "grounding", "tickets.md")); !strings.HasSuffix(text, "The team's ticket step.\n") {
+		t.Errorf("the grounding step in effect = %q", text)
+	}
+	if got := res.Tree.Records; len(got) != 1 || got[0].Below != "company" || got[0].Behind {
+		t.Errorf("the records = %+v", got)
+	}
+	// An override of a file in neither the four folders nor those two is still a fault.
+	w.write(filepath.Join(team, overridesDir, "core", "scripts", "route.py"), "---\nreplaces: core/scripts/route.py\nreplaces-sha256: 00\n---\n")
+	if _, err := w.resolve(); !strings.Contains(faultOf(t, err).Msg, "is in none of them") {
+		t.Errorf("an override of a script: %v", err)
+	}
+}
+
+func TestTwoChainsWithTheSameFilesAreTwoFolders(t *testing.T) {
+	// Two flavors that only give defaults add no file, so the files of their trees are the same. The
+	// manifest names the chain, and a skill reads it, so each has a folder of its own.
+	w := newWorld(t)
+	one, other := w.flavor("one", ""), w.flavor("other", "")
+	w.vars["GADFLY_FLAVOR"] = one
+	first := w.mustResolve()
+	w.vars["GADFLY_FLAVOR"] = other
+	second := w.mustResolve()
+	if first.Tree.ID == second.Tree.ID {
+		t.Fatalf("both chains give the folder %s", first.Tree.ID)
+	}
+	for res, want := range map[*Result]string{first: "one", second: "other"} {
+		m, err := ReadManifest(res.Dir)
+		if err != nil || len(m.Chain) != 1 || m.Chain[0].Name != want {
+			t.Errorf("the manifest of %s names %+v, %v", want, m.Chain, err)
+		}
+	}
+}
+
+func TestAFileThatTheFrontmatterReaderCannotReadIsAFaultAndIsNotKept(t *testing.T) {
+	for name, form := range map[string]func(string) string{
+		"Windows line endings": func(text string) string { return strings.ReplaceAll(text, "\n", "\r\n") },
+		"a byte-order mark":    func(text string) string { return "\ufeff" + text },
+	} {
+		// A top file.
+		w := newWorld(t)
+		dir := w.flavor("acme", "")
+		w.write(filepath.Join(dir, TopFile), form("---\nname: acme\nsupports: 4\n---\n"))
+		_, err := Load(dir, "4", w.home)
+		if f := faultOf(t, err); f.File != filepath.Join(dir, TopFile) || !strings.Contains(f.Msg, "the frontmatter cannot be read") {
+			t.Errorf("%s, in a top file: the fault = %+v", name, f)
+		}
+		// An override. keep would take it for a file with no frontmatter, and put a second block in front
+		// of the lens's own, so it refuses the file and leaves it as it is.
+		w = newWorld(t)
+		dir = w.flavor("acme", "")
+		file := filepath.Join(dir, overridesDir, "core", "lenses", "security.md")
+		text := form("---\nname: security\nrequired: true\n---\n\nAcme's lens.\n")
+		w.write(file, text)
+		_, err = Keep(file, "4.1.0", w.home, core())
+		if f := faultOf(t, err); !strings.Contains(f.Msg, "the frontmatter cannot be read") || read(t, file) != text {
+			t.Errorf("%s, in an override: the fault = %+v, and the file is %q", name, f, read(t, file))
+		}
+		w.vars["GADFLY_FLAVOR"] = dir
+		if _, err := w.resolve(); !strings.Contains(faultOf(t, err).Msg, "the frontmatter cannot be read") {
+			t.Errorf("%s: a resolve with such an override: %v", name, err)
+		}
+	}
+}
+
+func TestKeepRewritesEveryLineOfAKeyThatComesTwice(t *testing.T) {
+	// The reader takes the last line of a key. A record that is in a file twice, as after a merge, has to
+	// change in both places, or keep would say kept and check would still say behind.
+	w := newWorld(t)
+	dir := w.flavor("acme", "")
+	file := filepath.Join(dir, overridesDir, "core", "lenses", "security.md")
+	w.write(file, "---\nname: security\nreplaces: core/lenses/security.md\nreplaces-sha256: aaaa\nreplaces-version: 3.0.0\nreplaces-sha256: bbbb\n---\n\nAcme's lens.\n")
+	if _, err := Keep(file, "4.1.0", w.home, core()); err != nil {
+		t.Fatal(err)
+	}
+	now := sum([]byte(defaultFiles["core/lenses/security.md"]))
+	if want := "---\nname: security\nreplaces: core/lenses/security.md\nreplaces-sha256: " + now + "\nreplaces-version: 4.1.0\nreplaces-sha256: " + now + "\n---\n\nAcme's lens.\n"; read(t, file) != want {
+		t.Errorf("the file after keep:\n%s\nwant\n%s", read(t, file), want)
+	}
+	w.vars["GADFLY_FLAVOR"] = dir
+	if res := w.mustResolve(); res.Tree.Records[0].Behind {
+		t.Errorf("the override is still behind: %+v", res.Tree.Records[0])
+	}
+}
+
+func TestAFolderThatCannotBeWrittenNamesThePluginThatItsNameCameFrom(t *testing.T) {
+	// At a review the folder's name comes from the plugin's files, so the error carries the plugin's
+	// folder for the command that writes the folder ahead of time.
+	w := newWorld(t)
+	w.vars["GADFLY_FLAVOR"] = w.flavor("acme", "")
+	w.write(filepath.Join(w.home, ".local"), "in the way\n")
+	_, err := w.resolve()
+	var notWritten *NotWritten
+	if !errors.As(err, &notWritten) || notWritten.Root != w.root {
+		t.Errorf("err = %v, with the root %q, want %q", err, notWritten.Root, w.root)
 	}
 }
 
@@ -551,7 +754,7 @@ func TestCheckNamesEachOverrideThatIsBehindAndShowsWhatChanged(t *testing.T) {
 		asked = append(asked, version+" "+path)
 		return []byte(older), nil
 	}
-	report, err := Check(context.Background(), team, "4.1.0", w.home, core(), fetch)
+	report, err := Check(context.Background(), team, "4.1.0", w.env(), core(), fetch)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -576,14 +779,14 @@ func TestCheckNamesEachOverrideThatIsBehindAndShowsWhatChanged(t *testing.T) {
 		t.Errorf("the team's override = %+v, %q", child.Record, child.FetchErr)
 	}
 	// A fetch that fails is said, and the verdict still holds the file that is replaced now.
-	report, err = Check(context.Background(), company, "4.1.0", w.home, core(), func(context.Context, string, string) ([]byte, error) {
+	report, err = Check(context.Background(), company, "4.1.0", w.env(), core(), func(context.Context, string, string) ([]byte, error) {
 		return nil, errors.New("gh: not logged in")
 	})
 	if err != nil || report.Verdicts[1].FetchErr != "gh: not logged in" || string(report.Verdicts[1].Now) != defaultFiles["core/lenses/security.md"] {
 		t.Errorf("a fetch that fails: %+v, %v", report, err)
 	}
 	// The default flavor alone has nothing to check.
-	if report, err := Check(context.Background(), "", "4.1.0", w.home, core(), fetch); err != nil || len(report.Verdicts) != 0 || report.Chain.String() != "default" {
+	if report, err := Check(context.Background(), "", "4.1.0", w.env(), core(), fetch); err != nil || len(report.Verdicts) != 0 || report.Chain.String() != "default" {
 		t.Errorf("the default flavor alone: %+v, %v", report, err)
 	}
 }
@@ -604,7 +807,7 @@ func TestKeepWritesTheRecordOfTheFileThatIsReplacedNow(t *testing.T) {
 		t.Errorf("the file is\n%s\nwant\n%s\nand the record %+v", got, want, rec)
 	}
 	// It is current now, for a review and for the check.
-	if report, err := Check(context.Background(), company, "4.1.0", w.home, core(), nil); err != nil || report.Behind != 0 {
+	if report, err := Check(context.Background(), company, "4.1.0", w.env(), core(), nil); err != nil || report.Behind != 0 {
 		t.Errorf("after keep: %+v, %v", report, err)
 	}
 	// An override that is behind gets the new hash and version, and nothing else in the file changes.

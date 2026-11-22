@@ -392,3 +392,19 @@ func ParseDefaults(path string, b []byte) (map[string]any, error) {
 	known, _ := flatten(raw)
 	return known, nil
 }
+
+// CheckDefault reports why a raw value, as a flavor's defaults.json holds it, is no value of a key: it has
+// the wrong kind, or it fails the key's own check. A path that is no key of the table gives nil, because
+// such a member is passed over. The order that two keys are held in is not judged here: it depends on what
+// the other key's source gives, and is judged when a key is read.
+func CheckDefault(env Env, path string, raw any) error {
+	key, known := Find(path)
+	if !known {
+		return nil
+	}
+	v, err := fromJSON(key, raw)
+	if err == nil {
+		_, err = (&Settings{world: newWorld(env)}).checked(key, v)
+	}
+	return err
+}

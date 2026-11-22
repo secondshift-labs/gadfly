@@ -45,7 +45,7 @@ Under the first release, Pi uses the Claude models that Claude Code uses, throug
 | lens tier `default` | `claude-bridge/claude-opus-5-5` |
 | lens tier `second-opinion` | `claude-bridge/claude-fable-5-1` |
 
-Pass a lens's tier model as a per-spawn model override. A `model.<tier>:` line that the resolve command printed, which the settings or a flavor set, wins over the table. The verifier model is set only in `<root>/harnesses/pi/agents/verifier.md` and in the table above. It MUST differ from the reviewer's. Where a model is unavailable, say so in Coverage and name the model that ran.
+Pass a lens's tier model as a per-spawn model override. A `model.<tier>:` line that the resolve command printed, which the settings or a flavor set, wins over the table. One exception: a line that names the verifier's model is not used, because the verifier's model MUST differ from the reviewer's. Keep the table's model for that tier, and say so in Coverage. The verifier model is set only in `<root>/harnesses/pi/agents/verifier.md` and in the table above. It MUST differ from the reviewer's. Where a model is unavailable, say so in Coverage and name the model that ran.
 
 In `gadfly-review-local`, the single reviewer keeps its configured model at every change size. No smaller reviewer has been measured on Pi.
 

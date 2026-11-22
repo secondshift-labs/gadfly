@@ -17,10 +17,11 @@ A reviewer finds problems and reports them. The skill files the findings into lo
 - **It acts only inside this plugin's `reviewer`, `verifier` and `codebase-reviewer`.** The plugin's name is read from `.claude-plugin/plugin.json` under `CLAUDE_PLUGIN_ROOT`, so a plugin under another name keeps the guard. Every other caller is allowed everything: the main session, where the person publishes, and any other agent. `[deny-github-writes.sh:plugin]` `[tests/deny_github_writes_test.py:Allowed]`
 - **A path or a lookup in front of a program is folded away first:** `/opt/homebrew/bin/gh` and `$(which gh)` are read as `gh`, and so for `git` and `loupe`. `[deny-github-writes.sh:cmd]`
 - **A command counts where its name stands at the start of the line, or after a space, `;`, `&`, `|` or `(`,** so a compound command is covered. `[deny-github-writes.sh:start]`
+- **A flag between the words of a command is seen through.** `gh -R owner/name pr merge 7` and `gh pr --repo=owner/name merge 7` are `gh pr merge`. A flag is a word that starts with a dash, and `-R` and `--repo` take the next word, which can be in quotes. git's global options are read the same way. A value that follows its flag at once is read too: `-XDELETE`, `-fbody=hi`. `[deny-github-writes.sh:flags]` `[deny-github-writes.sh:gitflags]` `[tests/deny_github_writes_test.py:DeniedInsideAnAgent]`
 - **It denies these:**
-  - of `gh pr`: `review`, `comment`, `merge`, `edit`, `close`, `ready`, `reopen`, `create`, `checkout`, `update-branch`, `lock` and `unlock`;
+  - of `gh pr`: `review`, `comment`, `merge`, `edit`, `close`, `ready`, `reopen`, `create`, `checkout`, `update-branch`, `lock`, `unlock` and `revert`;
   - of `gh issue`: `comment`, `create`, `close`, `edit`, `delete`, `reopen`, `lock`, `unlock`, `pin`, `unpin`, `transfer` and `develop`; of `gh release`: `create`, `delete`, `edit`, `upload` and `delete-asset`; of `gh workflow`: `run`, `enable` and `disable`; of `gh run`: `rerun`, `cancel` and `delete`; of `gh repo`: `create`, `delete`, `edit`, `rename`, `archive`, `unarchive`, `fork` and `sync`; of `gh label`: `create`, `edit`, `delete` and `clone`; of `gh secret` and `gh variable`: `set` and `delete`; of `gh gist`: `create`, `edit` and `delete`;
-  - `gh api` with the method POST, PUT, PATCH or DELETE; `gh api graphql` with the word `mutation` or with `--input`; and any other `gh api` with a body field (`-f`, `-F`, `--field`, `--raw-field` or `--input`) and no explicit GET, because a body field makes `gh api` send a POST;
+  - `gh api` with the method POST, PUT, PATCH or DELETE; `gh api graphql` with the word `mutation`, with `--input`, or with a query from a file (`query=@<file>`), because a mutation in a file cannot be read here; and any other `gh api` with a body field (`-f`, `-F`, `--field`, `--raw-field` or `--input`) and no explicit GET, because a body field makes `gh api` send a POST;
   - `git push`, with any global options before `push`;
   - `loupe publish` and `loupe review`.
 
@@ -31,6 +32,11 @@ A reviewer finds problems and reports them. The skill files the findings into lo
 ## Side Effects
 
 - It starts `jq`, `sed` and `grep`, reads the plugin's manifest, and writes nothing.
+
+## Known limits
+
+- A command that is built at run time is not seen: `sh -c '<a write>'`, a write behind `xargs`, and a program's name in a variable. The agents' contracts forbid the writes themselves.
+- It guards the three agents and not the main session, also where nobody watches that session, as in a review that `gadfly batch launch` started.
 
 ## Verification
 

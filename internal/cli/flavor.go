@@ -50,6 +50,12 @@ func (d Deps) flavorRequest(root string) flavor.Request {
 func flavorError(err error) error {
 	var notWritten *flavor.NotWritten
 	if errors.As(err, &notWritten) {
+		// At a review the folder's name came from the plugin's files, so the command that writes the folder
+		// has to read those too. The plain command reads the binary's own copy, which names another folder
+		// where the plugin is at another release.
+		if notWritten.Root != "" {
+			return fault(notWritten.Error(), "run `gadfly flavor resolve --root "+notWritten.Root+"` in a terminal, where the folder can be written")
+		}
 		return fault(notWritten.Error(), "gadfly flavor resolve")
 	}
 	var mismatch *flavor.MajorMismatch
@@ -68,6 +74,13 @@ func flavorError(err error) error {
 // nothing.
 func (d Deps) flavorAhead() (*flavor.Result, error) {
 	return flavor.Resolve(d.flavorRequest(""))
+}
+
+// flavorAheadFrom is flavorAhead from the files of a plugin's folder, which is what a review reads. It
+// gives the folder that a review of that plugin looks for, also where the plugin is at another release
+// than this gadfly.
+func (d Deps) flavorAheadFrom(root string) (*flavor.Result, error) {
+	return flavor.Resolve(d.flavorRequest(root))
 }
 
 // flavorAheadQuietly is flavorAhead for a command whose own work is something else: a settings change, an
@@ -190,6 +203,32 @@ func newFlavor(deps Deps) *cobra.Command {
 			return err
 		}),
 	}
+	var aheadRoot string
+	resolveAhead := &cobra.Command{
+		Use:   "resolve",
+		Short: "Write the folder that a review reads, ahead of the review",
+		Long: `With a flavor on top of the default one, a review reads its material from one folder.
+That folder is under ~/.local/state/gadfly/resolved, and a review writes it where it can.
+Codex's sandbox refuses the write, so a review there needs the folder written ahead of time.
+gadfly settings set flavor, gadfly update and gadfly sweep write it too.
+With --root, the default flavor's files are the ones of that plugin, as a review reads them.
+With the default flavor alone, nothing is written.`,
+		Args: cobra.NoArgs,
+		RunE: run(func(*cobra.Command, []string) error {
+			res, err := deps.flavorAheadFrom(aheadRoot)
+			if err != nil {
+				return flavorError(err)
+			}
+			if res.Dir == "" {
+				_, err = fmt.Fprintln(deps.Stdout, "flavor: default\nnothing to write: a review of the default flavor reads the plugin's own files")
+				return err
+			}
+			_, err = fmt.Fprintf(deps.Stdout, "flavor: %s\nresolved: %s\n", res.Chain, res.Dir)
+			return err
+		}),
+	}
+	resolveAhead.Flags().StringVar(&aheadRoot, "root", "", "Read the default flavor's files from this plugin folder, as a review does")
+	names(resolveAhead.Flags(), "root", "folder")
 	cmd.AddCommand(
 		&cobra.Command{
 			Use:   "check",
@@ -228,28 +267,7 @@ It changes nothing else in the file. It also writes the record of a new override
 				return err
 			}),
 		},
-		&cobra.Command{
-			Use:   "resolve",
-			Short: "Write the folder that a review reads, ahead of the review",
-			Long: `With a flavor on top of the default one, a review reads its material from one folder.
-That folder is under ~/.local/state/gadfly/resolved, and a review writes it where it can.
-Codex's sandbox refuses the write, so a review there needs the folder written ahead of time.
-gadfly settings set flavor, gadfly update and gadfly sweep write it too.
-With the default flavor alone, nothing is written.`,
-			Args: cobra.NoArgs,
-			RunE: run(func(*cobra.Command, []string) error {
-				res, err := deps.flavorAhead()
-				if err != nil {
-					return flavorError(err)
-				}
-				if res.Dir == "" {
-					_, err = fmt.Fprintln(deps.Stdout, "flavor: default\nnothing to write: a review of the default flavor reads the plugin's own files")
-					return err
-				}
-				_, err = fmt.Fprintf(deps.Stdout, "flavor: %s\nresolved: %s\n", res.Chain, res.Dir)
-				return err
-			}),
-		},
+		resolveAhead,
 	)
 	return cmd
 }
@@ -264,7 +282,7 @@ func (d Deps) flavorCheck(ctx context.Context) error {
 	fetch := func(ctx context.Context, version, path string) ([]byte, error) {
 		return gh.FileAtTag(ctx, update.Repo, "v"+strings.TrimPrefix(version, "v"), path)
 	}
-	report, err := flavor.Check(ctx, chosen, d.pluginVersion(), d.Home, shipped.Core, fetch)
+	report, err := flavor.Check(ctx, chosen, d.pluginVersion(), d.settingsEnv(), shipped.Core, fetch)
 	if err != nil {
 		return flavorError(err)
 	}
@@ -288,7 +306,12 @@ func (d Deps) flavorCheck(ctx context.Context) error {
 			if v.ReplacesVersion != "" {
 				was = "gadfly " + v.ReplacesVersion
 			}
-			lines = append(lines, "  "+below+" changed since "+was+", and is now the file of gadfly "+d.pluginVersion()+".",
+			now := ", and is now the file of gadfly " + d.pluginVersion()
+			if v.Below != flavor.DefaultName {
+				// A file of another flavor has no gadfly version.
+				now = ""
+			}
+			lines = append(lines, "  "+below+" changed since "+was+now+".",
 				"  the older file could not be read: "+v.FetchErr,
 				"  the override against the file as it is now (- the file, + the override):")
 			for _, line := range v.Against {

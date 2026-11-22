@@ -56,10 +56,16 @@ func (r *run) launch(planPath string, wave float64, o options) error {
 	for _, pr := range wanted {
 		name := promptName(pr)
 		if other, taken := byName[name]; taken {
-			// The table is the chosen flavor's to hold. With no flavor there is no place for one yet.
+			// The label goes into the table that is in effect: the one of the first flavor that has one. A
+			// new table in a flavor above it would take the place of that table whole, and drop its labels.
+			// With no flavor there is no place for a table yet.
 			where := "set a flavor with `gadfly settings set flavor <folder>`, and give one of them its own label in that folder's batch/abbrev.json"
 			if chain, err := r.flavorChain(); err == nil && len(chain) > 0 {
-				where = "give one of them its own label in " + filepath.Join(chain[0].Dir, "batch", "abbrev.json")
+				dirs := make([]string, len(chain))
+				for i, layer := range chain {
+					dirs[i] = layer.Dir
+				}
+				where = "give one of them its own label in " + labelTable(dirs)
 			}
 			return fail("%s and %s both want %s — their repos abbreviate alike, so %s, as { \"<repo-name>\": \"<label>\" }", pr.Ref, other, name, where)
 		}

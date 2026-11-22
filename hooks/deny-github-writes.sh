@@ -55,39 +55,47 @@ deny() {
 # a compound command is covered.
 start='(^|[[:space:];&|(])'
 
+# Flags can stand between the words of a command, as in `gh -R owner/name pr merge 7` and
+# `gh pr --repo=owner/name merge 7`. A flag is a word that starts with a dash. Some take their value as the
+# next word, which can be in quotes: -R and --repo of gh, and -C, -c and four more of git.
+value="(\"[^\"]*\"|'[^']*'|[^[:space:]]+)"
+flags="([[:space:]]+(-R|--repo)[[:space:]]+${value}|[[:space:]]+-[^[:space:]]*)*"
+gitflags="([[:space:]]+(-[Cc]|--git-dir|--work-tree|--namespace|--exec-path)[[:space:]]+${value}|[[:space:]]+-[^[:space:]]*)*"
+
 # The verbs of `gh pr` that write.
-if printf '%s' "$cmd" | grep -qE "${start}gh[[:space:]]+pr[[:space:]]+(review|comment|merge|edit|close|ready|reopen|create|checkout|update-branch|lock|unlock)([[:space:]]|\$)"; then
-  deny "A gadfly agent never writes to GitHub: gh pr review, comment, merge, edit, close, ready, reopen, create, checkout, update-branch, lock and unlock are denied. Report the finding. The skill files it, and the person publishes."
+if printf '%s' "$cmd" | grep -qE "${start}gh${flags}[[:space:]]+pr${flags}[[:space:]]+(review|comment|merge|edit|close|ready|reopen|create|checkout|update-branch|lock|unlock|revert)([[:space:]]|\$)"; then
+  deny "A gadfly agent never writes to GitHub: gh pr review, comment, merge, edit, close, ready, reopen, create, checkout, update-branch, lock, unlock and revert are denied. Report the finding. The skill files it, and the person publishes."
 fi
 
 # The verbs of the other gh groups that write.
-if printf '%s' "$cmd" | grep -qE "${start}gh[[:space:]]+(issue[[:space:]]+(comment|create|close|edit|delete|reopen|lock|unlock|pin|unpin|transfer|develop)|release[[:space:]]+(create|delete|edit|upload|delete-asset)|workflow[[:space:]]+(run|enable|disable)|run[[:space:]]+(rerun|cancel|delete)|repo[[:space:]]+(create|delete|edit|rename|archive|unarchive|fork|sync)|label[[:space:]]+(create|edit|delete|clone)|secret[[:space:]]+(set|delete)|variable[[:space:]]+(set|delete)|gist[[:space:]]+(create|edit|delete))([[:space:]]|\$)"; then
+if printf '%s' "$cmd" | grep -qE "${start}gh${flags}[[:space:]]+(issue${flags}[[:space:]]+(comment|create|close|edit|delete|reopen|lock|unlock|pin|unpin|transfer|develop)|release${flags}[[:space:]]+(create|delete|edit|upload|delete-asset)|workflow${flags}[[:space:]]+(run|enable|disable)|run${flags}[[:space:]]+(rerun|cancel|delete)|repo${flags}[[:space:]]+(create|delete|edit|rename|archive|unarchive|fork|sync)|label${flags}[[:space:]]+(create|edit|delete|clone)|secret${flags}[[:space:]]+(set|delete)|variable${flags}[[:space:]]+(set|delete)|gist${flags}[[:space:]]+(create|edit|delete))([[:space:]]|\$)"; then
   deny "A gadfly agent never writes to GitHub: the verbs of gh issue, release, workflow, run, repo, label, secret, variable and gist that write are denied."
 fi
 
-if printf '%s' "$cmd" | grep -qE "${start}gh[[:space:]]+api([[:space:]]|\$)"; then
-  # A method that writes, given outright.
-  if printf '%s' "$cmd" | grep -qiE '(^|[[:space:]])(-X|--method)[[:space:]=]+(POST|PUT|PATCH|DELETE)([[:space:]]|$)'; then
+if printf '%s' "$cmd" | grep -qE "${start}gh${flags}[[:space:]]+api([[:space:]]|\$)"; then
+  # A method that writes, given outright. Its value can follow the flag at once, as in -XDELETE, and can
+  # be in quotes.
+  if printf '%s' "$cmd" | grep -qiE "(^|[[:space:]])(-X|--method)[[:space:]=]*[\"']?(POST|PUT|PATCH|DELETE)[\"']?([[:space:]]|\$)"; then
     deny "A gadfly agent never writes to GitHub: gh api with the method POST, PUT, PATCH or DELETE is denied."
   fi
-  if printf '%s' "$cmd" | grep -qE 'gh[[:space:]]+api[[:space:]]+graphql'; then
+  if printf '%s' "$cmd" | grep -qE '(^|[[:space:]])graphql([[:space:]]|$)'; then
     # A mutation in the command, or one in a file that this script cannot read.
     if printf '%s' "$cmd" | grep -qE '(^|[^[:alnum:]_])mutation([^[:alnum:]_]|$)'; then
       deny "A gadfly agent never writes to GitHub: a GraphQL mutation is denied."
     fi
-    if printf '%s' "$cmd" | grep -qE '(^|[[:space:]])--input([[:space:]=]|$)'; then
-      deny "A gadfly agent never writes to GitHub: gh api graphql --input is denied, because a mutation in a file cannot be checked here. Pass the query in the command, with -f query=."
+    if printf '%s' "$cmd" | grep -qE "(^|[[:space:]])(--input([[:space:]=]|\$)|(-[fF]|--field|--raw-field)[[:space:]=]*[\"']?query=@)"; then
+      deny "A gadfly agent never writes to GitHub: a GraphQL query from a file is denied, because a mutation in a file cannot be checked here. Pass the query in the command, with -f query=."
     fi
   # A body field on a REST endpoint makes gh api send a POST, unless the method is given as GET, which sends
-  # the fields as query parameters.
-  elif printf '%s' "$cmd" | grep -qE '(^|[[:space:]])(-f|-F|--field|--raw-field|--input)([[:space:]=]|$)' &&
-    ! printf '%s' "$cmd" | grep -qiE '(^|[[:space:]])(-X|--method)[[:space:]=]+GET([[:space:]]|$)'; then
+  # the fields as query parameters. The field's value can follow -f and -F at once, as in -fbody=hi.
+  elif printf '%s' "$cmd" | grep -qE '(^|[[:space:]])(-[fF]|--field|--raw-field|--input)' &&
+    ! printf '%s' "$cmd" | grep -qiE "(^|[[:space:]])(-X|--method)[[:space:]=]*[\"']?GET[\"']?([[:space:]]|\$)"; then
     deny "A gadfly agent never writes to GitHub: gh api with -f, -F, --field, --raw-field or --input sends a POST. Use a plain GET, or pass -X GET to send the fields as query parameters."
   fi
 fi
 
 # git push, with any global options between git and push.
-if printf '%s' "$cmd" | grep -qE "${start}git[[:space:]]+((-[Cc][[:space:]]+[^[:space:]]+|--(git-dir|work-tree|namespace|exec-path)[[:space:]]+[^[:space:]]+|-[A-Za-z]+|--[a-z-]+(=[^[:space:]]+)?)[[:space:]]+)*push([[:space:]]|\$)"; then
+if printf '%s' "$cmd" | grep -qE "${start}git${gitflags}[[:space:]]+push([[:space:]]|\$)"; then
   deny "A gadfly agent never pushes: git push is denied. Nothing that an agent does in a review's tree is meant to leave the machine."
 fi
 

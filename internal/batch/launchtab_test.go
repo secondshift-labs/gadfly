@@ -299,23 +299,28 @@ func TestTheFlavorOfThisSessionIsHandedToTheAgent(t *testing.T) {
 	}
 	b.Env.Executable = "/opt/gad fly/bin/gadfly"
 	resolved := filepath.Join(b.Env.Settings.Home, ".local", "state", "gadfly", "resolved")
-	// With a flavor in effect, the agent gets three things: the flavor's folder, the folder of this gadfly
-	// first on its PATH, and leave to read the folder that holds every resolved folder. --add-dir takes a
-	// list, so it stands after the prompt.
+	alone := filepath.Join(b.Vars["XDG_STATE_HOME"], "gadfly", "launch-bin")
+	// With a flavor in effect, the agent gets three things: the flavor's folder, this gadfly first on its
+	// PATH, and leave to read the folder that holds every resolved folder. --add-dir takes a list, so it
+	// stands after the prompt. The folder on PATH holds gadfly alone: the binary's own folder can hold a
+	// claude, which would take the place of the terminal's.
 	chosen := flavorAt(t, filepath.Join(root, "the team's"), "team")
 	b.Vars["GADFLY_FLAVOR"] = chosen
 	b.Vars["LOUPE_HOME"] = "/tmp/loupe"
 	res, err := b.verbs().launchTab(req)
-	want := `running: env LOUPE_HOME='/tmp/loupe' GADFLY_FLAVOR='` + filepath.Join(root, "the team") + `'"'"'s' PATH='/opt/gad fly/bin':"$PATH" claude "$(cat '` + prompt + `')" --add-dir '` + resolved + `'`
+	want := `running: env LOUPE_HOME='/tmp/loupe' GADFLY_FLAVOR='` + filepath.Join(root, "the team") + `'"'"'s' PATH='` + alone + `':"$PATH" claude "$(cat '` + prompt + `')" --add-dir '` + resolved + `'`
 	if err != nil || !strings.HasSuffix(res.DryRun, want) {
 		t.Errorf("with a flavor: %v\n%s\nwant the end\n%s", err, res.DryRun, want)
 	}
-	// An untrusted pull request's agent gets them too, beside what turns git's hooks off.
+	// An untrusted pull request's agent gets the flavor and the PATH, beside what turns git's hooks off. It
+	// gets no added folder: a session can edit a folder that it was given that way, and the resolved
+	// folders are what every later review of the flavor reads.
 	untrusted := req
 	untrusted.Untrusted = true
 	delete(b.Vars, "LOUPE_HOME")
 	res, err = b.verbs().launchTab(untrusted)
-	if err != nil || !strings.Contains(res.DryRun, " GADFLY_FLAVOR='") || !strings.Contains(res.DryRun, `claude --setting-sources user "$(cat '`+prompt+`')" --add-dir '`+resolved+`'`) {
+	if err != nil || !strings.Contains(res.DryRun, " GADFLY_FLAVOR='") || !strings.Contains(res.DryRun, " PATH='"+alone+"':") ||
+		!strings.HasSuffix(res.DryRun, `claude --setting-sources user "$(cat '`+prompt+`')"`) || strings.Contains(res.DryRun, "--add-dir") {
 		t.Errorf("untrusted, with a flavor: %v\n%s", err, res.DryRun)
 	}
 	// The older variable chooses a flavor too, and the agent is handed the newer one.
@@ -348,6 +353,45 @@ func TestTheFlavorOfThisSessionIsHandedToTheAgent(t *testing.T) {
 	b.Vars["GADFLY_FLAVOR"] = broken
 	if _, err = b.verbs().launchTab(req); err == nil || !strings.Contains(err.Error(), broken) || !strings.Contains(err.Error(), "gadfly-flavor.md") {
 		t.Errorf("with a flavor that has no top file: err = %v", err)
+	}
+}
+
+func TestTheFolderOnTheAgentsPathHoldsALinkToThisGadflyAndNothingElse(t *testing.T) {
+	b := newBox(t)
+	dir := filepath.Join(b.Vars["XDG_STATE_HOME"], "gadfly", "launch-bin")
+	link := filepath.Join(dir, "gadfly")
+	// A dry run names the folder and makes nothing.
+	b.Env.Executable = "/opt/gadfly/bin/gadfly"
+	if got := b.verbs().gadflyAlone(true); got != dir || exists(dir) {
+		t.Errorf("a dry run: %q, and the folder is there: %v", got, exists(dir))
+	}
+	// A launch makes the folder with one link, to the binary that runs.
+	if got := b.verbs().gadflyAlone(false); got != dir {
+		t.Fatalf("the folder = %q, want %q", got, dir)
+	}
+	entries, err := os.ReadDir(dir)
+	target, linkErr := os.Readlink(link)
+	if err != nil || len(entries) != 1 || linkErr != nil || target != "/opt/gadfly/bin/gadfly" {
+		t.Errorf("the folder holds %v (%v), and the link names %q (%v)", entries, err, target, linkErr)
+	}
+	// A second launch leaves it as it is, and a gadfly at another path takes the link over.
+	if got := b.verbs().gadflyAlone(false); got != dir {
+		t.Errorf("the second launch: %q", got)
+	}
+	b.Env.Executable = "/opt/gadfly/4.1.0/gadfly"
+	if got := b.verbs().gadflyAlone(false); got != dir {
+		t.Errorf("after the binary moved: %q", got)
+	}
+	if target, _ := os.Readlink(link); target != "/opt/gadfly/4.1.0/gadfly" {
+		t.Errorf("the link names %q", target)
+	}
+	if entries, _ := os.ReadDir(dir); len(entries) != 1 {
+		t.Errorf("the folder holds %v, want the one link", entries)
+	}
+	// With no full path of the binary there is nothing to link to, and the agent keeps its own PATH.
+	b.Env.Executable = "gadfly"
+	if got := b.verbs().gadflyAlone(false); got != "" {
+		t.Errorf("with no full path: %q", got)
 	}
 }
 

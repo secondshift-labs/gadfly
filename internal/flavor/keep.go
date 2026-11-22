@@ -38,6 +38,8 @@ func Keep(file, pluginVersion, home string, core fs.FS) (Record, error) {
 	if err != nil {
 		return Record{}, err
 	}
+	// The build refuses an override whose frontmatter the reader cannot read, such as one with Windows line
+	// endings. It would pass for a file with no frontmatter here, and get a second block in front of its own.
 	tree, err := build(core, chain, true)
 	if err != nil {
 		return Record{}, err

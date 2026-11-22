@@ -416,13 +416,19 @@ func probeSweepLock(_ context.Context, env Env) (Result, error) {
 // behind is a note and no gap, because a review still runs with it, and only the flavor's maintainer can
 // clear it.
 func probeFlavor(ctx context.Context, env Env) (Result, error) {
-	const fix = "mend that file, or turn the flavor off with `gadfly settings unset flavor`"
+	// A variable wins over the settings file, so where one chose the flavor, the file's key turns nothing off.
+	fix := "mend that file, or turn the flavor off with `gadfly settings unset flavor`"
+	if s, err := settings.Load(env.Settings.Lenient(nil)); err == nil {
+		if variable, set := s.Variable("flavor"); set {
+			fix = "mend that file, or change the variable " + variable + ", which chose the flavor: set and empty, it turns the flavor off"
+		}
+	}
 	chosen, err := flavor.Chosen(env.Settings)
 	if err != nil {
 		return Result{Outcome: Gap, Error: err.Error(), Fix: fix}, nil
 	}
 	// No older file is fetched here: `gadfly flavor check` shows how a file changed.
-	report, err := flavor.Check(ctx, chosen, env.PluginVersion, env.Settings.Home, shipped.Core, nil)
+	report, err := flavor.Check(ctx, chosen, env.PluginVersion, env.Settings, shipped.Core, nil)
 	var bad *flavor.Fault
 	switch {
 	case errors.As(err, &bad):
