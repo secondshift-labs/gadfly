@@ -11,6 +11,22 @@ type Use struct {
 var Uses = []Use{
 	{Command: "status", Flags: []string{"json"}},
 	{Command: "agent-context", Flags: []string{"json"}},
+	// The batch commands: the repositories that Orca tracks, the worktrees that hold a review, and the terminals
+	// in them.
+	{Command: "repo list", Flags: []string{"json"}},
+	{Command: "repo show", Flags: []string{"repo", "json"}},
+	{Command: "worktree ps", Flags: []string{"limit", "json"}},
+	{Command: "worktree list", Flags: []string{"repo", "json"}},
+	{Command: "worktree current", Flags: []string{"json"}},
+	{Command: "worktree create", Flags: []string{"repo", "name", "base-branch", "parent-worktree", "setup", "json"}},
+	{Command: "worktree set", Flags: []string{"worktree", "display-name", "workspace-status", "comment", "parent-worktree", "json"}},
+	{Command: "worktree rm", Flags: []string{"worktree", "force", "json"}},
+	{Command: "terminal list", Flags: []string{"worktree", "json"}},
+	{Command: "terminal create", Flags: []string{"worktree", "title", "command", "json"}},
+	{Command: "terminal show", Flags: []string{"terminal", "json"}},
+	{Command: "terminal read", Flags: []string{"terminal", "screen", "json"}},
+	{Command: "terminal send", Flags: []string{"terminal", "text", "enter", "json"}},
+	{Command: "terminal close", Flags: []string{"terminal", "tab", "json"}},
 }
 
 // Compare returns each entry of Uses that the schema no longer has: a command by its name, and a flag as the

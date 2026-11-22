@@ -16,8 +16,21 @@ func TestCompareFindsNothingInASchemaThatHasEveryUse(t *testing.T) {
 }
 
 func TestCompareNamesACommandAndAFlagThatAreGone(t *testing.T) {
-	s := Schema{Commands: []Command{{Command: "status", Flags: []string{"help"}}}}
-	want := []string{"orca status --json", "orca agent-context"}
+	// A schema that has every use, but for one flag of one command, one command, and one flag of another.
+	var s Schema
+	for _, u := range Uses {
+		flags := append([]string{"help"}, u.Flags...)
+		switch u.Command {
+		case "status":
+			flags = []string{"help"}
+		case "agent-context":
+			continue
+		case "worktree rm":
+			flags = []string{"help", "worktree", "json"}
+		}
+		s.Commands = append(s.Commands, Command{Command: u.Command, Flags: flags})
+	}
+	want := []string{"orca status --json", "orca agent-context", "orca worktree rm --force"}
 	if gone := Compare(s); !reflect.DeepEqual(gone, want) {
 		t.Errorf("gone = %q, want %q", gone, want)
 	}

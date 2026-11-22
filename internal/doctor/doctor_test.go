@@ -3,6 +3,7 @@ package doctor
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -10,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/secondshift-labs/gadfly/internal/orca"
 	"github.com/secondshift-labs/gadfly/internal/proc"
 	"github.com/secondshift-labs/gadfly/internal/settings"
 	"github.com/secondshift-labs/gadfly/internal/testutil/standin"
@@ -18,9 +20,26 @@ import (
 const (
 	loggedIn     = `{"hosts":{"github.com":[{"state":"success","active":true,"host":"github.com","login":"octo","scopes":"gist, read:org, repo"}]}}`
 	orcaReady    = `{"ok":true,"result":{"app":{"running":true},"runtime":{"state":"ready","reachable":true}}}`
-	orcaSchema   = `{"schemaVersion":1,"commands":[{"command":"status","flags":["help","json"]},{"command":"agent-context","flags":["help","json"]}]}`
 	loupeCurrent = `{"loupe":1,"loupeVersion":"0.26.0"}`
 )
+
+// orcaSchema is the schema of an Orca that has every command and flag that gadfly uses. It is made from the
+// table, so that a new use needs no change here.
+var orcaSchema = func() string {
+	var schema struct {
+		SchemaVersion int            `json:"schemaVersion"`
+		Commands      []orca.Command `json:"commands"`
+	}
+	schema.SchemaVersion = 1
+	for _, u := range orca.Uses {
+		schema.Commands = append(schema.Commands, orca.Command{Command: u.Command, Flags: append([]string{"help"}, u.Flags...)})
+	}
+	text, err := json.Marshal(schema)
+	if err != nil {
+		panic(err)
+	}
+	return string(text)
+}()
 
 // machine gives a test a PATH that holds a working stand-in for every program that the rows probe, except git
 // and the ones that the test leaves out.
@@ -289,7 +308,9 @@ func TestTheOrcaRows(t *testing.T) {
 	}
 	for _, want := range []string{
 		"error: Orca's runtime is stopped\nfix: orca open\n",
-		"error: this Orca no longer has orca status --json, orca agent-context\nfix: update gadfly\n",
+		// Every use that this Orca lacks is named, in the table's order.
+		"error: this Orca no longer has orca status --json, orca agent-context, orca repo list, ",
+		", orca terminal close\nfix: update gadfly\n",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("output lacks %q:\n%s", want, out)
