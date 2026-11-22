@@ -786,8 +786,13 @@ func TestAFaultThatIsLeftOutChangesNothingElseInTheState(t *testing.T) {
 		t.Fatalf("status %d", status)
 	}
 	after := readFile(t, sweepStatePath(b))
-	want := strings.Replace(before, `"lines": []`, "\"lines\": [\n      \"review-batch: the queue failed: gh: the login has expired\"\n    ]", 1)
-	want = strings.Replace(want, `"day": null`, `"day": "`+sweepDay(b.Now)+`"`, 1)
+	// The sweep that worked said one lasting line: Orca tracks no clone of the pull request's repository.
+	// The fault's line joins it, and nothing else changes.
+	said := "\"lines\": [\n      \"- widget#7 — no local clone\""
+	if !strings.Contains(before, said+"\n    ]") {
+		t.Fatalf("the state of the sweep that worked holds no line of the skipped review:\n%s", before)
+	}
+	want := strings.Replace(before, said, said+",\n      \"review-batch: the queue failed: gh: the login has expired\"", 1)
 	if after != want {
 		t.Errorf("the state after the fault is\n%s\nwant\n%s", after, want)
 	}

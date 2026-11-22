@@ -59,7 +59,7 @@ The sweep also does its own housekeeping and reports it in six sections, each pr
 
 `--dry-run` prints what it would nudge and remove, and sends, removes and saves nothing. It still writes plan files, which spend nothing.
 
-`--quiet-repeats` leaves out each lasting line that a sweep already printed on the same day: the fault that stops the sweep, a warning, a `FAILED` or a `kept` line of the housekeeping, an agent that is held for a session limit, a review that the sweep gave up, and an unread review that holds the sweep back. A new line is printed at once, and so is a `kept` line whose reason changed. Pass it through when the ask carries it, as an hourly automation's does, and leave it out otherwise.
+`--quiet-repeats` leaves out each lasting line that a sweep already printed on the same day: the fault that stops the sweep, a warning, a `FAILED` or a `kept` line of the housekeeping, a `Skipped` line for a repository with no clone that Orca tracks, an agent that is held for a session limit, a review that the sweep gave up, and an unread review that holds the sweep back. A new line is printed at once, and so is a `kept` line whose reason changed. Pass it through when the ask carries it, as an hourly automation's does, and leave it out otherwise.
 
 What the main report contains decides the rest:
 

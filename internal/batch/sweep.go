@@ -242,7 +242,7 @@ func renderSweep(result sweepClasses, report sweepReport) (string, error) {
 		out = append(out, "## Skipped "+count(skipped), "")
 		for _, list := range [][]planEntry{result.Skipped, report.LateSkips} {
 			for _, e := range list {
-				out = append(out, "- "+shortRepo(e.Ref)+" — "+e.SkipReason)
+				out = append(out, skipLine(e))
 			}
 		}
 		out = append(out, "")

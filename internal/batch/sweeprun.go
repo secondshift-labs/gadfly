@@ -192,7 +192,7 @@ func (r *run) sweepLocked(o options, state *sweepState) error {
 			return err
 		}
 		if dupes := clonesOf(tracked, review.Repo); len(dupes) > 1 {
-			hostSkips = append(hostSkips, planEntry{Ref: refOf(review),
+			hostSkips = append(hostSkips, planEntry{Ref: refOf(review), machine: true,
 				SkipReason: "Orca tracks " + strconv.Itoa(len(dupes)) + " clones of it (" + strings.Join(dupes, ", ") + ")"})
 			continue
 		}
@@ -201,12 +201,12 @@ func (r *run) sweepLocked(o options, state *sweepState) error {
 			return err
 		}
 		if root == "" {
-			hostSkips = append(hostSkips, planEntry{Ref: refOf(review), SkipReason: "no local clone"})
+			hostSkips = append(hostSkips, planEntry{Ref: refOf(review), machine: true, SkipReason: "no local clone"})
 			continue
 		}
 		repoID, tracks := orcaIDByPath[realpathOr(root)]
 		if !tracks {
-			hostSkips = append(hostSkips, planEntry{Ref: refOf(review), SkipReason: "Orca does not track " + root})
+			hostSkips = append(hostSkips, planEntry{Ref: refOf(review), machine: true, SkipReason: "Orca does not track " + root})
 			continue
 		}
 		host := sweepHost{repo: review.Repo, root: root, repoID: repoID}
@@ -390,8 +390,30 @@ func (s *sweepState) report(result sweepClasses, report sweepReport) (text strin
 			return strings.Join(sections, "\n\n") + "\n", nil, nil
 		}
 	}
+	if s.quiet {
+		// A review that this machine cannot host is skipped until somebody clones its repository or adds
+		// the clone to Orca. That lasts, so its line is printed once on a day, as a kept worktree's is.
+		// Every other skip is the plan's answer for this hour, and stays.
+		skipped := []planEntry{}
+		for _, entry := range result.Skipped {
+			line := skipLine(entry)
+			if entry.machine && s.repeated(line) {
+				continue
+			}
+			if entry.machine {
+				said = append(said, line)
+			}
+			skipped = append(skipped, entry)
+		}
+		result.Skipped = skipped
+	}
 	text, err = renderSweep(result, report)
 	return text, said, failure(err)
+}
+
+// skipLine is the line of the report's section Skipped for one pull request.
+func skipLine(entry planEntry) string {
+	return "- " + shortRepo(entry.Ref) + " — " + entry.SkipReason
 }
 
 // sweepItem returns a section's text below its heading, which is the text of its one item where the section

@@ -18,7 +18,7 @@ gadfly can run its review sweep by itself: an Orca bot starts it every hour, and
    - the automation `gadfly daily update`, at 8:30 on weekdays, before the first sweep.
 4. Read both automations in Orca, and turn each one on. `setup` creates them turned off.
 
-`gadfly bot setup` can run again at any time. What it finds, it leaves as it is. An automation that you renamed in Orca is still found, by the id that `setup` recorded, so no second one appears beside it. `gadfly bot status` shows the bot, both automations, and how often a precheck skipped a run.
+`gadfly bot setup` can run again at any time. What it finds, it leaves as it is. An automation that you renamed in Orca is still found, by the id that `setup` recorded, so no second one appears beside it. To take an automation back from gadfly, rename it in Orca and give it a prompt of your own: gadfly keeps an automation under another name only while its prompt is still gadfly's sentence. `gadfly bot status` shows the bot, both automations, and how often a precheck skipped a run.
 
 Each name and schedule is a setting: `bot.name`, `bot.project`, `bot.projectFolder`, `bot.sweepName`, `bot.dailyName`, `bot.sweepSchedule` and `bot.dailySchedule`. Set one before you run `setup`. A schedule is five cron fields. After `setup`, the schedule is yours to change in Orca, and gadfly never changes it back.
 
@@ -26,7 +26,7 @@ Each name and schedule is a setting: `bot.name`, `bot.project`, `bot.projectFold
 
 Each automation has a prompt of one sentence: run `gadfly bot print sweep`, or `gadfly bot print daily`, and follow what it prints. So the steps are text inside the binary, and a new release of gadfly brings new steps with no edit in Orca.
 
-**The sweep.** The bot starts one Orca worker in the `code-reviews` project. The worker runs the sweep of the `gadfly-review-batch` skill with `--quiet-repeats`, and launches the reviews that the sweep plans. The bot then tells you, in its chat, which pull requests got a review, which the launch tried and could not start and why, and what else waits for you: an unread review, a review whose agent is gone, an agent that is held for a session limit, a worktree or a tab that the housekeeping kept, a fault. It leaves out the pull requests that the sweep skipped. It reviews nothing itself and posts nothing on GitHub.
+**The sweep.** The bot starts one Orca worker in the `code-reviews` project. The worker runs the sweep of the `gadfly-review-batch` skill with `--quiet-repeats`, and launches the reviews that the sweep plans. The bot then tells you, in its chat, which pull requests got a review, which the launch tried and could not start and why, and what else waits for you: an unread review, a review whose agent is gone, an agent that is held for a session limit, a worktree or a tab that the housekeeping kept for a reason that only you can clear, a pull request whose repository has no clone that Orca tracks on this machine, a fault. It leaves out every other pull request that the sweep skipped, and what the housekeeping keeps for a while by itself. It reviews nothing itself and posts nothing on GitHub.
 
 **The daily update.** The bot runs `gadfly update` and reports its last line. When the update failed it reports the status and the `error:` and `fix:` lines, and when the update rewrote an automation it reports those lines too.
 
@@ -39,7 +39,7 @@ Each exits 0 on any fault, so a fault never skips a run: the run goes ahead and 
 
 ## How gadfly keeps the bot current
 
-Orca stores two strings for each automation: its prompt and its precheck. Both hold the binary's full path, because an automation does not run with your shell's `PATH`. Orca also stores the time that it gives the precheck, which is the setting `bot.precheckSeconds`.
+Orca stores two strings for each automation: its prompt and its precheck. Both hold the binary's full path, because an automation does not run with your shell's `PATH`. Orca also stores the time that it gives the precheck, which is the setting `bot.precheckSeconds`. Orca takes from 1 to 600 seconds there, and so does the setting.
 
 `gadfly bot update` compares the two strings and that time with what the installed gadfly writes, rewrites what differs, and prints the old value. A prompt of several lines is one that you wrote, and Orca holds the only copy. So before it replaces one, `update` writes it whole into a file under `bot-replaced` in gadfly's state folder, and prints the file's path. `gadfly update` runs `gadfly bot update` as its last step, and `gadfly update --check` lets the daily run go ahead when something differs. So a release that words a prompt differently reaches the bot within a day, and so does a `bot.precheckSeconds` that you raised.
 

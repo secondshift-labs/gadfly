@@ -255,7 +255,9 @@ func (e Env) find(ctx context.Context, client orca.Client, c config, st State) (
 			continue
 		}
 		for _, a := range own {
-			if a.ID == st.Automations[kind] && !taken[a.ID] {
+			// An automation under another name is gadfly's only while its prompt is still gadfly's
+			// sentence. With a prompt of its owner's own it was taken back, and gadfly leaves it alone.
+			if a.ID == st.Automations[kind] && !taken[a.ID] && ours(kind, a.Prompt) {
 				out.autos[kind], taken[a.ID] = a, true
 			}
 		}
@@ -266,6 +268,17 @@ func (e Env) find(ctx context.Context, client orca.Client, c config, st State) (
 		}
 	}
 	return out, nil
+}
+
+// ours reports whether a prompt is the one sentence that a gadfly writes for a kind of automation, with the
+// path of whichever binary wrote it.
+func ours(kind, prompt string) bool {
+	rest, found := strings.CutPrefix(strings.TrimSpace(prompt), "Run `")
+	if !found {
+		return false
+	}
+	path, found := strings.CutSuffix(rest, " bot print "+kind+"` and follow what it prints.")
+	return found && path != "" && !strings.Contains(path, "\n")
 }
 
 // drift says which values of an automation differ from the ones that this binary writes: its prompt, the
@@ -603,14 +616,19 @@ func Update(ctx context.Context, env Env) (Outcome, error) {
 		if !d.any() {
 			continue
 		}
-		was := ""
+		was, kept := "", ""
 		if d.prompt {
-			if was, err = env.oldPrompt(kind, a.Prompt); err != nil {
+			if was, kept, err = env.oldPrompt(kind, a.Prompt); err != nil {
 				return out, err
 			}
 		}
 		prompt, precheck := c.wanted(kind)
 		if err := client.EditAutomation(ctx, orcaLimit, a.ID, prompt, precheck, c.precheckSeconds); err != nil {
+			// Orca still holds the prompt, so the copy says nothing that Orca does not, and a copy for
+			// each run that fails would pile up with no line that names it.
+			if kept != "" {
+				_ = os.Remove(kept)
+			}
 			return out, err
 		}
 		out.Edited++
@@ -638,29 +656,31 @@ const replacedDir = "bot-replaced"
 // oldPrompt returns the words that name an automation's old prompt in Update's report. A prompt of one line
 // is written out. One of several lines is its owner's own text: it is written whole into a new file of the
 // state folder, and the words give its first line, how many lines follow, and the file. The file is written
-// before Orca is asked to replace the prompt, so that a file that cannot be written loses nothing.
-func (e Env) oldPrompt(kind, prompt string) (string, error) {
+// before Orca is asked to replace the prompt, so that a file that cannot be written loses nothing. kept is
+// that file, or no text where none was written.
+func (e Env) oldPrompt(kind, prompt string) (words, kept string, err error) {
 	text := strings.TrimSpace(prompt)
 	first, rest, more := strings.Cut(text, "\n")
 	if !more {
-		return shown(first), nil
+		return shown(first), "", nil
 	}
 	dir := filepath.Join(settings.StateDir(e.Settings), replacedDir)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return "", fmt.Errorf("keep the old prompt of the %s automation: %w", kind, err)
+		return "", "", fmt.Errorf("keep the old prompt of the %s automation: %w", kind, err)
 	}
 	file, err := os.CreateTemp(dir, kind+"-prompt-*.md")
 	if err != nil {
-		return "", fmt.Errorf("keep the old prompt of the %s automation: %w", kind, err)
+		return "", "", fmt.Errorf("keep the old prompt of the %s automation: %w", kind, err)
 	}
 	_, err = file.WriteString(text + "\n")
 	if cerr := file.Close(); err == nil {
 		err = cerr
 	}
 	if err != nil {
-		return "", fmt.Errorf("keep the old prompt of the %s automation in %s: %w", kind, file.Name(), err)
+		_ = os.Remove(file.Name())
+		return "", "", fmt.Errorf("keep the old prompt of the %s automation in %s: %w", kind, file.Name(), err)
 	}
-	return first + " (and " + strconv.Itoa(strings.Count(rest, "\n")+1) + " more lines; the whole prompt is in " + file.Name() + ")", nil
+	return first + " (and " + strconv.Itoa(strings.Count(rest, "\n")+1) + " more lines; the whole prompt is in " + file.Name() + ")", file.Name(), nil
 }
 
 // shown writes a text, or the word none for no text.

@@ -200,7 +200,7 @@ For the plugin, `update` acts on each harness on `PATH`, or on the ones that `up
 | Flag | Effect |
 |---|---|
 | `--plugins` | Install the plugin at the binary's own version in each harness, and download no binary. |
-| `--check` | The precheck of the daily automation. Exit 0 when a release is there to install, when an automation of the bot has a prompt or a precheck that this gadfly words differently, and also on any error, so that a fault never skips a run. Exit 1 when there is nothing to do. It gives up after `update.checkSeconds`, 45 seconds by default. |
+| `--check` | The precheck of the daily automation. Exit 0 when a release is there to install, when an automation of the bot has a prompt, a precheck or a precheck time limit that differs from what this gadfly writes, and also on any error, so that a fault never skips a run. Exit 1 when there is nothing to do. It gives up after `update.checkSeconds`, 45 seconds by default. |
 
 `update` refuses three things, and prints the command to run instead: a build from a clone, a binary that mise or Homebrew installed, and a folder that it cannot write.
 
@@ -353,7 +353,7 @@ One sweep runs at a time. A second one stops while the first holds the lock, `sw
 | Flag | What it changes |
 |---|---|
 | `--dry-run` | The sweep says what it would send, close and remove, and does none of it. It still takes the lock and writes plan files. |
-| `--quiet-repeats` | The sweep leaves out each lasting line that a sweep already printed on the same day: the fault that stops the sweep, a warning, a step of the tidying that failed, a tab or a worktree that the tidying kept, an agent that is held for a session limit, a review that the sweep gave up, and an unread review that holds the sweep back. A new line is printed at once, and so is a kept thing whose reason changed. A sweep that stops on a fault which was already printed that day prints nothing, and still exits 1. It is for a sweep that runs every hour. |
+| `--quiet-repeats` | The sweep leaves out each lasting line that a sweep already printed on the same day: the fault that stops the sweep, a warning, a step of the tidying that failed, a tab or a worktree that the tidying kept, a pull request that is skipped because this machine has no clone that Orca tracks, an agent that is held for a session limit, a review that the sweep gave up, and an unread review that holds the sweep back. A new line is printed at once, and so is a kept thing whose reason changed. A sweep that stops on a fault which was already printed that day prints nothing, and still exits 1. It is for a sweep that runs every hour. |
 | `--check` | Answers whether a sweep has work, and starts nothing. See below. |
 
 ### The check
@@ -401,7 +401,7 @@ gadfly bot print <sweep|daily|setup>
 
 `bot` manages the Orca bot that runs the review sweep every hour, and `gadfly update` once a day. `docs/bot.md` in gadfly's repository is the guide for a person who sets one up.
 
-Orca keeps two strings for each of the bot's two automations: its prompt and its precheck. The prompt is one fixed sentence, "Run `<path>/gadfly bot print sweep` and follow what it prints." So the steps that the bot follows are text inside the binary, and change with an update of gadfly. Both strings hold the binary's full path. Orca also keeps the time that it gives the precheck, which is the setting `bot.precheckSeconds`.
+Orca keeps two strings for each of the bot's two automations: its prompt and its precheck. The prompt is one fixed sentence, "Run `<path>/gadfly bot print sweep` and follow what it prints." So the steps that the bot follows are text inside the binary, and change with an update of gadfly. Both strings hold the binary's full path. Orca also keeps the time that it gives the precheck, which is the setting `bot.precheckSeconds`, from 1 to 600 seconds.
 
 | Command | What it does |
 |---|---|
@@ -414,7 +414,7 @@ Three things gadfly does not do. It does not make the bot: Orca makes one only f
 
 `setup` refuses two bots with the name, two projects with the name, a project folder that holds files and is no git repository of its own, and a folder that Orca already tracks under another name than `bot.project`. `update` and `gadfly update --check` change nothing and report no failure on a machine with no Orca, an Orca from before bots, no bot of that name or no automation. `gadfly bot update` then prints `nothing was updated:` and which of them it is, and exits `0`. It prints `the bot's automations are current` only when it compared one.
 
-`bot.json` in gadfly's state folder records the bot's name, the id of each automation, and the folder where each of `orca`, `gh`, `git` and `loupe` was found. An automation is found by its name. Where no automation of the bot has the name, the one with the id on record is it, so an automation that you renamed in Orca stays gadfly's, and `setup` makes no second one beside it. With that file lost, `setup` finds both automations again by their names.
+`bot.json` in gadfly's state folder records the bot's name, the id of each automation, and the folder where each of `orca`, `gh`, `git` and `loupe` was found. An automation is found by its name. Where no automation of the bot has the name, the one with the id on record is it, for as long as its prompt is still gadfly's sentence. So an automation that you renamed in Orca stays gadfly's, and `setup` makes no second one beside it. To take an automation back, rename it in Orca and give it a prompt of your own: gadfly then leaves it alone. With that file lost, `setup` finds both automations again by their names.
 
 `setup` and `update` write this binary's full path into Orca. From a build that is no release they say so: `gadfly update` does not replace such a build, so the automations run it until a released gadfly's `gadfly bot update` rewrites them. Run `gadfly bot update` after the binary moves to another folder too.
 
