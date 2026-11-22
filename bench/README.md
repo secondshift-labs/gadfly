@@ -207,6 +207,16 @@ git add bench/results.jsonl bench/RESULTS.md
 
 `results.py record` refuses a label that is already recorded, a case that `bench/cases.txt` does not list, and a null without its reason. It never rewrites a past row. `bench/RESULTS.md` is generated, and `mise run check` fails when it is out of date. Recording a run is separate from recording a pass: only `bench/passes.txt` gates a release.
 
+## End-to-end test
+
+`tests/bench_e2e_docker_test.py` runs `bench/run.sh --judge` on two cases, with both arms, in containers of an image built on `bench/image` that replaces `claude` with a stub. The stub returns fixed findings and costs, and it answers the judge's prompts. The test then checks the verdict, the F1 figures and the cost in `results-row.json`. It spends no quota and makes no network call. It builds a scratch copy of the gadfly checkout, the bench copy, the CRB clone and the case checkouts, and it writes nothing outside that copy.
+
+```bash
+GADFLY_DOCKER_TESTS=1 python3 -m unittest tests.bench_e2e_docker_test -v
+```
+
+It reads the prepared copy that `bench/source.json` pins, or the copy that `GADFLY_BENCH_TEST_SOURCE` names, and it is skipped when that copy has no CRB clone or case checkouts. To try another harness commit before the pin moves, set `GADFLY_BENCH_TEST_HARNESS` to a checkout of the bench data repository. The test uses that checkout's HEAD. `mise run check` skips the test.
+
 ## Failure causes
 
 **run.sh exits non-zero after the dry run.** See the named cause in the output.
