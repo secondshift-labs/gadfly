@@ -138,6 +138,8 @@ var Checks = []Check{
 		Probe: probeSettings},
 	{ID: "orgs", Summary: "the queue has organizations to search", Needs: []string{Batch, Queue, Bot}, After: "settings",
 		Probe: probeOrgs},
+	{ID: "clone-roots", Summary: "each folder of local clones is there", Needs: []string{Batch}, After: "settings",
+		Probe: probeCloneRoots},
 	{ID: "sweep-lock", Summary: "the folder of the sweep's lock can be written", Needs: []string{Batch},
 		Probe: probeSweepLock},
 }
@@ -317,6 +319,36 @@ func probeOrgs(_ context.Context, env Env) (Result, error) {
 	// The queue skill and the sweep both read the queue from gadfly queue, which takes the list from the
 	// variable or from the settings file. So a list from either is a list for every reader.
 	return Result{Outcome: OK, Detail: strings.Join(orgs, ", ")}, nil
+}
+
+// probeCloneRoots looks at each folder that the setting cloneRoots names. A batch looks there for the clone of a
+// pull request's repository, after Orca's own list. No folder at all is no gap: a batch then looks under the
+// folder that it is started in. A folder that is named and is not there is one: the setting has a typing
+// mistake, or the disk is not mounted, and a batch would say only that it found no clone.
+func probeCloneRoots(_ context.Context, env Env) (Result, error) {
+	s, err := settings.Load(env.Settings)
+	if err != nil {
+		return Result{}, &Fault{Msg: err.Error()}
+	}
+	roots, _, err := s.List("cloneRoots")
+	if err != nil {
+		return Result{}, &Fault{Msg: err.Error()}
+	}
+	if len(roots) == 0 {
+		return Result{Outcome: Note, Detail: "none set, so a batch looks among Orca's repositories and under the folder that it starts in"}, nil
+	}
+	for _, root := range roots {
+		dir := settings.ExpandHome(root, env.Settings.Home)
+		// A relative entry is taken from the folder that a batch starts in, which is not known here.
+		if !filepath.IsAbs(dir) {
+			continue
+		}
+		if info, err := os.Stat(dir); err != nil || !info.IsDir() {
+			return Result{Outcome: Gap, Error: "the clone folder " + dir + ", which the setting cloneRoots names, is not there",
+				Fix: "gadfly settings set cloneRoots <folder>..."}, nil
+		}
+	}
+	return Result{Outcome: OK, Detail: strings.Join(roots, ", ")}, nil
 }
 
 // probeSweepLock looks at the folder that holds the sweep's lock, which a sweep and an update each take. A
