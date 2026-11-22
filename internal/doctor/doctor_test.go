@@ -309,7 +309,7 @@ func TestTheOrcaRows(t *testing.T) {
 		"error: Orca's runtime is stopped\nfix: orca open\n",
 		// Every use that this Orca lacks is named, in the table's order.
 		"error: this Orca no longer has orca status --json, orca agent-context, orca repo list, ",
-		", orca terminal close\nfix: update gadfly\n",
+		", orca orchestration worker-start\nfix: update gadfly\n",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("output lacks %q:\n%s", want, out)

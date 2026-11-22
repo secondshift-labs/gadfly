@@ -24,11 +24,11 @@ pi install npm:pi-subagents
 pi install git:github.com/secondshift-labs/gadfly@vX.Y.Z
 ```
 
-Every skill needs the `gadfly` binary. The `gadfly` binary checks a machine with `gadfly doctor`, keeps the settings, updates itself and the plugin with `gadfly update`, prints the queue of pull requests with `gadfly queue`, and prints each skill's guide with `gadfly skills get`, which is where a skill's file sends the agent. It is installed with `gh release download --repo github.com/secondshift-labs/gadfly --pattern install.sh --output - | sh`.
+Every skill needs the `gadfly` binary. The `gadfly` binary checks a machine with `gadfly doctor`, keeps the settings, updates itself and the plugin with `gadfly update`, prints the queue of pull requests with `gadfly queue`, sets up the Orca bot that runs the review sweep every hour with `gadfly bot setup`, and prints each skill's guide with `gadfly skills get`, which is where a skill's file sends the agent. It is installed with `gh release download --repo github.com/secondshift-labs/gadfly --pattern install.sh --output - | sh`.
 
 Then open a session in a repository that has uncommitted changes and ask for `review my changes`. The findings come back in the session.
 
-[Install](docs/install.md) covers each skill's requirements, the binary, upgrading to a new tag, local checkouts, and the skill and agent names in each harness. [The command reference](skill-guides/gadfly-cli.md) covers the binary's commands. It is the guide of the skill `gadfly-cli`, so `gadfly skills get gadfly-cli` prints it too. [CHANGELOG.md](CHANGELOG.md) lists every release.
+[Install](docs/install.md) covers each skill's requirements, the binary, upgrading to a new tag, local checkouts, and the skill and agent names in each harness. [The command reference](skill-guides/gadfly-cli.md) covers the binary's commands. It is the guide of the skill `gadfly-cli`, so `gadfly skills get gadfly-cli` prints it too. [The bot](docs/bot.md) covers the Orca bot that runs the review sweep every hour, and how to set it up. [CHANGELOG.md](CHANGELOG.md) lists every release.
 
 ## Usage
 

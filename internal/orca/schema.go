@@ -27,6 +27,17 @@ var Uses = []Use{
 	{Command: "terminal read", Flags: []string{"terminal", "screen", "json"}},
 	{Command: "terminal send", Flags: []string{"terminal", "text", "enter", "json"}},
 	{Command: "terminal close", Flags: []string{"terminal", "tab", "json"}},
+	// The bot commands: the bots of this machine, the project that the reviews nest under, and a bot's
+	// automations with their runs.
+	{Command: "bot list", Flags: []string{"json"}},
+	{Command: "repo add", Flags: []string{"path", "json"}},
+	{Command: "automations list", Flags: []string{"json"}},
+	{Command: "automations create", Flags: []string{"bot", "name", "prompt", "trigger", "precheck", "precheck-timeout", "disabled", "json"}},
+	{Command: "automations edit", Flags: []string{"id", "prompt", "precheck", "precheck-timeout", "json"}},
+	{Command: "automations runs", Flags: []string{"id", "limit", "json"}},
+	// gadfly never calls this one: the steps that `gadfly bot print sweep` prints tell the bot to. It is
+	// here so that `gadfly doctor` can tell when Orca took the command or one of these flags away.
+	{Command: "orchestration worker-start", Flags: []string{"worktree", "agent", "task-title", "spec"}},
 }
 
 // Compare returns each entry of Uses that the schema no longer has: a command by its name, and a flag as the

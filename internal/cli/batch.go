@@ -142,6 +142,8 @@ func (d Deps) batchRun(cmd *cobra.Command, args []string) error {
 			cmd.Annotations = map[string]string{}
 		}
 		cmd.Annotations[noNotice] = "true"
+		// Orca gives a precheck a short PATH. The folders that the bot's setup recorded come after it.
+		d.precheckPath()
 	}
 	if status := batch.Main(cmd.Context(), d.batchEnv(), args); status != 0 {
 		return &Error{Kind: Kind(status)}

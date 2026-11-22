@@ -151,7 +151,7 @@ gadfly skills get gadfly-cli prints a guide that describes each command at lengt
 		commands []*cobra.Command
 	}{
 		{setup, []*cobra.Command{newDoctor(deps), newSettings(deps), newUpdate(deps), newCompletion(deps)}},
-		{pullRequests, []*cobra.Command{newQueue(deps), newBatch(deps), newSweep(deps)}},
+		{pullRequests, []*cobra.Command{newQueue(deps), newBatch(deps), newSweep(deps), newBot(deps)}},
 		{skillGuides, []*cobra.Command{newSkills(deps)}},
 	} {
 		for _, cmd := range group.commands {
