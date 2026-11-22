@@ -19,13 +19,11 @@ python = "3.15.2"
 _.path = ["{{config_root}}/dist"]
 
 [tasks.check]
-description = "Run the package check, the check of the skills' stubs, the Python tests, the batch and queue script tests, the Go checks, the two linters, and the check of the release config"
+description = "Run the package check, the check of the skills' stubs, the Python tests, the Go checks, the two linters, and the check of the release config"
 run = [
   "python3 scripts/check_package.py",
   "python3 scripts/skill_stubs.py",
   "python3 -m unittest discover -s tests -p '*_test.py'",
-  "node --test 'skills/gadfly-review-batch/scripts/lib/*.test.js'",
-  "node --test 'skills/gadfly-pr-queue/scripts/lib/*.test.js'",
   "go vet ./...",
   "golangci-lint run",
   "go test ./...",

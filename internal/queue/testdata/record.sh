@@ -1,6 +1,6 @@
 #!/bin/sh
-# Records what the queue script prints for the answers in gh/. Run it from anywhere, at a commit that still
-# has skills/gadfly-pr-queue/scripts/pr-queue:
+# Records what the queue script prints for the answers in gh/. The script is gone from the repository, so
+# bring it back first, as README.md says. Then run this from anywhere:
 #
 #   sh internal/queue/testdata/record.sh
 #

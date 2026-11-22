@@ -1,6 +1,6 @@
 // Package lock is the sweep's lock: one file that lets one sweep, or one update, run at a time. It is a port
-// of the lock that the batch script takes, with the same file and the same text in it, so that the script and
-// the binary keep each other out.
+// of the lock that the batch skill's script took, with the same file and the same text in it, so that a machine
+// which still runs that script and the binary keep each other out.
 package lock
 
 import (

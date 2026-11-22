@@ -2,7 +2,7 @@
 
 ## Overview
 
-This package is the lock that lets one sweep, or one update, run at a time. It is a port of the lock that the batch script `review-batch` takes: the same file, and the same text in it. The script and the binary therefore keep each other out. The code is in [lock.go](./lock.go). `internal/update` is the only caller so far, for the install of a binary and for the install of a plugin, and the batch code of a later stage uses the same package.
+This package is the lock that lets one sweep, or one update, run at a time. It is a port of the lock that the batch skill's script took: the same file, and the same text in it, so a machine that still runs that script and the binary keep each other out. The code is in [lock.go](./lock.go). It has two callers: `internal/update`, for the install of a binary and for the install of a plugin, and `internal/batch`, for a sweep.
 
 ## Interface
 

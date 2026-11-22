@@ -6,7 +6,7 @@ This package holds gadfly's calls to the `loupe` command, loupe's minimum versio
 
 ## Interface
 
-- `MinVersion` is `0.26.0`. Every place in gadfly that states a minimum for loupe states this one: the checks of `gadfly doctor`, `docs/install.md`, the PR skill, the batch skill and the batch script. [loupe.go:MinVersion]
+- `MinVersion` is `0.26.0`. Every place in gadfly that states a minimum for loupe states this one: the checks of `gadfly doctor`, `docs/install.md`, the PR skill, the batch skill and the batch commands. [loupe.go:MinVersion]
 - `Client{Run, EvalSymlinks}` makes the calls through a `proc.Runner`. `EvalSymlinks` is for tests, and nil means the standard one. [loupe.go:Client]
 - `Version(ctx)` runs `loupe --version --json` and returns the `loupeVersion` of the answer: three numbers, or `dev` for a loupe built from source. [loupe.go:Version] [loupe.go:Dev]
 - `AtLeast(version, min)` reports whether a version is the minimum or later. `dev` always is. A version that does not start with three numbers is an error. A leading `v` and anything after the third number are ignored. [loupe.go:AtLeast]

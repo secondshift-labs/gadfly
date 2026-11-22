@@ -52,7 +52,7 @@ func machine(t *testing.T, without ...string) *standin.Dir {
 		}
 	}
 	// git is never stood in for, so it is missing here. The tests that use this machine leave its row out.
-	for _, name := range []string{"python3", "jq", "bash", "node", "zsh", "lsof", "mise", "claude"} {
+	for _, name := range []string{"python3", "jq", "bash", "lsof", "mise", "claude"} {
 		add(name, standin.Answer{Stdout: name + " 1.0\n"})
 	}
 	add("gh",
@@ -110,8 +110,6 @@ ok    bash            bash runs
 ok    gh              the GitHub CLI runs
 ok    gh-login        gh is logged in with the repo and read:org scopes (octo)
 ok    loupe           loupe is 0.26.0 or later (0.26.0)
-ok    node            node runs
-ok    zsh             zsh runs
 ok    lsof            lsof runs
 note  mise            mise, which marks an untrusted pull request's config (present)
 ok    claude          Claude Code runs
@@ -184,7 +182,7 @@ func TestForKeepsOnlyOneSkillsRows(t *testing.T) {
 		Local: {"python3", "jq", "plugin-version", "settings"},
 		PR:    {"python3", "jq", "gh", "gh-login", "loupe", "plugin-version", "settings"},
 		Repo:  {"python3", "jq", "plugin-version", "settings"},
-		Batch: {"jq", "bash", "gh", "gh-login", "loupe", "node", "zsh", "lsof", "mise", "claude", "orca", "orca-runtime", "orca-schema", "plugin-version", "settings", "orgs", "clone-roots", "sweep-lock"},
+		Batch: {"bash", "gh", "gh-login", "loupe", "lsof", "mise", "claude", "orca", "orca-runtime", "orca-schema", "plugin-version", "settings", "orgs", "clone-roots", "sweep-lock"},
 		// The queue is Go, so its skill needs no jq, bash or node.
 		Queue:       {"gh", "gh-login", "plugin-version", "settings", "orgs"},
 		Feedback:    {"gh", "gh-login", "plugin-version", "settings"},

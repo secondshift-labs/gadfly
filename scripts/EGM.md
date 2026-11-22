@@ -269,6 +269,6 @@ python3 scripts/skill_stubs.py [--write] [--root DIR]
 ## Verification
 
 - Run: `mise run check`
-- That task runs `python3 scripts/check_package.py`, then `python3 scripts/skill_stubs.py`, then `python3 -m unittest discover -s tests -p '*_test.py'`, then the node tests of the batch skill, then those of the queue skill, then `go vet`, `golangci-lint run` and `go test` for the Go code, then `shellcheck install.sh` for the installer, `actionlint` for the workflows and `goreleaser check` for the release config. `[mise.toml:tasks.check]`
+- That task runs `python3 scripts/check_package.py`, then `python3 scripts/skill_stubs.py`, then `python3 -m unittest discover -s tests -p '*_test.py'`, then `go vet`, `golangci-lint run` and `go test` for the Go code, then `shellcheck install.sh` for the installer, `actionlint` for the workflows and `goreleaser check` for the release config. `[mise.toml:tasks.check]`
 - The tests for this folder are `tests/check_package_test.py`, `tests/skill_stubs_test.py`, `tests/check_commit_msg_test.py`, `tests/release_gate_test.py`, and `tests/release_please_test.py`. The last one bumps a copy of the tree as release-please does, and requires that the stubs there are still what `skill_stubs.py` writes.
 - `scripts/release.sh` and `mise run release` are not verification commands. A run without `--dry-run` pushes to `main` on `origin`, and a dry run still fetches.

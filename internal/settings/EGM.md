@@ -10,7 +10,7 @@ Two commands read keys for their own work: `gadfly update` reads the ones under 
 
 - `Env{Lookup, Home}` is what the settings read from the process: the environment variables and the home folder. [paths.go:Env]
 - `ConfigDir`, `StateDir` and `FilePath` give `gadfly` under `XDG_CONFIG_HOME` (or `~/.config`), `gadfly` under `XDG_STATE_HOME` (or `~/.local/state`), and `settings.json` in the first. An XDG variable that is set and empty counts as not set. [paths.go:ConfigDir] [paths.go:StateDir] [paths.go:FilePath]
-- `BatchStateDir` gives `gadfly-review-batch` under `XDG_STATE_HOME` (or `~/.local/state`). It is the folder that the batch script keeps its state and its lock in, so the binary takes the lock that the script takes. [paths.go:BatchStateDir]
+- `BatchStateDir` gives `gadfly-review-batch` under `XDG_STATE_HOME` (or `~/.local/state`). It is the folder that the batch skill's script kept its state and its lock in, so a sweep of the binary finds the state that the script left, and takes the lock that the script took. [paths.go:BatchStateDir]
 - `Keys` is the table: 46 rows, each with a path, a kind, one sentence of help, its variables, a built-in value and a check. A key that takes only named values lists them in `Choices`. `Find(path)` returns one row. [keys.go:Keys] [keys.go:Find] [keys.go:help]
 - `LensHarnesses` and `LensTiers` are the names that a model's path takes, `lensModels.<harness>.<tier>`. [keys.go:LensHarnesses]
 - **Kinds and the Go type of a value.** `Text` is a `string`, `List` a `[]string`, `Whole` an `int`, `Number` a `float64`, `Bool` a `bool`, and `Models` a `map[string]map[string]string`. A key with no value has `nil`. [keys.go:Kind]
