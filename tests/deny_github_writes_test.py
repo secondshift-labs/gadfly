@@ -1,0 +1,191 @@
+#!/usr/bin/env python3
+"""Tests for hooks/deny-github-writes.sh, the PreToolUse hook that keeps gadfly's agents from writing.
+
+One input for each rule that denies, the reads that stay allowed, the main session, and each way in which
+the hook cannot run. The hook is started as Claude Code starts it: its input on stdin, and the plugin's
+folder in CLAUDE_PLUGIN_ROOT.
+"""
+import json
+import os
+import shutil
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+HOOK = ROOT / "hooks" / "deny-github-writes.sh"
+
+
+def plugin_root(name="gadfly"):
+    root = Path(tempfile.mkdtemp(prefix="deny-hook-"))
+    (root / ".claude-plugin").mkdir()
+    (root / ".claude-plugin" / "plugin.json").write_text(json.dumps({"name": name}) + "\n")
+    return root
+
+
+def run_hook(command, agent="gadfly:reviewer", root=None, stdin=None, path=None):
+    """Run the hook on one Bash call. Returns (decision, reason, stderr, status)."""
+    payload = {"tool_name": "Bash", "tool_input": {"command": command}}
+    if agent is not None:
+        payload["agent_type"] = agent
+    env = dict(os.environ, CLAUDE_PLUGIN_ROOT=str(root or plugin_root()))
+    if path is not None:
+        env["PATH"] = path
+    proc = subprocess.run([str(HOOK)], input=stdin if stdin is not None else json.dumps(payload),
+                          capture_output=True, text=True, env=env, timeout=30)
+    decision, reason = "allow", ""
+    if proc.stdout.strip():
+        out = json.loads(proc.stdout)["hookSpecificOutput"]
+        assert out["hookEventName"] == "PreToolUse", out
+        decision, reason = out["permissionDecision"], out["permissionDecisionReason"]
+    return decision, reason, proc.stderr, proc.returncode
+
+
+class DeniedInsideAnAgent(unittest.TestCase):
+    def denied(self, command, word):
+        decision, reason, stderr, status = run_hook(command)
+        self.assertEqual((decision, status, stderr), ("deny", 0, ""), command)
+        self.assertIn(word, reason, command)
+
+    def test_each_verb_of_gh_pr_that_writes(self):
+        for verb in ("review", "comment", "merge", "edit", "close", "ready", "reopen", "create", "checkout",
+                     "update-branch", "lock", "unlock"):
+            self.denied(f"gh pr {verb} 7", "gh pr")
+
+    def test_each_verb_of_the_other_gh_groups_that_writes(self):
+        groups = {
+            "issue": ("comment", "create", "close", "edit", "delete", "reopen", "lock", "unlock", "pin", "unpin",
+                      "transfer", "develop"),
+            "release": ("create", "delete", "edit", "upload", "delete-asset"),
+            "workflow": ("run", "enable", "disable"),
+            "run": ("rerun", "cancel", "delete"),
+            "repo": ("create", "delete", "edit", "rename", "archive", "unarchive", "fork", "sync"),
+            "label": ("create", "edit", "delete", "clone"),
+            "secret": ("set", "delete"),
+            "variable": ("set", "delete"),
+            "gist": ("create", "edit", "delete"),
+        }
+        for group, verbs in groups.items():
+            for verb in verbs:
+                self.denied(f"gh {group} {verb} x", "that write")
+
+    def test_gh_api_with_a_method_that_writes(self):
+        for method in ("POST", "PUT", "PATCH", "DELETE", "post"):
+            self.denied(f"gh api -X {method} repos/acme/widget/issues/7/comments", "method")
+        self.denied("gh api --method=PATCH repos/acme/widget/pulls/7", "method")
+
+    def test_gh_api_graphql_with_a_mutation_or_a_file(self):
+        self.denied("gh api graphql -f query='mutation { addComment(input: {}) { clientMutationId } }'", "mutation")
+        self.denied("gh api graphql --input query.json", "--input")
+
+    def test_gh_api_with_a_body_field_and_no_get(self):
+        for flag in ("-f", "-F", "--field", "--raw-field", "--input"):
+            self.denied(f"gh api repos/acme/widget/issues {flag} title=x", "sends a POST")
+
+    def test_git_push_with_any_global_options(self):
+        for command in ("git push", "git push origin HEAD:main", "git -C /work/widget push", "git -c user.name=x push",
+                        "git --git-dir /work/widget/.git --work-tree /work/widget push origin main"):
+            self.denied(command, "git push")
+
+    def test_loupe_publish_and_review(self):
+        self.denied("loupe publish acme/widget#7@1", "loupe")
+        self.denied("loupe review acme/widget#7", "loupe")
+
+    def test_a_compound_command_is_covered(self):
+        for command in ("cd /work/widget && gh pr comment 7 -b hi", "git status; git push", "true | gh pr merge 7",
+                        "(gh pr close 7)", "git fetch &gh pr edit 7 --title x"):
+            decision, _, _, _ = run_hook(command)
+            self.assertEqual(decision, "deny", command)
+
+    def test_a_path_or_a_lookup_in_front_of_the_program_is_folded_away(self):
+        for command in ("/opt/homebrew/bin/gh pr merge 7", "$(which gh) pr comment 7", "$(command -v git) push",
+                        "cd /x && /usr/local/bin/loupe publish acme/widget#7@1"):
+            decision, _, _, _ = run_hook(command)
+            self.assertEqual(decision, "deny", command)
+
+    def test_each_of_the_three_agents_is_covered(self):
+        for agent in ("gadfly:reviewer", "gadfly:verifier", "gadfly:codebase-reviewer"):
+            decision, _, _, _ = run_hook("git push", agent=agent)
+            self.assertEqual(decision, "deny", agent)
+
+    def test_the_plugins_name_comes_from_the_manifest(self):
+        root = plugin_root("acme-gadfly")
+        self.assertEqual(run_hook("git push", agent="acme-gadfly:reviewer", root=root)[0], "deny")
+        # Under that name, an agent of a plugin called gadfly is another plugin's.
+        self.assertEqual(run_hook("git push", agent="gadfly:reviewer", root=root)[0], "allow")
+
+
+class Allowed(unittest.TestCase):
+    def allowed(self, command, **kw):
+        decision, _, stderr, status = run_hook(command, **kw)
+        self.assertEqual((decision, status, stderr), ("allow", 0, ""), command)
+
+    def test_a_read_inside_an_agent(self):
+        for command in ("gh pr view 7 --json title", "gh pr diff 7", "gh pr list", "gh pr checks 7", "gh issue view 3",
+                        "gh api repos/acme/widget/pulls/7/files", "gh api -X GET search/issues -f q=is:pr",
+                        "gh api graphql -f query='query { viewer { login } }'", "gh release view v1.0.0", "gh run view 9",
+                        "git status", "git diff main...HEAD", "git log --oneline -5", "git fetch origin", "git stash push",
+                        "loupe show --run acme/widget#7@1", "loupe list", "echo push", "grep -rn 'git push' docs"):
+            self.allowed(command)
+
+    def test_the_main_session_is_left_alone(self):
+        # Its input has no agent_type: the person publishes from there.
+        for command in ("gh pr comment 7 -b hi", "git push", "loupe publish acme/widget#7@1"):
+            self.allowed(command, agent=None)
+
+    def test_another_agent_is_left_alone(self):
+        for agent in ("Explore", "general-purpose", "other-plugin:reviewer", "gadfly:writer"):
+            self.allowed("git push", agent=agent)
+
+    def test_a_call_with_no_command(self):
+        self.allowed("")
+
+
+class WhenItCannotRun(unittest.TestCase):
+    """Each way of failing to run prints a notice on stderr and allows the call."""
+
+    def test_jq_is_missing(self):
+        # A PATH with bash and cat and no jq.
+        tools = Path(tempfile.mkdtemp(prefix="deny-hook-path-"))
+        for name in ("bash", "cat", "env"):
+            found = shutil.which(name)
+            self.assertIsNotNone(found, name)
+            os.symlink(found, tools / name)
+        decision, _, stderr, status = run_hook("git push", path=str(tools))
+        self.assertEqual((decision, status), ("allow", 0))
+        self.assertIn("jq is missing", stderr)
+
+    def test_the_input_is_not_json(self):
+        decision, _, stderr, status = run_hook("git push", stdin="not json")
+        self.assertEqual((decision, status), ("allow", 0))
+        self.assertIn("is not JSON", stderr)
+
+    def test_the_manifest_cannot_be_read(self):
+        empty = Path(tempfile.mkdtemp(prefix="deny-hook-empty-"))
+        decision, _, stderr, status = run_hook("git push", root=empty)
+        self.assertEqual((decision, status), ("allow", 0))
+        self.assertIn("the plugin's name cannot be read", stderr)
+
+    def test_the_manifest_gives_no_name(self):
+        root = plugin_root()
+        (root / ".claude-plugin" / "plugin.json").write_text("{}\n")
+        decision, _, stderr, status = run_hook("git push", root=root)
+        self.assertEqual((decision, status), ("allow", 0))
+        self.assertIn("the plugin's name cannot be read", stderr)
+
+
+class TheManifestOfTheHooks(unittest.TestCase):
+    def test_hooks_json_runs_the_script_before_each_bash_call(self):
+        hooks = json.loads((ROOT / "hooks" / "hooks.json").read_text())["hooks"]
+        self.assertEqual(list(hooks), ["PreToolUse"])
+        (entry,) = hooks["PreToolUse"]
+        self.assertEqual(entry["matcher"], "Bash")
+        (hook,) = entry["hooks"]
+        self.assertEqual(hook["type"], "command")
+        self.assertTrue(hook["command"].endswith("/hooks/deny-github-writes.sh"), hook)
+        self.assertTrue(os.access(HOOK, os.X_OK), "the hook is not executable")
+
+
+if __name__ == "__main__":
+    unittest.main()

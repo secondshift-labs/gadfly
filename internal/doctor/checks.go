@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -112,8 +113,8 @@ var Checks = []Check{
 		Probe: runs("python3", "install Python 3", "--version")},
 	{ID: "jq", Summary: "jq runs", Needs: []string{Local, PR, Repo},
 		Probe: runs("jq", "install jq", "--version")},
-	{ID: "bash", Summary: "bash runs", Needs: []string{Batch},
-		Probe: runs("bash", "install bash", "--version")},
+	{ID: "bash", Summary: "bash runs", Needs: []string{Local, PR, Repo, Batch},
+		Probe: probeBash},
 	{ID: "gh", Summary: "the GitHub CLI runs", Needs: ghSkills,
 		Probe: runs("gh", "install the GitHub CLI from https://cli.github.com", "--version")},
 	{ID: "gh-login", Summary: "gh is logged in with the repo and read:org scopes", Needs: ghSkills, After: "gh",
@@ -162,6 +163,18 @@ func runs(name, fix string, args ...string) func(context.Context, Env) (Result, 
 		}
 		return Result{Outcome: OK}, nil
 	}
+}
+
+// probeBash asks that bash runs. The batch skill's terminal runs a repository's setup with it, so a missing
+// bash is a gap there, and in a run of every row. For one of the three review skills it is a note: in Claude
+// Code, the hook that keeps gadfly's agents from writing to GitHub is a bash script, and without bash the
+// hook is off and no review stops.
+func probeBash(ctx context.Context, env Env) (Result, error) {
+	res, err := runs("bash", "install bash", "--version")(ctx, env)
+	if err == nil && res.Outcome == Gap && slices.Contains([]string{Local, PR, Repo}, env.Target) {
+		return Result{Outcome: Note, Detail: "not on PATH, so in Claude Code the hook that keeps gadfly's agents from writing to GitHub is off"}, nil
+	}
+	return res, err
 }
 
 func probeLogin(ctx context.Context, env Env) (Result, error) {
