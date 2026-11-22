@@ -1,6 +1,7 @@
 ---
 skills: [gadfly-review-pr]
 when: "the PR base is not the default branch, or open PRs take this PR's head as their base"
+worked-by: orchestrator
 ---
 
 # A stacked PR → the whole stack, not just downward

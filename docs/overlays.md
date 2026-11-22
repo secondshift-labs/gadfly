@@ -22,7 +22,7 @@ The overlay MAY hold any slot folder. These are the slots, and the step that lis
 |---|---|---|
 | `lenses/` | `name`, `when`, `required`, `model-tier` | the fan-out step of a team review |
 | `checklists/` | `applies-to` | the stack step |
-| `recon/` | `skills`, `when` | the context step of the local and PR skills |
+| `recon/` | `skills`, `when`, `worked-by` | the context step of the local and PR skills |
 | `grounding/` | `skills`, `when` | the delegation step of the local and PR skills, before the spawn |
 | `after-review/` | `skills` | the last step of the local and PR skills |
 

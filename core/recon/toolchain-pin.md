@@ -1,6 +1,7 @@
 ---
 skills: [gadfly-review-local, gadfly-review-pr]
 when: "a toolchain probe reports a tool absent, or the diff changes build or lint tooling"
+worked-by: orchestrator
 ---
 
 # A toolchain the probe calls absent → the repo's own pin and installer

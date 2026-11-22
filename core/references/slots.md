@@ -13,7 +13,7 @@ Every step that lists a slot follows this procedure. `<root>` is the gadfly root
 |---|---|---|
 | `lenses` | `name`, `when`, `required`, `model-tier`; optional `path-patterns`, `risk-signals`, `min-depth` for [routing.md](routing.md) | the fan-out step in [parallel-review.md](parallel-review.md) |
 | `checklists` | `applies-to` | the stack step in [stack-and-checklists.md](stack-and-checklists.md) |
-| `recon` | `skills`, `when` | the context step of the local and PR skills |
+| `recon` | `skills`, `when`, `worked-by` | the context step of the local and PR skills |
 | `grounding` | `skills`, `when` | the delegation step of the local and PR skills, before the spawn |
 | `after-review` | `skills` | the last step of the local and PR skills |
 
@@ -25,4 +25,5 @@ Each recon axis is a fact that the brief hands the reviewer, so that it does not
 
 - Every axis is **best-effort**: an axis MUST NOT block the review.
 - An axis whose trigger fired and which found nothing MUST be recorded in Coverage as looked-for-and-absent, because a silence there is indistinguishable from never having looked.
+- `worked-by` names who works the axis on the local single-reviewer path. It is `orchestrator` when the axis builds, installs, writes files or needs a tool the reviewer lacks, and `reviewer` otherwise. An overlay axis without it counts as `orchestrator`.
 - A new axis is a new file in the `recon` slot. The skills are capped, and their context steps are not where growth goes.

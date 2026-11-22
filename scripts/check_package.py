@@ -356,7 +356,8 @@ LENS_MODEL_TIERS = {"default", "second-opinion"}
 LENS_DEPTHS = ("quick", "standard", "deep")
 ROUTING_CONFIG = "core/scripts/routing.json"
 CHECKLIST_REQUIRED = {"applies-to"}
-RECON_REQUIRED = {"skills", "when"}
+RECON_REQUIRED = {"skills", "when", "worked-by"}
+RECON_WORKERS = {"orchestrator", "reviewer"}
 GROUNDING_REQUIRED = {"skills"}
 AFTER_REVIEW_REQUIRED = {"skills"}
 
@@ -416,6 +417,9 @@ def check_frontmatter(root, failures):
                 when = fm.get("when")
                 if not blank(when) and not text_value(when):
                     add(md, f"'when' must be text in {rel}")
+                worker = fm.get("worked-by")
+                if not blank(worker) and worker not in RECON_WORKERS:
+                    add(md, f"'worked-by' must be 'orchestrator' or 'reviewer' in {rel}")
                 skills = fm.get("skills")
                 if skills is not None:
                     if isinstance(skills, list):

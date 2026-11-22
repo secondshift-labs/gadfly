@@ -1,6 +1,7 @@
 ---
 skills: [gadfly-review-local, gadfly-review-pr]
 when: always
+worked-by: reviewer
 ---
 
 # Writer contracts vs. base
