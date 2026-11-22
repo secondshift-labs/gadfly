@@ -30,4 +30,12 @@ Twenty-nine pull requests wait on the viewer, so their details take two calls. A
 
 ## Recording again
 
-`sh internal/queue/testdata/record.sh` rewrites the golden files. It needs the script, so it works only at a commit that still has it. The script is removed when the batch code becomes Go, and from then on these files are the only record of what it printed.
+The script is gone from the repository. Commit `6cb3d8e` is the last that holds it. To record again, bring it back from there, run the recording, and remove it again:
+
+```
+git checkout 6cb3d8e -- skills/gadfly-pr-queue/scripts
+sh internal/queue/testdata/record.sh
+git rm -r -q -f skills/gadfly-pr-queue/scripts
+```
+
+These files are the only record of what the script printed. A golden file is never edited by hand.

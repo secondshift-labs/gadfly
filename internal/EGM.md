@@ -16,7 +16,7 @@ A Go file that holds logic has a test file beside it. The tests run the real com
 - jscompat: [jscompat/EGM.md](./jscompat/EGM.md) - The rules that make Go print what Node prints: JSON, whitespace, lengths in UTF-16 units, and the order of two texts.
 - update: [update/EGM.md](./update/EGM.md) - `gadfly update`: the install of a release over the binary that runs, with its three checks and its way back, the plugin in each harness, and the notice of a newer release.
 - harness: [harness/EGM.md](./harness/EGM.md) - What gadfly knows about each harness's plugin commands: how to read the installed version, and how to install the plugin at a tag.
-- lock: [lock/EGM.md](./lock/EGM.md) - The sweep's lock, which lets one sweep or one update run at a time. It writes the file that the batch script writes.
+- lock: [lock/EGM.md](./lock/EGM.md) - The sweep's lock, which lets one sweep or one update run at a time. `gadfly sweep` and `gadfly update` both take it.
 - settings: [settings/EGM.md](./settings/EGM.md) - The table of settings keys, the settings file, and the order in which a value is taken from a variable, the file, a flavor or the built-in default.
 - settingsui: [settingsui/EGM.md](./settingsui/EGM.md) - The interactive editor that `gadfly settings edit` opens, built with bubbletea.
 - style: [style/EGM.md](./style/EGM.md) - The one place that decides appearance on a terminal: the palette, a role for each use, and when color is on.

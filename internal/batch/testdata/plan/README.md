@@ -41,6 +41,14 @@ The batch is nine pull requests of `acme/widget` and one of `acme/gizmo-api`. `a
 
 `sh internal/batch/testdata/plan/record.sh` rewrites the four golden files. It builds two clones and two review worktrees in a temporary folder with real `git`, and it removes the plan that the script writes under `/tmp`. The commit of the review worktree of `#108` has to be `b5c531dbb4e10bd90346123605b0a773f23c09e3`, which `answers/gh/view-acme-widget-108.json` and `answers/loupe/show-acme-widget-108-2.json` hold as the head. The recording and the test both make that commit, with a fixed author and date, and both stop when it comes out otherwise.
 
-It needs the script, so it works only at a commit that still has it. The script is removed when the batch code becomes Go, and from then on these files are the only record of what it wrote. A golden file is never edited by hand.
+It needs the script, which is gone from the repository. Commit `6cb3d8e` is the last that holds it. To record again, bring it back from there, run the recording, and remove it again:
+
+```
+git checkout 6cb3d8e -- skills/gadfly-review-batch/scripts
+sh internal/batch/testdata/plan/record.sh
+git rm -r -q -f skills/gadfly-review-batch/scripts
+```
+
+These files are the only record of what the script wrote. A golden file is never edited by hand.
 
 `compare_plan_test.go` passes the same arguments as `record.sh`. A change to one is a change to both.

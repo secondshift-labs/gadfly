@@ -4,15 +4,16 @@
 
 This package answers two questions from GitHub and fixed rules: which pull requests in the configured organizations wait on the viewer's review, and which of the viewer's own open pull requests need something from the viewer. It reads no diff and judges no change.
 
-It is the Go version of the queue skill's script, `skills/gadfly-pr-queue/scripts/pr-queue`, and of that script's two modules. [search.go](./search.go) holds the searches and the detail calls. [classify.go](./classify.go) is `classify.js`, and [report.go](./report.go) is `report.js`. [queue.go](./queue.go) holds the verbs. `internal/cli/queue.go` is the command.
+It is the Go version of the script that the queue skill held, `pr-queue`, and of that script's two modules. [search.go](./search.go) holds the searches and the detail calls. [classify.go](./classify.go) is `classify.js`, and [report.go](./report.go) is `report.js`. [queue.go](./queue.go) holds the verbs. `internal/cli/queue.go` is the command.
 
-The script stays in the queue skill's folder until the batch scripts become Go. Nothing starts it: the batch skill's sweep reads the queue from `gadfly queue requested --format json`. `testdata` holds what the script printed for a fixed queue, and a test requires the same bytes from this package.
+The script is gone from the repository. `testdata` holds what it printed for a fixed queue, and a test requires the same bytes from this package. `gadfly sweep` reads the queue from this package too, through `Reviews`, and asks `ChangedSince` for its check.
 
 ## Interface
 
 - `Env{Run, Settings, Version, Now, Exclude}` is what the queue reads from the process. `Exclude` holds search qualifiers for pull requests to leave out of one run, beside the setting's. [queue.go:Env]
 - `Reviews(ctx, env)`, `Mine(ctx, env)` and `All(ctx, env)` return a `*Queue` with the pull requests that wait on the viewer's review, the viewer's own, or both. [queue.go:Reviews] [queue.go:Mine] [queue.go:All]
 - `Report(ctx, env, which)` returns the queue as markdown with a newline at the end. `which` is `reviews`, `mine` or `all`. [queue.go:Report]
+- `ChangedSince(ctx, env, since)` reports whether any pull request in the scope of the reviews was updated at or after a time. It runs the two searches of the reviews with `updated:>=<time>` added, and reads the count of each and no result. The check of `gadfly sweep --check` asks it first when the setting `sweep.checkChangedOnly` is on. [search.go:ChangedSince] [search.go:reviewQuery]
 - `Preflight(ctx, env)` returns one line: `ok: gh authed as <login>, gadfly <version>, orgs: <list> (from <source>)`. The source is `the GITHUB_ORGS env var`, `the settings file` or `the flavor <name>`. [queue.go:Preflight] [queue.go:ready]
 - `Queue{GeneratedAt, Viewer, Orgs, Reviews, Mine}` is a classified queue. A section that was not asked for is nil. A section that was asked for and holds nothing is an empty list. [classify.go:Queue]
 - `(*Queue).JSON()` writes the queue with the script's keys in the script's order, an indent of two, and a newline at the end. Other tools read these keys by name. [classify.go:JSON]
@@ -60,5 +61,5 @@ The script stays in the queue skill's folder until the batch scripts become Go. 
 
 - Run: `mise run check` from the repository root, or `go test ./internal/queue/`.
 - The tests use a stand-in `gh`. The recorded comparison uses the one in `testdata/bin`, whose folder is the whole of `PATH` for that test. No test calls GitHub.
-- `sh internal/queue/testdata/record.sh` records the script's output again, while the script exists. `testdata/README.md` says what the files were recorded from.
+- `testdata/README.md` says what the golden files were recorded from, and how to record them again from the last commit that holds the script.
 - `gadfly queue` on a real machine reads the pull requests of the organizations that are set.

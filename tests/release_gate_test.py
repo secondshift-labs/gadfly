@@ -126,7 +126,7 @@ class TestGate(unittest.TestCase):
         r.record(benched)
         r.commit("chore(bench): record regression pass")
         r.write("skills/gadfly-review-batch/SKILL.md", SKILL.format(v="1.0.0", body="Close the tab."))
-        r.write("skills/gadfly-review-batch/scripts/lib/closer.js", "module.exports = {};\n")
+        r.write("skills/gadfly-review-batch/references/plan-contract.md", "# The plan\n")
         r.commit("feat(batch): close the sweep's tab")
         release(r)
         code, msg = r.gate()

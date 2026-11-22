@@ -9,7 +9,7 @@ Read this only in Codex. Keep every review, evidence, severity, panel, reconcili
 
 ## Paths and tools
 
-The root is the path that the skill's first step bound: the real path of the invoked `SKILL.md`'s grandparent folder. Read `${CLAUDE_PLUGIN_ROOT}` as that root. Bind `${CLAUDE_SKILL_DIR}` to the absolute directory containing the invoked `SKILL.md`; it is a placeholder, not an environment variable supplied by Codex. `$ARGUMENTS` means the live invocation arguments. Read, Grep, Glob and Bash map to file reads/searches and shell tools. Resolve script paths from the root, or from the skill's packaged `scripts/` directory. Optional absent humanizer, vault and MCP integrations MUST be reported as unavailable, not invented.
+The root is the path that the skill's first step bound: the real path of the invoked `SKILL.md`'s grandparent folder. Read `${CLAUDE_PLUGIN_ROOT}` as that root. Bind `${CLAUDE_SKILL_DIR}` to the absolute directory containing the invoked `SKILL.md`; it is a placeholder, not an environment variable supplied by Codex. `$ARGUMENTS` means the live invocation arguments. Read, Grep, Glob and Bash map to file reads/searches and shell tools. Resolve script paths from the root. Optional absent humanizer, vault and MCP integrations MUST be reported as unavailable, not invented.
 
 AskUserQuestion maps to the current client's user-input tool, or a plain question when none exists. A headless `codex exec` run is unattended: apply the skill's unattended defaults. A failed prerequisite produces an explicit incomplete review, never an empty successful draft.
 

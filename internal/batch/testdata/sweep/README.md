@@ -86,6 +86,14 @@ The queue of `queue.json`: two pull requests that launch with no pick, one that 
 
 A sweep shares its lock and its state file with the sweep of the person who records. The recording gives the script a state folder and a home folder of its own, and it checks that the four stand-ins are the first `orca`, `gh`, `loupe` and `gadfly` on the script's `PATH` before it starts the script. Do not take those checks out.
 
-It needs the script, so it works only at a commit that still has it. The script is removed when the batch code becomes Go, and from then on these files are the only record of what it printed. A golden file is never edited by hand.
+It needs the script, which is gone from the repository. Commit `6cb3d8e` is the last that holds it. To record again, bring it back from there, run the recording, and remove it again:
+
+```
+git checkout 6cb3d8e -- skills/gadfly-review-batch/scripts
+sh internal/batch/testdata/sweep/record.sh
+git rm -r -q -f skills/gadfly-review-batch/scripts
+```
+
+These files are the only record of what the script printed. A golden file is never edited by hand.
 
 `compare_sweep_test.go` builds the same clones and worktrees as `record.sh`, and passes the same arguments. A change to one is a change to both.

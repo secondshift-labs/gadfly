@@ -8,13 +8,11 @@
 |---|---|---|
 | `git` | `git` runs | every skill but `gadfly-pr-queue` and `gadfly-cli` |
 | `python3` | `python3` runs | `gadfly-review-local` and `gadfly-review-pr`, for the routing script; `gadfly-review-repo` in Codex, where it can start `review-agent.py` |
-| `jq` | `jq` runs | the three review skills and `gadfly-review-batch` |
+| `jq` | `jq` runs | the three review skills |
 | `bash` | `bash` runs | `gadfly-review-batch`, whose terminal runs a repository's setup with it |
 | `gh` | the GitHub CLI runs | `gadfly-review-pr`, `gadfly-review-batch`, `gadfly-pr-queue`, `gadfly-pr-feedback` and `gadfly-pr-description` |
 | `gh-login` | `gh` is logged in with the `repo` and `read:org` scopes | the same five |
 | `loupe` | loupe is 0.26.0 or later | `gadfly-review-pr` and `gadfly-review-batch` |
-| `node` | `node` runs | `gadfly-review-batch` |
-| `zsh` | `zsh` runs | `gadfly-review-batch` |
 | `lsof` | `lsof` runs | `gadfly-review-batch` |
 | `mise` | reported as present or absent, and never a gap | `gadfly-review-batch`, which marks an untrusted pull request's mise config where mise exists |
 | `claude` | Claude Code runs | `gadfly-review-batch`, which starts `claude` in each terminal |
@@ -33,7 +31,7 @@
 
 Each skill checks its own prerequisites at its first step, and stops with the missing tool's name.
 
-Each skill loads its guide from the `gadfly` binary: the skill's file in a harness is a stub that tells the agent to run `gadfly skills get <name>`. So every skill needs the binary. With no `gadfly` on `PATH`, a skill stops and prints the command that installs it. A harness's marketplace installs the plugin alone, so install the binary too, as the next section says. `gadfly-pr-queue` also runs on `gadfly queue`, and the batch skill's sweep reads the queue from it.
+Each skill loads its guide from the `gadfly` binary: the skill's file in a harness is a stub that tells the agent to run `gadfly skills get <name>`. So every skill needs the binary. With no `gadfly` on `PATH`, a skill stops and prints the command that installs it. A harness's marketplace installs the plugin alone, so install the binary too, as the next section says. `gadfly-pr-queue` runs `gadfly queue`, and `gadfly-review-batch` runs `gadfly batch` and `gadfly sweep`. Both were scripts before, so neither skill needs Node, zsh or a `jq` of its own any longer.
 
 ## The `gadfly` binary
 
@@ -125,14 +123,14 @@ The skill names differ by harness:
 
 A setting is a value in a file, or an environment variable. `gadfly settings` prints each key, its value and where the value came from, and [the command reference](../skill-guides/gadfly-cli.md#gadfly-settings) describes its commands.
 
-**Most skills still read the variables.** `gadfly` stores every key below, and a key takes effect in the release whose command first reads it. Two commands read keys today: `gadfly update` reads the keys under `update`, and `gadfly queue`, which the `gadfly-pr-queue` skill calls, reads `orgs` and `queue.exclude`. The batch skill's sweep reads its queue from `gadfly queue`, so it follows those two keys as well. The other skills' scripts read no file yet, so keep each variable that you use for them.
+**Most skills still read the variables.** `gadfly` stores every key below, and a key takes effect in the release whose command first reads it. Four commands read keys today. `gadfly update` reads the keys under `update`. `gadfly queue`, which the `gadfly-pr-queue` skill calls, reads `orgs` and `queue.exclude`. `gadfly batch` and `gadfly sweep`, which the `gadfly-review-batch` skill calls, read `cloneRoots` and the keys under `batch` and `sweep`, and a sweep's queue follows `orgs` and `queue.exclude` too. The three review skills read no file yet, so keep each variable that you use for them.
 
 ### The variables that the skills read today
 
 | Variable | Read by | Default |
 |---|---|---|
 | `GADFLY_OVERLAY` | every skill | none: the review uses the core alone |
-| `GADFLY_CLONE_ROOT` | `gadfly-review-pr`, and batch as a colon-separated list | `~/projects` for the PR skill, none for batch |
+| `GADFLY_CLONE_ROOT` | `gadfly-review-pr`. For `gadfly-review-batch` it feeds the setting `cloneRoots`, as a colon-separated list | `~/projects` for the PR skill, none for batch |
 
 ### The settings file
 
