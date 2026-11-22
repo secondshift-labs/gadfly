@@ -75,6 +75,7 @@ $ gadfly doctor --for gadfly-review-pr
 ok    git             git runs
 ok    python3         python3 runs
 ok    jq              jq runs
+ok    bash            bash runs
 ok    gh              the GitHub CLI runs
 ok    gh-login        gh is logged in with the repo and read:org scopes (octo)
 gap   loupe           loupe is 0.26.0 or later

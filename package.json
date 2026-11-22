@@ -9,9 +9,6 @@
     "skills",
     "code-review"
   ],
-  "scripts": {
-    "test": "node --test 'skills/gadfly-review-batch/scripts/lib/*.test.js' 'skills/gadfly-pr-queue/scripts/lib/*.test.js'"
-  },
   "pi": {
     "skills": [
       "./skills"

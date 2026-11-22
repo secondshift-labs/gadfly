@@ -9,7 +9,7 @@
 | `git` | `git` runs | every skill but `gadfly-pr-queue` and `gadfly-cli` |
 | `python3` | `python3` runs | `gadfly-review-local` and `gadfly-review-pr`, for the routing script; `gadfly-review-repo` in Codex, where it can start `review-agent.py` |
 | `jq` | `jq` runs | the three review skills |
-| `bash` | `bash` runs | `gadfly-review-batch`, whose terminal runs a repository's setup with it |
+| `bash` | `bash` runs | `gadfly-review-batch`, whose terminal runs a repository's setup with it. For the three review skills it is a note and never a gap: in Claude Code, the hook that keeps gadfly's agents from writing to GitHub is a bash script, and without bash the hook is off |
 | `gh` | the GitHub CLI runs | `gadfly-review-pr`, `gadfly-review-batch`, `gadfly-pr-queue`, `gadfly-pr-feedback` and `gadfly-pr-description` |
 | `gh-login` | `gh` is logged in with the `repo` and `read:org` scopes | the same five |
 | `loupe` | loupe is 0.26.0 or later | `gadfly-review-pr` and `gadfly-review-batch` |

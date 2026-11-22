@@ -34,6 +34,7 @@ func prMachine(t *testing.T) *standin.Dir {
 	d := feedbackMachine(t)
 	d.Add("python3", standin.Answer{Stdout: "Python 3.14.0\n"})
 	d.Add("jq", standin.Answer{Stdout: "jq-1.8\n"})
+	d.Add("bash", standin.Answer{Stdout: "GNU bash, version 5.2\n"})
 	return d
 }
 
@@ -42,6 +43,7 @@ func prMachine(t *testing.T) *standin.Dir {
 const doctorExample = `ok    git             git runs
 ok    python3         python3 runs
 ok    jq              jq runs
+ok    bash            bash runs
 ok    gh              the GitHub CLI runs
 ok    gh-login        gh is logged in with the repo and read:org scopes (octo)
 gap   loupe           loupe is 0.26.0 or later

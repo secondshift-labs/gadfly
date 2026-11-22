@@ -162,6 +162,33 @@ func TestAMissingProgramIsAGapAndItsDependentsAreSkipped(t *testing.T) {
 	}
 }
 
+func TestAMissingBashIsANoteForAReviewSkillAndAGapForABatch(t *testing.T) {
+	row := []Check{Checks[slices.IndexFunc(Checks, func(c Check) bool { return c.ID == "bash" })]}
+	// In Claude Code, the hook that keeps gadfly's agents from writing is a bash script. Without bash the
+	// hook is off, and no review stops, so the three review skills get a note.
+	for _, target := range []string{Local, PR, Repo} {
+		machine(t, "bash")
+		out, gaps, err := doctor(t, env(), target, row)
+		want := "note  bash  bash runs (not on PATH, so in Claude Code the hook that keeps gadfly's agents from writing to GitHub is off)\n"
+		if err != nil || gaps != 0 || out != want {
+			t.Errorf("--for %s: gaps %d, err %v\n%s", target, gaps, err, out)
+		}
+	}
+	// The batch skill's terminal runs a repository's setup with bash: a gap there, and in a run of every row.
+	for _, target := range []string{Batch, Bot, ""} {
+		machine(t, "bash")
+		out, gaps, err := doctor(t, env(), target, row)
+		if err != nil || gaps != 1 || out != "gap   bash  bash runs\nerror: bash is not on PATH\nfix: install bash\n" {
+			t.Errorf("--for %q: gaps %d, err %v\n%s", target, gaps, err, out)
+		}
+	}
+	// With bash there, every target gets the same row.
+	machine(t)
+	if out, gaps, err := doctor(t, env(), Local, row); err != nil || gaps != 0 || out != "ok    bash  bash runs\n" {
+		t.Errorf("with bash: gaps %d, err %v\n%s", gaps, err, out)
+	}
+}
+
 func TestAPresentProgramThatFailsIsAFault(t *testing.T) {
 	d := machine(t, "jq")
 	d.Add("jq", standin.Answer{Stderr: "jq: broken\n", Status: 2})
@@ -182,9 +209,9 @@ func TestAPresentProgramThatFailsIsAFault(t *testing.T) {
 func TestForKeepsOnlyOneSkillsRows(t *testing.T) {
 	machine(t)
 	for target, want := range map[string][]string{
-		Local: {"python3", "jq", "plugin-version", "settings", "flavor"},
-		PR:    {"python3", "jq", "gh", "gh-login", "loupe", "plugin-version", "settings", "flavor"},
-		Repo:  {"python3", "jq", "plugin-version", "settings", "flavor"},
+		Local: {"python3", "jq", "bash", "plugin-version", "settings", "flavor"},
+		PR:    {"python3", "jq", "bash", "gh", "gh-login", "loupe", "plugin-version", "settings", "flavor"},
+		Repo:  {"python3", "jq", "bash", "plugin-version", "settings", "flavor"},
 		Batch: {"bash", "gh", "gh-login", "loupe", "lsof", "mise", "claude", "orca", "orca-runtime", "orca-schema", "plugin-version", "settings", "flavor", "orgs", "clone-roots", "sweep-lock"},
 		// The queue is Go, so its skill needs no jq, bash or node.
 		Queue:       {"gh", "gh-login", "plugin-version", "settings", "flavor", "orgs"},

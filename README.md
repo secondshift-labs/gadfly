@@ -4,7 +4,7 @@
 
 <p align="center">Code review skills for developers who work in Claude Code, Codex, or Pi.</p>
 
-gadfly reviews local changes, pull requests, whole repositories, and batches of pull requests. An AI review that reports every hunch buries its real bugs in noise, and one that posts for you puts that noise in front of your team. gadfly runs read-only reviewer agents, then for a pull request or a repository has a panel of verifier agents on a different model try to refute each bug claim before you see it. A review never posts or edits for you. The same method runs in all three harnesses, the agent tools that gadfly plugs into, and a team can add its own rules without a fork.
+gadfly reviews local changes, pull requests, whole repositories, and batches of pull requests. An AI review that reports every hunch buries its real bugs in noise, and one that posts for you puts that noise in front of your team. gadfly runs read-only reviewer agents, then for a pull request or a repository has a panel of verifier agents on a different model try to refute each bug claim before you see it. A review never posts or edits for you. In Claude Code, a hook also refuses a reviewer agent's command that would write to GitHub, push, or publish. The same method runs in all three harnesses, the agent tools that gadfly plugs into, and a team can add its own rules without a fork.
 
 ## Quick start
 
@@ -60,12 +60,12 @@ A report has four sections: Findings, Needs human judgment, Coverage, and Withdr
 
 ## Configuration
 
-Settings are environment variables. Set them at user level.
+`gadfly settings` shows every setting and where its value comes from, and `gadfly settings set <key> <value>` changes one. A variable goes before the settings file.
 
-- `GADFLY_OVERLAY` is the path to an overlay: a folder outside this repository that adds your team's own lenses, checklists, and context steps. A checklist holds the review rules for one stack, such as Go or Terraform. Without it, the review uses the core alone.
+- The setting `flavor`, or the variable `GADFLY_FLAVOR`, names a flavor: a folder outside this repository that adds your team's own lenses, checklists, and context steps. A checklist holds the review rules for one stack, such as Go or Terraform. A flavor can also replace a default file with a recorded override, and give your team's defaults for the settings. Without one, the review uses the default flavor alone.
 - `GADFLY_CLONE_ROOT` tells `gadfly-review-pr` where your clones live, so it can find the right one. The default is `~/projects`.
 
-[Install](docs/install.md#settings) lists every setting, and [Overlays](docs/overlays.md) shows how to write an overlay.
+[Install](docs/install.md#settings) lists every setting, and [Flavors](docs/flavors.md) shows how to write a flavor.
 
 ## How it works
 

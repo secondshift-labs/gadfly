@@ -1,0 +1,38 @@
+# The plugin's hooks
+
+## Overview
+
+This folder holds the hooks that the plugin gives Claude Code. There is one: [deny-github-writes.sh](./deny-github-writes.sh), which keeps gadfly's agents from writing to GitHub. [hooks.json](./hooks.json) tells Claude Code to run it before each call of the Bash tool. Pi and Codex load no hook from here.
+
+A reviewer finds problems and reports them. The skill files the findings into loupe from the main session, and the person publishes. An agent that posts a comment, merges, pushes or publishes has left that order, so the hook refuses the commands that would do so. It is a second guard: each agent's contract already forbids them.
+
+## Interface
+
+- **Input.** One JSON object on stdin, as Claude Code hands a `PreToolUse` hook: `tool_input.command` is the command, and `agent_type` is `<plugin>:<agent>` inside an agent's run. The main session's input has no `agent_type`. `CLAUDE_PLUGIN_ROOT` names the plugin's folder. `[deny-github-writes.sh:agent]` `[deny-github-writes.sh:cmd]`
+- **Output.** To deny, one JSON object on stdout whose `hookSpecificOutput` has `hookEventName` `PreToolUse`, `permissionDecision` `deny`, and a `permissionDecisionReason` that says what to do in place of the command. To allow, nothing. The exit status is 0 either way. `[deny-github-writes.sh:deny]`
+- **`hooks.json`** registers the script for the matcher `Bash`, with a time limit of 10 seconds. `[hooks.json:PreToolUse]`
+
+## Invariants
+
+- **It acts only inside this plugin's `reviewer`, `verifier` and `codebase-reviewer`.** The plugin's name is read from `.claude-plugin/plugin.json` under `CLAUDE_PLUGIN_ROOT`, so a plugin under another name keeps the guard. Every other caller is allowed everything: the main session, where the person publishes, and any other agent. `[deny-github-writes.sh:plugin]` `[tests/deny_github_writes_test.py:Allowed]`
+- **A path or a lookup in front of a program is folded away first:** `/opt/homebrew/bin/gh` and `$(which gh)` are read as `gh`, and so for `git` and `loupe`. `[deny-github-writes.sh:cmd]`
+- **A command counts where its name stands at the start of the line, or after a space, `;`, `&`, `|` or `(`,** so a compound command is covered. `[deny-github-writes.sh:start]`
+- **It denies these:**
+  - of `gh pr`: `review`, `comment`, `merge`, `edit`, `close`, `ready`, `reopen`, `create`, `checkout`, `update-branch`, `lock` and `unlock`;
+  - of `gh issue`: `comment`, `create`, `close`, `edit`, `delete`, `reopen`, `lock`, `unlock`, `pin`, `unpin`, `transfer` and `develop`; of `gh release`: `create`, `delete`, `edit`, `upload` and `delete-asset`; of `gh workflow`: `run`, `enable` and `disable`; of `gh run`: `rerun`, `cancel` and `delete`; of `gh repo`: `create`, `delete`, `edit`, `rename`, `archive`, `unarchive`, `fork` and `sync`; of `gh label`: `create`, `edit`, `delete` and `clone`; of `gh secret` and `gh variable`: `set` and `delete`; of `gh gist`: `create`, `edit` and `delete`;
+  - `gh api` with the method POST, PUT, PATCH or DELETE; `gh api graphql` with the word `mutation` or with `--input`; and any other `gh api` with a body field (`-f`, `-F`, `--field`, `--raw-field` or `--input`) and no explicit GET, because a body field makes `gh api` send a POST;
+  - `git push`, with any global options before `push`;
+  - `loupe publish` and `loupe review`.
+
+  `[deny-github-writes.sh:deny]` `[tests/deny_github_writes_test.py:DeniedInsideAnAgent]`
+- **A read is allowed:** `gh pr view`, `gh pr diff`, a plain `gh api` GET, a GraphQL query, `git fetch`, `loupe show`. `[tests/deny_github_writes_test.py:Allowed]`
+- **When it cannot run, it says so on stderr and allows the call:** `jq` is missing, the input is not JSON, or the plugin's name cannot be read from the manifest. A pass with no word would look like a check that ran. So a missing `jq` or `bash` turns the guard off and stops no review, which is why `gadfly doctor` notes a missing `bash` for the review skills. `[deny-github-writes.sh:notice]` `[tests/deny_github_writes_test.py:WhenItCannotRun]`
+
+## Side Effects
+
+- It starts `jq`, `sed` and `grep`, reads the plugin's manifest, and writes nothing.
+
+## Verification
+
+- Run: `mise run check` from the repository root, or `python3 -m unittest tests/deny_github_writes_test.py`. The check also runs `shellcheck` on the script.
+- The tests start the script as Claude Code does, with its input on stdin. Nobody has yet watched it deny a call inside a real agent's run of this plugin: a trial showed the `agent_type` field there, with the fork's copy of this script.
