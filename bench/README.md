@@ -145,7 +145,7 @@ The run is resumable: `--skip-complete` is passed to run_variance, so a re-run p
 
 ## The judge's method
 
-The judge runs CRB's three steps, with the prompts that `crb_judge.py` reads from the pinned CRB clone: extraction of candidate issues from each run, dedup of the candidates, and the match of candidates to golden comments. Its results depart from CRB's in four ways:
+The judge runs CRB's three steps: extraction of candidate issues from each run, dedup of the candidates, and the match of candidates to golden comments. Extraction and dedup use the prompts that `crb_judge.py` reads from the pinned CRB clone. The match uses the harness's own batched prompt, `BATCH_PROMPT` in `crb_judge.py`. Its results depart from CRB's in four ways:
 
 - **One candidate per golden comment.** One call per case and run judges every golden comment at once and picks the single best candidate for each, or none. CRB judges each pair of golden comment and candidate in its own call.
 - **No temperature.** `claude -p` sets neither temperature nor thinking, so the CLI judge runs at the CLI's defaults, and its answers can vary from call to call. The earlier API judge ran at temperature 0 with no thinking. The harness's `http` transport also sets temperature 0.
