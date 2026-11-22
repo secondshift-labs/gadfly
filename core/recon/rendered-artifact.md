@@ -1,6 +1,7 @@
 ---
 skills: [gadfly-review-local, gadfly-review-pr]
 when: "the diff's product is a static artifact or rendered UI"
+worked-by: orchestrator
 ---
 
 # A rendered artifact → render it, and measure it against what it claims parity with

@@ -1,6 +1,7 @@
 ---
 skills: [gadfly-review-pr]
 when: "the PR has top-level issue comments from other accounts"
+worked-by: orchestrator
 ---
 
 # Top-level issue comments that are really reviews → fetch them too

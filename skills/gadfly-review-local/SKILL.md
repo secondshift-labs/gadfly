@@ -6,7 +6,7 @@ description: >-
 argument-hint: "[file path, 'staged', 'branch', or 'branch against <base>']"
 ---
 
-<!-- cap: 1373 -->
+<!-- cap: 1493 -->
 
 # Code Review
 
@@ -31,6 +31,13 @@ Edge cases:
 - Arg is a number or starts with `pr` → reply "use /gadfly:gadfly-review-pr <number> instead"; MUST NOT proceed.
 - Huge diff (>2000 lines meaningful) → MUST NOT ask the user to pick focus areas; picking is the reviewer's job. Auto-escalate to the parallel role-lensed team, which splits the diff by area — see `<root>/core/references/parallel-review.md`; say you're escalating, and note the scale in Coverage.
 
+**Single-reviewer path.** Without a team request or a huge diff, you orchestrate one reviewer, and what you read is paid again each turn:
+
+- MUST NOT read the diff or a changed source file before the report, unless an `orchestrator` axis or a grounding file needs it. Use `git diff --stat`, file names and commit messages.
+- Read only checklist and recon frontmatter. Pass kept checklists, `footguns.md` and kept `reviewer` axes by absolute path. Keep any the stat cannot settle.
+- Read the body of each kept `orchestrator` axis, and work it yourself.
+- Read `parallel-review.md` only on escalation. Take routing's step 3 facts from the report.
+
 ## Step 2 — Identify the stack & load checklists
 
 Per `<root>/core/references/stack-and-checklists.md`, which lists the `checklists` slot. Read every `<root>` file with the Read tool, never through Bash.
@@ -41,7 +48,7 @@ Per `<root>/core/references/stack-and-checklists.md`, which lists the `checklist
 2. In branch mode, read commit messages for intent.
 3. Note whether changed source files have matching test changes — as context for the reviewer, not as reassurance. Tests written in the same change as the code they cover are not independent evidence that the code works.
 4. Scan `git status` for untracked files that should be committed or gitignored.
-5. List the `recon` slot per `<root>/core/references/slots.md`, and work every axis it keeps into the brief. A conditional axis records its outcome in Coverage, found or not.
+5. List the `recon` slot per `<root>/core/references/slots.md`, and work every axis it keeps into the brief, per Step 1 on the single path. A conditional axis records its outcome in Coverage, found or not.
 
 ## Step 4 — Triage with `--stat`
 
@@ -55,7 +62,7 @@ Route the change per `<root>/core/references/routing.md`.
 
 **What counts as reportable.** Every reviewer prompt MUST state that only `issue (blocking)`, `issue`, `issue (non-blocking)` and `suggestion` findings are wanted, and that `note` and `nitpick` findings MUST NOT be reported at all. This is a constraint on what the review looks for, not a filter on what it returns — measured across 50 human-reviewed pull requests, a `note` corresponds to something the reviewer wrote 8.0% of the time and a `nitpick` 11.4%, against 38.6% for a blocking issue. Stating it up front raised precision 22% at no measurable cost to recall; withholding the same findings at presentation time did not.
 
-**Single reviewer (default).** Spawn one `@agent-gadfly:reviewer`, on the model the runtime file maps to Step 4's line count, in the foreground, and MUST NOT present anything before its report returns. Give it the diff for meaningful files, the stack + loaded checklist content, project conventions, commit messages (attribution stripped) for intent, Step 3's out-of-repo contract notes, and what the grounding files supply.
+**Single reviewer (default).** Spawn one `@agent-gadfly:reviewer`, on the model the runtime file maps to Step 4's line count, in the foreground, and MUST NOT present anything before its report returns. Give it the base and the command that prints the meaningful files' diff, the stack, Step 1's paths and tasks, any recon you worked, project conventions, commit messages (attribution stripped) for intent, the untracked files, and what the grounding files supply.
 
 **Parallel multi-role review.** When the user asks (parallel agents, multiple roles, agent team, N agents, in-depth) or the diff is large/cross-cutting, follow `<root>/core/references/parallel-review.md` for lens selection, spawning and the merge — one carve-out: its verification-panel handoff belongs to `gadfly-review-pr`, and this skill MUST NOT run it, since a human reads this output directly. The merge applies the grounding files' merge-time instructions. If you auto-escalate because the diff is large, say so.
 

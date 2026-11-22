@@ -1,6 +1,7 @@
 ---
 skills: [gadfly-review-local, gadfly-review-pr]
 when: "the diff changes bundler, service-worker or build config"
+worked-by: orchestrator
 ---
 
 # Bundler, service-worker or build-config changes → build at base and at head, and diff the output
