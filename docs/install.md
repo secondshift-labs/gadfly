@@ -136,7 +136,7 @@ A setting is a value in a file, or an environment variable. `gadfly settings` pr
 
 | Variable | Read by | Default |
 |---|---|---|
-| `GADFLY_OVERLAY` | every skill | none: the review uses the core alone |
+| `GADFLY_FLAVOR`, and `GADFLY_OVERLAY` after it | `gadfly`, which gives the flavor to every skill and command. It feeds the setting `flavor` | none: the review uses the default flavor alone |
 | `GADFLY_CLONE_ROOT` | `gadfly-review-pr`. For `gadfly-review-batch` it feeds the setting `cloneRoots`, as a colon-separated list | `~/projects` for the PR skill, none for batch |
 
 ### The settings file
@@ -153,9 +153,10 @@ A value comes from the first of these that has it:
 
 1. An environment variable, for a key that has one.
 2. The settings file.
-3. The built-in value.
+3. The defaults of the flavor in effect, for every key but `flavor` and `update.version`.
+4. The built-in value.
 
-`gadfly` reads `GADFLY_FLAVOR` before `GADFLY_OVERLAY`. The skills read `GADFLY_OVERLAY` alone until the release that brings flavors, so set `GADFLY_OVERLAY` until then: with both set to different folders, `gadfly settings` names one folder and a review uses the other.
+`gadfly` reads `GADFLY_FLAVOR` before `GADFLY_OVERLAY`. A review asks `gadfly` for the flavor at its first step, so the settings and a review name the same one. [Flavors](flavors.md) describes a flavor's folder, and the defaults that it can give for the keys below.
 
 A variable that is set and empty counts as not set, with three exceptions that keep the meaning the scripts give them. An empty `GADFLY_FLAVOR` or `GADFLY_OVERLAY` means no flavor. An empty `REVIEW_BATCH_LOUPE_CMDS` means that no review command writes loupe runs. An empty `GADFLY_CLONE_ROOT` means that no folder comes from the variable, and the older variable is not read.
 

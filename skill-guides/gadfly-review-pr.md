@@ -4,13 +4,16 @@ summary: Review a pull request, and prepare the findings as a loupe draft
 description: >-
   Review a pull request, fanning out to a team of role-lensed reviewers when the user asks or the diff warrants it, and prepare the verified findings as a local loupe draft that the user reviews and publishes from their own terminal — this skill never posts to GitHub itself. Trigger on: "review pr 123", "gadfly-review-pr 456", "check pr 789", "review the PR with multiple agents", "in-depth PR review", "answer the loupe feedback on pr 123", or any variant. For uncommitted or unpushed changes use gadfly-review-local; for a whole codebase use gadfly-review-repo — this skill targets a PR. To review several PRs at once, one agent each, use gadfly-review-batch, which drives this skill per PR. Also trigger when a spawned PR-reviewer agent finishes and its findings still need verifying and reporting — never hand reviewer findings to GitHub or loupe without this skill in context.
 argument-hint: "<PR number or URL — run from inside a local clone> [--force]"
+allowed-tools:
+  - Bash(gadfly method resolve *)
+  - Read(~/.local/state/gadfly/resolved/**)
 ---
 
-<!-- cap: 6600 -->
+<!-- cap: 6630 -->
 
 # PR Review
 
-**Read the runtime file first.** The skill's file bound `<root>` before it loaded this guide. Read `<root>/harnesses/<harness>/runtime.md`, where `<harness>` is `claude`, `pi`, or `codex`, for the harness you run in. A missing core or runtime file stops the review with an error that names the harness and the path. Every `<root>/…` path below resolves against this root. In Pi and Codex, every agent spawn passes the absolute path of `<root>/agents/<agent>.md` in its task.
+**Read the runtime file first.** The skill's file bound `<root>` before it loaded this guide. Read `<root>/harnesses/<harness>/runtime.md`, where `<harness>` is `claude`, `pi`, or `codex`, for the harness you run in. A missing core or runtime file stops the review with an error that names the harness and the path. Every `<root>/…` path below resolves against this root. In Pi and Codex, every agent spawn passes the absolute path of `<root>/agents/<agent>.md` in its task. Then bind `<core>`, the folder of the review material, as step 1 of `<root>/core/references/slots.md` says.
 
 Review a pull request against project conventions and intent, then prepare the result as a local **loupe draft** that the user reviews and publishes from their own terminal. This skill MUST NOT write to GitHub: it reads the PR through `gh`, reports findings and a summary into loupe, and hands over the publish commands. Loupe renders the review body, its footer (`` reviewed <short-sha> · via … `` (the sha links to its commit)) and its `loupe-meta` marker. Steps 1–11 are the whole flow, in order; [Answer mode](#answer-mode--an-open-loupe-run-on-this-pr) re-enters it on a PR that already has an open run.
 
@@ -22,7 +25,7 @@ Review a pull request against project conventions and intent, then prepare the r
 
 **Publication belongs to the user.** This skill MUST NOT run `loupe review` or `loupe publish`, allocate a pseudo-terminal, pipe answers or confirmation, or call `gh pr review`, `gh pr comment` or any GitHub write API. Every `gh` call here is a read. The one exception is Step 10.9's pane hand-off, which runs `loupe handoff` to open `loupe review` for the user in a pane and then MUST NOT send to, read, resize, close or reuse that pane.
 
-**Resuming with lost context.** A session that resumes mid-flow MUST NOT re-run the reviewer fan-out just because the findings aren't in context. Recover per `<root>/core/references/agent-recovery.md`. The solo fallback in [references/reviewer-watchdog.md](references/reviewer-watchdog.md) is reachable only once the transcript read has come up genuinely empty.
+**Resuming with lost context.** A session that resumes mid-flow MUST NOT re-run the reviewer fan-out just because the findings aren't in context. Recover per `<core>/references/agent-recovery.md`. The solo fallback in [references/reviewer-watchdog.md](references/reviewer-watchdog.md) is reachable only once the transcript read has come up genuinely empty.
 
 ## Step 1 — Capture the argument, then validate
 
@@ -150,11 +153,11 @@ A refused capture names its reason and fix: `same-head` names the round to resum
 
 ## Step 4 — Identify the stack & load checklists
 
-Per `<root>/core/references/stack-and-checklists.md`, which lists the `checklists` slot.
+Per `<core>/references/stack-and-checklists.md`, which lists the `checklists` slot.
 
 ## Step 5 — Gather context
 
-Read the repo's written conventions per `<root>/core/references/repo-standards.md`, plus the PR description and commit messages for intent. Note whether changed source files have matching test changes — context for the reviewer, not reassurance: tests written in the same change as the code they cover are not independent evidence. Then resolve the linked ticket (Step 5.5).
+Read the repo's written conventions per `<core>/references/repo-standards.md`, plus the PR description and commit messages for intent. Note whether changed source files have matching test changes — context for the reviewer, not reassurance: tests written in the same change as the code they cover are not independent evidence. Then resolve the linked ticket (Step 5.5).
 
 **The clone is not the review tree.** Step 3's `cd` lands the clone at whatever ref it was left on, so a standards file or a workflow read from cwd may describe code this PR has rewritten. Every file read in this step MUST come from the PR head, except standards files, which `repo-standards.md` reads at the PR's base:
 
@@ -165,7 +168,7 @@ git show "${CUR}:<path>"                 # read by sha, never by FETCH_HEAD
 
 **Read the head by its sha, not through `FETCH_HEAD`.** `FETCH_HEAD` is one file that *every* fetch in the checkout rewrites, so a later `git fetch origin <base>` — Step 7's diff-scope rule prescribes one — silently repoints it at the base, and every `git show FETCH_HEAD:<path>` after that returns base content while still reading like a head read. Step 3.6 already bound the captured head to `$CUR`; use it. Same family as the fixed-path snapshot names in reviewer-worktrees.md: a shared mutable name that no reader can tell has been rewritten.
 
-**Then take the conditional axes this diff's shape calls for** — deploy tree, stacked PR, cross-repo dependency, setup runbook, toolchain pin, a rendered artifact, and the rest — from the `recon` slot: list it per `<root>/core/references/slots.md`. Each is best-effort and MUST NOT block the review; each whose trigger fired records its outcome in Coverage, found or not. New axes go in that slot, not here.
+**Then take the conditional axes this diff's shape calls for** — deploy tree, stacked PR, cross-repo dependency, setup runbook, toolchain pin, a rendered artifact, and the rest — from the `recon` slot: list it per `<core>/references/slots.md`. Each is best-effort and MUST NOT block the review; each whose trigger fired records its outcome in Coverage, found or not. New axes go in that slot, not here.
 
 **Reviews already on the PR are context, and reading them MUST NOT be luck.** Fetch what other tools and the author have posted, and pass it in:
 
@@ -184,7 +187,7 @@ Both halves earn their tokens: another bot's praise can sit on the exact lines a
 
 Correctness review misses the most important question — *does this change do what was asked?*
 
-Follow `<root>/core/references/ticket-context.md`, using its **from a PR** detection path (`$PR_REPO`/`$PR_NUM` are already bound by Steps 3/3.5); it returns `$TICKET_CONTEXT`, the follow-up tickets and linked specs it resolved, and the Coverage outcome. Best-effort: it **MUST NOT block or fail the review**.
+Follow `<core>/references/ticket-context.md`, using its **from a PR** detection path (`$PR_REPO`/`$PR_NUM` are already bound by Steps 3/3.5); it returns `$TICKET_CONTEXT`, the follow-up tickets and linked specs it resolved, and the Coverage outcome. Best-effort: it **MUST NOT block or fail the review**.
 
 The reviewer receives `$TICKET_CONTEXT` in Step 7 and checks the change against the stated intent. Unmet acceptance criteria and scope beyond the ticket route to **Needs human judgment**, never a hard block.
 
@@ -201,13 +204,13 @@ gh api "repos/$PR_REPO/pulls/$PR_NUM/files" --paginate \
 
 (Binary files show as `0 0`, itself useful triage signal.) Lock files: acknowledge, don't review the contents (flag a lock change with no package change). Generated: skip. Large moves/renames: note. Huge diff (>2000 meaningful lines): SHOULD NOT stop to ask which areas to focus on — review all of it. Show the stat, auto-escalate to the parallel team (Step 7), announce rather than request approval, and note the scale in Coverage.
 
-Route the change per `<root>/core/references/routing.md`: pipe the same file list into its script with `--numstat - --rev "$CUR" --line`, and keep its line for Coverage.
+Route the change per `<core>/references/routing.md`: pipe the same file list into its script with `--lenses <core>/lenses --numstat - --rev "$CUR" --line`, and keep its line for Coverage.
 
 ## Step 7 — Delegate to reviewer agent(s)
 
 **Worktree setup, and what the tree does not carry.** Before spawning, read [references/reviewer-worktrees.md](references/reviewer-worktrees.md): the PR-head checkout every reviewer MUST do first, `--detach` (and why `gh pr checkout` MUST NOT be used), the run-scoped `$SNAP` snapshots that MUST be taken before the spawns and the `$SNAP-spawned` log that MUST be appended to at each spawn, the absent-dependency contract and its two routes, the one-time toolchain probe, the ban on ref-moving commands in the invoking checkout, PR-file-list diff scoping, the manual-isolation fallback when Step 3 set that mode, and the in-place mode for a dedicated review worktree already at the head.
 
-**Grounding.** List the `grounding` slot per `<root>/core/references/slots.md`, and follow each kept file's instructions before the spawn, into every reviewer and verifier prompt, and at the merge. With no overlay set, the core has no grounding files, and this step does nothing.
+**Grounding.** List the `grounding` slot per `<core>/references/slots.md`, and follow each kept file's instructions before the spawn, into every reviewer and verifier prompt, and at the merge. With the default flavor alone, there are no grounding files, and this step does nothing.
 
 **Spawn blocking, but don't count on it.** However you spawn, pass **`run_in_background: false`** (the subagent default is `true`); the same applies to the Step 8 panel. It often does not bind, and a `name` on the spawn is not the reason — measured across two runs, all nine unnamed spawns returned async regardless. Treat async return as the norm and the blocking contract as advisory. MUST NOT read an immediate return as "the reviewer finished and found nothing" — that is a lens you have not heard from yet. A report may also arrive by peer `SendMessage` rather than a task notification, which the watchdog does not anticipate. Carry on to Steps 8–10 only once every spawned reviewer is accounted for.
 
@@ -215,7 +218,7 @@ Route the change per `<root>/core/references/routing.md`: pipe the same file lis
 
 **Single reviewer (default).** Spawn one `@agent-gadfly:reviewer` with `isolation: worktree`, the guarded head-checkout step with `$INVOKING_TOP` filled in, the diff for meaningful files, the stack tag + loaded checklist content, project conventions, the PR description + commit messages (attribution stripped), and `$TICKET_CONTEXT` when Step 5.5 resolved one, carrying that step's acceptance-criteria instruction. Add what the grounding files supply; both go into every prompt on the parallel path too.
 
-**Parallel multi-role review.** When the user asks (parallel agents, multiple roles, agent team, N agents, in-depth) or the diff is large/cross-cutting, follow `<root>/core/references/parallel-review.md`: pick lenses, spawn the batch concurrently (each with `isolation: worktree` and the same guarded head checkout), then merge the findings yourself. If you auto-escalate because the diff is large, say so before fanning out.
+**Parallel multi-role review.** When the user asks (parallel agents, multiple roles, agent team, N agents, in-depth) or the diff is large/cross-cutting, follow `<core>/references/parallel-review.md`: pick lenses, spawn the batch concurrently (each with `isolation: worktree` and the same guarded head checkout), then merge the findings yourself. If you auto-escalate because the diff is large, say so before fanning out.
 
 **Re-read the PR body on every round, not just the first.** Intent changes between rounds, silently — measured: an author rewrote it mid-round to declare two choices deliberate, and the re-review reported both as new findings.
 
@@ -247,18 +250,18 @@ The cap governs the **claim**, never whether the finding ships: out-of-diff ripp
 
 The panel and the three prose passes run per finding; the ladder, compression and selection run **over the whole merged list at once** — set operations, which applied one finding at a time are no-ops.
 
-1. **Verify with the blind panel.** Every `issue`-class finding MUST pass the **blind verification panel** — `<root>/core/references/verification-panel.md` — before it is reported. The panel (independent, cross-model `@agent-gadfly:verifier` with `isolation: worktree`, batched refute-vote) **replaces** the orchestrator re-read for these findings: drop on a refute majority, keep on a confirm majority, route split/judgment findings to Needs human judgment. Non-`issue` labels are not voted. Every verifier prompt, here or in the parallel-review merge, carries the same guarded head-checkout step with `$INVOKING_TOP` filled in.
+1. **Verify with the blind panel.** Every `issue`-class finding MUST pass the **blind verification panel** — `<core>/references/verification-panel.md` — before it is reported. The panel (independent, cross-model `@agent-gadfly:verifier` with `isolation: worktree`, batched refute-vote) **replaces** the orchestrator re-read for these findings: drop on a refute majority, keep on a confirm majority, route split/judgment findings to Needs human judgment. Non-`issue` labels are not voted. Every verifier prompt, here or in the parallel-review merge, carries the same guarded head-checkout step with `$INVOKING_TOP` filled in.
 
    **Run it once.** If this review fanned out, the parallel-review merge step already ran the panel — do NOT re-run it here. Run it at this step only on the single-reviewer path.
 
    **On a coworker's PR:** after the panel, also route every surviving `unverified`-confidence finding to Needs human judgment, whatever the panel's disposition. The bar for a coworker's draft is `confirmed` or `likely`.
 
    **Grounding checks.** Apply each kept grounding file's merge-time instructions, such as a confirmation gate, to the findings it names.
-2. **Resolve the judgment block now, before anything is compressed or written.** Work the ladder in `<root>/core/references/judgment-resolution.md` over every entry: the reviewer's judgment block and `question` findings, split panel verdicts, coworker `unverified` demotions, unmet acceptance criteria, and the `Breaks when:` carve-outs below. What settles becomes a finding or a note and flows through the rest of this step. On an attended run, tier-1 survivors go to the user through `AskUserQuestion` **before Step 10 writes the draft**, and the answers fold in the same way; an unattended run lists them at Step 10.9. Only what neither settles reaches the author, as a `question` finding.
-3. **Compress by mechanism.** Before any prose work, run `<root>/core/references/compression.md` over what survived the panel: every `issue (non-blocking)` and softer finding, grouped by root-cause mechanism, one finding per mechanism naming every site. Blocking findings are exempt. The fan-out merge's dedupe is an input to this, not a substitute. Compression merges; it MUST NOT drop a finding.
-4. **Select what the published default carries.** Run `<root>/core/references/selection.md` over the compressed list and mark for withdrawal only findings that claim no runtime effect and break no written rule. Doubt, reachability and severity MUST NOT withdraw anything. It runs before the prose passes so a withdrawn finding costs no prose work.
+2. **Resolve the judgment block now, before anything is compressed or written.** Work the ladder in `<core>/references/judgment-resolution.md` over every entry: the reviewer's judgment block and `question` findings, split panel verdicts, coworker `unverified` demotions, unmet acceptance criteria, and the `Breaks when:` carve-outs below. What settles becomes a finding or a note and flows through the rest of this step. On an attended run, tier-1 survivors go to the user through `AskUserQuestion` **before Step 10 writes the draft**, and the answers fold in the same way; an unattended run lists them at Step 10.9. Only what neither settles reaches the author, as a `question` finding.
+3. **Compress by mechanism.** Before any prose work, run `<core>/references/compression.md` over what survived the panel: every `issue (non-blocking)` and softer finding, grouped by root-cause mechanism, one finding per mechanism naming every site. Blocking findings are exempt. The fan-out merge's dedupe is an input to this, not a substitute. Compression merges; it MUST NOT drop a finding.
+4. **Select what the published default carries.** Run `<core>/references/selection.md` over the compressed list and mark for withdrawal only findings that claim no runtime effect and break no written rule. Doubt, reachability and severity MUST NOT withdraw anything. It runs before the prose passes so a withdrawn finding costs no prose work.
 5. **Humanize the prose.** Run each finding's explanation — body and impact alike — through the `humanizer` skill. If it is not registered, MUST NOT block on it and MUST NOT invent a substitute pass: write plainly yourself and note the skip in Coverage. Apply also to the summary Step 10 writes. MUST NOT run on structural elements: Conventional Comments labels, titles' code spans, the verdict, `suggestedFix` (a fence, and code is exempt), and the literal `Untested fix:` and `Breaks when:` prefixes. Those prefixes sit *inside* the explanation, so nothing else protects them: stripped, an untraced remedy reads as authoritative and a predicted failure as a style musing. Never code-spanned: `Untested fix:` is **bold** like `**issue:**`; `Breaks when:` plain. MUST NOT run a voice-rewriting skill — the draft is openly a tool's output, not the user's voice.
-6. **Trim for density, and write it for the author.** Nobody who reads a finding did the review, so it MUST land on one pass: the shortest word that is still precise, no hedging, no meta-narration. Prose is the default and one paragraph fits one mechanism. A list or a small table earns its place only where the finding has parallel items to line up — several sites, several conditions, a was/now pair — and a one-item list or a two-row table MUST NOT appear in either field. Every blocking finding with a location becomes an inline thread under loupe's default inline mode, and loupe carries impact into that thread, so the **pair** MUST keep the self-contained diagnosis the reviewer contract requires — what breaks, why, under what conditions — even where it restates the diff, because the reader may have only this comment in front of them. Trim around the diagnosis, never into it. A title MUST name its subject — the file, symbol or setting a reader would search for — not merely that something is wrong: collapsed, the title is the whole row, and `README still documents the retired deploy path` scans where `Stale documentation` does not. Three elements are structural and MUST survive to what is reported: `Untested fix:` in the body, `Breaks when:` in impact, and a one-line panel dissent in the body (see `<root>/core/references/verification-panel.md`). Both count toward the caps in [finding-fields.md](references/finding-fields.md), so hold to these caps.
+6. **Trim for density, and write it for the author.** Nobody who reads a finding did the review, so it MUST land on one pass: the shortest word that is still precise, no hedging, no meta-narration. Prose is the default and one paragraph fits one mechanism. A list or a small table earns its place only where the finding has parallel items to line up — several sites, several conditions, a was/now pair — and a one-item list or a two-row table MUST NOT appear in either field. Every blocking finding with a location becomes an inline thread under loupe's default inline mode, and loupe carries impact into that thread, so the **pair** MUST keep the self-contained diagnosis the reviewer contract requires — what breaks, why, under what conditions — even where it restates the diff, because the reader may have only this comment in front of them. Trim around the diagnosis, never into it. A title MUST name its subject — the file, symbol or setting a reader would search for — not merely that something is wrong: collapsed, the title is the whole row, and `README still documents the retired deploy path` scans where `Stale documentation` does not. Three elements are structural and MUST survive to what is reported: `Untested fix:` in the body, `Breaks when:` in impact, and a one-line panel dissent in the body (see `<core>/references/verification-panel.md`). Both count toward the caps in [finding-fields.md](references/finding-fields.md), so hold to these caps.
 7. **Process hygiene.** Strip leakage of intermediate analysis: scratch reasoning, "tier 1 / tier 2", private user-side questions.
 
 **One carve-out on visibility, not on channel:** a `question`/`suggestion`/`thought` finding carrying a **`Breaks when:` clause on a demonstrated mechanism** (the reviewer's `confirmed` tag alone does NOT qualify — one run tagged every finding it filed, which routed four suggestions above the fold and defeated the block) additionally enters the ladder, the open point being whether its mechanism should block, and selection keeps it. Its label does not change unless the ladder settles that it should. In the eval audit's three longest-latency defects (726/504/948 days to fix) the reviewer found the mechanism every time and filed it below `issue`-class every time.
@@ -303,9 +306,9 @@ Present all of it in **one** chat message, in this order:
 1. **The verdict** from summary.md's lookup, the draft's counts by label and blocking, the run ref and the PR link.
 2. **Needs your judgment** — open with `Judgment: R raised · S settled in-run · Y yours`, where `S` counts tier-1 settles and the user's answers alike, then list only the `Y` entries still open, one line each: the open question, then the tier-1 check it tried. An answered entry has folded in and is not listed, so an attended run the user answers in full leaves the block empty. MUST NOT hand off while any listed entry lacks its check.
 3. **Blocking** — `file:line · title · finding id`, one line each. These become inline threads when published.
-4. **Withdrawn** — `id · label · title`, one line each. Each adds ` · <reason>`, one of the no-effect kinds that `<root>/core/references/selection.md` lists, verbatim. Then once: `loupe edit <id> --run <ref> --include` restores one before publish.
+4. **Withdrawn** — `id · label · title`, one line each. Each adds ` · <reason>`, one of the no-effect kinds that `<core>/references/selection.md` lists, verbatim. Then once: `loupe edit <id> --run <ref> --include` restores one before publish.
 5. **Step 9's matches** — each dropped title with its thread state, and each kept one with who resolved it, then each peer-thread overlap.
-6. **Coverage**, per summary.md, and Step 10.5's two cleanup counts. Name the overlay in use, with its `name` and `supports`, or `overlay: none`, and the slot files the run loaded. Copy Step 6's routing line whole, in a code span, or `routing: failed` with its error.
+6. **Coverage**, per summary.md, and Step 10.5's two cleanup counts. Copy each `coverage:` line of the resolve command, without that word, and name the slot files the run loaded. Copy Step 6's routing line whole, in a code span, or `routing: failed` with its error.
 7. **The commands**, for the user to run in their own terminal, with any `LOUPE_HOME` override the run used:
 
 ```bash
@@ -317,7 +320,7 @@ loupe publish <ref> --action <comment|approve|request-changes> [--inline blockin
 
 The user runs both in their own terminal: `review` records their accept, exclude or send-back per finding (`p` inside it publishes without leaving), and `publish` shows the whole envelope and asks y/N. This skill MUST NOT run either, apart from opening review with `loupe handoff` below. A send-back arrives as a note.
 
-**An attended run the user started then waits for the human.** So does a dispatch whose prompt asks for the pane hand-off, such as a gadfly-review-batch agent; it still asks nothing. A run another skill drives returns to that skill instead. A run that waits first opens review for the user per `<root>/core/references/review-pane.md`. Then arm a Monitor with `timeout_ms` 1800000 on the command below, with any `LOUPE_HOME` override. It prints one result and exits:
+**An attended run the user started then waits for the human.** So does a dispatch whose prompt asks for the pane hand-off, such as a gadfly-review-batch agent; it still asks nothing. A run another skill drives returns to that skill instead. A run that waits first opens review for the user per `<core>/references/review-pane.md`. Then arm a Monitor with `timeout_ms` 1800000 on the command below, with any `LOUPE_HOME` override. It prints one result and exits:
 
 ```bash
 loupe wait --run "$RUN" --json --timeout 28m 2>&1
@@ -348,7 +351,7 @@ If the PR head moved past the captured one, loupe MUST NOT remap findings. Run t
 
 ## Step 11 — After review
 
-List the `after-review` slot per `<root>/core/references/slots.md`, and follow each kept file, such as a retrospective or a hand-off to another skill. With no overlay set, the core has no after-review files, and this step does nothing.
+List the `after-review` slot per `<core>/references/slots.md`, and follow each kept file, such as a retrospective or a hand-off to another skill. With the default flavor alone, there are no after-review files, and this step does nothing.
 
 <!-- /cap -->
 
@@ -358,9 +361,9 @@ Before Step 1, run `for t in gh jq loupe; do command -v "$t" >/dev/null || echo 
 
 - `gh` CLI, authenticated with the `repo` and `read:org` scopes, for reads only (`pr view`, `pr diff`, `api` GETs, one `api graphql` query), plus `jq` and `git`.
 - loupe ≥ 0.26.0 on `PATH`: `capture`, `list`, `show`, `add`, `summary`, `edit`, `feedback`, `reply`, `wait`. The user runs `review` and `publish`. Install the binary and the agent plugin with `curl -fsSL https://secondshift-labs.github.io/loupe/install.sh | sh`. To upgrade both, run it again, or run `loupe update` on loupe 0.22.0 or later.
-- The `reviewer` and `verifier` agents, which ship beside this skill. Reviewers run on Opus and verifiers on Sonnet, and a team review's Correctness lens asks for Fable. Where Fable is unavailable, run that lens on Opus and say so in Coverage. `<root>/core/references/verification-panel-fallbacks.md` covers a missing verifier or Sonnet.
-- `loupe handoff` inside Orca — optional, for Step 10.9's hand-off that opens `loupe review` in a pane (`<root>/core/references/review-pane.md`). Outside both, or with a loupe that lacks the command, the hand-off prints the commands.
+- The `reviewer` and `verifier` agents, which ship beside this skill. Reviewers run on Opus and verifiers on Sonnet, and a team review's Correctness lens asks for Fable. Where Fable is unavailable, run that lens on Opus and say so in Coverage. `<core>/references/verification-panel-fallbacks.md` covers a missing verifier or Sonnet.
+- `loupe handoff` inside Orca — optional, for Step 10.9's hand-off that opens `loupe review` in a pane (`<core>/references/review-pane.md`). Outside both, or with a loupe that lacks the command, the hand-off prints the commands.
 - The `humanizer` skill, if registered — Step 8's prose pass. Optional; Step 8's humanize pass carries the fallback.
-- Optional: tools that the overlay's grounding and after-review files name.
+- Optional: tools that a flavor's grounding and after-review files name.
 - Atlassian MCP (a `jira_*` tool) — optional and best-effort, for a referenced Jira ticket (Step 5.5). GitHub issues use `gh` and need no MCP.
 - Run from inside a local clone of the PR's base repo, or from the clone root with that clone present — Step 3 resolves it, and switches spawns to manual worktrees when it does.

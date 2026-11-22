@@ -24,7 +24,7 @@ A lens is one focus area. In a team review, Correctness always runs. Each other 
 | Tests | the change alters behavior that tests cover |
 | Accessibility | the UI changes |
 
-An overlay can add its own lenses. See [Overlays](overlays.md).
+A flavor can add its own lenses, and replace a default one. See [Flavors](flavors.md).
 
 ## The verification panel
 

@@ -39,7 +39,9 @@ def settings_for(kind: str, plugin_root: str | None) -> dict:
         "permissions": {"additionalDirectories": [plugin_root],
                         "allow": [f"Bash(python3 {plugin_root}/core/scripts/route.py:*)",
                                   # A skill's file is a stub, and this is the command that loads its guide.
-                                  "Bash(gadfly skills get gadfly-review-local)"]},
+                                  "Bash(gadfly skills get gadfly-review-local)",
+                                  # The skill's first step asks the binary for the flavor in effect.
+                                  "Bash(gadfly method resolve:*)"]},
     }
 
 

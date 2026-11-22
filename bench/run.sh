@@ -364,7 +364,9 @@ fi
 
 # Never bill per token. The judge runs on the subscription and takes no key.
 unset EVAL_ANTHROPIC_API_KEY JUDGE_ANTHROPIC_API_KEY
-unset GADFLY_OVERLAY
+# The bench reviews with the default flavor alone. Each variable is set and empty, which turns the flavor off
+# whatever a settings file says. An unset variable would let that file choose one.
+export GADFLY_FLAVOR="" GADFLY_OVERLAY=""
 
 if [[ -n "${BENCH_RERUN:-}" ]]; then
     FIRST_RESULTS="${BENCH_DIR}/evals/.workspace/crb-run/${BENCH_RERUN}/results"
@@ -900,9 +902,10 @@ if [ "${DRY_RUN}" = "1" ]; then
         fi
 
         if [ "${overlay_check}" = "1" ]; then
-            # The skill usually writes "overlay:", but one stored run of 48 wrote "The overlay is not resolved".
-            if ! grep -qiwE "overlay" "${run_md}"; then
-                echo "run.sh: DRY RUN FAIL: candidate output names no overlay." >&2
+            # The skill writes "flavor:", and the skill of a release before flavors writes "overlay:". One stored
+            # run of 48 wrote "The overlay is not resolved", so the test is the word and not the line's form.
+            if ! grep -qiwE "flavor|overlay" "${run_md}"; then
+                echo "run.sh: DRY RUN FAIL: candidate output names no flavor and no overlay." >&2
                 echo "  Only the new gadfly skill writes this. Check the plugin loaded correctly." >&2
                 return 1
             fi

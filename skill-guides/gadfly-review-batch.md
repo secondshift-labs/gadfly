@@ -146,7 +146,7 @@ Its output is one `repo#n: terminal (label, worktree)` line per PR, then the pic
 
 It refuses rather than guesses in three cases, each of which means reviewing the wrong code otherwise: a reused worktree on a branch that is not Orca's for its name, a reused worktree with uncommitted changes (refreshing it would `reset --hard` over someone's work), and a new worktree whose head is not the PR's.
 
-Every review is its own Orca card in the **In Review** column, titled `<tabLabel> review` — the repo's segment initials and the PR number (`wa#795 review`, `mc#37 review`). A repo whose initials collide with another's takes the label set for it in the overlay's optional `batch/abbrev.json`. Without an entry, `launch` stops on the collision and names that file. The prefix keeps two repos' `#37` apart on one board. Do not invent a label; `launch` sets it. What reads the label as a key is the prompt filename in Step 4. A finished batch is torn down by archiving its cards in Orca.
+Every review is its own Orca card in the **In Review** column, titled `<tabLabel> review` — the repo's segment initials and the PR number (`wa#795 review`, `mc#37 review`). A repo whose initials collide with another's takes the label set for it in a flavor's optional `batch/abbrev.json`: the table of the first flavor that has one, from the chosen flavor toward the default. Without an entry, `launch` stops on the collision and names that file. The prefix keeps two repos' `#37` apart on one board. Do not invent a label; `launch` sets it. What reads the label as a key is the prompt filename in Step 4. A finished batch is torn down by archiving its cards in Orca.
 
 ## Step 6 — Gate the next wave
 

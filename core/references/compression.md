@@ -17,7 +17,7 @@ Two rows whose mechanism clauses say the same thing are one row. Two rows differ
 
 **The merged `severity` is the highest across the rows, and `verified` is omitted unless every row was reproduced.** Taking the lowest severity would hide the worst site behind its mildest sibling, and one row's repro says nothing about a site it never ran.
 
-**A finding carrying a hybrid-keep panel dissent keeps it through the merge.** The dissent is the reader's only signal that a verifier disputed the disposition, and `<root>/core/references/verification-panel.md` requires every consumer to preserve it.
+**A finding carrying a hybrid-keep panel dissent keeps it through the merge.** The dissent is the reader's only signal that a verifier disputed the disposition, and `<core>/references/verification-panel.md` requires every consumer to preserve it.
 
 **Nothing is dropped.** A real problem that does not block merge is still a real problem, and the eval audit's evidence is that demoting or suppressing findings loses defects the author would have fixed. Compression merges duplicates into one; it never deletes a finding, and MUST NOT be used as a quota. Deciding what the default report carries is [selection.md](selection.md), a separate and later step that withdraws rather than deletes.
 
