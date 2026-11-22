@@ -8,7 +8,7 @@ This package checks what a machine is missing for gadfly. [checks.go](./checks.g
 
 - `Checks` is the table. Each row has an id, a summary, the skills that need it (`Needs`), the row that it depends on (`After`), and a probe. [checks.go:Checks] [checks.go:Check]
 - The ids, in order: `git`, `python3`, `jq`, `bash`, `gh`, `gh-login`, `loupe`, `lsof`, `mise`, `claude`, `orca`, `orca-runtime`, `orca-schema`, `plugin-version`, `settings`, `orgs`, `clone-roots` and `sweep-lock`. [checks.go:Checks]
-- `Targets` lists the names that `--for` takes: the seven skills and `bot`. `CheckTarget` returns an error that wraps `ErrUnknownTarget` for any other name. [checks.go:Targets] [doctor.go:CheckTarget]
+- `Targets` lists the names that `--for` takes: the eight skills and `bot`. `CheckTarget` returns an error that wraps `ErrUnknownTarget` for any other name. [checks.go:Targets] [doctor.go:CheckTarget]
 - `Run(ctx, w, env, target)` runs the rows that the target selects, or every row for an empty target, and returns how many had a gap. [doctor.go:Run]
 - **A row's line** is the outcome, the id and the summary, with the id padded to the longest one. A detail follows in brackets when the probe gave one. A gap is followed by an `error:` line and a `fix:` line. [doctor.go:run]
 - **Outcomes.** `ok`; `gap`, for something that the machine lacks; `skip`, for a row that depends on a row with a gap or that does not apply; `note`, for a fact that is never a gap. [checks.go:Outcome]

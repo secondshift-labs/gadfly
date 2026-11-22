@@ -2,7 +2,7 @@
 name: gadfly-cli
 summary: Check a machine, change a setting, update gadfly, and look up any gadfly command
 description: >-
-  Operate the `gadfly` command-line program itself, and look up what any of its commands does: `gadfly doctor` to check what a machine is missing, `gadfly settings` to read or change a setting, `gadfly update`, `gadfly queue`, `gadfly batch`, `gadfly sweep` and `gadfly skills`, each with its flags, its output and its exit statuses. Trigger on: "set up gadfly", "is gadfly installed right", "what does gadfly doctor say", "why does gadfly doctor show a gap", "change the gadfly setting", "set my orgs for gadfly", "update gadfly", "how do I use the gadfly command", "what does gadfly sweep --check do", or any question about a gadfly command, flag, setting or exit status. This is the reference for the command, and it reviews nothing: to review code use gadfly-review-local, gadfly-review-pr or gadfly-review-repo, to see the review queue use gadfly-pr-queue, and to launch reviews as background agents use gadfly-review-batch.
+  Operate the `gadfly` command-line program itself, and look up what any of its commands does: `gadfly doctor` to check what a machine is missing, `gadfly settings` to read or change a setting, `gadfly update`, `gadfly queue`, `gadfly batch`, `gadfly sweep` and `gadfly skills`, each with its flags, its output and its exit statuses. Trigger on: "set up gadfly", "is gadfly installed right", "what does gadfly doctor say", "why does gadfly doctor show a gap", "change the gadfly setting", "set my orgs for gadfly", "update gadfly", "how do I use the gadfly command", "what does gadfly sweep --check do", or any question about a gadfly command, flag, setting or exit status. This is the reference for the command, and it reviews nothing: to review code use gadfly-review-local, gadfly-review-pr or gadfly-review-repo, to see the review queue use gadfly-pr-queue, and to launch reviews as background agents, or to run a sweep of the review queue, use gadfly-review-batch.
 allowed-tools:
   - Bash(gadfly --help)
   - Bash(gadfly --version)
@@ -22,7 +22,7 @@ allowed-tools:
 - `gadfly --help` lists every command, and `gadfly <command> --help` prints one command's usage and options. Read the help before you guess a flag: a flag that a command does not know is refused.
 - A command colors its lines only on a terminal, so what you read through a pipe is plain text. `gadfly settings --format json` and `gadfly queue --format json` print JSON for a program to read.
 - Nothing here needs a person at the keyboard but `gadfly settings edit` and `gadfly doctor --fix`. Use `gadfly settings set` and `gadfly settings unset` to change a setting.
-- Do not run `gadfly update`, `gadfly sweep` without `--dry-run` or `--check`, `gadfly batch launch`, or `gadfly batch close-session` unless you were asked to: each one changes the machine, starts agents or closes a tab.
+- Do not run `gadfly update`, `gadfly batch launch`, `gadfly batch close-session`, or a sweep unless you were asked to: each one changes the machine, starts agents or closes a tab. A sweep is `gadfly sweep` or `gadfly batch sweep`, and the one form of it that you may run unasked is `--check`. A sweep with `--dry-run` still takes the sweep's lock and writes plan files, and an hourly sweep on the same machine shares both.
 
 ## Help
 
@@ -342,7 +342,9 @@ One sweep runs at a time. A second one stops while the first holds the lock, `sw
 | `0` | There is work: a review that the sweep would start, a finished review's tab to close, a merged or closed pull request's review to retire, or a stalled agent to nudge. Also every case in which the check could not tell: a call that failed, a settings file that cannot be read, or the time running out. |
 | `1` | The check established that there is nothing to do. |
 
-So no fault can make an hour's sweep vanish without a word: the run goes ahead, the sweep meets the same fault, and its report says so.
+So no fault can make an hour's sweep vanish: the run goes ahead, and the sweep meets the same fault and exits 1. It prints the fault on stderr. With `--quiet-repeats` it prints a fault once on a day, so a later sweep of that day that meets the same fault exits 1 and prints nothing.
+
+Give the check the `--max` and the `--review-cmd` that the sweep gets. Both change which reviews a sweep would start, so a check with other values answers for another sweep. A value that comes from the settings is the same for both.
 
 The check takes no lock and writes no file. It asks Orca and loupe first, then looks up the pull requests whose reviews may be due to retire, and reads the queue last, because the queue is the slow part. It looks pull requests up several at a time (`sweep.checkParallel`). It stops at the first work that it finds, and gives up after `sweep.checkSeconds`, 45 by default. It does not look inside a worktree. A review that the sweep kept today for a reason that only a person can clear, such as uncommitted work, does not count as work again on the same day.
 

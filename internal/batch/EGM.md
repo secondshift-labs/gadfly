@@ -77,7 +77,9 @@ The design's table lists the differences that a user can see. These are the rest
 - A list of Orca's worktrees that cannot be read stops `plan` and `sweep`. The script read it member by member, and took another shape for no worktrees. [plan.go:planWorktrees] [sweeprun.go:sweepWorktrees]
 - A state file whose `nudges` or `held` is no object stops the sweep. [sweepstate.go:readSweepState]
 - A failure of an Orca call in the launch reads `orca <command> failed: <reason>`, where the script had two wordings. [launchtab.go:launchOrca]
-- `git`, `lsof` and the housekeeping's read of loupe each have a time limit. The script had none. [calls.go:gitLimit] [gitx.go:lsofLimit]
+- `git`, `lsof`, `gh` and loupe each have a time limit: ten minutes for a git call, two for `lsof`, five for a call to `gh`, and two for a call to loupe. The script had none, but for Orca's. [calls.go:gitLimit] [gitx.go:lsofLimit]
+- `--max` above 2147483647 is refused. The script took any positive whole number.
+- `launch` and `wait` read a plan's members by their types, and refuse a plan in which a member has another type than `plan` writes, such as a `wave` that is a text. The script read each member as it found it. [state.go:readPlan]
 - The terminal's command differs in three ways. A value with a quote or a backslash in it is quoted in another form, as `shQuote` says. The command of an untrusted pull request starts with `env GIT_CONFIG_COUNT=2 ...`, which turns git's hooks and its file monitor off for the agent. And it no longer marks the lock files of an untrusted pull request: the launch does that itself, before the terminal starts. [launchtab.go:launchTab]
 - `wait` drops a row of Orca's list of worktrees that it cannot read as a worktree. [wait.go:waitWorktrees]
 - The folders under a clone root are searched in the order of their names. [clones.go:scanForClone]
