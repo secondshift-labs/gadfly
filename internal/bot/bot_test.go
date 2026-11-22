@@ -60,8 +60,21 @@ func newMachine(t *testing.T) *machine {
 		Settings:   settings.Env{Home: home, Lookup: func(string) (string, bool) { return "", false }},
 		Out:        m.out,
 		Executable: func() (string, error) { return binary, nil },
+		Version:    "4.0.0",
 	}
 	return m
+}
+
+// settings writes the machine's settings file.
+func (m *machine) settings(text string) {
+	m.t.Helper()
+	path := settings.FilePath(m.env.Settings)
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		m.t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(text), 0o644); err != nil {
+		m.t.Fatal(err)
+	}
 }
 
 // ok is an answer of Orca with a result.
@@ -220,7 +233,7 @@ func TestSetupAdoptsWhatIsThereAndMakesNoSecond(t *testing.T) {
 	}
 	want := "bot: Gadfly Reviewer\n" +
 		"project: code-reviews at /work/code-reviews (found)\n" +
-		"automation: gadfly review sweep (found; `gadfly bot update` brings its prompt and its precheck up to date)\n" +
+		"automation: gadfly review sweep (found; its prompt and its precheck differ; `gadfly bot update` rewrites them)\n" +
 		"automation: gadfly daily update (created, turned off, on the schedule 30 8 * * 1-5)\n" +
 		"Read each new automation in Orca, and turn it on there.\n"
 	if got := m.out.String(); got != want {
@@ -312,12 +325,20 @@ func TestUpdateRewritesTheStringsThatDifferAndNothingElse(t *testing.T) {
 	m.orca(theBot, "", automation("auto-1", "gadfly review sweep", "bot-1", old, "", true)+","+
 		automation("auto-2", "gadfly daily update", "bot-1", dailyPrompt, dailyCheck, false)+","+
 		automation("auto-3", "the owner's own", "bot-1", "something else", "", true))
-	edited, err := Update(context.Background(), m.env)
-	if err != nil || edited != 1 {
-		t.Fatalf("edited %d, err %v, want 1", edited, err)
+	done, err := Update(context.Background(), m.env)
+	if err != nil || done.Edited != 1 || done.Nothing != "" {
+		t.Fatalf("done %+v, err %v, want one edit", done, err)
 	}
-	// The old value of each string that was replaced is printed, the prompt on one line.
-	want := "updated the automation gadfly review sweep\n  its prompt was: Hourly review sweep for my owner. (and 3 more lines)\n  its precheck was: none\n"
+	// The old prompt has several lines, so it is its owner's own text, and Orca held the only copy. It is
+	// kept whole in a file of the state folder, and the report names that file.
+	kept, err := filepath.Glob(filepath.Join(settings.StateDir(m.env.Settings), "bot-replaced", "sweep-prompt-*.md"))
+	if err != nil || len(kept) != 1 {
+		t.Fatalf("the files of replaced prompts = %q, %v, want one", kept, err)
+	}
+	if text, err := os.ReadFile(kept[0]); err != nil || string(text) != old+"\n" {
+		t.Errorf("the kept prompt = %q, %v, want the whole old prompt", text, err)
+	}
+	want := "updated the automation gadfly review sweep\n  its prompt was: Hourly review sweep for my owner. (and 3 more lines; the whole prompt is in " + kept[0] + ")\n  its precheck was: none\n"
 	if got := m.out.String(); got != want {
 		t.Errorf("stdout =\n%s\nwant\n%s", got, want)
 	}
@@ -338,30 +359,172 @@ func TestUpdateRewritesTheStringsThatDifferAndNothingElse(t *testing.T) {
 	// With both current there is nothing to edit, and nothing is printed.
 	m = newMachine(t)
 	m.orca(theBot, "", automation("auto-1", "gadfly review sweep", "bot-1", sweepPrompt, sweepCheck, true))
-	if edited, err := Update(context.Background(), m.env); err != nil || edited != 0 || m.out.Len() != 0 {
-		t.Errorf("edited %d, err %v, stdout %q, want nothing", edited, err, m.out)
+	if done, err := Update(context.Background(), m.env); err != nil || done != (Outcome{}) || m.out.Len() != 0 {
+		t.Errorf("done %+v, err %v, stdout %q, want nothing", done, err, m.out)
 	}
 	if stale, err := Stale(context.Background(), m.env); err != nil || stale {
 		t.Errorf("stale = %v, %v, want false", stale, err)
 	}
-	// A precheck that differs alone is rewritten too.
+	// A precheck that differs alone is rewritten too. Its time limit is the same, and gets no line.
 	m = newMachine(t)
 	m.orca(theBot, "", automation("auto-1", "gadfly review sweep", "bot-1", sweepPrompt, "/old/place/gadfly sweep --check", true))
-	if edited, err := Update(context.Background(), m.env); err != nil || edited != 1 || m.out.String() != "updated the automation gadfly review sweep\n  its precheck was: /old/place/gadfly sweep --check\n" {
-		t.Errorf("edited %d, err %v, stdout %q", edited, err, m.out)
+	if done, err := Update(context.Background(), m.env); err != nil || done.Edited != 1 || m.out.String() != "updated the automation gadfly review sweep\n  its precheck was: /old/place/gadfly sweep --check\n" {
+		t.Errorf("done %+v, err %v, stdout %q", done, err, m.out)
+	}
+	// A prompt of one line is printed whole, and no file is kept: such a prompt is gadfly's own sentence
+	// with another path.
+	m = newMachine(t)
+	m.orca(theBot, "", automation("auto-1", "gadfly review sweep", "bot-1", "Run `/old/place/gadfly bot print sweep` and follow what it prints.", sweepCheck, true))
+	if done, err := Update(context.Background(), m.env); err != nil || done.Edited != 1 ||
+		m.out.String() != "updated the automation gadfly review sweep\n  its prompt was: Run `/old/place/gadfly bot print sweep` and follow what it prints.\n" {
+		t.Errorf("done %+v, err %v, stdout %q", done, err, m.out)
+	}
+	if _, err := os.Stat(filepath.Join(settings.StateDir(m.env.Settings), "bot-replaced")); err == nil {
+		t.Error("a prompt of one line was kept in a file")
+	}
+}
+
+func TestAnOldPromptThatCannotBeKeptIsNotReplaced(t *testing.T) {
+	m := newMachine(t)
+	m.orca(theBot, "", automation("auto-1", "gadfly review sweep", "bot-1", "The owner's own steps.\n1. One.\n2. Two.", "", true))
+	// The folder for the replaced prompts cannot be made: a file has its name.
+	state := settings.StateDir(m.env.Settings)
+	if err := os.MkdirAll(state, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(state, "bot-replaced"), []byte("in the way\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	done, err := Update(context.Background(), m.env)
+	if err == nil || !strings.Contains(err.Error(), "keep the old prompt of the sweep automation") || done.Edited != 0 {
+		t.Errorf("done %+v, err %v, want a failure that names the prompt", done, err)
+	}
+	// Orca still holds the only copy, so it was not asked to replace it.
+	for _, call := range m.calls() {
+		if strings.HasPrefix(call, "automations edit") {
+			t.Errorf("update called orca %s", call)
+		}
+	}
+}
+
+func TestAPrecheckTimeLimitThatDiffersIsRewritten(t *testing.T) {
+	// The settings give a precheck 90 seconds, and Orca still stops it after the 60 that it was made with.
+	// Both strings are current.
+	m := newMachine(t)
+	m.settings(`{"bot": {"precheckSeconds": 90}}`)
+	m.orca(theBot, "", automation("auto-1", "gadfly review sweep", "bot-1", sweepPrompt, sweepCheck, true))
+	m.d.Add("orca", standin.Answer{When: []string{"automations", "runs"}, Stdout: ok(`{"runs":[]}`)})
+	if stale, err := Stale(context.Background(), m.env); err != nil || !stale {
+		t.Errorf("stale = %v, %v, want true", stale, err)
+	}
+	if err := Status(context.Background(), m.env); err != nil || !strings.Contains(m.out.String(), "; its precheck's time limit differs; `gadfly bot update` rewrites it\n") {
+		t.Errorf("status: err %v, stdout %q", err, m.out)
+	}
+	m.out.Reset()
+	done, err := Update(context.Background(), m.env)
+	if err != nil || done.Edited != 1 {
+		t.Fatalf("done %+v, err %v, want one edit", done, err)
+	}
+	if got, want := m.out.String(), "updated the automation gadfly review sweep\n  its precheck's time limit was: 60s, and is now 90s\n"; got != want {
+		t.Errorf("stdout = %q, want %q", got, want)
+	}
+	calls := m.calls()
+	if want := "automations edit --id auto-1 --prompt " + sweepPrompt + " --precheck " + sweepCheck + " --precheck-timeout 90"; calls[len(calls)-1] != want {
+		t.Errorf("the edit =\n%s\nwant\n%s", calls[len(calls)-1], want)
+	}
+}
+
+func TestAnAutomationThatWasRenamedInOrcaIsFoundByItsId(t *testing.T) {
+	// A setup recorded the sweep's automation as auto-1. Its owner then renamed it in Orca.
+	renamed := automation("auto-1", "Hourly reviews", "bot-1", "old words", sweepCheck, true)
+	daily := automation("auto-2", "gadfly daily update", "bot-1", dailyPrompt, dailyCheck, true)
+	project := `{"id":"repo-7","displayName":"code-reviews","path":"/work/code-reviews"}`
+	recorded := State{Bot: "Gadfly Reviewer", Automations: map[string]string{Sweep: "auto-1", Daily: "auto-2"}, Tools: map[string]string{}}
+	scene := func(automations string, st State) *machine {
+		m := newMachine(t)
+		m.orca(theBot+","+otherBot, project, automations)
+		m.d.Add("orca", standin.Answer{When: []string{"automations", "runs"}, Stdout: ok(`{"runs":[]}`)})
+		if err := WriteState(m.env.Settings, st); err != nil {
+			t.Fatal(err)
+		}
+		return m
+	}
+
+	// Setup makes no second sweep beside it.
+	m := scene(renamed+","+daily, recorded)
+	if err := Setup(context.Background(), m.env); err != nil {
+		t.Fatal(err)
+	}
+	want := "bot: Gadfly Reviewer\nproject: code-reviews at /work/code-reviews (found)\n" +
+		"automation: Hourly reviews (found by its id; the setting bot.sweepName says \"gadfly review sweep\"; its prompt differs; `gadfly bot update` rewrites it)\n" +
+		"automation: gadfly daily update (found)\n"
+	if got := m.out.String(); got != want {
+		t.Errorf("stdout of setup =\n%s\nwant\n%s", got, want)
+	}
+	for _, call := range m.calls() {
+		if strings.HasPrefix(call, "automations create") {
+			t.Errorf("setup called orca %s", call)
+		}
+	}
+	// Update still rewrites it, and the check before the daily run still sees that it is behind.
+	m = scene(renamed+","+daily, recorded)
+	if stale, err := Stale(context.Background(), m.env); err != nil || !stale {
+		t.Errorf("stale = %v, %v, want true", stale, err)
+	}
+	if done, err := Update(context.Background(), m.env); err != nil || done.Edited != 1 || !strings.HasPrefix(m.out.String(), "updated the automation Hourly reviews\n") {
+		t.Errorf("done %+v, err %v, stdout %q", done, err, m.out)
+	}
+	// Status shows it as the sweep, and not as an automation that is not there.
+	m = scene(renamed+","+daily, recorded)
+	if err := Status(context.Background(), m.env); err != nil {
+		t.Fatal(err)
+	}
+	if out := m.out.String(); !strings.Contains(out, "automation: Hourly reviews — on, ") || !strings.Contains(out, "  found by its id: the setting bot.sweepName says \"gadfly review sweep\"\n") ||
+		strings.Contains(out, "is not there") || strings.Contains(out, "another automation") {
+		t.Errorf("stdout of status =\n%s", out)
+	}
+
+	// The name comes first. With an automation of the setting's name, that one is the sweep, and the one on
+	// record is one of the bot's others.
+	m = scene(renamed+","+daily+","+automation("auto-3", "gadfly review sweep", "bot-1", sweepPrompt, sweepCheck, true), recorded)
+	if err := Status(context.Background(), m.env); err != nil {
+		t.Fatal(err)
+	}
+	if out := m.out.String(); !strings.Contains(out, "automation: gadfly review sweep — on, ") || !strings.Contains(out, "another automation of the bot: Hourly reviews (gadfly leaves it alone)\n") {
+		t.Errorf("stdout of status, with an automation of the name =\n%s", out)
+	}
+	// An id on record that is another bot's automation now is not this bot's.
+	m = scene(automation("auto-1", "Hourly reviews", "bot-2", "another bot's", "", true)+","+daily, recorded)
+	if err := Status(context.Background(), m.env); err != nil || !strings.Contains(m.out.String(), "automation: gadfly review sweep is not there; `gadfly bot setup` makes it\n") {
+		t.Errorf("an id of another bot's automation: err %v, stdout %q", err, m.out)
+	}
+	// One automation is never both. With one name for both kinds in the settings, the automation of that
+	// name is the sweep, and the daily update is not there.
+	m = scene(automation("auto-1", "the one", "bot-1", sweepPrompt, sweepCheck, true), State{Automations: map[string]string{}, Tools: map[string]string{}})
+	m.settings(`{"bot": {"sweepName": "the one", "dailyName": "the one"}}`)
+	if err := Status(context.Background(), m.env); err != nil || !strings.Contains(m.out.String(), "automation: the one — on, ") ||
+		!strings.Contains(m.out.String(), "automation: the one is not there; `gadfly bot setup` makes it\n") {
+		t.Errorf("one name for both kinds: err %v, stdout %q", err, m.out)
+	}
+	// So with an id that the state records for both kinds: it is the sweep's.
+	m = scene(renamed, State{Automations: map[string]string{Sweep: "auto-1", Daily: "auto-1"}, Tools: map[string]string{}})
+	if err := Status(context.Background(), m.env); err != nil || !strings.Contains(m.out.String(), "automation: gadfly daily update is not there; `gadfly bot setup` makes it\n") {
+		t.Errorf("one id for both kinds: err %v, stdout %q", err, m.out)
 	}
 }
 
 func TestUpdateDoesNothingWhereThereIsNothingToUpdate(t *testing.T) {
 	// No bot of the name, and a bot with no automation.
-	for name, automations := range map[string][2]string{
-		"no bot":        {otherBot, automation("auto-1", "gadfly review sweep", "bot-2", "another bot's", "", true)},
-		"no automation": {theBot, ""},
+	for name, automations := range map[string][3]string{
+		"no bot":        {otherBot, automation("auto-1", "gadfly review sweep", "bot-2", "another bot's", "", true), `Orca has no bot named "Gadfly Reviewer", which is the name of the setting bot.name`},
+		"no automation": {theBot, "", `the bot "Gadfly Reviewer" has no automation named "gadfly review sweep" or "gadfly daily update", which are the names of the settings bot.sweepName and bot.dailyName; ` + "`gadfly bot setup` makes them"},
 	} {
 		m := newMachine(t)
 		m.orca(automations[0], "", automations[1])
-		if edited, err := Update(context.Background(), m.env); err != nil || edited != 0 || m.out.Len() != 0 {
-			t.Errorf("%s: edited %d, err %v, stdout %q", name, edited, err, m.out)
+		// It reports no failure, prints nothing, and says in its outcome why nothing was looked at: a
+		// person who runs the command must not be told that the automations are current.
+		if done, err := Update(context.Background(), m.env); err != nil || done.Edited != 0 || done.Nothing != automations[2] || m.out.Len() != 0 {
+			t.Errorf("%s: done %+v, err %v, stdout %q", name, done, err, m.out)
 		}
 		if _, found, _ := ReadState(m.env.Settings); found {
 			t.Errorf("%s: a state file was written", name)
@@ -373,11 +536,29 @@ func TestUpdateDoesNothingWhereThereIsNothingToUpdate(t *testing.T) {
 	// No Orca on this machine.
 	m := newMachine(t)
 	m.d = standin.Only(t, "git")
-	if edited, err := Update(context.Background(), m.env); err != nil || edited != 0 {
-		t.Errorf("no Orca: edited %d, err %v", edited, err)
+	if done, err := Update(context.Background(), m.env); err != nil || done.Edited != 0 || !strings.HasPrefix(done.Nothing, "Orca does not answer (") {
+		t.Errorf("no Orca: done %+v, err %v", done, err)
 	}
 	if stale, err := Stale(context.Background(), m.env); err != nil || stale {
 		t.Errorf("no Orca: stale = %v, %v", stale, err)
+	}
+	// An Orca from before bots answers `bot list` as a command that it does not know. Such a machine has no
+	// bot, so an update of gadfly must not fail on it.
+	m = newMachine(t)
+	m.d.Add("orca", standin.Answer{Stdout: `{"ok":false,"error":{"code":"invalid_argument","message":"Unknown command: bot list"}}` + "\n", Status: 1})
+	if done, err := Update(context.Background(), m.env); err != nil || done.Edited != 0 || !strings.HasPrefix(done.Nothing, "this Orca has no bots (") {
+		t.Errorf("an Orca from before bots: done %+v, err %v", done, err)
+	}
+	if stale, err := Stale(context.Background(), m.env); err != nil || stale {
+		t.Errorf("an Orca from before bots: stale = %v, %v", stale, err)
+	}
+	for name, command := range map[string]func() error{
+		"setup":  func() error { return Setup(context.Background(), m.env) },
+		"status": func() error { return Status(context.Background(), m.env) },
+	} {
+		if refusal := refusalOf(t, command()); !strings.HasPrefix(refusal.Msg, "this Orca lacks a command that the bot needs: ") || !strings.HasPrefix(refusal.Fix, "update Orca") {
+			t.Errorf("%s with an Orca from before bots: %+v", name, refusal)
+		}
 	}
 	// An Orca that answers, and refuses the edit, is a failure.
 	m = newMachine(t)
@@ -450,9 +631,9 @@ func TestPrintGivesEachTextWithTheSettingsValuesInPlace(t *testing.T) {
 		t.Fatal(err)
 	}
 	for name, wants := range map[string][]string{
-		Sweep: {"the project `reviews`", "there is no reviews project. Run `" + binary + " bot setup`.", "sweep --quiet-repeats",
-			`orca orchestration worker-start --worktree "<workspace>" --agent claude --task-title "Review sweep" --spec "<spec>"`, "NO_REPLY"},
-		Daily:      {"Run `" + binary + " update` for your owner"},
+		Sweep: {"the project `reviews`", "there is no reviews project. Run `" + binary + " bot setup`.", "with `sweep --quiet-repeats` as its arguments",
+			"\norca orchestration worker-start --worktree \"<workspace>\" --agent claude --task-title \"Review sweep\" --spec-file - <<'SPEC'\n", "\nSPEC\n", "NO_REPLY"},
+		Daily:      {"Run `" + binary + " update` for your owner", "`error:` or `fix:`", "updated the automation"},
 		SetupSteps: {"   Review Bot\n", "`the sweep`", "`the update`", "the Orca project `reviews`"},
 	} {
 		text, err := Print(m.env, name)
@@ -518,5 +699,155 @@ func TestThePrecheckPathIsTheSettingOrElseTheRecordedFolders(t *testing.T) {
 	}
 	if folders := PrecheckPath(m.env.Settings); !reflect.DeepEqual(folders, []string{own}) {
 		t.Errorf("with the setting: %q, want %q", folders, own)
+	}
+	// A folder under the home folder is written with ~ in the settings. PATH takes no ~, so the folder goes
+	// onto it written out.
+	tools := filepath.Join(m.home, "tools")
+	if err := os.MkdirAll(tools, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	m.settings(`{"bot": {"precheckPath": ["~/tools"]}}`)
+	if folders := PrecheckPath(m.env.Settings); !reflect.DeepEqual(folders, []string{tools}) {
+		t.Errorf("with a folder under ~: %q, want %q", folders, tools)
+	}
+}
+
+func TestTheSpecOfTheSweepsStepsReachesOrcaAsItIsWritten(t *testing.T) {
+	// The bot types the command of the steps into a shell. The spec holds backticks and both kinds of
+	// quotes, which a shell changes inside an argument. So the steps hand it to Orca on stdin, and this runs
+	// the command as it is printed, in each shell that a bot's terminal can have.
+	m := newMachine(t)
+	text, err := Print(m.env, Sweep)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, after, found := strings.Cut(text, "\n```sh\n")
+	command, _, closed := strings.Cut(after, "\n```\n")
+	if !found || !closed {
+		t.Fatalf("the steps hold no fenced command:\n%s", text)
+	}
+	if strings.Contains(command, "--spec ") {
+		t.Errorf("the command passes the spec as an argument:\n%s", command)
+	}
+	_, spec, _ := strings.Cut(command, "<<'SPEC'\n")
+	spec = strings.TrimSuffix(spec, "\nSPEC")
+	for _, want := range []string{"with `sweep --quiet-repeats` as its arguments", `"Your pick"`, "worker_done"} {
+		if !strings.Contains(spec, want) {
+			t.Errorf("the spec lacks %q:\n%s", want, spec)
+		}
+	}
+	// The stand-in Orca writes what it reads on stdin to a file.
+	got := filepath.Join(t.TempDir(), "spec.txt")
+	m.d.Add("orca", standin.Answer{When: []string{"orchestration", "worker-start"}, Run: `/bin/cat > '` + got + `'`})
+	for _, shell := range []string{"sh", "bash", "zsh"} {
+		if _, err := exec.LookPath(shell); err != nil {
+			continue
+		}
+		_ = os.Remove(got)
+		run := exec.Command(shell, "-c", strings.Replace(command, "<workspace>", "id:r1::/work/code-reviews", 1))
+		if out, err := run.CombinedOutput(); err != nil {
+			t.Fatalf("%s: %v\n%s", shell, err, out)
+		}
+		if read, err := os.ReadFile(got); err != nil || string(read) != spec+"\n" {
+			t.Errorf("%s handed Orca\n%s\nwant\n%s", shell, read, spec)
+		}
+	}
+	calls := m.d.Calls("orca")
+	if len(calls) == 0 || strings.Join(calls[0], " ") != "orchestration worker-start --worktree id:r1::/work/code-reviews --agent claude --task-title Review sweep --spec-file -" {
+		t.Errorf("the calls to orca = %q", calls)
+	}
+}
+
+func TestABuildThatIsNoReleaseSaysThatTheAutomationsNowRunIt(t *testing.T) {
+	line := "This gadfly is no release (v4.0.0-3-gabc1234), and the automations now run it at " + binary + ". `gadfly update` does not replace such a build: run `gadfly bot update` with a released gadfly to point them at that one.\n"
+	// A setup that made an automation, and an update that rewrote one.
+	m := newMachine(t)
+	m.env.Version = "v4.0.0-3-gabc1234"
+	m.orca(theBot, `{"id":"repo-7","displayName":"code-reviews","path":"/work/code-reviews"}`, "")
+	if err := Setup(context.Background(), m.env); err != nil || !strings.HasSuffix(m.out.String(), "turn it on there.\n"+line) {
+		t.Errorf("setup: err %v, stdout %q", err, m.out)
+	}
+	m = newMachine(t)
+	m.env.Version = "v4.0.0-3-gabc1234"
+	m.orca(theBot, "", automation("auto-1", "gadfly review sweep", "bot-1", "old", sweepCheck, true))
+	if _, err := Update(context.Background(), m.env); err != nil || !strings.HasSuffix(m.out.String(), "  its prompt was: old\n"+line) {
+		t.Errorf("update: err %v, stdout %q", err, m.out)
+	}
+	// One that wrote nothing into Orca says nothing.
+	m = newMachine(t)
+	m.env.Version = "v4.0.0-3-gabc1234"
+	m.orca(theBot, "", automation("auto-1", "gadfly review sweep", "bot-1", sweepPrompt, sweepCheck, true))
+	if _, err := Update(context.Background(), m.env); err != nil || m.out.Len() != 0 {
+		t.Errorf("update with nothing to rewrite: err %v, stdout %q", err, m.out)
+	}
+}
+
+func TestTheProjectIsARepositoryOfItsOwnUnderTheSettingsName(t *testing.T) {
+	// The home folder is a git repository, as a home folder with its dotfiles under git is. The project's
+	// folder is there, empty, inside it.
+	m := newMachine(t)
+	m.orca(theBot, "", "")
+	if out, err := exec.Command("git", "-C", m.home, "init", "-q", "-b", "main").CombinedOutput(); err != nil {
+		t.Fatalf("git init: %v\n%s", err, out)
+	}
+	folder := filepath.Join(m.home, "orca", "projects", "code-reviews")
+	if err := os.MkdirAll(folder, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := Setup(context.Background(), m.env); err != nil {
+		t.Fatal(err)
+	}
+	// The folder was made a repository of its own, with its commit, and that folder was added to Orca.
+	top, err := exec.Command("git", "-C", folder, "rev-parse", "--show-toplevel").Output()
+	if err != nil || strings.TrimSpace(string(top)) != folder {
+		t.Errorf("the project's top folder = %q, %v, want %s", top, err, folder)
+	}
+	if count, err := exec.Command("git", "-C", folder, "rev-list", "--count", "HEAD").Output(); err != nil || strings.TrimSpace(string(count)) != "1" {
+		t.Errorf("the project's commits = %q, %v", count, err)
+	}
+	if _, err := exec.Command("git", "-C", m.home, "rev-parse", "--verify", "-q", "HEAD").Output(); err == nil {
+		t.Error("the commit went into the repository around the project")
+	}
+
+	// A folder inside a repository that holds files is somebody's own, as one outside of any is.
+	m = newMachine(t)
+	m.orca(theBot, "", "")
+	if out, err := exec.Command("git", "-C", m.home, "init", "-q", "-b", "main").CombinedOutput(); err != nil {
+		t.Fatalf("git init: %v\n%s", err, out)
+	}
+	folder = filepath.Join(m.home, "orca", "projects", "code-reviews")
+	if err := os.MkdirAll(folder, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(folder, "notes.txt"), []byte("mine\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if refusal := refusalOf(t, Setup(context.Background(), m.env)); refusal.Msg != folder+" exists, holds files and is not a git repository" {
+		t.Errorf("the refusal = %+v", refusal)
+	}
+	for _, call := range m.calls() {
+		if strings.HasPrefix(call, "repo add") {
+			t.Errorf("setup called orca %s", call)
+		}
+	}
+
+	// Orca already tracks the folder, under a name that its owner gave it. The bot's steps look for the
+	// setting's name, so setup refuses, and makes no automation for a project that no sweep would find.
+	m = newMachine(t)
+	m.d.Add("orca", standin.Answer{When: []string{"repo", "add"}, Stdout: ok(`{"repo":{"id":"repo-9","displayName":"Old Reviews","path":""}}`)})
+	m.orca(theBot, "", "")
+	folder = filepath.Join(m.home, "orca", "projects", "code-reviews")
+	refusal := refusalOf(t, Setup(context.Background(), m.env))
+	if refusal.Msg != "Orca tracks "+folder+` as the project "Old Reviews", and the setting bot.project names "code-reviews"` ||
+		refusal.Fix != "rename the project in Orca, or run `gadfly settings set bot.project 'Old Reviews'`" {
+		t.Errorf("the refusal = %+v", refusal)
+	}
+	if strings.Contains(m.out.String(), "(created)") {
+		t.Errorf("setup said that it created the project:\n%s", m.out)
+	}
+	for _, call := range m.calls() {
+		if strings.HasPrefix(call, "automations create") {
+			t.Errorf("setup called orca %s", call)
+		}
 	}
 }

@@ -86,7 +86,7 @@ ok    settings        the settings can be read and every key is known (no file)
 
 | Flag | Effect |
 |---|---|
-| `--for <name>` | Run only the checks that one skill needs. `<name>` is a skill's name, such as `gadfly-review-local`, or `bot` for the Orca bot that runs the sweep. Any other name is a usage error. |
+| `--for <name>` | Run only the checks that one skill needs. `<name>` is a skill's name, such as `gadfly-review-local`, or `bot` for the Orca bot that runs the sweep. The bot runs the sweep of `gadfly-review-batch`, so `bot` also runs each check of that skill. Any other name is a usage error. |
 | `--fix` | Install loupe when it is missing, then run the checks. It fixes nothing else. |
 
 `--fix` downloads the installer of loupe's latest release with `gh`, compares it with the release's checksums, and runs it. The installer also sets up loupe's own plugin in each harness. `--fix` refuses in three cases, and prints the command to run instead:
@@ -401,20 +401,22 @@ gadfly bot print <sweep|daily|setup>
 
 `bot` manages the Orca bot that runs the review sweep every hour, and `gadfly update` once a day. `docs/bot.md` in gadfly's repository is the guide for a person who sets one up.
 
-Orca keeps two strings for each of the bot's two automations: its prompt and its precheck. The prompt is one fixed sentence, "Run `<path>/gadfly bot print sweep` and follow what it prints." So the steps that the bot follows are text inside the binary, and change with an update of gadfly. Both strings hold the binary's full path.
+Orca keeps two strings for each of the bot's two automations: its prompt and its precheck. The prompt is one fixed sentence, "Run `<path>/gadfly bot print sweep` and follow what it prints." So the steps that the bot follows are text inside the binary, and change with an update of gadfly. Both strings hold the binary's full path. Orca also keeps the time that it gives the precheck, which is the setting `bot.precheckSeconds`.
 
 | Command | What it does |
 |---|---|
-| `status` | Prints the bot, and for each automation its schedule, whether it is on, whether its prompt and precheck are current, and how many of its last runs the precheck skipped. `bot.statusRuns` gives how many runs it counts, 50 by default. It names a program that is no longer in the folder where a precheck looks for it, and any other automation of the bot. It only reads. |
+| `status` | Prints the bot, and for each automation its schedule, whether it is on, whether its prompt, its precheck and the precheck's time limit are current, and how many of its last runs the precheck skipped. `bot.statusRuns` gives how many runs it counts, 50 by default. It names a program that is no longer in the folder where a precheck looks for it, and any other automation of the bot. It only reads. |
 | `setup` | Finds the bot named by `bot.name`. Finds the Orca project named by `bot.project`, or makes it: a git repository with one empty commit in the folder of `bot.projectFolder`. Creates the two automations, named by `bot.sweepName` and `bot.dailyName`, on the schedules of `bot.sweepSchedule` and `bot.dailySchedule`, both turned off. What it finds, it leaves as it is, so it can run again. |
-| `update` | Compares each automation's prompt and precheck with what this gadfly writes, rewrites one that differs, and prints its old value. `gadfly update` runs it as its last step. |
+| `update` | Compares each automation's prompt, precheck and precheck time limit with what this gadfly writes, rewrites what differs, and prints the old value. An old prompt of several lines is one that its owner wrote: `update` first writes it whole into a file under `bot-replaced` in gadfly's state folder, and prints its first line and that file's path. `gadfly update` runs it as its last step. |
 | `print` | Prints one of three texts with the settings' values and the binary's full path in place: `sweep` and `daily` are the steps of the two automations, and `setup` says how to make the bot. It asks Orca nothing and writes nothing. |
 
 Three things gadfly does not do. It does not make the bot: Orca makes one only from its own app, so with no bot `setup` prints the text of `print setup` and exits 1. It never changes a schedule, turns an automation on or off, or changes where results go: those are the owner's. And it never reads or writes the bot's own files.
 
-`setup` refuses two bots with the name, two projects with the name, and a project folder that holds files and is no git repository. `update` and `gadfly update --check` do nothing on a machine with no Orca, no bot of that name or no automation.
+`setup` refuses two bots with the name, two projects with the name, a project folder that holds files and is no git repository of its own, and a folder that Orca already tracks under another name than `bot.project`. `update` and `gadfly update --check` change nothing and report no failure on a machine with no Orca, an Orca from before bots, no bot of that name or no automation. `gadfly bot update` then prints `nothing was updated:` and which of them it is, and exits `0`. It prints `the bot's automations are current` only when it compared one.
 
-`bot.json` in gadfly's state folder records the bot's name, the id of each automation, and the folder where each of `orca`, `gh`, `git` and `loupe` was found. With that file lost, `setup` finds both automations again by their names.
+`bot.json` in gadfly's state folder records the bot's name, the id of each automation, and the folder where each of `orca`, `gh`, `git` and `loupe` was found. An automation is found by its name. Where no automation of the bot has the name, the one with the id on record is it, so an automation that you renamed in Orca stays gadfly's, and `setup` makes no second one beside it. With that file lost, `setup` finds both automations again by their names.
+
+`setup` and `update` write this binary's full path into Orca. From a build that is no release they say so: `gadfly update` does not replace such a build, so the automations run it until a released gadfly's `gadfly bot update` rewrites them. Run `gadfly bot update` after the binary moves to another folder too.
 
 `bot` exits `0` when done, `1` for a refusal, `2` for wrong arguments, and `3` for a fault.
 

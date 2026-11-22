@@ -247,8 +247,19 @@ func probeOrcaSchema(ctx context.Context, env Env) (Result, error) {
 	if err != nil {
 		return Result{}, &Fault{Msg: err.Error()}
 	}
-	if gone := orca.Compare(schema); len(gone) > 0 {
-		return Result{Outcome: Gap, Error: "this Orca no longer has " + strings.Join(gone, ", "), Fix: "update gadfly"}, nil
+	// What a batch uses, and what only the bot uses. The bot runs a batch, so it needs both.
+	batch, bot := orca.Compare(schema, false), orca.Compare(schema, true)
+	switch {
+	case len(batch) > 0 && env.Target == Batch:
+		return Result{Outcome: Gap, Error: "this Orca no longer has " + strings.Join(batch, ", "), Fix: "update gadfly"}, nil
+	case len(batch) > 0:
+		return Result{Outcome: Gap, Error: "this Orca no longer has " + strings.Join(append(batch, bot...), ", "), Fix: "update gadfly"}, nil
+	case len(bot) > 0 && env.Target == Bot:
+		return Result{Outcome: Gap, Error: "this Orca does not have " + strings.Join(bot, ", ") + ", which the bot uses",
+			Fix: "update Orca, and update gadfly where Orca is current"}, nil
+	case len(bot) > 0 && env.Target == "":
+		// A run of every row is no question about the bot. A machine with no bot loses nothing here.
+		return Result{Outcome: Note, Detail: "this Orca does not have " + strings.Join(bot, ", ") + ": only `gadfly bot` uses them"}, nil
 	}
 	return Result{Outcome: OK}, nil
 }

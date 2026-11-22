@@ -131,11 +131,20 @@ func updateCheck(ctx context.Context, deps Deps, env update.Env) error {
 
 // updateFinish does the steps that follow a binary: the plugin in each harness, and then the bot's
 // automations. A harness that failed does not stop the bot's step, and its status is the one that counts.
+// Where both failed, the bot's lines are printed here, because the one error that is returned carries the
+// harness's.
 func updateFinish(ctx context.Context, deps Deps, env update.Env) error {
 	plugins := updatePlugins(ctx, env)
-	if err := deps.botUpdate(ctx); err != nil && plugins == nil {
-		return err
+	bots := deps.botUpdate(ctx)
+	switch {
+	case bots == nil:
+		return plugins
+	case plugins == nil:
+		return bots
 	}
+	stderr, flush := painted(deps.Stderr, deps.styleFor(deps.StderrIsTerminal), paintLabel)
+	report(stderr, bots)
+	flush()
 	return plugins
 }
 
