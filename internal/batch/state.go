@@ -225,7 +225,13 @@ func (l launchRecord) object() jscompat.Object {
 	if l.ReviewCmd != nil {
 		o = append(o, jscompat.Member{Key: "review_cmd", Value: *l.ReviewCmd})
 	}
-	return append(o, jscompat.Member{Key: "untrusted", Value: l.Untrusted})
+	o = append(o, jscompat.Member{Key: "untrusted", Value: l.Untrusted})
+	// Only a launch that follows another at the same head says which one it is, so that the record of a
+	// first launch is the script's.
+	if l.Attempt > 1 {
+		o = append(o, jscompat.Member{Key: "attempt", Value: float64(l.Attempt)})
+	}
+	return o
 }
 
 // line is the record of a launch as the launch code prints it, on one line of JSON, before `launch` adds the

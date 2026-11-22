@@ -299,7 +299,9 @@ gadfly batch close-session
 
 A pull request is written as a number, `#N`, `repo#N`, `owner/repo#N` or its URL. A number alone means the repository of the folder that you are in.
 
-**The plan file** is `/tmp/review-batch-plan-<id>.json`, where the id is made from the pull requests' names. A second plan of the same pull requests reaches the same file and keeps its record of what was launched, so no pull request gets a second tab. `launch` and `wait` take the path that `plan` printed, and refuse a file that belongs to another batch.
+**The plan file** is `/tmp/review-batch-plan-<id>.json`, where the id is made from the pull requests' names. A second plan of the same pull requests reaches the same file and keeps its record of what was launched. `launch` and `wait` take the path that `plan` printed, and refuse a file that belongs to another batch.
+
+**An earlier launch holds a new one back while its agent can still be there.** `launch` reads the records of every plan file of yours, and not only of its own. It passes over a pull request that one of them records at the same head and for the same review command, with `already launched — skipping`, for fifteen minutes after that launch, and for as long as an agent is in the review's worktree. Once that agent is gone, `launch` starts the review again and says so. The new record carries `attempt`, which is 2 for the second launch of a head.
 
 **A pull request from a fork, or from an author who is no owner, member or collaborator, is launched as untrusted.** Its worktree is made at the base branch and moved to the pull request's head with git hooks off, the repository's setup does not run, and the agent starts with your user settings alone. git's hooks and its file monitor are also off for the agent and for every command that the agent starts, so a `git status` there runs no script of the pull request. Two things on your machine can still run the pull request's code, and gadfly turns neither off: a mise setting that trusts a folder above the worktree (`trusted_config_paths`), and a shell prompt that runs git in the folder that it shows.
 
@@ -313,10 +315,12 @@ What a flag does not give comes from the settings under `batch.`: how many revie
 
 ```
 gadfly sweep [--max <n>] [--review-cmd <command>] [--dry-run] [--quiet-repeats]
-gadfly sweep --check [--timing]
+gadfly sweep --check [--review-cmd <command>] [--timing]
 ```
 
 `sweep` is `gadfly batch sweep` under a shorter name. It reads the queue of `gadfly queue requested`, tidies up after earlier reviews, plans what the queue holds, and prints a report as markdown. It starts no agent itself: where reviews can be launched with no pick, the report names a plan file, and `gadfly batch launch` starts them.
+
+A review whose agent ended before it wrote a round is launched once more by the next sweep. When that second agent is gone too, the sweep gives the review up: it plans it no more at that head, gives its place to the next review, and names it in the report under `Launched before, and no agent is left`. Name the pull request to `gadfly batch plan` to launch it again yourself.
 
 The tidying comes first, and each part is in the report only when it did something:
 
@@ -325,7 +329,7 @@ The tidying comes first, and each part is in the report only when it did somethi
 - It removes the worktree, the branch and the fetched ref of a review whose pull request is merged or closed, unless that would lose work: an unpublished round, uncommitted changes, a commit that is on no other ref, or a process that still works there.
 - It removes the leftover worktrees of the reviews' subagents, each only when it is clean and idle.
 
-One sweep runs at a time. A second one stops while the first holds the lock, `sweep.lock` in `${XDG_STATE_HOME:-~/.local/state}/gadfly-review-batch`, and `gadfly update` waits for the same lock. `sweep-state.json` beside it holds the queue of the last sweep, the messages that were sent, what the sweep kept and said today, when it read its queue, and how many reviews it left for a later launch or a later sweep to start.
+One sweep runs at a time. A second one stops while the first holds the lock, `sweep.lock` in `${XDG_STATE_HOME:-~/.local/state}/gadfly-review-batch`, and `gadfly update` waits for the same lock. `sweep-state.json` beside it holds the queue of the last sweep, the messages that were sent, what the sweep kept and said today, when it read its queue, and how many reviews it left that can start with no change on GitHub.
 
 | Flag | What it changes |
 |---|---|
@@ -344,13 +348,13 @@ One sweep runs at a time. A second one stops while the first holds the lock, `sw
 
 So no fault can make an hour's sweep vanish: the run goes ahead, and the sweep meets the same fault and exits 1. It prints the fault on stderr. With `--quiet-repeats` it prints a fault once on a day, so a later sweep of that day that meets the same fault exits 1 and prints nothing.
 
-Give the check the `--max` and the `--review-cmd` that the sweep gets. Both change which reviews a sweep would start, so a check with other values answers for another sweep. A value that comes from the settings is the same for both.
+Give the check the `--review-cmd` that the sweep gets. It changes which reviews a sweep would start, so a check with another value answers for another sweep. A value that comes from the settings is the same for both. `--max` does not change the check's answer.
 
 The check takes no lock and writes no file. It asks Orca and loupe first, then looks up the pull requests whose reviews may be due to retire, and reads the queue last, because the queue is the slow part. It looks pull requests up several at a time (`sweep.checkParallel`). It stops at the first work that it finds, and gives up after `sweep.checkSeconds`, 45 by default. It does not look inside a worktree. A review that the sweep kept today for a reason that only a person can clear, such as uncommitted work, does not count as work again on the same day.
 
 Two more rules keep the check's answer the sweep's own:
 
-- A review that a sweep would plan, and that `gadfly batch launch` would then pass over, is no work. The launch opens no second terminal on a pull request that its plan file already records at the same head and for the same review command. A review whose agent ended before it wrote a loupe round stays in that state until the pull request gets a new commit.
+- An earlier launch counts as it does in the sweep. A review that was launched minutes ago is no work. A review whose one agent is gone is work, because the launch starts it again. A review that the sweep gave up is work once on a day, so that the report names it, and no work for the rest of that day.
 - An agent that stopped on a session limit is work once, while no sweep has recorded when its limit ends. The sweep that then runs records that time, and from then on the agent is work again only after it.
 
 `--timing` prints one line for each part with how long it took: the queue, Orca, loupe and the lookups of pull requests. A part that the check never reached says so, because the check stops at the first work that it finds. A part that was still running when the check's time ran out says `still ran after <time>, when the check gave up`, and it is the part to look at. With `sweep.checkChangedOnly` on, the question of what changed has a line of its own.
@@ -363,7 +367,7 @@ timing: loupe 0.05s, 1 call
 timing: lookups 0.92s, 4 pull requests
 ```
 
-Two settings make the check ask less, and both are off unless you turn them on. With `sweep.checkChangedOnly`, the check first asks GitHub whether any pull request in the queue's scope was updated since five minutes before the last sweep read its queue. When none was, no tidying is due, and that sweep left no review for a later launch or a later sweep to start, it answers at once, without reading the queue. With `sweep.checkLightQuery`, the check is to read the queue with a smaller query. That query is not built yet, so the setting changes nothing today. Each way trusts a smaller question than the sweep asks, so it can skip an hour that had work, and each falls back to the full check when its answer is not certain.
+Two settings make the check ask less, and both are off unless you turn them on. With `sweep.checkChangedOnly`, the check first asks GitHub whether any pull request in the queue's scope was updated since five minutes before the last sweep read its queue. When none was, no tidying is due, and that sweep left no review that can start with no change on GitHub, it answers at once, without reading the queue. Such a review is one that the sweep planned, one past the number that runs at one time, one that an unread draft holds back, one whose agent is still at work, and one whose repository has no clone or no Orca repository on this machine. So this way saves time only while no review is under way and every repository of the queue can be hosted here. With `sweep.checkLightQuery`, the check is to read the queue with a smaller query. That query is not built yet, so the setting changes nothing today. Each way trusts a smaller question than the sweep asks, so it can skip an hour that had work, and each falls back to the full check when its answer is not certain.
 
 ## `gadfly skills`
 

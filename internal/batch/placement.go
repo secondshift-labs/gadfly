@@ -381,6 +381,9 @@ type launchRecord struct {
 	HeadSHA        *string `json:"head_sha"`
 	ReviewCmd      *string `json:"review_cmd"`
 	Untrusted      bool    `json:"untrusted"`
+	// Attempt is which launch of its head the record is, and is 0 in a record of a first launch, which
+	// carries no such member.
+	Attempt int `json:"attempt"`
 }
 
 // launchedFor returns the record of an earlier launch of a pull request at its present head and with this
