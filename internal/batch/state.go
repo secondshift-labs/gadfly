@@ -81,7 +81,25 @@ func readPlan(text []byte) (*planDoc, error) {
 	if err := json.Unmarshal(text, doc); err != nil {
 		return nil, err
 	}
+	planTrust(doc.Launch, member(whole, "launch"))
+	planTrust(doc.Skipped, member(whole, "skipped"))
 	return doc, nil
+}
+
+// planTrust reads each entry's trust again, from the member that is named exactly `trusted` and that holds
+// true. The decoding above matches a key without regard to its letters' case and takes the last match, so
+// an entry with `"Trusted": true`, or with `"trusted": false` and `"TRUSTED": true` after it, would launch as
+// trusted. The script read the one key, and so does this.
+func planTrust(entries []planEntry, raw any) {
+	list, _ := raw.([]any)
+	for i := range entries {
+		entries[i].Trusted = false
+		if i < len(list) {
+			if entry, isObject := list[i].(jscompat.Object); isObject {
+				entries[i].Trusted = member(entry, "trusted") == true
+			}
+		}
+	}
 }
 
 // loadPlan reads the plan at a path for a launch or a wait. A plan that is read back has to be the plan that

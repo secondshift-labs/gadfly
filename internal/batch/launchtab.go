@@ -24,16 +24,40 @@ import (
 // while the review is unattended.
 
 // shQuote writes a value as one word of a shell's command line: in single quotes, where a shell expands
-// nothing. A single quote of the value cannot stand inside them, so it is written as four characters: a quote
-// that ends the quoted text, a backslash and the quote itself, and a quote that starts the text again. zsh,
-// bash and sh read that form alike.
+// nothing. Two characters never stand inside those quotes. A single quote would end them, and fish reads a
+// backslash inside single quotes as an escape, where sh, bash and zsh read it as itself. So each of the two
+// is written in double quotes of its own, between the single-quoted parts: `it's` is 'it'"'"'s'. sh, bash,
+// zsh and fish read that form alike. Orca's own quoting for a terminal's command does the same.
 //
 // It is the one quoting function of the package, and the terminal's command is the one command line that the
 // package builds as text, because Orca's terminal takes one. Every value in that command MUST go through
 // here. A path, the name of a file in a pull request's tree and the value of a variable all come from outside,
 // and a shell would read an unquoted one as part of the command.
 func shQuote(value string) string {
-	return "'" + strings.ReplaceAll(value, "'", `'\''`) + "'"
+	if value == "" {
+		return "''"
+	}
+	var quoted strings.Builder
+	plain := func(text string) {
+		if text != "" {
+			quoted.WriteString("'" + text + "'")
+		}
+	}
+	start := 0
+	for i := 0; i < len(value); i++ {
+		switch value[i] {
+		case '\'':
+			plain(value[start:i])
+			quoted.WriteString(`"'"`)
+			start = i + 1
+		case '\\':
+			plain(value[start:i])
+			quoted.WriteString(`"\\"`)
+			start = i + 1
+		}
+	}
+	plain(value[start:])
+	return quoted.String()
 }
 
 // launchPlace is the worktree that a review runs in.
@@ -65,14 +89,21 @@ func (r *run) launchTab(req launchRequest) (launchResult, error) {
 	// Orca starts the terminal from its app's environment, not from this process's, so a loupe store override
 	// that is set here would miss the agent, and its run would land in a store that `loupe review` never
 	// reads.
-	var loupeEnv []string
+	var agentEnv []string
 	for _, name := range []string{"LOUPE_HOME", "XDG_DATA_HOME"} {
 		if value, _ := r.e.variable(name); value != "" {
-			loupeEnv = append(loupeEnv, name+"="+shQuote(value))
+			agentEnv = append(agentEnv, name+"="+shQuote(value))
 		}
 	}
-	if len(loupeEnv) > 0 {
-		command = "env " + strings.Join(loupeEnv, " ") + " " + command
+	// The agent of an untrusted pull request runs git itself, in a tree that holds the pull request's files:
+	// a `status`, and a checkout for each reviewer. Each would run the repository's hooks, and a hooks folder
+	// inside the tree is the pull request's own. So git's hooks, and the script that core.fsmonitor can name,
+	// are off for the agent and for every program that it starts. The script did not have this.
+	if req.Untrusted {
+		agentEnv = append(agentEnv, gitNoHooksEnv...)
+	}
+	if len(agentEnv) > 0 {
+		command = "env " + strings.Join(agentEnv, " ") + " " + command
 	}
 
 	// The review is created under its repository's main worktree, whose id is the repository's id and the
@@ -160,12 +191,22 @@ func (r *run) launchTab(req launchRequest) (launchResult, error) {
 	// setup and before the agent, and git then ignores the rewrite. The reuse of a worktree undoes the mark.
 	// The marking writes the index, which runs the `post-index-change` hook, so it runs with hooks off. It
 	// then starts nothing, for a trusted and for an untrusted pull request alike.
+	//
+	// An untrusted pull request has no setup to wait for, so its files are marked here, from a list of
+	// arguments, and the name of a file that the pull request chose never reaches a shell.
 	if locks := r.launchLocks(place.path, false); len(locks) > 0 {
-		quoted := make([]string, len(locks))
-		for i, lock := range locks {
-			quoted[i] = shQuote(lock)
+		mark := []string{"update-index", "--skip-worktree", "--"}
+		if req.Untrusted {
+			if _, ok := r.launchGit(append(inTree(place.path, mark...), locks...)...); !ok {
+				return launchResult{}, fail("cannot mark the mise lockfiles in %s", place.path)
+			}
+		} else {
+			quoted := make([]string, len(locks))
+			for i, lock := range locks {
+				quoted[i] = shQuote(lock)
+			}
+			command = "git " + strings.Join(append(slices.Clone(gitNoHooks), mark...), " ") + " " + strings.Join(quoted, " ") + " && " + command
 		}
-		command = "git " + strings.Join(gitNoHooks, " ") + " update-index --skip-worktree -- " + strings.Join(quoted, " ") + " && " + command
 	}
 
 	// The setup runs in a child bash, so that its `set -e` cannot end the terminal's shell, and `&&` means that
@@ -428,7 +469,7 @@ func (r *run) launchReuse(req launchRequest, worktree, head string) error {
 	// A worktree that is left over from an earlier round is reused only when it is on the branch that Orca
 	// made for this name. Anything else is other work under our name, and to refuse beats a silent review of
 	// the wrong code.
-	on, _ := r.tryGit("-C", worktree, "rev-parse", "--abbrev-ref", "HEAD")
+	on, _ := r.tryGit(inTree(worktree, "rev-parse", "--abbrev-ref", "HEAD")...)
 	if on != req.WorktreeName && !strings.HasSuffix(on, "/"+req.WorktreeName) {
 		return fail("%s exists but is on '%s', not Orca's branch for '%s'", worktree, on, req.WorktreeName)
 	}
@@ -437,11 +478,14 @@ func (r *run) launchReuse(req launchRequest, worktree, head string) error {
 	// second review, and the reset leaves them behind. Only the files that carry the mark are touched. A
 	// checkout of files runs the `post-checkout` hook, and a write of the index runs `post-index-change`, so
 	// the unmarking and the restore run with hooks off for every pull request.
-	inTree := append([]string{"-C", worktree}, gitNoHooks...)
 	if locks := r.launchLocks(worktree, true); len(locks) > 0 {
-		_, ok := r.launchGit(append(append(slices.Clone(inTree), "update-index", "--no-skip-worktree", "--"), locks...)...)
+		_, ok := r.launchGit(append(inTree(worktree, "update-index", "--no-skip-worktree", "--"), locks...)...)
 		if ok {
-			_, ok = r.launchGit(append(append(slices.Clone(inTree), "checkout", "-q", "--"), locks...)...)
+			// `checkout` reads each name as a pathspec, and a pull request chose the names. One such as
+			// `:(exclude)x/mise.lock` would restore every other tracked file, and throw away the uncommitted
+			// work that the test below exists to stop for. So the names are read as they are written.
+			restore := append([]string{"-C", worktree, "--literal-pathspecs"}, gitNoHooks...)
+			_, ok = r.launchGit(append(append(restore, "checkout", "-q", "--"), locks...)...)
 		}
 		if !ok {
 			return fail("cannot restore the mise lockfiles in %s", worktree)
@@ -450,7 +494,7 @@ func (r *run) launchReuse(req launchRequest, worktree, head string) error {
 	// `reset --hard` throws uncommitted work away, so a worktree that has some is a stop, and not something
 	// to clean up on a person's behalf. A status that cannot be read counts as none, as it did in the script.
 	// `status` refreshes the index, so it runs with hooks off too.
-	if status, _ := r.launchGit(append(slices.Clone(inTree), "status", "--porcelain")...); status != "" {
+	if status, _ := r.launchGit(inTree(worktree, "status", "--porcelain")...); status != "" {
 		return fail("%s has uncommitted changes — deal with them before re-reviewing pr%s", worktree, req.PR)
 	}
 	return r.launchMove(req, worktree, head)
@@ -489,7 +533,7 @@ func (r *run) launchCreate(req launchRequest, parent, head string) (launchPlace,
 			return launchPlace{}, err
 		}
 	}
-	got, _ := r.tryGit("-C", place.path, "rev-parse", "HEAD")
+	got, _ := r.tryGit(inTree(place.path, "rev-parse", "HEAD")...)
 	if got != head {
 		return launchPlace{}, fail("%s is at '%s', not pull/%s/head (%s)", place.path, got, req.PR, head)
 	}
@@ -559,7 +603,7 @@ func (r *run) launchUntrustMise(req launchRequest, worktree string) error {
 // read them. Each entry then starts with its mark, so the trim that the package's git call applies to a whole
 // output cannot take whitespace from the start of the first file's name.
 func (r *run) launchLocks(worktree string, marked bool) []string {
-	out, _ := r.launchGit("-C", worktree, "ls-files", "-v", "-z", "--", "mise*.lock", ":(glob)**/mise*.lock")
+	out, _ := r.launchGit(inTree(worktree, "ls-files", "-v", "-z", "--", "mise*.lock", ":(glob)**/mise*.lock")...)
 	var locks []string
 	for _, entry := range strings.Split(out, "\x00") {
 		// An entry is its mark, a space and the path. `S` marks a skip-worktree entry, and `s` one that is

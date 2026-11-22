@@ -189,7 +189,7 @@ func TestADryRunOfAWavePrintsWhatEachLaunchWouldDoAndWritesNothing(t *testing.T)
 	want := "would fetch pull/7/head and origin/pr6, stack PRs 8,9 and origin/main, then ensure Orca worktree 'review-wi-7' in repo r1 at pull/7/head, nested under id:r1::" + repo + "\n" +
 		`would open terminal 'wi#7' running the repo setup, then: claude "$(cat '` + filepath.Join(prompts, "wi-7.md") + `')"` + "\n" +
 		"would fetch pull/8/head and origin/pr7, then ensure Orca worktree 'review-wi-8' in repo r1 at origin/pr7, then reset to pull/8/head with git hooks off, and mark its mise config untrusted, nested under id:r1::" + repo + "\n" +
-		`untrusted PR: would skip the repo setup and open terminal 'wi#8' running: claude --setting-sources user "$(cat '` + filepath.Join(prompts, "wi-8.md") + `')"` + "\n"
+		`untrusted PR: would skip the repo setup and open terminal 'wi#8' running: env GIT_CONFIG_COUNT=2 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0=/dev/null GIT_CONFIG_KEY_1=core.fsmonitor GIT_CONFIG_VALUE_1=false claude --setting-sources user "$(cat '` + filepath.Join(prompts, "wi-8.md") + `')"` + "\n"
 	if got := b.Out.String(); got != want {
 		t.Errorf("stdout =\n%s\nwant\n%s", got, want)
 	}

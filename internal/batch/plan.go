@@ -505,7 +505,7 @@ func (r *run) planEntryOf(ref prRef, facts planFacts) (planEntry, error) {
 	// pull request again at the same head. The launch moves the worktree to the pull request's head, so HEAD
 	// there says that a review was launched at it.
 	if existing != nil && existing.Path != "" {
-		head, ok := r.tryGit("-C", existing.Path, "rev-parse", "HEAD")
+		head, ok := r.tryGit(inTree(existing.Path, "rev-parse", "HEAD")...)
 		entry.WorktreeAtHead = ok && head == view.HeadRefOid
 	}
 	return entry, nil

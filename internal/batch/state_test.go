@@ -260,3 +260,30 @@ func TestTheStateFilesAreAtTheScriptsPaths(t *testing.T) {
 		t.Errorf("state folder = %s, want %s", got, want)
 	}
 }
+
+func TestAnEntryIsTrustedOnlyByTheMemberThatIsNamedExactly(t *testing.T) {
+	// Go's decoding matches a key without regard to case. The script read `trusted` alone, and launched
+	// every other spelling as untrusted.
+	doc, err := readPlan([]byte(`{"plan_path": "P", "launch": [
+		{"ref": "acme/widget#1", "trusted": true},
+		{"ref": "acme/widget#2", "Trusted": true},
+		{"ref": "acme/widget#3", "trusted": false, "TRUSTED": true},
+		{"ref": "acme/widget#4", "TRUSTED": true, "trusted": false},
+		{"ref": "acme/widget#5"},
+		{"ref": "acme/widget#6", "trusted": null}
+	], "skipped": [{"ref": "acme/widget#7", "tRusted": true}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, want := range []bool{true, false, false, false, false, false} {
+		if got := doc.Launch[i].Trusted; got != want {
+			t.Errorf("%s: trusted = %v, want %v", doc.Launch[i].Ref, got, want)
+		}
+		if untrusted := len(trustArgs(doc.Launch[i])) == 1; untrusted == want {
+			t.Errorf("%s: the launch's arguments for trust are %q", doc.Launch[i].Ref, trustArgs(doc.Launch[i]))
+		}
+	}
+	if doc.Skipped[0].Trusted {
+		t.Error("a skipped entry with another spelling of the key reads as trusted")
+	}
+}
