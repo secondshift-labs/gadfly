@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -959,9 +960,28 @@ func TestWithQuietRepeatsAnUnreadReviewIsNamedOnceOnADay(t *testing.T) {
 		t.Errorf("stderr of the first sweep = %q", got)
 	}
 	// The lines of the day, in the order that they were printed: the warning of the stall check, the
-	// failures of the two steps, and the unread review.
-	if got, want := sweepStateOf(t, s.box).saidLines, append(append([]string{warning}, failures...), unread); !reflect.DeepEqual(got, want) {
-		t.Errorf("the lines of the day =\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	// failures of the two steps, and the unread review. Between them are the lines of what the housekeeping
+	// kept, and of the agent that is held for a session limit.
+	said := sweepStateOf(t, s.box).saidLines
+	at := 0
+	for _, want := range append(append([]string{warning}, failures...), unread) {
+		next := slices.Index(said[at:], want)
+		if next < 0 {
+			t.Fatalf("the lines of the day lack %q, or hold it out of its place:\n%s", want, strings.Join(said, "\n"))
+		}
+		at += next + 1
+	}
+	var lasting []string
+	for _, line := range said {
+		if strings.HasPrefix(line, "- kept ") || strings.Contains(line, " — held until ") {
+			lasting = append(lasting, line)
+			if !strings.Contains(first, line+"\n") {
+				t.Errorf("the first sweep did not print %q", line)
+			}
+		}
+	}
+	if len(lasting) < 2 || !slices.ContainsFunc(lasting, func(line string) bool { return strings.Contains(line, " — held until ") }) {
+		t.Fatalf("the lines of the day hold no kept thing, or no held agent:\n%s", strings.Join(said, "\n"))
 	}
 
 	// The second sweep of the day is still held back, and says so no more. It has housekeeping of its own
@@ -971,7 +991,7 @@ func TestWithQuietRepeatsAnUnreadReviewIsNamedOnceOnADay(t *testing.T) {
 		t.Fatalf("the second sweep: status %d, stderr %q", status, s.Err)
 	}
 	second := s.Out.String()
-	for _, gone := range []string{"Unread reviews", "loupe review", "Read these first", "FAILED", "Launching", "auto plan"} {
+	for _, gone := range append([]string{"Unread reviews", "loupe review", "Read these first", "FAILED", "Launching", "auto plan"}, lasting...) {
 		if strings.Contains(second, gone) {
 			t.Errorf("the second sweep printed %q:\n%s", gone, second)
 		}
@@ -1139,5 +1159,57 @@ func TestAProcessInAMergedReviewsTreeIsOnRecordUnlessThisSweepClosedItsTab(t *te
 	}
 	if status, _, errOut := checkRun(s.box); status != 0 || errOut != "" {
 		t.Errorf("the check after that sweep: status %d, stderr %q, want 0", status, errOut)
+	}
+}
+
+func TestWithQuietRepeatsAThingThatIsKeptAndAnAgentThatIsHeldAreNamedOnceOnADay(t *testing.T) {
+	// Pull request 7 is merged and holds uncommitted work. Pull request 20 is open, and its agent stopped on
+	// a session limit that ends in three hours. Neither changes from one hour to the next.
+	s := sweepScenario(t, map[int]sweepCase{7: {state: "MERGED", runs: []string{"published"}}, 20: {state: "OPEN"}})
+	writeFile(t, filepath.Join(s.ws, "review-wi-7", "scratch"), "scratch\n")
+	sweepAged(t, filepath.Join(s.ws, "review-wi-7"), s.Now.Add(-sweepOld))
+	sweepPlanOf(t, s.box, "aaaaaa", s.launch(20))
+	s.screen(20, "⏺ Reading the diff.", "  ⎿  You've hit your session limit · resets 3pm (UTC)", "", "│ >  │")
+	held := "- widget#20 — held until " + time.Date(2026, 8, 28, 15, 0, 0, 0, time.UTC).Local().Format("2006-01-02 15:04 MST") + " (term-tab20:leaf20)"
+	kept := "- kept acme/widget#7 worktree " + filepath.Join(s.ws, "review-wi-7") + " — uncommitted changes"
+	tab := "- kept acme/widget#20 review tab (review-wi-20) — no loupe round for this PR"
+
+	s.sweep("--quiet-repeats")
+	first := s.Out.String()
+	for _, line := range []string{held, kept, tab} {
+		if !strings.Contains(first, line+"\n") {
+			t.Errorf("the first sweep did not print %q:\n%s", line, first)
+		}
+	}
+	// An hour later each of them is as it was, and the sweep has nothing to say of them. What it does is
+	// still printed: the stand-in Orca lists the tab of pull request 7 again, and the sweep closes it again.
+	// The heading counts the kept things that are named.
+	s.Now = s.Now.Add(time.Hour)
+	s.sweep("--quiet-repeats")
+	second := sweepNothing + "\n## Closed finished review tabs — 1 closed, 0 kept\n\n- closed acme/widget#7 review tab (review-wi-7)\n"
+	if got := s.Out.String(); got != second {
+		t.Errorf("the second sweep printed\n%s\nwant\n%s", got, second)
+	}
+	// A sweep with no such flag prints them, as the script did.
+	s.sweep()
+	for _, line := range []string{held, kept, tab} {
+		if !strings.Contains(s.Out.String(), line+"\n") {
+			t.Errorf("a sweep with no --quiet-repeats did not print %q:\n%s", line, s.Out)
+		}
+	}
+	// A reason that changed is a new line: the work is committed away, and the tree is now only young.
+	if err := os.Remove(filepath.Join(s.ws, "review-wi-7", "scratch")); err != nil {
+		t.Fatal(err)
+	}
+	sweepAged(t, filepath.Join(s.ws, "review-wi-7"), s.Now.Add(-10*time.Minute))
+	s.sweep("--quiet-repeats")
+	sweepMatch(t, "stdout", s.Out.String(), `- kept acme/widget#7 worktree .*review-wi-7 — modified 10m ago`)
+	// On the next day each is named again.
+	s.Now = s.Now.Add(24 * time.Hour)
+	sweepAged(t, filepath.Join(s.ws, "review-wi-7"), s.Now.Add(-10*time.Minute))
+	s.screen(20, "⏺ Reading the diff.", "  ⎿  You've hit your session limit · resets 3pm (UTC)", "", "│ >  │")
+	s.sweep("--quiet-repeats")
+	if got := s.Out.String(); !strings.Contains(got, tab+"\n") {
+		t.Errorf("the sweep of the next day did not print %q:\n%s", tab, got)
 	}
 }

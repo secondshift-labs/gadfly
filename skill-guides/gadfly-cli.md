@@ -334,7 +334,7 @@ One sweep runs at a time. A second one stops while the first holds the lock, `sw
 | Flag | What it changes |
 |---|---|
 | `--dry-run` | The sweep says what it would send, close and remove, and does none of it. It still takes the lock and writes plan files. |
-| `--quiet-repeats` | The sweep leaves out each lasting line that a sweep already printed on the same day: the fault that stops the sweep, a warning, a step of the tidying that failed, and an unread review that holds the sweep back. A new line is printed at once. A sweep that stops on a fault which was already printed that day prints nothing, and still exits 1. It is for a sweep that runs every hour. |
+| `--quiet-repeats` | The sweep leaves out each lasting line that a sweep already printed on the same day: the fault that stops the sweep, a warning, a step of the tidying that failed, a tab or a worktree that the tidying kept, an agent that is held for a session limit, a review that the sweep gave up, and an unread review that holds the sweep back. A new line is printed at once, and so is a kept thing whose reason changed. A sweep that stops on a fault which was already printed that day prints nothing, and still exits 1. It is for a sweep that runs every hour. |
 | `--check` | Answers whether a sweep has work, and starts nothing. See below. |
 
 ### The check

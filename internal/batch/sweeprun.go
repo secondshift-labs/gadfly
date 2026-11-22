@@ -389,16 +389,23 @@ func sweepItem(section string) string {
 	return strings.TrimRight(item, "\n")
 }
 
-// freshHouse is for --quiet-repeats. It leaves out of a step's result each failure whose line the sweep
-// already printed today, and returns the lines of the failures that stay. A failure lasts as long as its
-// cause does, and the same line every hour says nothing new. Each line is taken from the section's own
-// writer, so that it is the line that the report prints.
+// freshHouse is for --quiet-repeats. It leaves out of a step's result each thing that was kept, and each
+// failure, whose line the sweep already printed today, and returns the lines of the ones that stay. A
+// failure lasts as long as its cause does, and so does a reason to keep a tab or a worktree, and the same
+// line every hour says nothing new. A reason that changed is a new line. Each line is taken from the
+// section's own writer, so that it is the line that the report prints. What the step did is never left out.
 func (s *sweepState) freshHouse(result housekeeping, render func(housekeeping, bool) string, dryRun bool) (housekeeping, []string) {
 	if !s.quiet {
 		return result, nil
 	}
-	var failed []houseItem
+	var kept, failed []houseItem
 	var lines []string
+	for _, k := range result.Kept {
+		if line := sweepItem(render(housekeeping{Kept: []houseItem{k}}, dryRun)); !s.repeated(line) {
+			kept, lines = append(kept, k), append(lines, line)
+		}
+	}
+	result.Kept = kept
 	for _, f := range result.Failed {
 		if line := sweepItem(render(housekeeping{Failed: []houseItem{f}}, dryRun)); !s.repeated(line) {
 			failed, lines = append(failed, f), append(lines, line)
@@ -408,12 +415,14 @@ func (s *sweepState) freshHouse(result housekeeping, render func(housekeeping, b
 	return result, lines
 }
 
-// freshNudges does for the nudges that could not be sent what freshHouse does for a step's failures.
+// freshNudges does for the nudges that could not be sent, and for the agents that are held for a session
+// limit, what freshHouse does for a step's failures and for what it kept.
 func (s *sweepState) freshNudges(result nudges, dryRun bool) (nudges, []string) {
 	if !s.quiet {
 		return result, nil
 	}
 	var nudged []nudge
+	var held []hold
 	var lines []string
 	for _, n := range result.Nudged {
 		if n.Error == "" {
@@ -425,16 +434,30 @@ func (s *sweepState) freshNudges(result nudges, dryRun bool) (nudges, []string) 
 		}
 	}
 	result.Nudged = nudged
+	for _, h := range result.Held {
+		if line := sweepItem(renderNudges(nudges{Held: []hold{h}}, dryRun)); !s.repeated(line) {
+			held, lines = append(held, h), append(lines, line)
+		}
+	}
+	result.Held = held
 	return result, lines
 }
 
-// freshCleanup does the same for the subagent trees that could not be removed.
+// freshCleanup does the same for the subagent trees that were kept, and for the ones that could not be
+// removed.
 func (s *sweepState) freshCleanup(result cleanupResult, dryRun bool) (cleanupResult, []string) {
 	if !s.quiet {
 		return result, nil
 	}
+	var kept []keptPath
 	var failed []failedPath
 	var lines []string
+	for _, k := range result.Kept {
+		if line := sweepItem(renderCleanup(cleanupResult{Kept: []keptPath{k}}, dryRun)); !s.repeated(line) {
+			kept, lines = append(kept, k), append(lines, line)
+		}
+	}
+	result.Kept = kept
 	for _, f := range result.Failed {
 		if line := sweepItem(renderCleanup(cleanupResult{Failed: []failedPath{f}}, dryRun)); !s.repeated(line) {
 			failed, lines = append(failed, f), append(lines, line)
