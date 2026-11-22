@@ -981,7 +981,7 @@ function cleanupSubagentTrees(hosts, worktrees, opts) {
         error = orcaCall(['worktree', 'rm', '--worktree', `id:${tracked.id}`, '--force'], { soft: true }).error ?? null;
       } else {
         try {
-          run('git', ['-C', root, 'worktree', 'remove', t.path], { stdio: ['ignore', 'pipe', 'pipe'] });
+          run('git', ['-C', root, ...NO_HOOKS, 'worktree', 'remove', t.path], { stdio: ['ignore', 'pipe', 'pipe'] });
         } catch (e) {
           error = (e.stderr || e.message).toString().trim();
         }
@@ -1203,7 +1203,7 @@ function retireClosedReviews(worktrees, loupe, nudged, opts) {
         error = orcaCall(['worktree', 'rm', '--worktree', `id:${r.row.worktreeId}`, '--force'], { soft: true }).error ?? null;
       } else {
         try {
-          run('git', ['-C', r.root, 'worktree', 'remove', r.tree.path], quiet);
+          run('git', ['-C', r.root, ...NO_HOOKS, 'worktree', 'remove', r.tree.path], quiet);
         } catch (e) {
           error = (e.stderr || e.message).toString().trim();
         }
@@ -1250,6 +1250,12 @@ function cwdListing() {
   }
 }
 
+// A review's tree and a subagent's tree can hold an untrusted PR's files, and a
+// hook can call tracked scripts. `status` writes the index, which runs
+// `post-index-change`, and `worktree remove` runs a `status` of its own in the
+// tree. So each git call that works inside such a tree runs with hooks off.
+const NO_HOOKS = ['-c', 'core.hooksPath=/dev/null'];
+
 // What `keepReason` decides on. Any git call that fails keeps the tree.
 function treeFacts(t, root, lsof) {
   if (lsof.error) return { error: lsof.error };
@@ -1259,7 +1265,7 @@ function treeFacts(t, root, lsof) {
     // read as touched a moment ago.
     const gitDir = run('git', ['-C', t.path, 'rev-parse', '--absolute-git-dir'], quiet);
     const mtimeMs = Math.max(...[t.path, join(gitDir, 'index'), join(gitDir, 'HEAD')].filter((p) => existsSync(p)).map((p) => statSync(p).mtimeMs));
-    const dirty = run('git', ['-C', t.path, 'status', '--porcelain'], quiet) !== '';
+    const dirty = run('git', ['-C', t.path, ...NO_HOOKS, 'status', '--porcelain'], quiet) !== '';
     const reachable = run('git', ['-C', root, 'for-each-ref', '--contains', t.head, '--format=%(refname)'], quiet) !== '';
     const real = realpathOr(t.path);
     const inUse = cwdHolder(lsof.out, real) ?? (real === t.path ? null : cwdHolder(lsof.out, t.path));
