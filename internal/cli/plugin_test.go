@@ -40,19 +40,36 @@ func pluginFiles(t *testing.T) []string {
 
 var codeSpan = regexp.MustCompile("`([^`\n]+)`")
 
-// commandTexts returns each code span, and each line inside a fenced block, that starts with "gadfly ".
+// fencedCommand matches a line of a fenced block that runs gadfly: the command alone, or the command after a
+// shell prompt, inside a substitution that a variable is set from, or after variables that are set for it,
+// which a usage line can show in brackets.
+var fencedCommand = regexp.MustCompile(`^(?:\$ |[A-Z_][A-Z0-9_]*=\$\(|\[[A-Z_][A-Z0-9_]*=[^\]]*\] |(?:[A-Z_][A-Z0-9_]*=\S+ )+)?(gadfly .*)$`)
+
+// commandTexts returns each code span that starts with "gadfly ", and each command of a fenced block that
+// runs gadfly. A command of a block can run over several lines, each but the last with a backslash at its
+// end, and it is returned as one line.
 func commandTexts(markdown string) []string {
 	var texts []string
-	fenced := false
+	fenced, pending := false, ""
 	for _, line := range strings.Split(markdown, "\n") {
 		trimmed := strings.TrimSpace(line)
 		if strings.HasPrefix(trimmed, "```") || strings.HasPrefix(trimmed, "~~~") {
-			fenced = !fenced
+			fenced, pending = !fenced, ""
 			continue
 		}
 		if fenced {
-			if strings.HasPrefix(trimmed, "gadfly ") {
-				texts = append(texts, trimmed)
+			if rest, more := strings.CutSuffix(trimmed, "\\"); more {
+				pending += strings.TrimSpace(rest) + " "
+				continue
+			}
+			whole := pending + trimmed
+			pending = ""
+			if m := fencedCommand.FindStringSubmatch(whole); m != nil {
+				text := m[1]
+				if strings.Contains(whole[:len(whole)-len(text)], "$(") {
+					text = strings.TrimSuffix(text, ")")
+				}
+				texts = append(texts, text)
 			}
 			continue
 		}
@@ -133,10 +150,23 @@ func TestCommandTextsFindsSpansAndFencedLines(t *testing.T) {
 		"```",
 		"  gadfly doctor --fix",
 		"echo gadfly doctor",
+		// The forms that a guide writes a command in: after a prompt, inside a substitution, after a variable
+		// that is set for it, and over two lines.
+		"$ gadfly sweep --check",
+		"PLAN=$(gadfly batch plan <refs...> [--max N] [--force])",
+		`[GITHUB_ORGS="<org> ..."] gadfly sweep [--max N]`,
+		"GITHUB_ORGS=acme gadfly queue",
+		`gadfly batch launch "$PLAN" \`,
+		"  --wave <N> --prompt-dir <dir>",
+		// What a command printed is no command, and neither is a line that only ends with the word.
+		"ok: gh authed as octo, gadfly 3.4.0, orgs: acme",
+		"codex plugin marketplace add secondshift-labs/gadfly --ref vX.Y.Z",
 		"```",
 		"A line that starts with gadfly doctor outside a block is prose.",
 	}, "\n")
-	want := []string{"gadfly doctor", "gadfly doctor --for bot", "gadfly doctor --fix"}
+	want := []string{"gadfly doctor", "gadfly doctor --for bot", "gadfly doctor --fix", "gadfly sweep --check",
+		"gadfly batch plan <refs...> [--max N] [--force]", "gadfly sweep [--max N]", "gadfly queue",
+		`gadfly batch launch "$PLAN" --wave <N> --prompt-dir <dir>`}
 	got := commandTexts(markdown)
 	if strings.Join(got, "|") != strings.Join(want, "|") {
 		t.Errorf("texts = %q, want %q", got, want)

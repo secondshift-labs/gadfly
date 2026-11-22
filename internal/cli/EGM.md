@@ -49,7 +49,7 @@ This package holds the commands of the `gadfly` binary, built with cobra. [root.
 - The notice never changes a command's exit status or its stdout, and a failure of the look prints nothing. [root.go:Execute] [update.go:notice]
 - **The queue command prints the script's bytes.** `queue_test.go` runs the command against the stand-in `gh` of `internal/queue/testdata` and requires the six recorded files. [queue_test.go:TestQueuePrintsWhatTheScriptPrinted]
 - **The installer is tested here.** `install_script_test.go` runs `install.sh` from the repository root against stand-ins for `gh`, `curl` and the binary in an archive. Every fixture has a stand-in `curl`, so no test reaches the network. [install_script_test.go:TestTheInstallerInstallsTheLatestRelease] [install_script_test.go:TestTheInstallerUsesCurlAloneForAPublicRelease]
-- The plugin's text MUST NOT name a command or a flag that the binary lacks. `plugin_test.go` reads each `skills/*/SKILL.md`, each skill's `references/*.md`, each file in `core/references`, each agent contract and each `harnesses/*/runtime.md` for code that starts with `gadfly `. [plugin_test.go:checkCommandText]
+- The plugin's text MUST NOT name a command or a flag that the binary lacks. `plugin_test.go` reads each `skills/*/SKILL.md`, each guide in `skill-guides`, each skill's `references/*.md`, each file in `core/references`, each agent contract and each `harnesses/*/runtime.md`. It checks each code span that starts with `gadfly `, and each command of a fenced block that runs gadfly: alone, after a prompt, inside `$(...)`, after a variable that is set for it, and over lines that end with a backslash. [plugin_test.go:checkCommandText] [plugin_test.go:commandTexts]
 
 ## Side Effects
 
