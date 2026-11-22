@@ -26,6 +26,7 @@ Setup:
   settings unset  Remove one key from the settings file
   settings edit   Change the settings in an editor that fills the terminal
   update          Install the latest release of gadfly and its plugin
+  completion      Print the script that completes gadfly's commands in your shell
 
 Pull requests:
   queue                Show the pull requests that wait on you, and your own that need you

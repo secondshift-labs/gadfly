@@ -133,6 +133,8 @@ gadfly skills get gadfly-cli prints a guide that describes each command at lengt
 		SilenceErrors: true,
 		SilenceUsage:  true,
 		// No Args rule here: with none, cobra itself refuses a first word that names no command.
+		// cobra's own completion command stays off: gadfly has one of its own, with a help page in the
+		// shape of every other.
 		CompletionOptions: cobra.CompletionOptions{
 			DisableDefaultCmd: true,
 		},
@@ -148,7 +150,7 @@ gadfly skills get gadfly-cli prints a guide that describes each command at lengt
 		id       string
 		commands []*cobra.Command
 	}{
-		{setup, []*cobra.Command{newDoctor(deps), newSettings(deps), newUpdate(deps)}},
+		{setup, []*cobra.Command{newDoctor(deps), newSettings(deps), newUpdate(deps), newCompletion(deps)}},
 		{pullRequests, []*cobra.Command{newQueue(deps), newBatch(deps), newSweep(deps)}},
 		{skillGuides, []*cobra.Command{newSkills(deps)}},
 	} {
@@ -158,6 +160,7 @@ gadfly skills get gadfly-cli prints a guide that describes each command at lengt
 		}
 	}
 	root.SetHelpFunc(func(cmd *cobra.Command, _ []string) { deps.help(cmd) })
+	completes(root)
 	return root
 }
 

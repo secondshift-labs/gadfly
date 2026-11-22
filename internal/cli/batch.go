@@ -170,6 +170,8 @@ func newBatch(deps Deps) *cobra.Command {
 			Long:               v.notes,
 			DisableFlagParsing: true,
 			Args:               cobra.ArbitraryArgs,
+			// launch and wait take the path of a plan file as their own word.
+			ValidArgsFunction: batchWords(name == "launch" || name == "wait"),
 			RunE: func(cmd *cobra.Command, args []string) error {
 				return deps.batchRun(cmd, append([]string{name}, args...))
 			},

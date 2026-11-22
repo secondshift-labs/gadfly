@@ -14,6 +14,7 @@ func newSweep(deps Deps) *cobra.Command {
 		Example:            "gadfly sweep --dry-run\ngadfly sweep --check --timing\ngadfly sweep --quiet-repeats",
 		DisableFlagParsing: true,
 		Args:               cobra.ArbitraryArgs,
+		ValidArgsFunction:  batchWords(false),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return deps.batchRun(cmd, append([]string{"sweep"}, args...))
 		},

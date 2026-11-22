@@ -2,7 +2,7 @@
 name: gadfly-cli
 summary: Check a machine, change a setting, update gadfly, and look up any gadfly command
 description: >-
-  Operate the `gadfly` command-line program itself, and look up what any of its commands does: `gadfly doctor` to check what a machine is missing, `gadfly settings` to read or change a setting, `gadfly update`, `gadfly queue`, `gadfly batch`, `gadfly sweep` and `gadfly skills`, each with its flags, its output and its exit statuses. Trigger on: "set up gadfly", "is gadfly installed right", "what does gadfly doctor say", "why does gadfly doctor show a gap", "change the gadfly setting", "set my orgs for gadfly", "update gadfly", "how do I use the gadfly command", "what does gadfly sweep --check do", or any question about a gadfly command, flag, setting or exit status. This is the reference for the command, and it reviews nothing: to review code use gadfly-review-local, gadfly-review-pr or gadfly-review-repo, to see the review queue use gadfly-pr-queue, and to launch reviews as background agents, or to run a sweep of the review queue, use gadfly-review-batch.
+  Operate the `gadfly` command-line program itself, and look up what any of its commands does: `gadfly doctor` to check what a machine is missing, `gadfly settings` to read or change a setting, `gadfly update`, `gadfly completion`, `gadfly queue`, `gadfly batch`, `gadfly sweep` and `gadfly skills`, each with its flags, its output and its exit statuses. Trigger on: "set up gadfly", "is gadfly installed right", "what does gadfly doctor say", "why does gadfly doctor show a gap", "change the gadfly setting", "set my orgs for gadfly", "update gadfly", "how do I use the gadfly command", "what does gadfly sweep --check do", or any question about a gadfly command, flag, setting or exit status. This is the reference for the command, and it reviews nothing: to review code use gadfly-review-local, gadfly-review-pr or gadfly-review-repo, to see the review queue use gadfly-pr-queue, and to launch reviews as background agents, or to run a sweep of the review queue, use gadfly-review-batch.
 allowed-tools:
   - Bash(gadfly --help)
   - Bash(gadfly --version)
@@ -213,7 +213,26 @@ For the plugin, `update` acts on each harness on `PATH`, or on the ones that `up
 
 ### The notice
 
-At most once in `update.noticeHours`, 24 by default, a command looks for a newer release and says so in one line on stderr, after its own output. It does so only when stderr is a terminal, and never after `gadfly update`. It is silent on any failure, and gives up after `update.noticeSeconds`. `update.notice` set to `false` turns it off, and a machine with `update.version` set gets none.
+At most once in `update.noticeHours`, 24 by default, a command looks for a newer release and says so in one line on stderr, after its own output. It does so only when stderr is a terminal, and never after `gadfly update`, `gadfly skills`, `gadfly completion`, `gadfly sweep --check`, or a shell's own question of what can follow. It is silent on any failure, and gives up after `update.noticeSeconds`. `update.notice` set to `false` turns it off, and a machine with `update.version` set gets none.
+
+## `gadfly completion`
+
+```
+gadfly completion <bash|zsh|fish|powershell>
+```
+
+`completion` prints a script for a person's shell. Once the shell has loaded it, the tab key completes gadfly's commands and flags, the names of the skills after `gadfly skills get`, the keys after `gadfly settings set`, and the values of the flags that take one of a few words. An agent has no use for it.
+
+Load it where your shell starts:
+
+- bash: `source <(gadfly completion bash)`
+- zsh: `source <(gadfly completion zsh)`, after `compinit` has run
+- fish: `gadfly completion fish | source`
+- PowerShell: `gadfly completion powershell | Out-String | Invoke-Expression`
+
+The script holds no list of commands. At each press of the tab key it asks the `gadfly` on your `PATH` what can follow, so it needs no update when gadfly gets one. That question reads no setting, calls no other program and prints no notice.
+
+It exits `0` when it printed the script, and `2` for a word that names none of the four shells.
 
 ## `gadfly queue`
 
