@@ -34,7 +34,9 @@ CANDIDATE_CONFIG_DIR="${CANDIDATE_CONFIG_DIR:-${STATE_ROOT}/candidate}"
 HARNESS="${BENCH_DIR}/evals/harness"
 export BENCH_LAUNCHER="${SCRIPT_DIR}/launch.py"
 export GADFLY_BENCH_RUNS="${GADFLY_BENCH_RUNS:-${STATE_ROOT}/runs}"
-unset EVAL_ANTHROPIC_API_KEY JUDGE_ANTHROPIC_API_KEY GADFLY_OVERLAY
+unset EVAL_ANTHROPIC_API_KEY JUDGE_ANTHROPIC_API_KEY
+# The default flavor alone: set and empty turns the flavor off, whatever a settings file says.
+export GADFLY_FLAVOR="" GADFLY_OVERLAY=""
 
 if ! grep -qxF "${CASE}" "${SCRIPT_DIR}/cases.txt"; then
     echo "pilot.sh: ${CASE} is not in bench/cases.txt" >&2

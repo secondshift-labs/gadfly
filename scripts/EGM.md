@@ -4,7 +4,7 @@
 
 `scripts/` holds the tooling that guards the gadfly package and its release. Nothing here runs during a review. The `mise` tasks, the git hooks, and the tests in `tests/` run these files.
 
-- `check_package.py` is the package check. It applies nine rules to the package's Markdown, frontmatter, versions, and skill files, and to the bench's results ledger. It is the first command of `mise run check`. `[mise.toml:tasks.check]`
+- `check_package.py` is the package check. It applies ten rules to the package's Markdown, frontmatter, versions, and skill files, and to the bench's results ledger. It is the first command of `mise run check`. `[mise.toml:tasks.check]`
 - `skill_stubs.py` writes each skill's `SKILL.md` from the skill's guide and the text of the stub, and checks that the files in the tree are what it would write. The check is the second command of `mise run check`. `[mise.toml:tasks.check]`
 - `check_commit_msg.py` is the commit-msg hook. It refuses a commit subject that is not a Conventional Commit. `[lefthook.yml:commit-msg]`
 - `release_gate.py` is the release gate. It refuses a pending release whose method has no recorded regression pass in `bench/passes.txt`.
@@ -20,7 +20,7 @@
 Command line:
 
 - `python3 scripts/check_package.py [--root <dir>]`. `--root` names the package root to check. Without it, the root is the parent of the script's own folder. `[check_package.py:--root]`
-- Exit 0: it prints `check-package: OK (<n> scan directories, 9 rules)`. `[check_package.py:main]`
+- Exit 0: it prints `check-package: OK (<n> scan directories, 10 rules)`. `[check_package.py:main]`
 - Exit 1: it prints one `<file>:<line>: [<rule>] <message>` line per failure, sorted, then a blank line and a `check-package: <N> failure(s) — <rule>:<n>, ...` summary with the rules sorted. A run that ends in an uncaught exception also exits 1, with a traceback. `[check_package.py:main]`
 - Exit 2: argparse refuses the arguments, such as an unknown flag, and prints a usage error. `[check_package.py:--root]`
 - The report goes to stdout. A usage error and a traceback go to stderr. `[check_package.py:main]`
@@ -44,6 +44,7 @@ Helpers. The tests load this module by file path, so its module-level names are 
 - `parse_frontmatter(text)` returns a dict whose values are `str`, `bool`, `list[str]`, or `None`. It returns `None` when the file has no frontmatter.
 - `description_of(text)` returns `(description, style)`. The style is `folded`, `literal`, `inline`, or `None`.
 - `cap_regions(text)` returns `(regions, errors)`. A region is `(open_line, cap, words)`. Each error starts with `line N:`.
+- `check_resolve_grant(root, failures)`, rule `resolve-grant`: the guide and the stub of each of the three review skills must name `Bash(gadfly method resolve *)` and `Read(~/.local/state/gadfly/resolved/**)` in `allowed-tools`. A review with no one to approve is refused both without them, and then cannot resolve its flavor. `[check_package.py:check_resolve_grant]` `[check_package.py:RESOLVE_GRANTS]`
 - `load_deny_patterns(root)` returns the compiled patterns from `<root>/scripts/deny-strings.txt`, or `[]` when the file is absent.
 - `skill_dirs_in(skills_root)` returns the sorted folders, at any depth, that hold a file named exactly `SKILL.md`.
 - `risk_signal_names(root)` returns the names under `riskSignals` in `ROUTING_CONFIG`, or `None` when that file is absent.
@@ -60,7 +61,7 @@ Constants:
 
 - `GUIDES_DIR` is `skill-guides`. `SCAN_DIRS` is `skills`, `skill-guides`, `core`, `agents`, `harnesses`. `CAP_ROOTS` is `core`, `skills`, `skill-guides`, `agents`.
 - `SLOT_FOLDERS` is `lenses`, `checklists`, `recon`, `grounding`, `after-review`.
-- `ALL_ROOT_PREFIXES` is `<root>/`, `${CLAUDE_PLUGIN_ROOT}/`, `core/`, `harnesses/`, `skills/`, `agents/`. `SKILL_PREFIXES` is `references/`, `scripts/`, `${CLAUDE_SKILL_DIR}/`.
+- `ALL_ROOT_PREFIXES` is `<root>/`, `<core>/`, `${CLAUDE_PLUGIN_ROOT}/`, `core/`, `harnesses/`, `skills/`, `agents/`. `CORE_PREFIX` is `<core>/`, the folder that a skill reads the review material through: it is `<root>/core` with the default flavor alone, which the package's own files are, so every rule reads the one form as the other. `[check_package.py:CORE_PREFIX]` `[check_package.py:strip_path_noise]` `SKILL_PREFIXES` is `references/`, `scripts/`, `${CLAUDE_SKILL_DIR}/`.
 - `LENS_REQUIRED` is `name`, `when`, `required`, `model-tier`. `LENS_MODEL_TIERS` is `default`, `second-opinion`. `LENS_DEPTHS` is `quick`, `standard`, `deep`. `RECON_REQUIRED` is `skills`, `when`.
 - `ROUTING_CONFIG` is `core/scripts/routing.json`.
 - `DESCRIPTION_WORD_CAP` is 200. `RELEASE_MARKER` is `x-release-please-version`. `SEMVER_RE` accepts `MAJOR.MINOR.PATCH` with an optional pre-release and build part.
@@ -174,7 +175,7 @@ python3 scripts/skill_stubs.py [--write] [--root DIR]
 ### Adapters, deny list, and caps
 
 - A harness folder that has a `runtime.md` MUST set `agent-adapters` in its frontmatter. The value `none` opts out. Any other value is a path pattern: `<agent>` is replaced with the stem of each `agents/*.md`, and the result MUST exist under the root. `[check_package.py:check_adapters]`
-- The main deny pass reads every file under `SCAN_DIRS` except those that `is_test_file` matches, and reports at most one failure per line. `[check_package.py:check_deny]`
+- The main deny pass reads every file under `SCAN_DIRS`, under `hooks`, and under each `testdata` folder of `internal`, except those that `is_test_file` matches, and reports at most one failure per line. The hooks ship with the plugin, and a recorded file of a Go test is copied from a real run, so neither may hold a home path or a real organization. `[check_package.py:check_deny]` `[check_package.py:DENY_EXTRA_DIRS]`
 - `is_test_file` looks at every part of the absolute path. A package root that sits below a folder named `tests` exempts all its files. `[check_package.py:is_test_file]`
 - The wide deny pass reads `WIDE_SCAN_DIRS`, exempts only `WIDE_EXEMPT`, and applies only the loaded pattern whose source text equals `WIDE_DENY`. `[check_package.py:check_deny]`
 - A file that is not UTF-8 or cannot be read is skipped by both deny passes. `[check_package.py:check_deny]`

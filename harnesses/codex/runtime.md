@@ -37,7 +37,9 @@ Tests needing build caches, temp writes, containers, or network may be unavailab
 
 ## Lens tiers
 
-Both lens tiers, `default` and `second-opinion`, map to `gpt-6.2-astra`, so Codex keeps a single reviewer model. Pass it as the spawn's `model`, with the `[reviewer]` entry's reasoning effort.
+Both lens tiers, `default` and `second-opinion`, map to `gpt-6.2-astra`, so Codex keeps a single reviewer model. Pass it as the spawn's `model`, with the `[reviewer]` entry's reasoning effort. A flavor's model for a tier has no effect here: the resolve command prints no `model.` line for Codex.
+
+A review with a flavor on top needs its resolved folder to be there before the review starts. The sandbox refuses a write under `~/.local/state/gadfly/resolved`, and the resolve command then stops with an error that names `gadfly flavor resolve`. Run that command outside the sandbox after the flavor or gadfly changed, and start the review again.
 
 In `gadfly-review-local`, the single reviewer keeps its configured model at every change size. No smaller reviewer has been measured on Codex.
 

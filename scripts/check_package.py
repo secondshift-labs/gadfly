@@ -46,11 +46,17 @@ CAP_CLOSE_RE = re.compile(r"\A<!--\s*/cap\s*-->\Z")
 CAP_NEARMISS_RE = re.compile(r"<!--.*\bcap\b.*-->", re.I)
 EMOJI_RANGES = ((0x1F300, 0x1FAFF), (0x1F000, 0x1F2FF))
 CODE_SPAN_RE = re.compile(r"`[^`]*`")
-PLACEHOLDER_RE = re.compile(r"<(?!root[>/])[^>]+>")
+PLACEHOLDER_RE = re.compile(r"<(?!(?:root|core)[>/])[^>]+>")
+# A skill reads the review material through <core>, which is <root>/core with the default flavor alone. The
+# package's own files are that flavor, so each rule reads the one form as the other.
+CORE_PREFIX = "<core>/"
+# What a resolved folder holds under its core: each slot folder, and the flow steps.
+CORE_FOLDERS = frozenset({"lenses", "checklists", "recon", "grounding", "after-review", "references"})
 GLOB_CHARS = frozenset("*?{…")  # … = … used as documentation shorthand
 
 ALL_ROOT_PREFIXES = (
     "<root>/",
+    "<core>/",
     "${CLAUDE_PLUGIN_ROOT}/",
     "core/",
     "harnesses/",
@@ -197,6 +203,8 @@ def strip_path_noise(p):
     p = re.sub(r":\d+$", "", p)
     p = p.rstrip(".,;:!?)>\"'")
     p = p.rstrip("/")
+    if p.startswith(CORE_PREFIX):
+        p = "<root>/core/" + p[len(CORE_PREFIX):]
     return p
 
 
@@ -207,6 +215,16 @@ def _resolve_path(raw, file_path, root, skill_dir):
     prefix_only: when True, check only that check_path exists (it may be a dir).
     error_msg: non-None → report this message directly (don't do an existence check).
     """
+    # <core> is the folder of the review material. With a flavor on top it is a resolved folder, which holds
+    # the slot folders and the flow steps and nothing else: no script, and no contract file. A path to
+    # anything else through <core> would be found in the plugin and missing in a review with a flavor.
+    if raw.strip().startswith(CORE_PREFIX):
+        first = re.sub(r"[.,;:!?)>\"']+$", "", raw.strip()[len(CORE_PREFIX):].split("/")[0])
+        if first not in CORE_FOLDERS and not first.startswith("<"):
+            return None, False, (
+                f"{CORE_PREFIX} holds {', '.join(sorted(CORE_FOLDERS))} and nothing else: "
+                f"name this under <root>/core/ ({raw})"
+            )
     p = strip_path_noise(raw)
     if not p:
         return None, False, None
@@ -295,7 +313,7 @@ def check_paths(root, failures):
         if slot_only:
             # Slot files describe the repo under review: only an explicit
             # package-root path names a package file there.
-            return p.startswith("<root>/") or p.startswith("${CLAUDE_PLUGIN_ROOT}/")
+            return p.startswith("<root>/") or p.startswith(CORE_PREFIX) or p.startswith("${CLAUDE_PLUGIN_ROOT}/")
         if any(p.startswith(pfx) for pfx in ALL_ROOT_PREFIXES):
             return True
         if skill_dir and any(p.startswith(pfx) for pfx in SKILL_PREFIXES):
@@ -646,6 +664,11 @@ def load_deny_patterns(root):
     return patterns
 
 
+# The hooks ship with the plugin, and a recorded file of a Go test is copied from a real run. Neither may
+# hold a home path or a real organization, so the rule reads them too.
+DENY_EXTRA_DIRS = ("hooks",)
+DENY_TESTDATA_ROOT = "internal"
+
 WIDE_DENY = r"\btype40\b"
 WIDE_SCAN_DIRS = ("bench", "tests")
 # These tests exercise the pattern itself.
@@ -657,8 +680,11 @@ def check_deny(root, failures):
     if not patterns:
         return
 
-    for d in SCAN_DIRS:
-        scan_root = root / d
+    scan_roots = [root / d for d in SCAN_DIRS + DENY_EXTRA_DIRS]
+    internal = root / DENY_TESTDATA_ROOT
+    if internal.is_dir():
+        scan_roots += sorted(p for p in internal.rglob("testdata") if p.is_dir())
+    for scan_root in scan_roots:
         if not scan_root.is_dir():
             continue
         for f in sorted(scan_root.rglob("*")):
@@ -998,6 +1024,30 @@ def check_skill_rules(root, deny_patterns, failures):
                     break
 
 
+# ── rule 9: resolve-grant ─────────────────────────────────────────────────────
+
+# The three review skills run `gadfly method resolve` at their first step, and read the folder that it
+# names. A run with no one to approve is refused both, unless the skill's allowed-tools grants them.
+RESOLVE_SKILLS = ("gadfly-review-local", "gadfly-review-pr", "gadfly-review-repo")
+RESOLVE_GRANTS = ("Bash(gadfly method resolve *)", "Read(~/.local/state/gadfly/resolved/**)")
+
+
+def check_resolve_grant(root, failures):
+    for name in RESOLVE_SKILLS:
+        for rel in (Path(GUIDES_DIR) / f"{name}.md", Path("skills") / name / "SKILL.md"):
+            f = root / rel
+            if not f.is_file():
+                continue
+            fm = parse_frontmatter(f.read_text(encoding="utf-8")) or {}
+            tools = fm.get("allowed-tools") or []
+            for grant in RESOLVE_GRANTS:
+                if grant not in tools:
+                    failures.append((
+                        str(rel), 1, "resolve-grant",
+                        f"allowed-tools lacks `{grant}`: a review with no one to approve cannot resolve its flavor",
+                    ))
+
+
 # ── main ──────────────────────────────────────────────────────────────────────
 
 # ── rule 9: results ───────────────────────────────────────────────────────────
@@ -1053,11 +1103,12 @@ def main():
     check_cap(root, failures)
     check_version(root, failures)
     check_skill_rules(root, deny_patterns, failures)
+    check_resolve_grant(root, failures)
     check_results(root, failures)
 
     if not failures:
         counts = sum(1 for d in SCAN_DIRS if (root / d).is_dir())
-        print(f"check-package: OK ({counts} scan directories, 9 rules)")
+        print(f"check-package: OK ({counts} scan directories, 10 rules)")
         return 0
 
     # Group by rule for the summary

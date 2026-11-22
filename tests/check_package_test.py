@@ -107,6 +107,7 @@ def failures_for(root):
     MOD.check_cap(root, fails)
     MOD.check_version(root, fails)
     MOD.check_skill_rules(root, deny, fails)
+    MOD.check_resolve_grant(root, fails)
     return fails
 
 
@@ -1006,10 +1007,6 @@ class TestSkillRules(unittest.TestCase):
         self.assertFalse(fails, fails)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 # ── regressions from the cross-vendor review ─────────────────────────────────
 
 LENS_OK = "---\nname: Style\nwhen: always\nrequired: false\nmodel-tier: default\n---\n\n"
@@ -1103,3 +1100,124 @@ class TestReReviewRegressions(unittest.TestCase):
         fails = rule_fails(r, "version")
         # package.json, both plugin manifests, and the release-please manifest
         self.assertEqual(sum("not semver" in f[3] for f in fails), 4, fails)
+
+
+# ── the review material's folder, <core> ──────────────────────────────────────
+
+class TestCorePlaceholder(unittest.TestCase):
+    """A skill reads the review material through <core>, which the rules read as <root>/core."""
+
+    def test_missing_core_placeholder_path_fails(self):
+        r = tmp()
+        minimal_tree(r)
+        write(r, "core/references/real.md", "# real\n")
+        write(r, "skills/alpha/SKILL.md",
+              "---\nname: alpha\nversion: 3.0.0\ndescription: >-\n  Fine.\n---\n\n"
+              "Read `<core>/references/real.md` and then `<core>/references/gone.md`.\n")
+        fails = rule_fails(r, "paths")
+        self.assertTrue(any("gone.md" in f[3] for f in fails), fails)
+        self.assertFalse(any("real.md" in f[3] for f in fails), fails)
+
+    def test_core_placeholder_path_to_a_slot_file_fails(self):
+        r = tmp()
+        minimal_tree(r)
+        write(r, "core/lenses/style.md",
+              "---\nname: Style\nwhen: always\nrequired: false\nmodel-tier: default\n---\n\n# Style\n")
+        write(r, "skills/alpha/SKILL.md",
+              "---\nname: alpha\nversion: 3.0.0\ndescription: >-\n  Fine.\n---\n\n"
+              "Read `<core>/lenses/style.md` first.\n")
+        self.assertTrue(rule_fails(r, "slot-link"))
+
+    def test_a_slot_folder_under_the_core_placeholder_passes(self):
+        r = tmp()
+        minimal_tree(r)
+        write(r, "core/lenses/style.md",
+              "---\nname: Style\nwhen: always\nrequired: false\nmodel-tier: default\n---\n\n# Style\n")
+        write(r, "skills/alpha/SKILL.md",
+              "---\nname: alpha\nversion: 3.0.0\ndescription: >-\n  Fine.\n---\n\n"
+              "Pass `--lenses <core>/lenses` to the script, and list `<core>/<slot>/`.\n")
+        self.assertFalse(rule_fails(r, "slot-link"))
+        self.assertFalse(rule_fails(r, "paths"))
+
+
+# ── rule 9: resolve-grant ─────────────────────────────────────────────────────
+
+class TestResolveGrant(unittest.TestCase):
+    GRANTS = ("allowed-tools:\n  - Bash(gadfly skills get gadfly-review-pr)\n"
+              "  - Bash(gadfly method resolve *)\n  - Read(~/.local/state/gadfly/resolved/**)\n")
+
+    def _skill(self, r, tools):
+        write(r, "skills/gadfly-review-pr/SKILL.md",
+              "---\nname: gadfly-review-pr\nversion: 3.0.0 # x-release-please-version\n"
+              f"description: >-\n  Fine.\n{tools}---\n\n# PR\n")
+
+    def test_a_review_skill_with_both_grants_passes(self):
+        r = tmp()
+        minimal_tree(r)
+        self._skill(r, self.GRANTS)
+        self.assertFalse(rule_fails(r, "resolve-grant"))
+
+    def test_a_review_skill_with_no_allowed_tools_fails_for_each_grant(self):
+        r = tmp()
+        minimal_tree(r)
+        self._skill(r, "")
+        fails = rule_fails(r, "resolve-grant")
+        self.assertEqual(len(fails), 2, fails)
+        self.assertTrue(any("Bash(gadfly method resolve *)" in f[3] for f in fails), fails)
+
+    def test_a_review_skill_that_lacks_the_read_grant_fails(self):
+        r = tmp()
+        minimal_tree(r)
+        self._skill(r, "allowed-tools:\n  - Bash(gadfly method resolve *)\n")
+        fails = rule_fails(r, "resolve-grant")
+        self.assertEqual(len(fails), 1, fails)
+        self.assertIn("Read(~/.local/state/gadfly/resolved/**)", fails[0][3])
+
+    def test_a_guide_is_held_to_the_same_rule(self):
+        r = tmp()
+        minimal_tree(r)
+        self._skill(r, self.GRANTS)
+        write(r, "skill-guides/gadfly-review-pr.md",
+              "---\nname: gadfly-review-pr\nsummary: Review.\ndescription: >-\n  Fine.\n---\n\n# PR\n")
+        fails = rule_fails(r, "resolve-grant")
+        self.assertEqual({f[0] for f in fails}, {"skill-guides/gadfly-review-pr.md"}, fails)
+
+    def test_another_skill_needs_no_grant(self):
+        r = tmp()
+        minimal_tree(r)
+        skill_md(r, "gadfly-pr-queue")
+        self.assertFalse(rule_fails(r, "resolve-grant"))
+
+
+# ── rule 5, in the hooks and in the Go tests' recorded files ──────────────────
+
+class TestDenyReadsHooksAndRecordedFiles(unittest.TestCase):
+    def _root(self):
+        import shutil
+        r = tmp()
+        dest = r / "scripts" / "deny-strings.txt"
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy(str(Path(__file__).resolve().parent.parent / "scripts" / "deny-strings.txt"), str(dest))
+        return r
+
+    def test_a_hook_that_names_a_work_setting_fails(self):
+        r = self._root()
+        write(r, "hooks/deny.sh", "#!/bin/bash\n# for the traackr platform\n")
+        self.assertTrue(rule_fails(r, "deny"))
+
+    def test_a_recorded_file_that_names_a_work_setting_fails(self):
+        r = self._root()
+        write(r, "internal/batch/testdata/plan/plan.golden.json", '{"repo": "traackr/widget"}\n')
+        fails = rule_fails(r, "deny")
+        self.assertTrue(fails)
+        self.assertEqual(fails[0][0], "internal/batch/testdata/plan/plan.golden.json")
+
+    def test_a_go_file_outside_testdata_is_not_read(self):
+        r = self._root()
+        write(r, "internal/batch/plan.go", "// traackr\n")
+        write(r, "hooks/deny.sh", "#!/bin/bash\necho ok\n")
+        self.assertFalse(rule_fails(r, "deny"))
+
+
+if __name__ == "__main__":
+    unittest.main()

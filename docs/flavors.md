@@ -1,0 +1,114 @@
+# Flavors
+
+A flavor teaches gadfly how your team works, without a fork. It is a folder outside this repository, with your own review material and your own defaults for the settings. It sits on top of the default flavor, which is what gadfly ships: the lenses, checklists, recon steps and flow steps under `core/`.
+
+Start from what the review gets wrong.
+
+| When the review | Add | In |
+|---|---|---|
+| does not know a house rule for one stack | a checklist, loaded when the change touches matching files | `checklists/` |
+| should check a source of truth before the reviewers run | a grounding step | `grounding/` |
+| needs context that the diff cannot show | a recon step | `recon/` |
+| needs its own reviewer for an area | a lens, with a rule for when it joins a team review | `lenses/` |
+| should do something after the report | an after-review step | `after-review/` |
+| reads a default lens, checklist or flow step that is wrong for you | an override of that file | `overrides/` |
+| runs on a setting that every machine of the team should share | a default | `defaults.json` |
+
+## Choose a flavor
+
+```sh
+gadfly settings set flavor ~/flavors/acme
+gadfly flavor
+```
+
+The setting `flavor` names the folder. The variables `GADFLY_FLAVOR` and `GADFLY_OVERLAY` name it too, and win over the settings file. A variable that is set and empty turns the flavor off, whatever the file says. `gadfly flavor` prints the flavors in effect.
+
+A review asks the `gadfly` binary for the flavor at its first step, so a flavor needs nothing set in a harness. A review that `gadfly sweep` or `gadfly batch launch` starts gets the flavor of the session that started it.
+
+The flavor controls review instructions, so trust it like an installed plugin. gadfly reads a flavor only from a folder that your own settings or variables name, and never from the repository under review.
+
+## The folder
+
+A flavor MUST have `gadfly-flavor.md` at its top, with these frontmatter fields:
+
+| Field | Meaning |
+|---|---|
+| `name` | the flavor's name, which Coverage prints |
+| `supports` | the gadfly major version that the flavor was written for, such as `4` |
+| `parent` | optional: the folder of the flavor that this one sits on. A relative path starts from this flavor's folder |
+
+A folder that has `gadfly-overlay.md` and no `gadfly-flavor.md` is read the same way, so an overlay that exists keeps working.
+
+A flavor with no `parent` sits on the default flavor. With one, flavors form a chain, such as a team's flavor on its organization's: `flavor: team on org on default`. Each flavor is applied on what is below it.
+
+A review stops with an error that names the file when a folder of the chain is missing, has no top file, gives no `name`, or has a `supports` that differs from gadfly's major version.
+
+## Add review material
+
+A flavor MAY hold any slot folder. A file in one is added to the files of the same slot below it.
+
+| Slot | Frontmatter | Listed at |
+|---|---|---|
+| `lenses/` | `name`, `when`, `required`, `model-tier` | the fan-out step of a team review |
+| `checklists/` | `applies-to` | the stack step |
+| `recon/` | `skills`, `when` | the context step of the local and PR skills |
+| `grounding/` | `skills`, `when` | the delegation step of the local and PR skills, before the spawn |
+| `after-review/` | `skills` | the last step of the local and PR skills |
+
+An added file MUST NOT have the name of a file below it in the same slot. To change such a file, override it.
+
+## Replace a file with an override
+
+An override replaces one file of what is below the flavor: a lens, a checklist, a recon step, or a flow step in `core/references/`. It sits at `overrides/<the file's path in gadfly>`, such as `overrides/core/lenses/security.md`, and its frontmatter records the file that it replaced:
+
+```markdown
+---
+name: security
+when: always
+required: true
+model-tier: default
+replaces: core/lenses/security.md
+replaces-sha256: 629037525db3e0d2c74845466fd7f4dc27993cdd85581ee4605b004debcd6bd6
+replaces-version: 4.0.0
+---
+```
+
+You do not write the three record lines by hand. Copy the file from gadfly to that place, change it, and run `gadfly flavor keep overrides/core/lenses/security.md` in the flavor's folder. It writes the path, the hash and the version of the file that the override replaces, and changes nothing else.
+
+The record is what lets gadfly tell you when that file changes. After a gadfly release that changes the default security lens, your override is **behind**:
+
+```sh
+gadfly flavor check
+```
+
+`check` names each override that is behind and shows how the default file changed since the version on record. It fetches the older file with `gh`. When it cannot, it says so and shows your override against the file as it is now. Bring over what you want from the change, and run `gadfly flavor keep <file>` again to record that you compared the two. A review still runs with an override that is behind, and its Coverage section says `behind since <version>`.
+
+An override without a record stops the review. So does one that names a file that nothing below the flavor holds. A flavor cannot change a skill's file, an agent contract, a script or a hook: a harness loads those itself. So no flavor can change when a skill triggers or what an agent may do, and a reviewer stays read-only under every flavor.
+
+A child flavor can override a file that its parent overrides. Its record is then of the parent's file, by its hash alone, because a flavor carries no version.
+
+## Give defaults for settings
+
+`defaults.json` in the flavor's folder is written as gadfly's settings file is, and gives a default for any setting but `flavor` and `update.version`:
+
+```json
+{
+  "orgs": ["acme"],
+  "cloneRoots": ["~/code/acme"],
+  "lensModels": { "claude": { "second-opinion": "<a model>" } }
+}
+```
+
+A value comes from the first source that has one: a variable, the settings file, the flavor's defaults from the chosen flavor toward the default one, and then gadfly's built-in value. `gadfly settings` shows each value with its source, such as `flavor acme`. The models of `lensModels` are taken one by one, so your own model for one tier keeps the flavor's model for another.
+
+A flavor MAY also hold `batch/abbrev.json`, a JSON object such as `{ "widget-api": "wap" }`. A batch labels each review with the repository's initials, and this file gives a repository whose initials collide with another's its own label. A label MUST be lowercase letters and digits. The table is the one of the first flavor of the chain that has the file. A batch stops with an error that names the file when it is malformed.
+
+## How a review reads a flavor
+
+With a flavor on top of the default one, `gadfly` writes the files in effect into one folder under `~/.local/state/gadfly/resolved`: the default files, each override in the place of the file that it replaces, and each added file. The folder's name is a hash of those files and records, so the same flavor gives the same folder. The review reads its material from there, and its Coverage section names the chain and each override.
+
+A review writes that folder itself where it can. `gadfly settings set flavor`, `gadfly update` and a sweep write it ahead of time, and so does `gadfly flavor resolve`. Codex's sandbox refuses the write during a review, so run `gadfly flavor resolve` there after the flavor or gadfly changed. A folder that nobody used for `flavors.keepDays` days, seven by default, is removed.
+
+`gadfly doctor` has a row `flavor`. A flavor that cannot be used is its gap, with the file's name. An override that is behind is a note.
+
+[The command reference](../skill-guides/gadfly-cli.md#gadfly-flavor) describes each `gadfly flavor` command, and `core/references/slots.md` gives the procedure that a skill follows.

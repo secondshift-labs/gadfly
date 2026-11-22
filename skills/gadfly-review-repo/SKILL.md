@@ -6,6 +6,8 @@ description: >-
 argument-hint: "[directory path, 'depth=N', or 'focus <area>']"
 allowed-tools:
   - Bash(gadfly skills get gadfly-review-repo)
+  - Bash(gadfly method resolve *)
+  - Read(~/.local/state/gadfly/resolved/**)
 ---
 
 # Codebase Review

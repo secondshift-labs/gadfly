@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -203,6 +204,48 @@ func TestMethodResolveWithAFlavorWritesTheFolderThatTheReviewReads(t *testing.T)
 	jsonOut, _, _ := gadfly(t, deps, "settings", "--format", "json")
 	if err := json.Unmarshal([]byte(jsonOut), &shown); err != nil || shown["orgs"].Source != "flavor acme" || shown["lensModels"].Source != "flavor acme" || shown["flavor"].Source != "variable" {
 		t.Errorf("the sources: %v, orgs %+v, lensModels %+v, flavor %+v", err, shown["orgs"], shown["lensModels"], shown["flavor"])
+	}
+}
+
+func TestTheRoutingScriptReadsTheLensesInEffect(t *testing.T) {
+	// The routing step hands the script `--lenses <core>/lenses`. With a flavor that overrides a lens, the
+	// script then routes by the override's own rules, and not by the default lens that it replaced.
+	if _, err := exec.LookPath("python3"); err != nil {
+		t.Skip("python3 is not on PATH")
+	}
+	standin.Only(t, "python3", "git")
+	root := repoRoot(t)
+	// The team's security lens joins a review of the ledger, which the default lens has no rule for.
+	lens := "---\nname: Security\nwhen: the ledger changes\nrequired: false\nmodel-tier: default\npath-patterns:\n  - '^ledger/'\n" +
+		"replaces: core/lenses/security.md\nreplaces-sha256: " + sumOf(t, "core/lenses/security.md") + "\nreplaces-version: " + shipped.PluginVersion() + "\n---\n\nThe team's security lens.\n"
+	deps := flavorDeps(t, flavorFolder(t, "acme", map[string]string{"overrides/core/lenses/security.md": lens}))
+	out, errOut, status := gadfly(t, deps, "method", "resolve", "--root", root)
+	if status != 0 {
+		t.Fatalf("status %d, stderr %q", status, errOut)
+	}
+	core := ""
+	for _, line := range strings.Split(out, "\n") {
+		if rest, found := strings.CutPrefix(line, "core: "); found {
+			core = rest
+		}
+	}
+	route := func(lenses string) string {
+		t.Helper()
+		cmd := exec.Command("python3", filepath.Join(root, "core", "scripts", "route.py"), "--lenses", lenses, "--numstat", "-", "--line")
+		cmd.Stdin = strings.NewReader("3\t1\tledger/entry.go\n")
+		// The script reads the working folder for workspace manifests. An empty one has none.
+		cmd.Dir = t.TempDir()
+		line, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("route.py: %v\n%s", err, line)
+		}
+		return string(line)
+	}
+	if line := route(filepath.Join(core, "lenses")); !strings.Contains(line, "security (path)") {
+		t.Errorf("with the lenses in effect, the script printed %q, want the team's lens selected by its path rule", line)
+	}
+	if line := route(filepath.Join(root, "core", "lenses")); strings.Contains(line, "security") {
+		t.Errorf("with the default lenses, the script printed %q, want no security lens", line)
 	}
 }
 

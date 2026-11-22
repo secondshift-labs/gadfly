@@ -639,7 +639,7 @@ if __name__ == "__main__":
     for case in cases:
         out = bench / "evals/.workspace/variance" / subject / case / "delegated"
         out.mkdir(parents=True, exist_ok=True)
-        (out / "run-1.md").write_text(os.environ.get("STUB_COVERAGE", "overlay: none") + "\\n")
+        (out / "run-1.md").write_text(os.environ.get("STUB_COVERAGE", "flavor: default") + "\\n")
 """
 
 
@@ -875,13 +875,13 @@ class TestArmSelection(unittest.TestCase):
                 self.assertIn("BENCH_CANDIDATE_REV", self.result.stderr)
                 self.assertEqual(arms, [])
 
-    def test_the_dry_run_needs_the_overlay_named_in_any_form(self):
-        self._run(args=("--dry-run",), expect_ok=False, BENCH_ARMS="candidate",
-                  STUB_COVERAGE="The overlay is not resolved.")
-        self.assertEqual(self.result.returncode, 0, self.result.stderr)
+    def test_the_dry_run_needs_the_flavor_or_the_overlay_named_in_any_form(self):
+        for coverage in ("flavor: default", "The overlay is not resolved."):
+            self._run(args=("--dry-run",), expect_ok=False, BENCH_ARMS="candidate", STUB_COVERAGE=coverage)
+            self.assertEqual(self.result.returncode, 0, self.result.stderr)
         self._run(args=("--dry-run",), expect_ok=False, BENCH_ARMS="candidate", STUB_COVERAGE="No gaps.")
         self.assertEqual(self.result.returncode, 1, self.result.stderr)
-        self.assertIn("names no overlay", self.result.stderr)
+        self.assertIn("names no flavor and no overlay", self.result.stderr)
 
     def test_a_review_run_needs_an_image_or_an_explicit_host_run(self):
         arms, _ = self._run(expect_ok=False, BENCH_HOST="")
@@ -1037,6 +1037,8 @@ class TestArmSelection(unittest.TestCase):
         allow = json.loads((self.tmp / "cand-cfg" / "settings.json").read_text())["permissions"]["allow"]
         self.assertIn("Bash(gadfly skills get gadfly-review-local)", allow)
         self.assertIn(f"Bash(python3 {self.tmp / 'gadfly'}/core/scripts/route.py:*)", allow)
+        # So is the command that the skill's first step asks for the flavor with.
+        self.assertIn("Bash(gadfly method resolve:*)", allow)
 
     def test_the_dry_run_asks_each_arm_for_the_guide_of_its_own_gadfly(self):
         self._run(guides=True)
@@ -1076,6 +1078,10 @@ class TestArmSelection(unittest.TestCase):
         self.assertTrue(calls)
         for call in calls:
             self.assertEqual(call["gadfly_bin"], str(bin_dir), call)
+
+    def test_a_plugin_of_a_release_before_flavors_names_its_overlay(self):
+        # Such a baseline writes "overlay:" where the skill of today writes "flavor:", and both pass the dry run.
+        self._run(STUB_COVERAGE="overlay: none")
 
     def test_both_arms_run_by_default(self):
         arms, _ = self._run()

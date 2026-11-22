@@ -23,7 +23,7 @@ Three refinements that have each decided real findings, all of which go into the
 
 The checklists are the `checklists` slot. List it per [slots.md](slots.md), and read every file whose `applies-to` matches the diff: a path glob matches a changed file, and a plain-English condition matches when it holds. A checklist that loads with another one says so in its own `applies-to`.
 
-In addition to the stack matches above, ALWAYS load [footguns.md](footguns.md) — the cross-stack list of recurring class-bugs accumulated by the post-review retro. It applies to every stack. It is a *reference*, not a checklist: it sits beside this file in `<root>/core/references/`, not in the `checklists` slot listed above, and a run that looked for it there and gave up has lost the one list that applies to every review.
+In addition to the stack matches above, ALWAYS load [footguns.md](footguns.md) — the cross-stack list of recurring class-bugs accumulated by the post-review retro. It applies to every stack. It is a *reference*, not a checklist: it sits beside this file in `<core>/references/`, not in the `checklists` slot listed above, and a run that looked for it there and gave up has lost the one list that applies to every review.
 
 ## When a repo rule and a checklist line disagree
 

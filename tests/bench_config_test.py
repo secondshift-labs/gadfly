@@ -48,7 +48,8 @@ class TestBuild(ConfigCase):
             "enabledPlugins": {"gadfly@gadfly": True},
             "permissions": {"additionalDirectories": [two],
                             "allow": [f"Bash(python3 {two}/core/scripts/route.py:*)",
-                                      "Bash(gadfly skills get gadfly-review-local)"]},
+                                      "Bash(gadfly skills get gadfly-review-local)",
+                                      "Bash(gadfly method resolve:*)"]},
         })
 
     def test_settings_are_written_whole(self):

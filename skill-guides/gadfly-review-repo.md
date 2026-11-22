@@ -4,11 +4,14 @@ summary: Review a whole codebase, one folder at a time
 description: >-
   Review an entire codebase in directory-based chunks. Identifies the stack, loads relevant checklists, and delegates to the codebase-reviewer agent per chunk. Aggregates findings into a structured report. Trigger on: "review codebase", "review everything", "codebase review", "review this repo", "review the whole thing", or any variant. For uncommitted or branch changes use gadfly-review-local; for a PR use /gadfly:gadfly-review-pr — this skill reviews the whole codebase, not a diff.
 argument-hint: "[directory path, 'depth=N', or 'focus <area>']"
+allowed-tools:
+  - Bash(gadfly method resolve *)
+  - Read(~/.local/state/gadfly/resolved/**)
 ---
 
 # Codebase Review
 
-**Read the runtime file first.** The skill's file bound `<root>` before it loaded this guide. Read `<root>/harnesses/<harness>/runtime.md`, where `<harness>` is `claude`, `pi`, or `codex`, for the harness you run in. A missing core or runtime file stops the review with an error that names the harness and the path. Every `<root>/…` path below resolves against this root. In Pi and Codex, every agent spawn passes the absolute path of `<root>/agents/<agent>.md` in its task.
+**Read the runtime file first.** The skill's file bound `<root>` before it loaded this guide. Read `<root>/harnesses/<harness>/runtime.md`, where `<harness>` is `claude`, `pi`, or `codex`, for the harness you run in. A missing core or runtime file stops the review with an error that names the harness and the path. Every `<root>/…` path below resolves against this root. In Pi and Codex, every agent spawn passes the absolute path of `<root>/agents/<agent>.md` in its task. Then bind `<core>`, the folder of the review material, as step 1 of `<root>/core/references/slots.md` says.
 
 Review an entire codebase by walking directories and reviewing each chunk with a dedicated agent. Produces an aggregated report grouped by concern category.
 
@@ -53,11 +56,11 @@ A large repo (>500 source files or 12+ chunks) is already handled by the per-chu
 
 ## Step 4 — Identify the stack
 
-Per `<root>/core/references/stack-and-checklists.md` — the same stack-detection procedure shared with gadfly-review-local and gadfly-review-pr. A new stack is a new file in the `checklists` slot, not an edit here.
+Per `<core>/references/stack-and-checklists.md` — the same stack-detection procedure shared with gadfly-review-local and gadfly-review-pr. A new stack is a new file in the `checklists` slot, not an edit here.
 
 ## Step 5 — Load relevant checklists
 
-List the `checklists` slot per `<root>/core/references/slots.md`, and load every checklist whose `applies-to` matches.
+List the `checklists` slot per `<core>/references/slots.md`, and load every checklist whose `applies-to` matches.
 
 ## Step 6 — Gather context
 
@@ -84,8 +87,8 @@ After all chunks are reviewed:
 
 1. **Merge cross-chunk observations** — if multiple agents flagged the same pattern, consolidate into one finding with all affected locations
 2. **Deduplicate** — same finding in overlapping files
-3. **Verify with the blind panel** — run the deduped `issue`-class findings (the Critical/Security/bug-style claims that assert a concrete defect) through the **blind verification panel** once over the aggregated set — see `<root>/core/references/verification-panel.md`. Running it after the merge means the panel never votes on duplicates. `codebase-reviewer` runs `opus`, so the panel's verifiers run `sonnet`. Architecture/consistency/design observations are judgment calls — the panel routes those to the Needs human judgment section rather than voting them. Record any dropped findings in the Coverage section.
-4. **Present the report** grouped by category, with every finding written to `<root>/core/references/review-prose.md`:
+3. **Verify with the blind panel** — run the deduped `issue`-class findings (the Critical/Security/bug-style claims that assert a concrete defect) through the **blind verification panel** once over the aggregated set — see `<core>/references/verification-panel.md`. Running it after the merge means the panel never votes on duplicates. `codebase-reviewer` runs `opus`, so the panel's verifiers run `sonnet`. Architecture/consistency/design observations are judgment calls — the panel routes those to the Needs human judgment section rather than voting them. Record any dropped findings in the Coverage section.
+4. **Present the report** grouped by category, with every finding written to `<core>/references/review-prose.md`:
 
 ```
 ## Codebase Review: <repo name>
@@ -117,10 +120,10 @@ Reviewed N files across M chunks.
 (untested critical paths)
 
 ### Needs human judgment
-(architecture/design/intent observations the panel routed here rather than voting, plus any finding whose facts it could not confirm — never dropped. Each entry MUST first survive the ladder in `<root>/core/references/judgment-resolution.md`: resolve what the run can settle, put what survives to the user, and carry onward only what neither could answer)
+(architecture/design/intent observations the panel routed here rather than voting, plus any finding whose facts it could not confirm — never dropped. Each entry MUST first survive the ladder in `<core>/references/judgment-resolution.md`: resolve what the run can settle, put what survives to the user, and carry onward only what neither could answer)
 
 ### Coverage
-(one sentence: chunks reviewed against chunks skipped. Then the gaps as bullets under a **Not exercised:** lead — including issue-class findings the verification panel dropped, with the dominant refute reason — each naming what its absence costs. No silent cuts. Name the overlay in use, with its `name` and `supports`, or `overlay: none`, and the slot files the run loaded.)
+(one sentence: chunks reviewed against chunks skipped. Then the gaps as bullets under a **Not exercised:** lead — including issue-class findings the verification panel dropped, with the dominant refute reason — each naming what its absence costs. No silent cuts. Copy each `coverage:` line of the resolve command, without that word, and name the slot files the run loaded.)
 
 ### Summary
 One paragraph: overall health, top priorities, what's done well.
@@ -131,4 +134,4 @@ Omit empty categories (but always keep Needs human judgment and Coverage). Lead 
 ## Prerequisites
 
 - `git`.
-- The `codebase-reviewer` and `verifier` agents, which ship beside this skill. The reviewer runs on Opus and the verifier on Sonnet. `<root>/core/references/verification-panel-fallbacks.md` covers a missing verifier or Sonnet.
+- The `codebase-reviewer` and `verifier` agents, which ship beside this skill. The reviewer runs on Opus and the verifier on Sonnet. `<core>/references/verification-panel-fallbacks.md` covers a missing verifier or Sonnet.

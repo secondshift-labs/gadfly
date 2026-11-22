@@ -6,6 +6,8 @@ description: >-
 argument-hint: "[file path, 'staged', 'branch', or 'branch against <base>']"
 allowed-tools:
   - Bash(gadfly skills get gadfly-review-local)
+  - Bash(gadfly method resolve *)
+  - Read(~/.local/state/gadfly/resolved/**)
 ---
 
 # Code Review
