@@ -28,7 +28,7 @@ Every skill needs the `gadfly` binary. The `gadfly` binary checks a machine with
 
 Then open a session in a repository that has uncommitted changes and ask for `review my changes`. The findings come back in the session.
 
-[Install](docs/install.md) covers each skill's requirements, the binary, upgrading to a new tag, local checkouts, and the skill and agent names in each harness. [The command reference](docs/cli.md) covers the binary's commands, and [CHANGELOG.md](CHANGELOG.md) lists every release.
+[Install](docs/install.md) covers each skill's requirements, the binary, upgrading to a new tag, local checkouts, and the skill and agent names in each harness. [The command reference](skill-guides/gadfly-cli.md) covers the binary's commands. It is the guide of the skill `gadfly-cli`, so `gadfly skills get gadfly-cli` prints it too. [CHANGELOG.md](CHANGELOG.md) lists every release.
 
 ## Usage
 
@@ -50,6 +50,7 @@ The first reviews your uncommitted changes, or everything on the branch since it
 | `gadfly-pr-queue` | see which pull requests wait on your review, and which of your own need something from you. | a list in the session. It writes nothing to GitHub. |
 | `gadfly-pr-feedback` | work through the review feedback on your own pull request: sort it, fix what you approve, and answer the threads. | commits and a push that you confirm, and replies on the threads |
 | `gadfly-pr-description` | write or refresh a pull request's description, with each claim checked against its diff. | the pull request's new description. It changes no code. |
+| `gadfly-cli` | check a machine, read or change a setting, update gadfly, or look up what a `gadfly` command does. | an answer in the session. It is the reference for the `gadfly` command, and it reviews nothing. |
 
 loupe is a local tool that holds review comments as a draft until you publish them. Orca is a workspace manager that runs agents in their own git worktrees.
 

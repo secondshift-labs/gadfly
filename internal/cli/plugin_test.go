@@ -65,10 +65,15 @@ func commandTexts(markdown string) []string {
 	return texts
 }
 
-// checkCommandText requires that the text names gadfly and at least one command of the tree, and that each
-// --flag after the command exists on it.
+// checkCommandText requires that the text names gadfly and a command of the tree, and that each --flag after
+// the command exists on it. A text with no command is the first command itself, which is right only with one
+// of its own flags, as in `gadfly --help`. A flag can stand in the brackets of a usage line, as in
+// `gadfly update [--check | --plugins]`.
 func checkCommandText(root *cobra.Command, text string) error {
 	words := strings.Fields(text)
+	for i, word := range words {
+		words[i] = strings.TrimRight(strings.TrimLeft(word, "["), "]")
+	}
 	if len(words) == 0 || words[0] != root.Name() {
 		return fmt.Errorf("%q does not start with %s", text, root.Name())
 	}
@@ -86,10 +91,9 @@ func checkCommandText(root *cobra.Command, text string) error {
 		}
 		cmd, depth = next, depth+1
 	}
-	if cmd == root {
-		return fmt.Errorf("%q names no command of gadfly", text)
-	}
 	cmd.InitDefaultHelpFlag()
+	cmd.InitDefaultVersionFlag()
+	flags := 0
 	for _, word := range words[depth:] {
 		if !strings.HasPrefix(word, "--") || word == "--" {
 			continue
@@ -99,6 +103,10 @@ func checkCommandText(root *cobra.Command, text string) error {
 		if cmd.Flag(name) == nil {
 			return fmt.Errorf("%q passes --%s, which `%s` does not have", text, name, cmd.CommandPath())
 		}
+		flags++
+	}
+	if cmd == root && flags == 0 {
+		return fmt.Errorf("%q names no command of gadfly", text)
 	}
 	return nil
 }
@@ -143,6 +151,12 @@ func TestCheckCommandText(t *testing.T) {
 		"gadfly doctor --for <skill>",
 		"gadfly doctor --for=bot --fix",
 		"gadfly doctor --help",
+		// The first command with a flag of its own, and a usage line with its brackets.
+		"gadfly --help",
+		"gadfly --version",
+		"gadfly <command> --help",
+		"gadfly update [--check | --plugins]",
+		"gadfly queue [requested|mine|all] [--format markdown|json] [--exclude <qualifier>]...",
 	} {
 		if err := checkCommandText(root, ok); err != nil {
 			t.Errorf("%v", err)
@@ -150,7 +164,10 @@ func TestCheckCommandText(t *testing.T) {
 	}
 	for text, want := range map[string]string{
 		"gadfly nope":             "names no command",
-		"gadfly --version":        "names no command",
+		"gadfly <command>":        "names no command",
+		"gadfly 3.4.0":            "names no command",
+		"gadfly --nope":           "passes --nope",
+		"gadfly update [--nope]":  "passes --nope",
 		"gadfly doctor --nope":    "passes --nope",
 		"gadfly doctor --fixes":   "passes --fixes",
 		"gadfly doctor --for=x y": "",

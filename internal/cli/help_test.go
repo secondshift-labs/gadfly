@@ -48,7 +48,7 @@ Options:
 
 Notes:
   Run gadfly doctor first. It says what this machine is missing, and how to mend each gap.
-  docs/cli.md in gadfly's repository describes each command at length.
+  gadfly skills get gadfly-cli prints a guide that describes each command at length.
 
 Run ` + "`gadfly <command> --help`" + ` for command-specific usage.
 `

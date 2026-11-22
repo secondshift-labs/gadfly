@@ -2,11 +2,11 @@
 
 ## Requirements
 
-`gadfly doctor` checks a machine for each row of this table, and prints the fix for each gap. [The command reference](cli.md) describes it.
+`gadfly doctor` checks a machine for each row of this table, and prints the fix for each gap. [The command reference](../skill-guides/gadfly-cli.md) describes it.
 
 | Check | What it looks for | Needed by |
 |---|---|---|
-| `git` | `git` runs | every skill but `gadfly-pr-queue` |
+| `git` | `git` runs | every skill but `gadfly-pr-queue` and `gadfly-cli` |
 | `python3` | `python3` runs | `gadfly-review-local` and `gadfly-review-pr`, for the routing script; `gadfly-review-repo` in Codex, where it can start `review-agent.py` |
 | `jq` | `jq` runs | the three review skills and `gadfly-review-batch` |
 | `bash` | `bash` runs | `gadfly-review-batch`, whose terminal runs a repository's setup with it |
@@ -57,7 +57,7 @@ A release carries the binary when its page lists `gadfly_*.tar.gz` files. The ma
 
 ### Updating
 
-`gadfly update` installs the latest release over the one that runs, and then the plugin at the same release in each harness. [The command reference](cli.md#gadfly-update) gives its checks.
+`gadfly update` installs the latest release over the one that runs, and then the plugin at the same release in each harness. [The command reference](../skill-guides/gadfly-cli.md#gadfly-update) gives its checks.
 
 - To hold a machine at one release, run `gadfly settings set update.version 3.4.0`. `gadfly update` then installs that release and no other.
 - At most once a day, a command says on stderr that a newer release exists. `gadfly settings set update.notice false` turns that off.
@@ -123,7 +123,7 @@ The skill names differ by harness:
 
 ## Settings
 
-A setting is a value in a file, or an environment variable. `gadfly settings` prints each key, its value and where the value came from, and [the command reference](cli.md#gadfly-settings) describes its commands.
+A setting is a value in a file, or an environment variable. `gadfly settings` prints each key, its value and where the value came from, and [the command reference](../skill-guides/gadfly-cli.md#gadfly-settings) describes its commands.
 
 **Most skills still read the variables.** `gadfly` stores every key below, and a key takes effect in the release whose command first reads it. Two commands read keys today: `gadfly update` reads the keys under `update`, and `gadfly queue`, which the `gadfly-pr-queue` skill calls, reads `orgs` and `queue.exclude`. The batch skill's sweep reads its queue from `gadfly queue`, so it follows those two keys as well. The other skills' scripts read no file yet, so keep each variable that you use for them.
 

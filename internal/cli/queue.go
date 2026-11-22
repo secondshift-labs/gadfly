@@ -17,7 +17,7 @@ import (
 // command line is gadfly's own: the script had one verb for each section as JSON and another for the report,
 // and here the section is a word and the form is a flag.
 
-// queueNotes are the notes of the queue's help. docs/cli.md describes the command at length.
+// queueNotes are the notes of the queue's help. The guide gadfly-cli describes the command at length.
 const queueNotes = `requested lists what waits on your review, and mine lists your own. With no word, both.
 The organizations come from the setting orgs, or from GITHUB_ORGS. With none, queue stops.
 The setting queue.exclude lists what to leave out on every run, such as author:app/renovate.
