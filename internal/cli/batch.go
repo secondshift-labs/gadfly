@@ -51,6 +51,10 @@ var (
 	flagQuiet      = batchFlag{"quiet-repeats", "", "Leave out each lasting line that a sweep already printed today"}
 )
 
+// requiredFlags are the flags that a verb which takes one cannot run without. The help shows each with no
+// brackets, as the verbs' own usage line does.
+var requiredFlags = []string{flagWave.name, flagPromptDir.name}
+
 // sweepFlags are the flags of a sweep, for `gadfly batch sweep` and for `gadfly sweep`.
 var sweepFlags = []batchFlag{flagMax, flagReviewCmd, flagDryRun, flagCheck, flagTiming, flagQuiet}
 
@@ -93,6 +97,9 @@ func define(flags *pflag.FlagSet, list []batchFlag) {
 		}
 		flags.String(f.name, "", f.text)
 		names(flags, f.name, f.value)
+		if slices.Contains(requiredFlags, f.name) {
+			requires(flags, f.name)
+		}
 	}
 }
 
