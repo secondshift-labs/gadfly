@@ -10,7 +10,8 @@ This package holds every call that gadfly makes to Orca's command-line program. 
 - `Status(ctx)` runs `orca status --json` and returns whether the application runs, whether the runtime is reachable, and the runtime's state. [orca.go:Status]
 - `AgentContext(ctx)` runs `orca agent-context --json` and returns the schema: each command's full name and its flags. Orca answers it without a running application. [orca.go:AgentContext] [orca.go:Schema]
 - `Call(ctx, limit, command, flags...)` runs any command of `Uses`, by its name there, such as `worktree ps`, with `--json` and a time limit. It returns an `Answer{Result, Error, Code, TimedOut}`: the `result` of Orca's answer, or the reason that there is none. `With(name, value)` is a flag that takes a value, and `On(name)` is one that takes none. `Args(command, flags...)` is the call's argument list without `--json`, for a caller's message. The batch commands make their calls through it. [call.go:Call] [call.go:Answer] [call.go:With] [call.go:On] [call.go:Args]
-- `Uses` lists each Orca command that this package calls and the flags that it passes. [schema.go:Uses]
+- `Uses` lists each Orca command that this package calls and the flags that it passes. It also holds `orchestration worker-start`, which gadfly never calls: the steps that `gadfly bot print sweep` prints tell a bot to. [schema.go:Uses]
+- **The bot's calls.** `Bots`, `Repos` and `Automations` list what Orca has, `Runs` lists the last runs of one automation, `AddRepo` adds a folder as a project, `CreateAutomation` creates an automation for a bot, turned off, and `EditAutomation` replaces an automation's prompt and precheck with the precheck's time limit, and passes nothing else. Each goes through `Call`. A call that gave no result is a `*CallError` with Orca's reason, and `IsMissing` tells an Orca that is not there to ask from one that refused. `SkippedPrecheck` is the status of a run that the precheck stopped. [bot.go:Bots] [bot.go:Repos] [bot.go:Automations] [bot.go:Runs] [bot.go:AddRepo] [bot.go:CreateAutomation] [bot.go:EditAutomation] [bot.go:CallError] [bot.go:IsMissing]
 - `Compare(schema)` returns each entry of `Uses` that the schema no longer has: a command as `orca <command>`, and a flag as `orca <command> --<flag>`. [schema.go:Compare]
 
 ## Invariants
@@ -24,7 +25,7 @@ This package holds every call that gadfly makes to Orca's command-line program. 
 
 ## Side Effects
 
-- Starts `orca`. `Status` and `AgentContext` only read. `Call` runs what its caller names: of the commands in `Uses`, `worktree create`, `worktree set`, `worktree rm`, `terminal create`, `terminal send` and `terminal close` change Orca's state. [orca.go:call] [call.go:Call]
+- Starts `orca`. `Status` and `AgentContext` only read. `Call` runs what its caller names: of the commands in `Uses`, `worktree create`, `worktree set`, `worktree rm`, `terminal create`, `terminal send` and `terminal close` change Orca's state, and so do `repo add`, `automations create` and `automations edit`, which only `gadfly bot` calls. [orca.go:call] [call.go:Call]
 
 ## Verification
 

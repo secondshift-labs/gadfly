@@ -9,6 +9,7 @@ This package installs a release of gadfly over the one that runs: the binary fir
 ## Interface
 
 - `Env` is what an update reads from the process: the runner, the settings' environment, this binary's version, the platform, the path of the running binary, the time, the writer for its lines, and the options of the lock. A test supplies its own. [install.go:Env]
+- `IsRelease(version)` reports whether a version is a release's: three numbers and nothing else. [release.go:IsRelease]
 - `Check(ctx, env)` returns a `Due`: the tag that this machine should be at, whether the setting `update.version` names it, and whether to install it. [install.go:Check] [install.go:Due]
 - `Install(ctx, env)` installs that release when `Check` says so, and returns a `Result`: the versions before and after, whether the binary was installed, and whether another update replaced it while this one waited. [install.go:Install] [install.go:Result]
 - `Plugins(ctx, env)` installs the plugin at this binary's version into the harnesses, and returns how many failed. [plugins.go:Plugins]

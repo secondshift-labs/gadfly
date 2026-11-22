@@ -100,3 +100,7 @@ func extract(archive, dir string) (string, error) {
 		return out, nil
 	}
 }
+
+// IsRelease reports whether a version is a release's: three numbers and nothing else. `gadfly update`
+// refuses any other build, so the steps that follow an update are not reached from one.
+func IsRelease(version string) bool { return isRelease(version) }

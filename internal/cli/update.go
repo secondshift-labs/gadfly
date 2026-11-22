@@ -9,6 +9,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/secondshift-labs/gadfly/internal/bot"
 	"github.com/secondshift-labs/gadfly/internal/settings"
 	"github.com/secondshift-labs/gadfly/internal/update"
 )
@@ -37,8 +38,10 @@ Exits 0 when done, 1 for a refusal or a plugin that was not installed, and 3 for
 			switch {
 			case check:
 				return updateCheck(cmd.Context(), deps, env)
-			case plugins, finish:
+			case plugins:
 				return updatePlugins(cmd.Context(), env)
+			case finish:
+				return updateFinish(cmd.Context(), deps, env)
 			}
 			result, err := update.Install(cmd.Context(), env)
 			if err != nil {
@@ -55,7 +58,7 @@ Exits 0 when done, 1 for a refusal or a plugin that was not installed, and 3 for
 				_, err = fmt.Fprintln(deps.Stdout, "another update replaced gadfly while this one waited for the lock; nothing was installed")
 				return err
 			}
-			if err := updatePlugins(cmd.Context(), env); err != nil {
+			if err := updateFinish(cmd.Context(), deps, env); err != nil {
 				return err
 			}
 			_, err = fmt.Fprintf(deps.Stdout, "gadfly %s is the release for this machine; no binary was installed\n", result.From)
@@ -103,17 +106,37 @@ func updateCheck(ctx context.Context, deps Deps, env update.Env) error {
 	}
 	ctx, cancel := context.WithTimeout(ctx, time.Duration(seconds)*time.Second)
 	defer cancel()
+	// Orca gives a precheck a short PATH. The folders that the bot's setup recorded come after it.
+	deps.precheckPath()
 	due, err := update.Check(ctx, env)
+	// An automation whose prompt or precheck this gadfly words differently is a reason to run too: the run
+	// ends with the bot's update, which rewrites it.
+	// A build that is no release is left out: `gadfly update` refuses it before it reaches the bot's
+	// update, so the run could only report that refusal, day after day.
+	stale := false
+	if err == nil && !due.Install && update.IsRelease(env.Version) {
+		stale, err = bot.Stale(ctx, deps.botEnv())
+	}
 	if err != nil {
 		stderr, flush := painted(deps.Stderr, deps.styleFor(deps.StderrIsTerminal), paintLabel)
 		_, _ = fmt.Fprintf(stderr, "error: %s\n", err)
 		flush()
 		return nil
 	}
-	if due.Install {
+	if due.Install || stale {
 		return nil
 	}
 	return &Error{Kind: Refused}
+}
+
+// updateFinish does the steps that follow a binary: the plugin in each harness, and then the bot's
+// automations. A harness that failed does not stop the bot's step, and its status is the one that counts.
+func updateFinish(ctx context.Context, deps Deps, env update.Env) error {
+	plugins := updatePlugins(ctx, env)
+	if err := deps.botUpdate(ctx); err != nil && plugins == nil {
+		return err
+	}
+	return plugins
 }
 
 // updatePlugins brings the plugin in each harness to this binary's version. A harness that failed has
