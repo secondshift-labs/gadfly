@@ -72,6 +72,8 @@ type CallError struct {
 	Reason string
 	// Missing says that the orca program is not on PATH, or that its runtime does not answer.
 	Missing bool
+	// Unknown says that this Orca does not know the command: it is older than the command.
+	Unknown bool
 }
 
 func (e *CallError) Error() string {
@@ -83,7 +85,9 @@ func (c Client) result(ctx context.Context, limit time.Duration, into any, comma
 	answer := c.Call(ctx, limit, command, flags...)
 	if answer.Error != "" {
 		return &CallError{Args: Args(command, flags...), Reason: answer.Error,
-			Missing: strings.Contains(answer.Error, "program not found") || answer.Code == "runtime_unavailable"}
+			Missing: strings.Contains(answer.Error, "program not found") || answer.Code == "runtime_unavailable",
+			// Orca answers a command that it does not have with this code and these words.
+			Unknown: answer.Code == "invalid_argument" && strings.HasPrefix(answer.Error, "Unknown command")}
 	}
 	if into == nil {
 		return nil
@@ -226,4 +230,11 @@ func (c Client) Runs(ctx context.Context, limit time.Duration, id string, n int)
 func IsMissing(err error) bool {
 	var call *CallError
 	return errors.As(err, &call) && call.Missing
+}
+
+// IsUnknown reports whether an error says that this Orca does not know the command that was called. An Orca
+// from before bots has no `bot list`, and so no bot.
+func IsUnknown(err error) bool {
+	var call *CallError
+	return errors.As(err, &call) && call.Unknown
 }

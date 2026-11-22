@@ -187,7 +187,8 @@ func TestForKeepsOnlyOneSkillsRows(t *testing.T) {
 		Queue:       {"gh", "gh-login", "plugin-version", "settings", "orgs"},
 		Feedback:    {"gh", "gh-login", "plugin-version", "settings"},
 		Description: {"gh", "gh-login", "plugin-version", "settings"},
-		Bot:         {"orca", "orca-runtime", "orca-schema", "settings", "orgs"},
+		// The bot runs the batch skill's sweep, so it gets each of that skill's rows.
+		Bot: {"bash", "gh", "gh-login", "loupe", "lsof", "mise", "claude", "orca", "orca-runtime", "orca-schema", "plugin-version", "settings", "orgs", "clone-roots", "sweep-lock"},
 	} {
 		out, _, err := doctor(t, env(), target, withoutGit())
 		if err != nil {
@@ -292,13 +293,25 @@ func TestTheLoupeRow(t *testing.T) {
 	}
 }
 
+// orcaRows returns the three rows about Orca. A run for the bot holds the batch skill's rows too, and a test
+// of the Orca rows has no stand-in for their programs.
+func orcaRows() []Check {
+	var rows []Check
+	for _, c := range Checks {
+		if strings.HasPrefix(c.ID, "orca") {
+			rows = append(rows, c)
+		}
+	}
+	return rows
+}
+
 func TestTheOrcaRows(t *testing.T) {
 	d := standin.Only(t)
 	d.Add("orca",
 		standin.Answer{When: []string{"status"}, Stdout: `{"result":{"runtime":{"state":"stopped","reachable":false}}}`},
 		standin.Answer{When: []string{"agent-context"}, Stdout: `{"commands":[{"command":"status","flags":["help"]}]}`},
 	)
-	out, gaps, err := doctor(t, env(), Bot, Checks)
+	out, gaps, err := doctor(t, env(), Bot, orcaRows())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -322,7 +335,7 @@ func TestTheOrcaRows(t *testing.T) {
 		standin.Answer{When: []string{"status"}, Stdout: `{"ok":false,"error":{"code":"x","message":"no runtime is running"}}`, Status: 1},
 		standin.Answer{When: []string{"agent-context"}, Stdout: orcaSchema},
 	)
-	out, gaps, err = doctor(t, env(), Bot, Checks)
+	out, gaps, err = doctor(t, env(), Bot, orcaRows())
 	if err != nil || gaps != 1 {
 		t.Fatalf("gaps %d, err %v", gaps, err)
 	}
@@ -336,10 +349,70 @@ func TestTheOrcaRows(t *testing.T) {
 
 	d = standin.Only(t)
 	d.Add("orca", standin.Answer{Stdout: `{"result":{}}`})
-	_, _, err = doctor(t, env(), Bot, Checks)
+	_, _, err = doctor(t, env(), Bot, orcaRows())
 	var fault *Fault
 	if !errors.As(err, &fault) || !strings.Contains(fault.Msg, "has no field result.runtime") {
 		t.Errorf("err = %v, want a fault that names the field", err)
+	}
+}
+
+func TestAnOrcaFromBeforeBotsIsAGapForTheBotAlone(t *testing.T) {
+	// This Orca has each command that a batch uses, and none that only the bot uses.
+	var schema struct {
+		Commands []orca.Command `json:"commands"`
+	}
+	for _, u := range orca.Uses {
+		if !u.Bot {
+			schema.Commands = append(schema.Commands, orca.Command{Command: u.Command, Flags: u.Flags})
+		}
+	}
+	text, err := json.Marshal(schema)
+	if err != nil {
+		t.Fatal(err)
+	}
+	row := func(target string) (string, int) {
+		t.Helper()
+		d := standin.Only(t)
+		d.Add("orca",
+			standin.Answer{When: []string{"status"}, Stdout: orcaReady},
+			standin.Answer{When: []string{"agent-context"}, Stdout: string(text)},
+		)
+		out, gaps, err := doctor(t, env(), target, orcaRows())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return out, gaps
+	}
+	// The batch skill loses nothing.
+	if out, gaps := row(Batch); gaps != 0 || !strings.Contains(out, "ok    orca-schema") {
+		t.Errorf("for the batch skill: %d gaps\n%s", gaps, out)
+	}
+	// The bot cannot work with it, and the fix names Orca.
+	out, gaps := row(Bot)
+	if gaps != 1 || !strings.Contains(out, "error: this Orca does not have orca bot list, orca repo add, ") ||
+		!strings.Contains(out, ", which the bot uses\nfix: update Orca, and update gadfly where Orca is current\n") {
+		t.Errorf("for the bot: %d gaps\n%s", gaps, out)
+	}
+	// A run of every row says so, and counts no gap: a machine with no bot loses nothing.
+	out, gaps = row("")
+	if gaps != 0 || !strings.Contains(out, "note  orca-schema") || !strings.Contains(out, "only `gadfly bot` uses them") {
+		t.Errorf("for every row: %d gaps\n%s", gaps, out)
+	}
+
+	// An Orca that lacks a command of the batch is a gap for the batch skill, which is told of that command
+	// alone, and for the bot, which is told of every one.
+	d := standin.Only(t)
+	d.Add("orca",
+		standin.Answer{When: []string{"status"}, Stdout: orcaReady},
+		standin.Answer{When: []string{"agent-context"}, Stdout: `{"commands":[{"command":"status","flags":["json"]},{"command":"agent-context","flags":["json"]}]}`},
+	)
+	out, gaps, err = doctor(t, env(), Batch, orcaRows())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if gaps != 1 || !strings.Contains(out, "error: this Orca no longer has orca repo list, ") || strings.Contains(out, "orca bot list") ||
+		!strings.Contains(out, "orca terminal close\nfix: update gadfly\n") {
+		t.Errorf("for the batch skill, with a batch command gone: %d gaps\n%s", gaps, out)
 	}
 }
 

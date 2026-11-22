@@ -75,9 +75,42 @@ func TestBotSetupWithNoBotExitsOneAndSaysHowToMakeOne(t *testing.T) {
 	if _, errOut, status := gadfly(t, deps, "bot", "status"); status != 1 || !strings.HasPrefix(errOut, "error: Orca does not answer: ") {
 		t.Errorf("bot status with no Orca: status %d, stderr %q", status, errOut)
 	}
-	// An update of a machine with no Orca has nothing to do, and says that the automations are current.
-	if out, errOut, status := gadfly(t, deps, "bot", "update"); status != 0 || errOut != "" || out != "the bot's automations are current\n" {
+	// An update of a machine with no Orca has nothing to do, and reports no failure. It does not say that
+	// the automations are current: it looked at none.
+	if out, errOut, status := gadfly(t, deps, "bot", "update"); status != 0 || errOut != "" || !strings.HasPrefix(out, "nothing was updated: Orca does not answer (") || strings.Contains(out, "current") {
 		t.Errorf("bot update with no Orca: status %d, stdout %q, stderr %q", status, out, errOut)
+	}
+}
+
+func TestBotUpdateSaysWhatItFound(t *testing.T) {
+	deps := settingsMachine(t, "", nil)
+	deps.Version = "4.0.0"
+	deps.Executable = func() (string, error) { return "/opt/gadfly/bin/gadfly", nil }
+	prompt, check := "Run `/opt/gadfly/bin/gadfly bot print sweep` and follow what it prints.", "/opt/gadfly/bin/gadfly sweep --check"
+	// The automation is there and both of its strings are this gadfly's: it is current, and that is said.
+	d := standin.Only(t)
+	botOrca(d, botAutomation(prompt, check))
+	if out, errOut, status := gadfly(t, deps, "bot", "update"); status != 0 || errOut != "" || out != "the bot's automations are current\n" {
+		t.Errorf("current: status %d, stdout %q, stderr %q", status, out, errOut)
+	}
+	// The bot has another name than the setting's. Nothing was compared, so nothing is called current.
+	d = standin.Only(t)
+	d.Add("orca", standin.Answer{When: []string{"bot", "list"}, Stdout: `{"ok":true,"result":{"bots":[{"id":"bot-1","name":"My Reviewer","paused":false}]}}` + "\n"})
+	if out, errOut, status := gadfly(t, deps, "bot", "update"); status != 0 || errOut != "" ||
+		out != "nothing was updated: Orca has no bot named \"Gadfly Reviewer\", which is the name of the setting bot.name\n" {
+		t.Errorf("a bot of another name: status %d, stdout %q, stderr %q", status, out, errOut)
+	}
+	// The bot is there, and has no automation of either name.
+	d = standin.Only(t)
+	botOrca(d, "")
+	if out, errOut, status := gadfly(t, deps, "bot", "update"); status != 0 || errOut != "" || !strings.HasPrefix(out, "nothing was updated: the bot \"Gadfly Reviewer\" has no automation named ") {
+		t.Errorf("no automation: status %d, stdout %q, stderr %q", status, out, errOut)
+	}
+	// One that it rewrote gets its lines, and no line that says "current".
+	d = standin.Only(t)
+	botOrca(d, botAutomation("an older sentence", check))
+	if out, errOut, status := gadfly(t, deps, "bot", "update"); status != 0 || errOut != "" || out != "updated the automation gadfly review sweep\n  its prompt was: an older sentence\n" {
+		t.Errorf("rewritten: status %d, stdout %q, stderr %q", status, out, errOut)
 	}
 }
 
@@ -144,6 +177,18 @@ func TestUpdateEndsWithTheBotsUpdate(t *testing.T) {
 	botOrca(d, botAutomation("an older sentence", target+" sweep --check"))
 	if _, errOut, status := gadfly(t, deps, "update"); status != 1 || !strings.Contains(errOut, "no such automation") || !strings.Contains(errOut, "fix: run `gadfly bot update`\n") {
 		t.Errorf("a refused edit: status %d, stderr %q", status, errOut)
+	}
+	// A harness whose plugin failed does not hide that the bot's update failed too. Both are said.
+	deps, d, target = updateMachine(t, "3.5.0", "3.5.0")
+	d.Add("pi",
+		standin.Answer{When: []string{"list"}, Stdout: "  npm:pi-subagents\n"},
+		standin.Answer{When: []string{"install"}, Stderr: "could not clone\n", Status: 1},
+	)
+	d.Add("orca", standin.Answer{When: []string{"automations", "edit"}, Stdout: `{"ok":false,"error":{"code":"invalid_argument","message":"no such automation"}}` + "\n", Status: 1})
+	botOrca(d, botAutomation("an older sentence", target+" sweep --check"))
+	out, errOut, status = gadfly(t, deps, "update", "--finish")
+	if status != 1 || !strings.Contains(out, "pi: the plugin was not installed") || !strings.Contains(errOut, "no such automation") || !strings.Contains(errOut, "fix: run `gadfly bot update`\n") {
+		t.Errorf("a harness and the bot both failed: status %d, stdout %q, stderr %q", status, out, errOut)
 	}
 }
 

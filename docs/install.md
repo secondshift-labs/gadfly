@@ -25,6 +25,8 @@
 | `clone-roots` | each folder that the setting `cloneRoots` names is there. With none set it is a note: a batch then looks among Orca's repositories and under the folder that it starts in | `gadfly-review-batch` |
 | `sweep-lock` | the folder that holds the sweep's lock can be written, so that a sweep and `gadfly update` can each take it | `gadfly-review-batch` |
 
+- The Orca bot runs the sweep of `gadfly-review-batch`. So `gadfly doctor --for bot` also checks each row that `gadfly-review-batch` needs.
+- The `orca-schema` row looks at two lists: the commands that a batch uses, and the ones that only `gadfly bot` uses. An Orca that lacks one of the second list is a gap for the bot alone. For `gadfly-review-batch` the row passes, and a run of every row notes it.
 - Install loupe with `gadfly doctor --fix`, or with `curl -fsSL https://secondshift-labs.github.io/loupe/install.sh | sh`.
 - Each repository in a batch MUST be an Orca repo.
 - In Claude Code, reviewers run on Opus and verifiers on Sonnet. A team review's Correctness lens asks for Fable, and falls back to Opus where Fable is unavailable. Codex takes its models from `harnesses/codex/models.toml`.

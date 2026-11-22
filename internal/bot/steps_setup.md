@@ -6,6 +6,8 @@ Orca makes a bot only from its own app, so the first step is yours.
 
    {{botName}}
 
+   To use a bot that you already have, skip this step and the next one, and give gadfly the bot's name: `{{gadfly}} settings set bot.name "<its name>"`.
+
 2. Give it this description:
 
    {{describe}}

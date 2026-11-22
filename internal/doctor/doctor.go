@@ -28,6 +28,12 @@ func CheckTarget(target string) error {
 	return nil
 }
 
+// needed reports whether a run for a target holds a row. A run for no target holds every row. The bot runs
+// the sweep of the batch skill, so a run for the bot holds each row that the batch skill needs.
+func needed(c Check, target string) bool {
+	return target == "" || slices.Contains(c.Needs, target) || (target == Bot && slices.Contains(c.Needs, Batch))
+}
+
 func run(ctx context.Context, w io.Writer, env Env, target string, checks []Check) (int, error) {
 	if err := CheckTarget(target); err != nil {
 		return 0, err
@@ -41,7 +47,7 @@ func run(ctx context.Context, w io.Writer, env Env, target string, checks []Chec
 	// held names each row that had a gap or was skipped, so that a row that depends on it is skipped too.
 	held := map[string]bool{}
 	for _, c := range checks {
-		if target != "" && !slices.Contains(c.Needs, target) {
+		if !needed(c, target) {
 			continue
 		}
 		var res Result

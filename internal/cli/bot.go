@@ -25,7 +25,7 @@ gadfly bot status`
 
 // botEnv is what the bot commands read from the process.
 func (d Deps) botEnv() bot.Env {
-	return bot.Env{Run: d.Run, Settings: d.settingsEnv(), Out: d.Stdout, Executable: d.Executable}
+	return bot.Env{Run: d.Run, Settings: d.settingsEnv(), Out: d.Stdout, Executable: d.Executable, Version: d.version()}
 }
 
 // botError gives a kind to an error of the bot package: a refusal exits 1 with its two lines, a setting that
@@ -74,15 +74,20 @@ It can run again: what it finds, it leaves as it is. You turn each automation on
 		&cobra.Command{
 			Use:   "update",
 			Short: "Rewrite an automation's prompt and precheck to what this gadfly writes",
-			Long: `It prints the old value of each one that it replaces. gadfly update runs it as its last step.
-With no Orca, no bot or no automation it does nothing, and exits 0.`,
+			Long: `It prints the old value of each one that it replaces, and keeps an old prompt of several lines in a file.
+It rewrites the precheck's time limit too. gadfly update runs it as its last step.
+With no Orca, no bot or no automation it changes nothing, says which of them it is, and exits 0.`,
 			Args: cobra.NoArgs,
 			RunE: run(func(cmd *cobra.Command, _ []string) error {
-				edited, err := bot.Update(cmd.Context(), deps.botEnv())
+				done, err := bot.Update(cmd.Context(), deps.botEnv())
 				if err != nil {
 					return botError(err)
 				}
-				if edited == 0 {
+				switch {
+				case done.Nothing != "":
+					// Nothing was compared, so nothing is known to be current.
+					_, err = fmt.Fprintln(deps.Stdout, "nothing was updated: "+done.Nothing)
+				case done.Edited == 0:
 					_, err = fmt.Fprintln(deps.Stdout, "the bot's automations are current")
 				}
 				return err
