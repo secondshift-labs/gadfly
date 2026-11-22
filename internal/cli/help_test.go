@@ -38,10 +38,12 @@ Pull requests:
   batch wait           Watch a wave until each of its agents has finished, and print one line for each
   batch close-session  Close the Orca tab that this command runs in, once the session's turn has ended
   sweep                Tidy up after earlier reviews, and plan what the review queue holds
-  bot status           Show the bot, its automations, and how often the precheck skipped a run
-  bot setup            Create the bot's Orca project and its two automations, both turned off
-  bot update           Rewrite an automation's prompt and precheck to what this gadfly writes
-  bot print            Print the steps that an automation follows, or how to make the bot
+
+Bot:
+  bot status  Show the bot, its automations, and how often the precheck skipped a run
+  bot setup   Create the bot's Orca project and its two automations, both turned off
+  bot update  Rewrite an automation's prompt and precheck to what this gadfly writes
+  bot print   Print the steps that an automation follows, or how to make the bot
 
 Skills:
   skills list  List the guides that this gadfly carries
