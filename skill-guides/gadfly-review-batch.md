@@ -46,7 +46,7 @@ Where `$ARGUMENTS` is `sweep`, or the ask is the whole queue rather than named P
 [GITHUB_ORGS="<org> ..."] <root>/skills/gadfly-review-batch/scripts/review-batch sweep [--max N] [--dry-run]
 ```
 
-It reads `gadfly queue requested --format json`, plans every PR in it, and prints a report. Print that report verbatim, housekeeping sections included. One sweep runs at a time: a second one refuses while the first holds `${XDG_STATE_HOME:-~/.local/state}/gadfly-review-batch/sweep.lock`, and a lock whose pid is dead is taken over with a warning. Measured: nine stale sweep sessions were once found running at the same time, slowing each other.
+It reads `gadfly queue requested --format json`, which searches the organizations of the setting `orgs` and leaves out what the setting `queue.exclude` names. It plans every PR in that queue, and prints a report. Print that report verbatim, housekeeping sections included. One sweep runs at a time: a second one refuses while the first holds `${XDG_STATE_HOME:-~/.local/state}/gadfly-review-batch/sweep.lock`, and a lock whose pid is dead is taken over with a warning. Measured: nine stale sweep sessions were once found running at the same time, slowing each other.
 
 The sweep also does its own housekeeping and reports it in five sections, each printed only when it has something in it:
 

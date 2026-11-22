@@ -1,6 +1,7 @@
 package skills
 
 import (
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -120,10 +121,9 @@ func TestGetReturnsOneGuideAndNamesTheOthersForANameItDoesNotHave(t *testing.T) 
 	}
 }
 
-func TestAGuideFileThatIsNotWellFormedIsRefused(t *testing.T) {
+func TestAGuideIsReadFromItsFileWithItsNameAndItsSummary(t *testing.T) {
 	// A guide's frontmatter holds what a harness reads about the skill, and the summary for the list.
 	good := "---\nname: alpha\nsummary: Do a thing\ndescription: >-\n  Do a thing when someone asks for it. Trigger on: \"do it\".\nargument-hint: \"[what to do]\"\nallowed-tools:\n  - Bash(alpha run)\n  - Bash(alpha check)\n---\n\n# Alpha\n\nDo it.\n"
-	plain := "---\nname: alpha\nsummary: Do a thing\ndescription: Do a thing when asked\n---\n# Alpha\n"
 	guides, err := load(fstest.MapFS{
 		"skill-guides/beta.md":  {Data: []byte(strings.ReplaceAll(good, "alpha", "beta"))},
 		"skill-guides/alpha.md": {Data: []byte(good)},
@@ -137,31 +137,53 @@ func TestAGuideFileThatIsNotWellFormedIsRefused(t *testing.T) {
 	if guides[0].Summary != "Do a thing" || guides[0].Body != "# Alpha\n\nDo it.\n" {
 		t.Errorf("the guide is %+v", guides[0])
 	}
-	if g, err := load(fstest.MapFS{"skill-guides/alpha.md": {Data: []byte(plain)}}); err != nil || len(g) != 1 || g[0].Body != "# Alpha\n" {
-		t.Errorf("a guide with a description on one line: %v, %v", g, err)
+	// A file that is not well formed is an error that names the file, and never a guide with a part missing.
+	_, err = load(fstest.MapFS{"skill-guides/alpha.md": {Data: []byte(strings.Replace(good, "summary: Do a thing\n", "", 1))}})
+	if err == nil || err.Error() != "skill-guides/alpha.md: the frontmatter has no summary" {
+		t.Errorf("the error is %v", err)
 	}
-	for name, c := range map[string]struct{ text, want string }{
-		"no frontmatter":             {"# Alpha\n", "does not start with a frontmatter"},
-		"a frontmatter never shut":   {"---\nname: alpha\nsummary: Do a thing\ndescription: x\n# Alpha\n", "does not start with a frontmatter"},
-		"another file's name":        {strings.Replace(good, "name: alpha", "name: gamma", 1), `the name "gamma" is not the file's name, "alpha"`},
-		"no name":                    {"---\nsummary: Do a thing\ndescription: x\n---\n# Alpha\n", `the name "" is not the file's name`},
-		"no summary":                 {"---\nname: alpha\ndescription: x\n---\n# Alpha\n", "has no summary"},
-		"a summary of spaces":        {"---\nname: alpha\nsummary:   \ndescription: x\n---\n# Alpha\n", "has no summary"},
-		"a summary on two lines":     {"---\nname: alpha\nsummary: >-\n  Do a thing\ndescription: x\n---\n# Alpha\n", "summary is more than one line"},
-		"no description":             {"---\nname: alpha\nsummary: Do a thing\n---\n# Alpha\n", "has no description"},
-		"a description with no text": {"---\nname: alpha\nsummary: Do a thing\ndescription:\n---\n# Alpha\n", "has no description"},
-		"a key that is not known":    {strings.Replace(good, "summary:", "version: 1.0.0\nsummary:", 1), "the frontmatter key version is not one of"},
-		"a key twice":                {strings.Replace(good, "summary:", "name: alpha\nsummary:", 1), "has name twice"},
-		"a line under no key":        {"---\n  - Bash(ls)\nname: alpha\nsummary: Do a thing\ndescription: x\n---\n# Alpha\n", `the frontmatter line "  - Bash(ls)" starts no key`},
-		"a line that is no key":      {strings.Replace(good, "summary:", "Summary line\nsummary:", 1), `the frontmatter line "Summary line" starts no key`},
-		"no guide":                   {"---\nname: alpha\nsummary: Do a thing\ndescription: x\n---\n\n\n", "the guide is empty"},
-		"a line that ends a guide":   {good + "\n" + EndPrefix + " alpha -->\n", "which is how a printed guide starts or ends"},
-		"a line that starts a guide": {good + "\n" + StartPrefix + " alpha -->\n", "which is how a printed guide starts or ends"},
-	} {
-		_, err := load(fstest.MapFS{"skill-guides/alpha.md": {Data: []byte(c.text)}})
-		if err == nil || !strings.Contains(err.Error(), c.want) || !strings.HasPrefix(err.Error(), "skill-guides/alpha.md: ") {
-			t.Errorf("%s: the error is %v, want one that holds %q and names the file", name, err, c.want)
+}
+
+// guideCases reads the list of guide files that this reader and scripts/skill_stubs.py are both tested with.
+// The two read a guide's frontmatter with no YAML library, and MUST accept and refuse the same files.
+func guideCases(t *testing.T) []struct {
+	Case string `json:"case"`
+	OK   bool   `json:"ok"`
+	Text string `json:"text"`
+} {
+	t.Helper()
+	data, err := os.ReadFile("testdata/guides.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cases []struct {
+		Case string `json:"case"`
+		OK   bool   `json:"ok"`
+		Text string `json:"text"`
+	}
+	if err := json.Unmarshal(data, &cases); err != nil || len(cases) < 40 {
+		t.Fatalf("testdata/guides.json: %d cases, %v", len(cases), err)
+	}
+	return cases
+}
+
+func TestAGuideFileThatIsNotWellFormedIsRefused(t *testing.T) {
+	accepted := 0
+	for _, c := range guideCases(t) {
+		g, err := parse("gadfly-alpha", c.Text)
+		if (err == nil) != c.OK {
+			t.Errorf("%s: well formed is %v, and the error is %v", c.Case, c.OK, err)
+			continue
 		}
+		if c.OK {
+			accepted++
+			if g.Name != "gadfly-alpha" || g.Summary != "Do a thing" || !strings.Contains(g.Body, "# Alpha\n") {
+				t.Errorf("%s: the guide is %+v", c.Case, g)
+			}
+		}
+	}
+	if accepted < 5 {
+		t.Errorf("%d cases were accepted, so the list no longer shows what a well-formed guide may hold", accepted)
 	}
 }
 
@@ -206,9 +228,10 @@ func TestEachStubSendsItsReaderToItsGuideAndBindsWhatTheGuideNames(t *testing.T)
 				t.Errorf("%s: the stub does not hold the rule %q", name, rule)
 			}
 		}
-		// A file that holds the guide can be another version than the binary's. No stub sends the agent to one,
-		// and each one says not to work from one.
-		if !strings.Contains(body, "You MUST NOT work from memory of an earlier run, or from a copy of the guide in a file.") {
+		// A copy of the guide in the plugin's folders can be another version than the binary's. No stub names
+		// one, and each says not to work from one. The file that a harness keeps a long output in is no such
+		// copy: it is what the program printed, and the stub sends the agent to it for the rest of a cut guide.
+		if !strings.Contains(body, "You MUST NOT work from memory of an earlier run, or from a copy of the guide in the plugin's folders.") {
 			t.Errorf("%s: the stub does not tell the agent to work from what the program prints alone", name)
 		}
 		if strings.Contains(body, "guide.md") || strings.Contains(body, "skill-guides") {

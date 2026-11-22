@@ -124,7 +124,7 @@ The skill names differ by harness:
 
 A setting is a value in a file, or an environment variable. `gadfly settings` prints each key, its value and where the value came from, and [the command reference](cli.md#gadfly-settings) describes its commands.
 
-**Most skills still read the variables.** `gadfly` stores every key below, and a key takes effect in the release whose command first reads it. Two commands read keys today: `gadfly update` reads the keys under `update`, and `gadfly queue`, which the `gadfly-pr-queue` skill calls, reads `orgs` and `queue.exclude`. The other skills' scripts read no file yet, so keep each variable that you use for them.
+**Most skills still read the variables.** `gadfly` stores every key below, and a key takes effect in the release whose command first reads it. Two commands read keys today: `gadfly update` reads the keys under `update`, and `gadfly queue`, which the `gadfly-pr-queue` skill calls, reads `orgs` and `queue.exclude`. The batch skill's sweep reads its queue from `gadfly queue`, so it follows those two keys as well. The other skills' scripts read no file yet, so keep each variable that you use for them.
 
 ### The variables that the skills read today
 

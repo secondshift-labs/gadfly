@@ -79,9 +79,9 @@ python3 scripts/skill_stubs.py [--write] [--root DIR]
 - `--write` writes each `SKILL.md` that differs, makes the skill's folder when it is not there, and prints one line for each file that it wrote. `[skill_stubs.py:main]`
 - `--root DIR` reads and writes under another folder than this repository. The tests use it. `[skill_stubs.py:main]`
 - A guide or a stub text that it cannot read exits 2, with one line that names the file. `[skill_stubs.py:Refused]`
-- `parse_guide(text, path)` returns the frontmatter as each key's own lines, and the body. The keys are `name`, `summary`, `description`, `argument-hint` and `allowed-tools`, and any other is refused. `name`, `summary` and `description` are required, and the name is the file's. `[skill_stubs.py:parse_guide]` `[skill_stubs.py:KEYS]`
+- `parse_guide(text, path)` returns the frontmatter as each key's own lines, the body, and the title, which is the guide's first heading of the first level outside a fenced block. It refuses a file that is not in the one form of a guide, which `internal/skills/EGM.md` lists. `[skill_stubs.py:parse_guide]` `[skill_stubs.py:KEYS]`
 - `blocks(template, path)` reads `skill-stubs/stub.md` as five blocks, each from a line `<!-- block: <name> -->` to the next: `load`, `values`, `arguments`, `root` and `folder`. `[skill_stubs.py:blocks]`
-- `render(name, fields, body, parts, version)` returns the stub's text. `[skill_stubs.py:render]`
+- `render(name, fields, body, title, parts, version)` returns the stub's text. `[skill_stubs.py:render]`
 
 ### `check_commit_msg.py`
 
@@ -202,9 +202,10 @@ python3 scripts/skill_stubs.py [--write] [--root DIR]
 - **The stub's frontmatter is the guide's, with two changes.** The `summary` is left out, because only `gadfly skills list` reads it. A `version:` line is added after the name, with the release-please marker: release-please bumps that line and `package.json` together, so the check still passes on a release pull request. `[skill_stubs.py:render]`
 - **`allowed-tools` starts with the command that loads the guide,** `Bash(gadfly skills get <name>)`, and the guide's own grants follow in their order. A run with no one to approve can then load the guide. `[skill_stubs.py:render]`
 - **A stub binds each value that its guide names, and no other.** The `arguments` block is in a stub whose guide holds `$ARGUMENTS`, the `root` block for `<root>`, and the `folder` block for a path that starts with `references/` or `scripts/` in a link or a code span. The `values` block heads them, and is left out with all three. `[skill_stubs.py:render]` `[skill_stubs.py:OWN_PATH]`
-- **The title is the guide's first heading of the first level.** `{title}` and `{name}` in the `load` block are filled in. `[skill_stubs.py:render]`
+- **The title is the guide's first heading of the first level, outside a fenced block.** A line of a command that starts with a hash is no heading. `{title}` and `{name}` in the `load` block are filled in. `[skill_stubs.py:parse_guide]` `[skill_stubs.py:render]`
 - **Every skill's folder has a guide.** A `skills/<name>/SKILL.md` with no `skill-guides/<name>.md` is refused in both modes, because nothing would write it and the binary would have no guide for it. `[skill_stubs.py:main]`
-- **Two readers of a guide's frontmatter MUST agree.** `parse_guide` here and `parse` in `internal/skills/skills.go` accept the same five keys and refuse the same files, and each has a test of the refused forms. `[skill_stubs.py:parse_guide]`
+- **Two readers of a guide's frontmatter MUST agree.** `parse_guide` here and `parse` in `internal/skills/skills.go` accept and refuse the same files. `internal/skills/testdata/guides.json` lists guide files, well formed and not, and a test of each reader reads that list. `[skill_stubs.py:parse_guide]` `[tests/skill_stubs_test.py:SkillStubsTest]`
+- **A value that the script copies is in a form that every YAML reader takes one way.** The script copies the description, the argument hint and the grants into the stub as they are written, and a harness reads them as YAML. `plain` and `QUOTED` hold the forms. `[skill_stubs.py:plain]` `[skill_stubs.py:QUOTED]`
 - `go test ./internal/skills/` reads the stubs that this script wrote, and holds the rules that tie a stub to its guide a second time, from the files alone.
 
 ### Commit subject

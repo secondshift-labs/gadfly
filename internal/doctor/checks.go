@@ -296,10 +296,8 @@ func probePluginVersion(ctx context.Context, env Env) (Result, error) {
 // has no default, so the queue skill and the bot cannot work without it. The batch skill needs it only for a
 // sweep, which reads the queue, so for that skill a missing list is a note.
 //
-// Two programs read the list today. `gadfly queue`, which the queue skill calls, reads the setting from any
-// source. The sweep still starts the queue's script, and that script reads the variable GITHUB_ORGS alone.
-// So a list that only the settings file gives is a list for the queue skill and none for a sweep, until the
-// sweep is Go.
+// One program reads the list: `gadfly queue`, which the queue skill calls and which the sweep starts. It reads
+// the setting from any source, so a list that only the settings file gives is a list for every reader.
 func probeOrgs(_ context.Context, env Env) (Result, error) {
 	s, err := settings.Load(env.Settings)
 	if err != nil {

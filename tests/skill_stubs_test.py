@@ -169,6 +169,9 @@ class SkillStubsTest(unittest.TestCase):
             ("a key twice", PLAIN.replace("summary:", "name: gadfly-alpha\nsummary:"), "has name twice"),
             ("a line under no key", PLAIN.replace("name: gadfly-alpha", "  - x\nname: gadfly-alpha"), "starts no key and continues none"),
             ("tools that are no list", PLAIN.replace("---\n\n# Alpha", "allowed-tools: Bash(ls)\n---\n\n# Alpha"), "allowed-tools is a list"),
+            ("a tool that YAML would cut", PLAIN.replace("---\n\n# Alpha", "allowed-tools:\n  - Bash(gh pr view #1)\n---\n\n# Alpha"), "a text that YAML reads as it is written"),
+            ("a hint with no quotes", PLAIN.replace("---\n\n# Alpha", "argument-hint: [a PR]\n---\n\n# Alpha"), "is not one text in double quotes"),
+            ("Windows line ends", PLAIN.replace("\n", "\r\n"), "holds a carriage return"),
             ("no heading", PLAIN.replace("# Alpha\n", "Alpha\n"), "has no heading"),
         ):
             self.guide("gadfly-alpha", text)
@@ -177,6 +180,27 @@ class SkillStubsTest(unittest.TestCase):
             self.assertIn("skill-guides/gadfly-alpha.md", err, name)
             self.assertIn(want, err, name)
             self.assertFalse((self.root / "skills" / "gadfly-alpha").exists(), name)
+
+    def test_the_script_and_the_binary_read_the_same_guides(self):
+        """internal/skills/testdata/guides.json lists guide files, well formed and not. The Go reader of
+        internal/skills has a test on the same list, so the two accept and refuse the same files."""
+        cases = json.loads((ROOT / "internal" / "skills" / "testdata" / "guides.json").read_text())
+        self.assertGreaterEqual(len(cases), 40)
+        for case in cases:
+            try:
+                fields, _, title = skill_stubs.parse_guide(case["text"], "skill-guides/gadfly-alpha.md")
+            except skill_stubs.Refused as refusal:
+                self.assertFalse(case["ok"], f'{case["case"]}: {refusal}')
+                self.assertTrue(str(refusal).startswith("skill-guides/gadfly-alpha.md: "), case["case"])
+                continue
+            self.assertTrue(case["ok"], case["case"])
+            self.assertEqual((fields["name"], title), (["name: gadfly-alpha"], "Alpha"), case["case"])
+
+    def test_a_stubs_title_is_the_first_heading_that_is_no_line_of_a_command(self):
+        self.guide("gadfly-alpha", PLAIN.replace("# Alpha\n", "```sh\n# list the files\nls\n```\n\n# Alpha\n"))
+        self.assertEqual(self.run_it("--write")[0], 0)
+        self.assertIn("\n# Alpha\n", self.stub("gadfly-alpha"))
+        self.assertNotIn("# list the files", self.stub("gadfly-alpha"))
 
     def test_the_stubs_text_must_hold_its_five_blocks(self):
         path = self.root / "skill-stubs" / "stub.md"
