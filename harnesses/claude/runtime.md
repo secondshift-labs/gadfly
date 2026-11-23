@@ -36,6 +36,8 @@ A lens's `model-tier` maps to a model:
 
 In `gadfly-review-local`, a single reviewer for a change under 700 meaningful lines, by Step 4's routing line, runs on Sonnet: pass `model: sonnet`. At 700 lines or more, or when routing failed, it keeps its frontmatter model. Measured under 700 lines, 24 runs each: a Sonnet reviewer scored within noise of Opus (+0.012 against +0.017 F1 over the baseline) at about a third of the cost. Local review runs no verification panel, so the verifier rule below does not apply.
 
+`gadfly-review-local` sets `model: sonnet` in its frontmatter, so its own turn runs on Sonnet whatever the session model is. Claude Code applies the value to the rest of the current turn and restores the session model at the next prompt. Measured: a Sonnet main thread cost about 31% less per run than an Opus one, at an F1 within noise. The value MUST stay an alias, not a full model ID, so that it follows the newest Sonnet. The pin covers the team path's merge too, which nobody has measured on Sonnet. It MUST NOT lower a spawned agent's model. Each agent keeps the model that its contract or its spawn names, so every spawn MUST keep naming one as this section says. An interactive session honors the key from Claude Code 2.1.259. An older one runs the turn on the session model.
+
 Pass the tier's model as the spawn's `model`. Where Fable is unavailable, run the lens on Opus and say so in Coverage. The verifier stays on a model other than the reviewer's, as `<root>/core/references/verification-panel.md` requires.
 
 ## Mechanics
