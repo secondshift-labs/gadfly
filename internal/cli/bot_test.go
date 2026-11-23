@@ -2,6 +2,7 @@ package cli
 
 import (
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -54,6 +55,30 @@ func TestBotPrintGivesAnAutomationsSteps(t *testing.T) {
 	}
 	if _, _, status := gadfly(t, deps, "bot", "start"); status != 2 {
 		t.Errorf("gadfly bot start: status %d, want 2", status)
+	}
+}
+
+func TestBotImageWritesTheImageToAFileAndRefusesOneThatIsThere(t *testing.T) {
+	// It asks nothing of Orca: with no program on PATH it still writes the file.
+	standin.Only(t)
+	deps := settingsMachine(t, "", nil)
+	file := filepath.Join(t.TempDir(), "gadfly-reviewer.png")
+	out, errOut, status := gadfly(t, deps, "bot", "image", file)
+	if want := "wrote " + file + "\nchoose it as the bot's image in Orca\n"; status != 0 || errOut != "" || out != want {
+		t.Errorf("status %d, stderr %q, stdout %q, want %q", status, errOut, out, want)
+	}
+	if b, err := os.ReadFile(file); err != nil || !strings.HasPrefix(string(b), "\x89PNG\r\n") {
+		t.Errorf("the file is no PNG: %d bytes, %v", len(b), err)
+	}
+	// A second run leaves the file as it is, and says so.
+	if out, errOut, status := gadfly(t, deps, "bot", "image", file); status != 1 || out != "" ||
+		errOut != "error: "+file+" is already there, and is left as it is\nfix: give the name of a file that is not there yet\n" {
+		t.Errorf("a file that is there: status %d, stdout %q, stderr %q", status, out, errOut)
+	}
+	for _, args := range [][]string{{"bot", "image"}, {"bot", "image", "a.png", "b.png"}} {
+		if _, errOut, status := gadfly(t, deps, args...); status != 2 || errOut != "error: bot image takes the file to write, such as gadfly-reviewer.png\n" {
+			t.Errorf("gadfly %q: status %d, stderr %q", args, status, errOut)
+		}
 	}
 }
 

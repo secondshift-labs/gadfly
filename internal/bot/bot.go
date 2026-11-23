@@ -13,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -38,7 +39,35 @@ var (
 	dailyText string
 	//go:embed steps_setup.md
 	setupText string
+	// The image of gadfly's own bot: the mascot, as a PNG of 512 by 512 pixels.
+	//go:embed avatar.png
+	imageBytes []byte
 )
+
+// ImageName is the file name that the texts suggest for the bot's image.
+const ImageName = "gadfly-reviewer.png"
+
+// WriteImage writes the image of gadfly's own bot to a new file, for a person to give their bot in Orca. Orca
+// makes a bot only from its own app, and takes the bot's image there too, so gadfly hands over the file and
+// sets nothing. A file that is already there is left as it is, and is a refusal.
+func WriteImage(path string) error {
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+	if errors.Is(err, fs.ErrExist) {
+		return &Refusal{Msg: path + " is already there, and is left as it is", Fix: "give the name of a file that is not there yet"}
+	}
+	if err != nil {
+		return fmt.Errorf("write the bot's image: %w", err)
+	}
+	_, werr := f.Write(imageBytes)
+	if cerr := f.Close(); werr == nil {
+		werr = cerr
+	}
+	if werr != nil {
+		_ = os.Remove(path)
+		return fmt.Errorf("write the bot's image to %s: %w", path, werr)
+	}
+	return nil
+}
 
 // The names of the texts that Print gives. Sweep and Daily also name the two automations.
 const (
@@ -177,6 +206,7 @@ func (c config) fill(text string) string {
 		"{{sweepCheck}}", sweepCheck,
 		"{{dailyCheck}}", dailyCheck,
 		"{{describe}}", strings.TrimSpace(describeText),
+		"{{image}}", ImageName,
 	).Replace(text)
 }
 

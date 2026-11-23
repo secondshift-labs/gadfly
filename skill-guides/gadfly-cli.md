@@ -397,6 +397,7 @@ gadfly bot status
 gadfly bot setup
 gadfly bot update
 gadfly bot print <sweep|daily|setup>
+gadfly bot image <file>
 ```
 
 `bot` manages the Orca bot that runs the review sweep every hour, and `gadfly update` once a day. `docs/bot.md` in gadfly's repository is the guide for a person who sets one up.
@@ -409,6 +410,7 @@ Orca keeps two strings for each of the bot's two automations: its prompt and its
 | `setup` | Finds the bot named by `bot.name`. Finds the Orca project named by `bot.project`, or makes it: a git repository with one empty commit in the folder of `bot.projectFolder`. Creates the two automations, named by `bot.sweepName` and `bot.dailyName`, on the schedules of `bot.sweepSchedule` and `bot.dailySchedule`, both turned off. What it finds, it leaves as it is, so it can run again. |
 | `update` | Compares each automation's prompt, precheck and precheck time limit with what this gadfly writes, rewrites what differs, and prints the old value. An old prompt of several lines is one that its owner wrote: `update` first writes it whole into a file under `bot-replaced` in gadfly's state folder, and prints its first line and that file's path. `gadfly update` runs it as its last step. |
 | `print` | Prints one of three texts with the settings' values and the binary's full path in place: `sweep` and `daily` are the steps of the two automations, and `setup` says how to make the bot. It asks Orca nothing and writes nothing. |
+| `image <file>` | Writes the image of gadfly's own bot to a new PNG file, to choose as your bot's image in Orca. |
 
 Three things gadfly does not do. It does not make the bot: Orca makes one only from its own app, so with no bot `setup` prints the text of `print setup` and exits 1. It never changes a schedule, turns an automation on or off, or changes where results go: those are the owner's. And it never reads or writes the bot's own files.
 

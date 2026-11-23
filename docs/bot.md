@@ -11,7 +11,7 @@ gadfly can run its review sweep by itself: an Orca bot starts it every hour, and
 ## Set it up
 
 1. Run `gadfly bot print setup`. It prints a name and a description for the bot.
-2. In Orca, make a new bot with that name and that description. Orca makes a bot only from its own app, so gadfly cannot do this step for you. To use a bot that you already have, give gadfly its name in place of this step: `gadfly settings set bot.name "<its name>"`.
+2. In Orca, make a new bot with that name and that description. Orca makes a bot only from its own app, so gadfly cannot do this step for you. `gadfly bot image gadfly-reviewer.png` writes the image of gadfly's own bot to a file, which you can choose as your bot's image there. To use a bot that you already have, give gadfly its name in place of this step: `gadfly settings set bot.name "<its name>"`.
 3. Run `gadfly bot setup`. It finds the bot by its name and adds what is missing:
    - the Orca project `code-reviews`, which is a git repository with one empty commit in `~/orca/projects/code-reviews`. The reviews' worktrees nest under it.
    - the automation `gadfly review sweep`, every hour from 9:00 to 17:00 on weekdays.
