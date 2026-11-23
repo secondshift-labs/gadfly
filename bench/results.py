@@ -4,15 +4,19 @@
     results.py record <label-dir | row.json>
     results.py render
     results.py check
+    results.py readme [--label LABEL | --commit SHA] [--release VERSION]
 
 `record` appends one schema-1 row, which `pass_rule.py --json-out` wrote, to
 `bench/results.jsonl` and rewrites `bench/RESULTS.md`. It refuses a duplicate label, a case
 that `bench/cases.txt` does not list, and a null without its reason. It never rewrites a past
 row. `render` rewrites the view from the ledger. `check` exits 1 when the view is out of date.
+`readme` rewrites the benchmark block of `README.md` from the candidate arm of one ledger row: the
+row and release that the block's marker names, or the newest row for `--label` or `--commit`.
 """
 import argparse
 import json
 import re
+import statistics
 import sys
 from pathlib import Path
 
@@ -33,6 +37,11 @@ Cost is Claude Code's list-price estimate per run, not a bill, and it is not par
 """
 HEADER = ("| Date | Label | Verdict | ΔF1 | Baseline SD | Candidate F1 | Baseline F1 | Δcost per run "
           "| Judge | Cases | Baseline | Candidate | Prompt | Model | Commit | Image |")
+
+
+README = BENCH.parent / "README.md"
+MARKER = re.compile(r"<!-- bench-results label=(\S+) release=(\S+) -->\n.*?<!-- /bench-results -->", re.S)
+CRB_URL = "https://github.com/withmartian/code-review-benchmark"
 
 
 class Refused(Exception):
@@ -137,13 +146,111 @@ def record(source: Path, ledger: Path, view: Path, cases: Path) -> str:
     return row["label"]
 
 
+def pick_row(rows: list[dict], label: str | None, commit: str | None) -> dict:
+    if label:
+        matches = [r for r in rows if r.get("label") == label]
+    else:
+        matches = [r for r in rows
+                   if isinstance(r.get("gadfly_commit"), str) and r["gadfly_commit"].startswith(commit)]
+    if not matches:
+        raise Refused(f"no ledger row for {f'label {label}' if label else f'commit {commit}'}")
+    return matches[-1]
+
+
+def candidate_runs(row: dict) -> dict[str, list[float]]:
+    """F1, precision, recall and cost per review for each candidate run, from the row's case counts."""
+    cases = row["cases"]
+    n_runs = {len(arms["candidate"]) for arms in cases.values()}
+    if len(n_runs) != 1 or min(n_runs) < 2:
+        raise Refused(f"{row['label']}: every case needs the same number of candidate runs, at least 2")
+    out = {"f1": [], "precision": [], "recall": [], "cost": []}
+    for n in range(n_runs.pop()):
+        tp = fp = fn = 0
+        cost = f1_sum = 0.0
+        for case_id, arms in cases.items():
+            run = arms["candidate"][n]
+            if "tp" not in run:
+                raise Refused(f"{row['label']}: {case_id} candidate run {n + 1} is not scored")
+            if run.get("cost") is None:
+                raise Refused(f"{row['label']}: {case_id} candidate run {n + 1} has no cost")
+            tp, fp, fn, cost = tp + run["tp"], fp + run["fp"], fn + run["fn"], cost + run["cost"]
+            denom = run["tp"] + 0.5 * (run["fp"] + run["fn"])
+            f1_sum += run["tp"] / denom if denom else 0.0
+        if not (tp + fp and tp + fn):
+            raise Refused(f"{row['label']}: candidate run {n + 1} has no findings or no answer key")
+        out["f1"].append(f1_sum / len(cases))
+        out["precision"].append(tp / (tp + fp))
+        out["recall"].append(tp / (tp + fn))
+        out["cost"].append(cost / len(cases))
+    return out
+
+
+def readme_block(row: dict, release: str) -> str:
+    if not isinstance(row.get("gadfly_commit"), str):
+        raise Refused(f"{row['label']}: the row names no gadfly commit")
+    runs = candidate_runs(row)
+    n = len(runs["f1"])
+    judge = row["judge"]
+    transport = f" ({judge['transport']} transport)" if judge.get("transport") else ""
+    table = ["| Measure | Mean | SD |", "|---|---|---|"]
+    for name, key, fmt in (("F1", "f1", "{:.2f}"), ("Precision", "precision", "{:.2f}"),
+                           ("Recall", "recall", "{:.2f}"), ("Cost per review", "cost", "${:.2f}")):
+        mean, sd = statistics.mean(runs[key]), statistics.stdev(runs[key])
+        table.append(f"| {name} | {fmt.format(mean)} | {fmt.format(sd)} |")
+    return "\n".join([
+        f"Measured on {row['date']} for gadfly {release} (commit `{short(row['gadfly_commit'])}`, run "
+        f"`{row['label']}`). Gadfly reviewed each of the {row['case_count']} cases in "
+        f"`bench/{row['cases_file']}`, a subset of the [Code Review Benchmark]({CRB_URL}), {n} times. "
+        f"An LLM judge, `{judge['model']}`{transport}, matched each finding to the human review comments "
+        "in the benchmark's answer key.",
+        "",
+        "Precision is the share of findings that matched a comment. Recall is the share of comments that a "
+        "finding matched. F1 combines the two per case and is averaged over the cases. It is not a share of "
+        "correct findings: a real defect that no human comment names lowers precision.",
+        "",
+        *table,
+        "",
+        f"Each figure is the mean and standard deviation over the {n} runs. Cost is Claude Code's list-price "
+        "estimate, not a bill. [bench/RESULTS.md](bench/RESULTS.md) lists every recorded run.",
+    ]) + "\n"
+
+
+def readme(path: Path, ledger: Path, label: str | None, commit: str | None, release: str | None) -> str:
+    try:
+        text = path.read_text()
+    except OSError as e:
+        raise Refused(f"cannot read {path}: {e}") from e
+    found = list(MARKER.finditer(text))
+    if len(found) != 1:
+        raise Refused(f"{path} needs one block from <!-- bench-results label=<label> release=<version> --> "
+                      "to <!-- /bench-results -->")
+    m = found[0]
+    if (label or commit) and not release:
+        raise Refused("--label and --commit need --release, the gadfly version that the row measured")
+    if not (label or commit):
+        label = m.group(1)
+    release = release or m.group(2)
+    if not LABEL.fullmatch(release):
+        raise Refused(f"invalid release {release!r}")
+    row = pick_row(load_ledger(ledger), label, commit)
+    block = (f"<!-- bench-results label={row['label']} release={release} -->\n"
+             f"{readme_block(row, release)}<!-- /bench-results -->")
+    path.write_text(text[:m.start()] + block + text[m.end():])
+    return row["label"]
+
+
 def main(argv: list[str]) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("command", choices=("record", "render", "check"))
+    ap.add_argument("command", choices=("record", "render", "check", "readme"))
     ap.add_argument("source", nargs="?", type=Path, help="a label folder or a row file, for record")
     ap.add_argument("--ledger", type=Path, default=BENCH / "results.jsonl")
     ap.add_argument("--view", type=Path, default=BENCH / "RESULTS.md")
     ap.add_argument("--cases", type=Path, default=BENCH / "cases.txt")
+    ap.add_argument("--readme", type=Path, default=README)
+    pick = ap.add_mutually_exclusive_group()
+    pick.add_argument("--label", help="for readme: the ledger row to show")
+    pick.add_argument("--commit", help="for readme: show the newest row whose gadfly commit starts with this")
+    ap.add_argument("--release", help="for readme: the gadfly version that the row measured")
     args = ap.parse_args(argv)
     try:
         if args.command == "record":
@@ -151,6 +258,10 @@ def main(argv: list[str]) -> int:
                 ap.error("record needs a label folder or a row file")
             label = record(args.source, args.ledger, args.view, args.cases)
             print(f"results.py: recorded {label} in {args.ledger}; commit it with {args.view}")
+            return 0
+        if args.command == "readme":
+            label = readme(args.readme, args.ledger, args.label, args.commit, args.release)
+            print(f"results.py: wrote the {label} figures to {args.readme}")
             return 0
         expected = render(load_ledger(args.ledger))
     except Refused as e:
