@@ -299,7 +299,8 @@ exec 9>>"${STATE_ROOT}/bench.lock"
 lock_rc=0
 python3 "${SCRIPT_DIR}/lock.py" shared --fd 9 || lock_rc=$?
 # The commands printed for a person to run take the same shared lock.
-LOCKED="python3 ${SCRIPT_DIR}/lock.py shared --state-dir ${STATE_ROOT} --"
+LOCKED="$(printf '%q ' python3 "${SCRIPT_DIR}/lock.py" shared --state-dir "${STATE_ROOT}" --)"
+LOCKED="${LOCKED% }"
 if (( lock_rc == 3 )); then
     echo "run.sh: mise run bench:clean is removing sandboxes. Start the gate again when it ends." >&2
     exit 2
