@@ -222,9 +222,33 @@ class DeniedInsideAnAgent(unittest.TestCase):
                 "gh api -X GET search/issues -f q=x; echo it's; gh api repos/acme/widget/issues -f title=x",
                 # A command in backticks is not read, so a GET beside it excuses nothing.
                 'gh api -X GET search/issues -f q="`gh api repos/acme/widget/issues -f title=x`"',
+                "gh api -X GET search/issues -f q=`gh api repos/acme/widget/issues -f title=x`",
+                # A parenthesis that the split takes for a command's end leaves the rest of the command in
+                # the text in quotes. Such a text, with gh in it, makes the part one that was not read.
+                'gh api -X GET search/issues -f q="$(case $x in a) gh api repos/acme/widget/issues -f title=x;; esac)"',
                 # A call in a text for another shell is no call that the split read.
                 'bash -c "gh api -X GET search/issues -f q=x; gh api repos/acme/widget/issues -f title=x"'):
             self.denied(command, "could not be read as this call's own")
+
+    def test_the_last_line_of_a_command_is_judged_where_it_ends_in_a_backslash(self):
+        # A shell runs it, with the backslash as part of the last word, so the split keeps it as a part.
+        for command, word in (("gh api repos/acme/widget/issues/7/comments -f body=looks-good\\", "sends a POST"),
+                              ("gh api repos/acme/widget/issues/7/comments \\\n  -f body=hi \\", "sends a POST"),
+                              ("gh api repos/acme/widget/pulls/7\ngh api repos/acme/widget/issues -f title=x \\", "sends a POST"),
+                              ("gh api -X POST repos/acme/widget/issues \\", "method"),
+                              ("gh api graphql -f query='mutation { x }' \\", "mutation")):
+            self.denied(command, word)
+
+    def test_a_parenthesis_that_never_closes_makes_the_whole_command_one_part(self):
+        for command in ("gh api repos/acme/widget/issues -f title=x $(echo",
+                        "gh api repos/acme/widget/issues -f title=x ${y//(/}",
+                        "gh api -X GET search/issues -f q=x; gh api repos/acme/widget/issues -f title=x $(echo"):
+            self.denied(command, "sends a POST")
+
+    def test_a_text_in_dollar_quotes_is_read_as_a_shell_reads_it(self):
+        # $'\'' is one whole text. The command after it is a command, and no text in quotes.
+        self.denied("gh api -X GET search/issues -f q=$'\\''; gh api repos/acme/widget/issues -f title=x; echo \\'", "Use a plain GET")
+        self.denied("echo $'it\\'s'; gh api repos/acme/widget/issues -f title=x # isn't", "Use a plain GET")
 
     def test_a_call_inside_another_command_is_judged_on_its_own(self):
         # The GET of the call around it excuses no field of a call in $( ), in <( ) or in parentheses.
@@ -332,7 +356,11 @@ class Allowed(unittest.TestCase):
                         # The words gh api inside a field's text are no second call.
                         'gh api search/issues -X GET -f q="how to use gh api in scripts"',
                         # A GET in quotes is still the call's own word.
-                        'gh api search/issues --method "GET" -f q="is:pr is:open"'):
+                        'gh api search/issues --method "GET" -f q="is:pr is:open"',
+                        # A text in $'...' with an apostrophe in it is one field.
+                        "gh api -X GET search/issues -f q=$'it\\'s open'",
+                        # A last line that ends in a backslash is the call's own, with its GET.
+                        "gh api -X GET search/issues -f q=x \\"):
             self.allowed(command)
 
     def test_a_read_beside_a_here_document(self):
