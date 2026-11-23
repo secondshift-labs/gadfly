@@ -201,12 +201,14 @@ def readme_block(row: dict, release: str) -> str:
         f"Measured on {row['date']} for gadfly {release} (commit `{short(row['gadfly_commit'])}`, run "
         f"`{row['label']}`). Gadfly reviewed each of the {row['case_count']} cases in "
         f"`bench/{row['cases_file']}`, a subset of the [Code Review Benchmark]({CRB_URL}), {n} times. "
-        f"An LLM judge, `{judge['model']}`{transport}, matched each finding to the human review comments "
-        "in the benchmark's answer key.",
+        f"An LLM judge, `{judge['model']}`{transport}, extracted the issues that each review raises and "
+        "matched them to the human review comments in the benchmark's answer key.",
         "",
-        "Precision is the share of findings that matched a comment. Recall is the share of comments that a "
-        "finding matched. F1 combines the two per case and is averaged over the cases. It is not a share of "
-        "correct findings: a real defect that no human comment names lowers precision.",
+        "Precision is the matched comments over the matched comments plus the issues that matched no "
+        "comment, and the copies of a matched issue do not count. Recall is the share of the answer key's "
+        "comments that an extracted issue matched. F1 combines the two per case and is averaged over the "
+        "cases. It is not a share of correct findings: a real defect that no human comment names lowers "
+        "precision.",
         "",
         *table,
         "",
