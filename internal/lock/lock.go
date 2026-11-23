@@ -195,6 +195,13 @@ func Wait(ctx context.Context, path string, limit, every time.Duration, o Option
 	}
 }
 
+// Mine reports whether the lock's file still holds this process's id. A lock that was taken over from under
+// a process is no longer that process's, and neither is one whose file is gone.
+func (l *Lock) Mine() bool {
+	held, err := read(l.path)
+	return err == nil && held.Pid == l.pid
+}
+
 // Release removes the lock, when the file still holds this process's id. A lock that was taken over from
 // under a process that hung is not that process's to remove.
 func (l *Lock) Release() error {

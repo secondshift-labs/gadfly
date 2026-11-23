@@ -8,6 +8,7 @@ This package is the lock that lets one sweep, or one update, run at a time. It i
 
 - `Name` is the lock's file name, `sweep.lock`. The caller joins it to the batch's state folder, which `settings.BatchStateDir` gives. [lock.go:Name]
 - `Take(path, options)` takes the lock and returns a `*Lock`. It creates the lock's folder when that is missing. [lock.go:Take]
+- `Lock.Mine()` reports whether the lock's file still holds this process's id, which it does not after a takeover. [lock.go:Mine]
 - `Wait(ctx, path, limit, every, options)` calls `Take`, and tries again every `every` while a live process holds the lock, until `limit` has passed or the context ends. It then returns the `*Held` of the last try. [lock.go:Wait]
 - `(*Lock).Release()` removes the lock. [lock.go:Release]
 - **Errors.** `*Held` says that a live process holds the lock, with its path, process id and start time. `*Busy` says that the lock could not be taken for another reason, with a `Fix` for a person when one exists. Any other error is a fault of the file system. [lock.go:Held] [lock.go:Busy]
