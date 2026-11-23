@@ -563,9 +563,23 @@ func TestAFlavorWithAWordOfALaterGadflyStopsNoReview(t *testing.T) {
 	if out, _, status := gadfly(t, deps, "method", "resolve", "--root", repoRoot(t), "--harness", "claude"); status != 0 || !strings.Contains(out, "\nmodel.default: my-own-model\n") {
 		t.Errorf("with the machine's own model: status %d\n%s", status, out)
 	}
-	// The setting whose word is not known has its built-in value, and every setting can be listed.
-	if out, errOut, status := gadfly(t, deps, "settings"); status != 0 || errOut != "" || !regexp.MustCompile(`update\.attestation +when-present +built-in`).MatchString(out) {
+	// The setting whose word is not known has its strictest value, so that the flavor never gets a weaker
+	// one than it meant, and every setting can be listed.
+	if out, errOut, status := gadfly(t, deps, "settings"); status != 0 || errOut != "" || !regexp.MustCompile(`update\.attestation +required +flavor acme`).MatchString(out) {
 		t.Errorf("gadfly settings: status %d, stderr %q\n%s", status, errOut, out)
+	}
+	// A word that this gadfly does not know can be a typing mistake as well. The check of the flavor says
+	// each one with its file, and does not pass, so that the flavor's maintainer reads it.
+	file := filepath.Join(dir, "defaults.json")
+	out, errOut, status = gadfly(t, deps, "flavor", "check")
+	want := "flavor: acme on default\n" +
+		"unknown  " + file + " gives lensModels the harness a-later-harness, which this gadfly does not know\n" +
+		"unknown  " + file + " gives update.attestation \"a-later-word\", which this gadfly does not know\n" +
+		"  such a word is left out of the setting's value, and for update.attestation it counts as required.\n" +
+		"  mend the word, or leave it for the gadfly that knows it.\n" +
+		"it has no override\n"
+	if status != 1 || errOut != "" || out != want {
+		t.Errorf("flavor check: status %d, stderr %q\n%s\nwant\n%s", status, errOut, out, want)
 	}
 	// A model with no text is no model on any machine, and is the flavor's fault.
 	bad := flavorFolder(t, "acme", map[string]string{"defaults.json": `{"lensModels": {"pi": {"default": ""}}}`})

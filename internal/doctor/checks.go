@@ -436,7 +436,23 @@ func probeFlavor(ctx context.Context, env Env) (Result, error) {
 	case err != nil:
 		return Result{}, &Fault{Msg: err.Error()}
 	}
-	notes := defaultNotes(env.Settings)
+	// A word of a default that this gadfly does not know is a note: it is left out of the setting's value,
+	// and it is a word of a later gadfly or a typing mistake, which `gadfly flavor check` tells the flavor's
+	// maintainer.
+	notes := slices.Clone(report.Unknown)
+	// A default that fails its check on this machine stops the commands that read that setting. It is a gap
+	// for the target that reads it, and a note for every other: a machine that only reviews has no gap for
+	// the folder of the bot's project.
+	for _, invalid := range refusedDefaults(env.Settings) {
+		own := "gadfly settings set " + invalid.Key + " <value>"
+		if invalid.Key == "lensModels" {
+			own = "gadfly settings set lensModels.<harness>.<tier> <model>"
+		}
+		if readBy(invalid.Key, env.Target) {
+			return Result{Outcome: Gap, Error: invalid.Error(), Fix: own + ", which gives this machine a value of its own, or mend the flavor's defaults.json"}, nil
+		}
+		notes = append(notes, invalid.Error()+", and `"+own+"` gives this machine a value of its own")
+	}
 	if report.Behind > 0 {
 		behind := "1 override is"
 		if report.Behind > 1 {
@@ -450,11 +466,11 @@ func probeFlavor(ctx context.Context, env Env) (Result, error) {
 	return Result{Outcome: OK, Detail: report.Chain.String()}, nil
 }
 
-// defaultNotes returns what the flavor's defaults give that this gadfly or this machine does not take. Each
-// is a note and no gap, because a flavor is shared: a word that only a newer gadfly knows is passed over,
-// and a folder that this machine lacks stops only the commands that read that setting, which say so
-// themselves. A value of the machine's own goes before the flavor's, and then nothing is noted.
-func defaultNotes(env settings.Env) []string {
+// refusedDefaults returns each value that the flavor's defaults give and that fails its check on this
+// machine, once for each setting to mend: a folder that the machine lacks, and a pair of settings that the
+// flavor's value puts in the wrong order. A value of the machine's own goes before the flavor's, and then nothing is returned for that
+// key. A value that is not valid without the flavor either is the settings row's to report.
+func refusedDefaults(env settings.Env) []*settings.Invalid {
 	with, err := settings.Load(env)
 	if err != nil {
 		return nil
@@ -465,24 +481,40 @@ func defaultNotes(env settings.Env) []string {
 	if err != nil {
 		return nil
 	}
-	notes := with.PassedOver()
+	var out []*settings.Invalid
+	said := map[string]bool{}
 	for _, key := range settings.Keys {
 		_, err := with.Resolve(key.Path)
 		var invalid *settings.Invalid
-		if !errors.As(err, &invalid) {
+		if !errors.As(err, &invalid) || said[invalid.Key] {
 			continue
 		}
-		// A value that is not valid without the flavor either is the settings row's to report.
 		if _, plainErr := without.Resolve(key.Path); plainErr != nil {
 			continue
 		}
-		own := "gadfly settings set " + key.Path + " <value>"
-		if key.Kind == settings.Models {
-			own = "gadfly settings set " + key.Path + ".<harness>.<tier> <model>"
-		}
-		notes = append(notes, invalid.Error()+", and `"+own+"` gives this machine a value of its own")
+		// Each key of a pair in the wrong order gives an error that names the key to mend, and one key
+		// can be in more than one pair. One value of the machine's own mends them all, so it is said once.
+		said[invalid.Key] = true
+		out = append(out, invalid)
 	}
-	return notes
+	return out
+}
+
+// readBy reports whether a target's commands read a setting, by the setting's group. A run of every row
+// reads each one. The bot runs the sweep and the daily update, so it reads their settings too.
+func readBy(key, target string) bool {
+	group, _, _ := strings.Cut(key, ".")
+	switch {
+	case target == "":
+		return true
+	case group == "bot" || group == "update":
+		return target == Bot
+	case group == "sweep" || group == "batch":
+		return target == Batch || target == Bot
+	case group == "queue" || group == "orgs":
+		return target == Queue || target == Batch || target == Bot
+	}
+	return true
 }
 
 // The settings row judges the file and the variables. What a flavor gives is the flavor row's to report, so

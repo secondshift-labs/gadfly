@@ -9,7 +9,6 @@ import (
 	"path"
 	"path/filepath"
 	"sort"
-	"strconv"
 	"strings"
 )
 
@@ -158,24 +157,18 @@ func buildWith(source fs.FS, chain Chain, unrecorded bool) (*Tree, [][]byte, err
 	}
 	sort.Slice(tree.Entries, func(a, b int) bool { return tree.Entries[a].Path < tree.Entries[b].Path })
 
-	h := sha256.New()
-	// The chain is in the name too, and each file's source. Two chains with the same files, such as two
-	// flavors that only give defaults, are two folders: the manifest names the flavors and where each file
-	// came from, and a skill reads that.
-	h.Write([]byte("manifest " + strconv.Itoa(manifestVersion) + "\n"))
-	for _, layer := range chain {
-		h.Write([]byte("flavor " + layer.Name + " " + layer.Real + "\n"))
+	// The folder's name is a hash of its manifest, as the manifest is before it holds the name. The manifest
+	// holds the chain, each file with its hash and its source, and each override's record. So two chains with
+	// the same files, such as two flavors that only give defaults, are two folders, and so is a tree whose
+	// override became behind. It follows the manifest's own form too, with nothing to keep in step by hand:
+	// a folder is whole only with the manifest that this gadfly writes, so a release that writes another
+	// form has to name another folder, or two releases would set each other's folder aside at every resolve.
+	manifest, err := tree.manifestBytes()
+	if err != nil {
+		return nil, nil, err
 	}
-	for _, e := range tree.Entries {
-		h.Write([]byte(e.Path + " " + e.Sum + " " + e.From + "\n"))
-	}
-	for _, r := range tree.Records {
-		// The hash of the file that it replaces now is in the line too. A default file that changed under an
-		// override leaves every file of the tree as it was, and still makes the override behind, which the
-		// folder's manifest has to say. So it is another tree.
-		h.Write([]byte("override " + r.Path + " " + r.Flavor + " " + r.ReplacesSum + " " + r.ReplacesVersion + " " + r.NowSum + "\n"))
-	}
-	tree.ID = hex.EncodeToString(h.Sum(nil))[:12]
+	named := sha256.Sum256(manifest)
+	tree.ID = hex.EncodeToString(named[:])[:12]
 	return tree, replaced, nil
 }
 

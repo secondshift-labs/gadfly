@@ -402,8 +402,9 @@ func ParseDefaults(path string, b []byte) (map[string]any, error) {
 //     a full path all the same, or start with ~/, because a flavor's file is read from every working folder.
 //   - a word that is none of the key's named values, and a harness or a tier of the models that this
 //     release lacks. That depends on the release: a flavor that was written for a newer one can name a value
-//     that this one lacks. The read of the key passes such a word over, and what is left of the value is
-//     judged here like any other, so a model with no text is a fault whatever the release.
+//     that this one lacks. The read of the key takes such a word out, and what is left of the value is
+//     judged here like any other, so a model with no text is a fault whatever the release. Unknown gives
+//     each such word, for the commands that say it.
 //   - the order that two keys are held in, which depends on what the other key's source gives.
 //
 // A path that is no key of the table gives nil, because such a member is passed over.
@@ -419,10 +420,7 @@ func CheckDefault(path string, raw any) error {
 	case key.Folder:
 		return fullPaths(v)
 	}
-	v, _, has := taken(key, v)
-	if !has {
-		return nil
-	}
+	v, _ = taken(key, v)
 	_, err = (&Settings{world: newWorld(Env{})}).checked(key, v)
 	return err
 }

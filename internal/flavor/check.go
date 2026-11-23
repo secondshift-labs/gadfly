@@ -36,6 +36,8 @@ type Report struct {
 	Verdicts []Verdict
 	// Behind counts the overrides that are behind.
 	Behind int
+	// Unknown holds one line for each default of the chain with a word that this gadfly does not know.
+	Unknown []string
 }
 
 // Fetch returns a file of the default flavor as it was at a version of gadfly.
@@ -60,6 +62,7 @@ func Check(ctx context.Context, chosen, pluginVersion string, env settings.Env, 
 	if _, err := Defaults(chain); err != nil {
 		return nil, err
 	}
+	report.Unknown = Unknown(chain)
 	// The files that each override replaces, as the tree had them when the override was applied.
 	tree, below, err := buildWith(core, chain, false)
 	if err != nil {

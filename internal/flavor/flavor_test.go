@@ -657,27 +657,31 @@ func TestAFlavorThroughALinkIsTheFolderOfItsOwnPath(t *testing.T) {
 	}
 }
 
-func TestAReleaseWithAnotherManifestNamesAnotherFolder(t *testing.T) {
-	// A folder is whole only with the manifest that this gadfly writes. Were the folder's name the same
-	// under two forms of the manifest, a sweep on the old binary and a review on the new one would each
-	// set the other's folder aside, at every resolve, and a review could find a file missing.
+func TestAResolvedFoldersNameIsTheHashOfItsManifest(t *testing.T) {
+	// A folder is whole only with the manifest that this gadfly writes. So the name has to follow the
+	// manifest, its form too: were the name the same under two forms, a sweep on an old binary and a review
+	// on a new one would each set the other's folder aside, at every resolve.
 	w := newWorld(t)
 	dir := w.flavor("acme", "")
 	w.write(filepath.Join(dir, "lenses", "design-system.md"), "Acme's own lens.\n")
+	w.override(dir, "core/lenses/security.md", sum([]byte(defaultFiles["core/lenses/security.md"])), "Acme's security lens.\n")
 	w.vars["GADFLY_FLAVOR"] = dir
-	now := w.mustResolve()
-	manifestVersion++
-	t.Cleanup(func() { manifestVersion-- })
-	later := w.mustResolve()
-	if now.Dir == later.Dir {
-		t.Fatalf("both forms of the manifest give the folder %s", now.Dir)
+	res := w.mustResolve()
+	var m Manifest
+	if err := json.Unmarshal([]byte(read(t, filepath.Join(res.Dir, manifestName))), &m); err != nil {
+		t.Fatal(err)
 	}
-	// Each folder stays whole for the release that wrote it.
-	if m, err := ReadManifest(later.Dir); err != nil || m.Version != manifestVersion {
-		t.Errorf("the later folder's manifest = %+v, %v", m, err)
+	if m.ID != filepath.Base(res.Dir) || m.Version != 1 {
+		t.Fatalf("the manifest names %q at version %d, and the folder is %s", m.ID, m.Version, res.Dir)
 	}
-	if m, err := ReadManifest(now.Dir); err != nil || m.Version != manifestVersion-1 {
-		t.Errorf("the present folder's manifest = %+v, %v", m, err)
+	// The name is the hash of the manifest as it is with no name in it.
+	m.ID = ""
+	blank, err := json.MarshalIndent(m, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := sum(append(blank, '\n'))[:12]; filepath.Base(res.Dir) != want {
+		t.Errorf("the folder is %s, and the hash of its manifest gives %s", filepath.Base(res.Dir), want)
 	}
 }
 

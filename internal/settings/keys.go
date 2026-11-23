@@ -55,6 +55,10 @@ type Key struct {
 	NoFlavor bool
 	// Folder says that the value names a folder, or that each item of a list does.
 	Folder bool
+	// strictest is, for a text key with named values, the value that stands for a word of a flavor which
+	// this release does not know. A flavor that asks for a word of a later release, or for a word with a
+	// typing mistake, then gets the value that asks the most, and never a weaker one than it meant.
+	strictest string
 	// normalize changes a value into the form that is kept, before the check.
 	normalize func(v any) any
 	// check returns what is wrong with a value, or nil.
@@ -161,7 +165,7 @@ var Keys = []Key{
 	{Path: "update.lockWaitSeconds", Kind: Whole, Default: 60, check: atLeast(0)},
 	{Path: "update.checkSeconds", Kind: Whole, Default: 45, check: atLeast(1)},
 	{Path: "update.harnesses", Kind: List, Choices: Harnesses, check: each(oneOf(Harnesses...))},
-	{Path: "update.attestation", Kind: Text, Default: "when-present", Choices: attestations, check: oneOf(attestations...)},
+	{Path: "update.attestation", Kind: Text, Default: "when-present", Choices: attestations, strictest: "required", check: oneOf(attestations...)},
 
 	{Path: "flavors.keepDays", Kind: Whole, Default: 7, check: atLeast(1)},
 

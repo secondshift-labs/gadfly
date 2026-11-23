@@ -27,7 +27,7 @@ var methodHarnesses = []string{"claude", "pi", "codex"}
 const flavorNotes = `A flavor is a team's or an organization's review material and defaults, on top of gadfly's own.
 The setting flavor names its folder, and so does the variable GADFLY_FLAVOR. An empty variable turns it off.
 With no word, flavor prints the flavors in effect, from the chosen one down to the default one.
-Exits 0 when done, 1 when check finds an override that is behind, and 3 for a fault in a flavor.`
+Exits 0 when done, 1 when check finds an override that is behind or a word that it does not know, and 3 for a fault.`
 
 const flavorExamples = `gadfly flavor
 gadfly flavor check
@@ -287,6 +287,15 @@ func (d Deps) flavorCheck(ctx context.Context) error {
 		return flavorError(err)
 	}
 	lines := []string{"flavor: " + report.Chain.String()}
+	// A word of a default that this gadfly does not know is a word of a later gadfly, or a typing mistake.
+	// Nobody else tells the two apart, so each is said here, and the check does not pass with one.
+	for _, line := range report.Unknown {
+		lines = append(lines, "unknown  "+line)
+	}
+	if len(report.Unknown) > 0 {
+		lines = append(lines, "  such a word is left out of the setting's value, and for update.attestation it counts as required.",
+			"  mend the word, or leave it for the gadfly that knows it.")
+	}
 	if len(report.Chain) > 0 && len(report.Verdicts) == 0 {
 		lines = append(lines, "it has no override")
 	}
@@ -331,7 +340,7 @@ func (d Deps) flavorCheck(ctx context.Context) error {
 	if _, err := fmt.Fprintln(d.Stdout, strings.Join(lines, "\n")); err != nil {
 		return err
 	}
-	if report.Behind > 0 {
+	if report.Behind > 0 || len(report.Unknown) > 0 {
 		return &Error{Kind: Refused}
 	}
 	return nil
