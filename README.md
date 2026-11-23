@@ -37,11 +37,11 @@ Ask in plain words, such as "review my changes", or name the skill. Claude Code 
 /gadfly:gadfly-review-pr 123
 ```
 
-The first reviews your uncommitted and unpushed changes. The second reviews pull request 123, and it MUST run from inside a local clone of that pull request's repository.
+The first reviews your uncommitted changes, or everything on the branch since its base when the tree is clean. The second reviews pull request 123, and it MUST run from inside a local clone of that pull request's repository.
 
 | Skill | Use it to | It ends with |
 |---|---|---|
-| `gadfly-review-local` | review uncommitted or unpushed changes before you commit or push | findings in the session |
+| `gadfly-review-local` | review uncommitted changes or a branch before you commit or push | findings in the session |
 | `gadfly-review-pr` | review one pull request | a local loupe draft, which you review and publish yourself. The skill never posts to GitHub. |
 | `gadfly-review-repo` | review a whole repository, one directory chunk at a time | a report grouped by concern |
 | `gadfly-review-batch` | start one PR review per pull request, each in its own Orca worktree and agent. Claude Code only. | the list of launched agents. You follow up in Orca. |
