@@ -103,7 +103,9 @@ A child flavor can override a file that its parent overrides. Its record is then
 
 A value comes from the first source that has one: a variable, the settings file, the flavor's defaults from the chosen flavor toward the default one, and then gadfly's built-in value. `gadfly settings` shows each value with its source, such as `flavor acme`. The models of `lensModels` are taken one by one, so your own model for one tier keeps the flavor's model for another.
 
-A value that no machine could use is a fault of the flavor, and stops a review: a text where a number belongs, a number below the key's lowest, or a folder that is not a full path and does not start with `~/`. A folder that one machine lacks is no fault. The commands that read that setting say so on that machine, and a value in its own settings file goes before the flavor's.
+A value that no machine could use is a fault of the flavor, and stops a review: a text where a number belongs, a number below the key's lowest, a model with no text, or a folder that is not a full path and does not start with `~/`.
+
+Two things are no fault, because a flavor is shared by machines that differ. A folder that one machine lacks: the commands that read that setting say so on that machine, and a value in its own settings file goes before the flavor's. And a word that an older gadfly does not know, such as a new harness in `lensModels` or a new value of `update.attestation`: that gadfly passes the word over, as it passes over a setting that it does not know, so that a flavor which was written for a newer release still works on a machine that has not updated. `gadfly doctor` notes each of the two in its `flavor` row.
 
 A flavor MAY also hold `batch/abbrev.json`, a JSON object such as `{ "widget-api": "wap" }`. A batch labels each review with the repository's initials, and this file gives a repository whose initials collide with another's its own label. A label MUST be lowercase letters and digits. The table is the one of the first flavor of the chain that has the file. A batch stops with an error that names the file when it is malformed.
 

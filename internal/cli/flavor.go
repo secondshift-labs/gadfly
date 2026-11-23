@@ -325,7 +325,8 @@ func (d Deps) flavorCheck(ctx context.Context) error {
 		default:
 			lines = append(lines, "  "+below+" is the same in gadfly "+v.ReplacesVersion+" and in gadfly "+d.pluginVersion()+", so the record's hash is of some other text.")
 		}
-		lines = append(lines, "  compare "+v.File+" with it. Then run `gadfly flavor keep "+v.File+"` in the flavor's source.")
+		// The file is one word of the command, so that the line can be pasted where its path holds a space.
+		lines = append(lines, "  compare "+v.File+" with it. Then run `gadfly flavor keep "+shellWord(v.File)+"` in the flavor's source.")
 	}
 	if _, err := fmt.Fprintln(d.Stdout, strings.Join(lines, "\n")); err != nil {
 		return err

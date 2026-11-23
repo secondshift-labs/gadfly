@@ -4,8 +4,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"math"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -98,7 +100,86 @@ func (s *Settings) bindFlavor() {
 	}
 }
 
-// fromFlavor returns the value that the chosen flavor's chain gives a key, checked by the key's row.
+// taken returns a flavor's value with what this release does not know taken out of it: a word that is none
+// of a key's named values, and a harness or a tier of the models that this release lacks. passed holds each
+// thing that was taken out, in words. has is false when nothing of the value is left, and the key then
+// takes its next source.
+//
+// A flavor is shared, and one that was written for a newer gadfly still reads, as a key that this gadfly does
+// not know is passed over in its file. Refusing the whole key would stop every review on a machine with the
+// older gadfly, and the update that brings the newer one.
+func taken(key Key, v any) (out any, passed []string, has bool) {
+	switch {
+	case key.Kind == Models:
+		models := v.(map[string]map[string]string)
+		kept := map[string]map[string]string{}
+		for _, harness := range slices.Sorted(maps.Keys(models)) {
+			if !slices.Contains(LensHarnesses, harness) {
+				passed = append(passed, "the harness "+harness)
+				continue
+			}
+			for _, tier := range slices.Sorted(maps.Keys(models[harness])) {
+				if !slices.Contains(LensTiers, tier) {
+					passed = append(passed, "the tier "+harness+"."+tier)
+					continue
+				}
+				if kept[harness] == nil {
+					kept[harness] = map[string]string{}
+				}
+				kept[harness][tier] = models[harness][tier]
+			}
+		}
+		return kept, passed, len(kept) > 0 || len(models) == 0
+	case len(key.Choices) == 0:
+		return v, nil, true
+	case key.Kind == Text:
+		if word := v.(string); !slices.Contains(key.Choices, word) {
+			return nil, []string{strconv.Quote(word)}, false
+		}
+	case key.Kind == List:
+		items := v.([]string)
+		kept := []string{}
+		for _, item := range items {
+			if slices.Contains(key.Choices, item) {
+				kept = append(kept, item)
+			} else {
+				passed = append(passed, strconv.Quote(item))
+			}
+		}
+		return kept, passed, len(kept) > 0 || len(items) == 0
+	}
+	return v, nil, true
+}
+
+// PassedOver returns one line for each key whose flavor default holds something that this release does not
+// know, and that was passed over. `gadfly doctor` notes each, because a value that is passed over leaves the
+// key at its next source with no other word.
+func (s *Settings) PassedOver() []string {
+	if s.FlavorDefaults == nil {
+		return nil
+	}
+	var lines []string
+	for _, key := range Keys {
+		if key.NoFlavor {
+			continue
+		}
+		raw, flavor, ok := s.FlavorDefaults(key.Path)
+		if !ok {
+			continue
+		}
+		v, err := fromJSON(key, raw)
+		if err != nil {
+			continue
+		}
+		if _, passed, _ := taken(key, v); len(passed) > 0 {
+			lines = append(lines, "the flavor "+flavor+" gives "+key.Path+" "+strings.Join(passed, ", ")+", which this gadfly does not know and passes over")
+		}
+	}
+	return lines
+}
+
+// fromFlavor returns the value that the chosen flavor's chain gives a key, checked by the key's row. What
+// this release does not know of it is passed over first.
 func (s *Settings) fromFlavor(key Key) (v any, flavor string, ok bool, err error) {
 	if key.NoFlavor {
 		return nil, "", false, nil
@@ -114,6 +195,10 @@ func (s *Settings) fromFlavor(key Key) (v any, flavor string, ok bool, err error
 		return nil, "", false, nil
 	}
 	if v, err = fromJSON(key, raw); err == nil {
+		var has bool
+		if v, _, has = taken(key, v); !has {
+			return nil, "", false, nil
+		}
 		v, err = s.checked(key, v)
 	}
 	if err != nil {

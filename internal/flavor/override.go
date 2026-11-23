@@ -9,6 +9,7 @@ import (
 	"path"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 )
 
@@ -161,6 +162,7 @@ func buildWith(source fs.FS, chain Chain, unrecorded bool) (*Tree, [][]byte, err
 	// The chain is in the name too, and each file's source. Two chains with the same files, such as two
 	// flavors that only give defaults, are two folders: the manifest names the flavors and where each file
 	// came from, and a skill reads that.
+	h.Write([]byte("manifest " + strconv.Itoa(manifestVersion) + "\n"))
 	for _, layer := range chain {
 		h.Write([]byte("flavor " + layer.Name + " " + layer.Real + "\n"))
 	}

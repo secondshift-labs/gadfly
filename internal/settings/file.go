@@ -395,13 +395,15 @@ func ParseDefaults(path string, b []byte) (map[string]any, error) {
 
 // CheckDefault reports why a raw value, as a flavor's defaults.json holds it, is no value of a key on any
 // machine: it has the wrong kind, or it fails a check whose answer is the same wherever the file is read. A
-// flavor is shared, so three things are left to the read of the key, which names the flavor when it refuses
-// a value, and which a value of the machine's own goes before:
+// flavor is shared, so three things are no fault of the file:
 //
-//   - whether a folder is there, which depends on the machine. A folder has to be a full path all the same,
-//     or start with ~/, because a flavor's file is read from every working folder.
-//   - whether a word is one of the key's named values, or a harness or a tier of the models. That depends on
-//     the release: a flavor that was written for a newer one can name a value that this one lacks.
+//   - a folder that is not there, which depends on the machine. The read of the key judges it, names the
+//     flavor when it refuses the value, and takes a value of the machine's own before it. A folder has to be
+//     a full path all the same, or start with ~/, because a flavor's file is read from every working folder.
+//   - a word that is none of the key's named values, and a harness or a tier of the models that this
+//     release lacks. That depends on the release: a flavor that was written for a newer one can name a value
+//     that this one lacks. The read of the key passes such a word over, and what is left of the value is
+//     judged here like any other, so a model with no text is a fault whatever the release.
 //   - the order that two keys are held in, which depends on what the other key's source gives.
 //
 // A path that is no key of the table gives nil, because such a member is passed over.
@@ -416,7 +418,9 @@ func CheckDefault(path string, raw any) error {
 		return err
 	case key.Folder:
 		return fullPaths(v)
-	case len(key.Choices) > 0 || key.Kind == Models:
+	}
+	v, _, has := taken(key, v)
+	if !has {
 		return nil
 	}
 	_, err = (&Settings{world: newWorld(Env{})}).checked(key, v)

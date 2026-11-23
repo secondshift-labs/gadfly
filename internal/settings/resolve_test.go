@@ -444,7 +444,13 @@ func TestAFlavorsDefaultIsJudgedByWhatIsTheSameOnEveryMachine(t *testing.T) {
 		`{"update": {"harnesses": ["a-later-harness"]}}`:           "",
 		`{"update": {"attestation": "a-later-word"}}`:              "",
 		`{"lensModels": {"a-later-harness": {"a-tier": "m"}}}`:     "",
+		`{"lensModels": {"claude": {"a-later-tier": "m"}}}`:        "",
 		`{"someday": {"key": 1}}`:                                  "",
+		// A model with no text is no model on any machine, and beside a harness that only a later
+		// release has it is still one.
+		`{"lensModels": {"pi": {"default": ""}}}`:                                          "the model for pi.default is empty",
+		`{"lensModels": {"a-later-harness": {"default": "m"}, "claude": {"default": ""}}}`: "the model for claude.default is empty",
+		`{"update": {"harnesses": ["claude", "a-later-harness", ""]}}`:                     "",
 	} {
 		values, err := ParseDefaults("defaults.json", []byte(raw))
 		if err != nil {
@@ -460,6 +466,51 @@ func TestAFlavorsDefaultIsJudgedByWhatIsTheSameOnEveryMachine(t *testing.T) {
 			t.Errorf("%s: %q, want %q", raw, got, want)
 		}
 	}
+	// A word that this release does not know is passed over at the read, so that a flavor which was written
+	// for a newer gadfly stops no review and no update here. What is left of the value is used.
+	env := machine(t, "", nil)
+	defaults := map[string]any{
+		"update.attestation": "a-later-word",
+		"update.harnesses":   []any{"claude", "a-later-harness"},
+		"extensions.syncOn":  []any{"a-later-time"},
+		"lensModels": map[string]any{
+			"claude":          map[string]any{"default": "the-flavors-model", "second-opinion": "the-flavors-second", "a-later-tier": "m"},
+			"a-later-harness": map[string]any{"default": "m"},
+		},
+	}
+	given := func(key string) (any, string, bool) { raw, ok := defaults[key]; return raw, "acme", ok }
+	flavored := load(t, env)
+	flavored.FlavorDefaults = given
+	for path, want := range map[string]Value{
+		"update.attestation": {V: "when-present", Source: FromBuiltIn},
+		"update.harnesses":   {V: []string{"claude"}, Source: "flavor acme"},
+		"extensions.syncOn":  {V: []string{"precheck"}, Source: FromBuiltIn},
+		"lensModels":         {V: map[string]map[string]string{"claude": {"default": "the-flavors-model", "second-opinion": "the-flavors-second"}}, Source: "flavor acme"},
+	} {
+		if got, err := flavored.Resolve(path); err != nil || !reflect.DeepEqual(got, want) {
+			t.Errorf("%s = %+v, %v, want %+v", path, got, err, want)
+		}
+	}
+	wantPassed := []string{
+		`the flavor acme gives lensModels the harness a-later-harness, the tier claude.a-later-tier, which this gadfly does not know and passes over`,
+		`the flavor acme gives update.harnesses "a-later-harness", which this gadfly does not know and passes over`,
+		`the flavor acme gives update.attestation "a-later-word", which this gadfly does not know and passes over`,
+		`the flavor acme gives extensions.syncOn "a-later-time", which this gadfly does not know and passes over`,
+	}
+	if got := flavored.PassedOver(); !reflect.DeepEqual(got, wantPassed) {
+		t.Errorf("PassedOver =\n%q\nwant\n%q", got, wantPassed)
+	}
+	// The machine's own model goes before the flavor's, one by one, whatever else the flavor's models hold.
+	if _, _, err := Set(env, "lensModels.claude.default", []string{"my-own-model"}); err != nil {
+		t.Fatal(err)
+	}
+	flavored = load(t, env)
+	flavored.FlavorDefaults = given
+	wantModels := map[string]map[string]string{"claude": {"default": "my-own-model", "second-opinion": "the-flavors-second"}}
+	if got, err := flavored.Resolve("lensModels"); err != nil || !reflect.DeepEqual(got.V, wantModels) {
+		t.Errorf("lensModels with the machine's own model = %+v, %v, want %+v", got.V, err, wantModels)
+	}
+
 	// The read of the key still refuses what the file's check left to it, and names the flavor.
 	s := load(t, machine(t, "", nil))
 	s.FlavorDefaults = func(key string) (any, string, bool) { return "/not/there", "acme", key == "bot.projectFolder" }
@@ -468,7 +519,7 @@ func TestAFlavorsDefaultIsJudgedByWhatIsTheSameOnEveryMachine(t *testing.T) {
 		t.Errorf("the read = %v, want %q", err, want)
 	}
 	// A value of the machine's own goes before it.
-	env := machine(t, "", nil)
+	env = machine(t, "", nil)
 	if _, _, err := Set(env, "bot.projectFolder", []string{env.Home}); err != nil {
 		t.Fatal(err)
 	}
