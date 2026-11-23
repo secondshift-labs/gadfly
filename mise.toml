@@ -28,6 +28,10 @@ run = 'python3 bench/prepare.py --bench-dir "$(python3 bench/fetch.py --print-di
 description = "Log in one bench config folder in the agent image: baseline, candidate or judge"
 run = "bench/login.sh"
 
+[tasks."bench:clean"]
+description = "List the sandboxes and bench images that recorded gates left behind, and remove them with --apply"
+run = "python3 bench/clean.py"
+
 [tasks."bench:image"]
 description = "Build the bench agent image, tagged gadfly-bench:<commit>"
 run = "bench/image/build.sh"

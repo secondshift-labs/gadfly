@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
-"""A docker stand-in for the bench tests. Only the image gadfly-bench:test exists.
+"""A docker stand-in for the bench tests. Only the image gadfly-bench:test exists to inspect.
+
+`image ls` lists FAKE_DOCKER_IMAGES, and `image rm` succeeds. FAKE_DOCKER_HANG makes every call hang.
 
 `run` writes the plugin records that the real `claude plugin` commands write, unless
 FAKE_DOCKER_NO_RECORD is set. Each call is logged to DOCKER_LOG, or to BENCH_DIR/docker.jsonl,
@@ -19,6 +21,18 @@ if log:
     with open(log, "a") as f:
         f.write(json.dumps({"argv": argv, "reviews_before": before}) + "\n")
 
+if os.environ.get("FAKE_DOCKER_HANG"):
+    import time
+    time.sleep(60)
+if argv[:2] == ["image", "ls"]:
+    # FAKE_DOCKER_IMAGES holds one "repository:tag size" line per image.
+    for line in os.environ.get("FAKE_DOCKER_IMAGES", "").splitlines():
+        ref, size = line.split()
+        repo, tag = ref.rsplit(":", 1)
+        print(json.dumps({"Repository": repo, "Tag": tag, "Size": size}))
+    sys.exit(0)
+if argv[:2] == ["image", "rm"]:
+    sys.exit(0)
 if argv[:2] == ["image", "inspect"]:
     if argv[-1] != "gadfly-bench:test":
         sys.exit(1)
