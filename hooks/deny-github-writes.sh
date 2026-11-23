@@ -39,6 +39,9 @@ esac
 cmd=$(printf '%s' "$input" | jq -r '.tool_input.command // ""')
 [ -n "$cmd" ] || exit 0
 
+# A backslash at a line's end joins the next line to it, and each rule below reads one line.
+cmd=${cmd//$'\\\n'/ }
+
 # The patterns below name the bare program. So a path in front of it, such as /opt/homebrew/bin/gh, and a
 # lookup around it, such as $(which gh) or $(command -v gh), are folded away first. Without this, an agent
 # that finds gh by hand after a PATH problem would pass every rule.
@@ -57,10 +60,17 @@ start='(^|[[:space:];&|(])'
 
 # Flags can stand between the words of a command, as in `gh -R owner/name pr merge 7` and
 # `gh pr --repo=owner/name merge 7`. A flag is a word that starts with a dash. Some take their value as the
-# next word, which can be in quotes: -R and --repo of gh, and -C, -c and four more of git.
-value="(\"[^\"]*\"|'[^']*'|[^[:space:]]+)"
-flags="([[:space:]]+(-R|--repo)[[:space:]]+${value}|[[:space:]]+-[^[:space:]]*)*"
-gitflags="([[:space:]]+(-[Cc]|--git-dir|--work-tree|--namespace|--exec-path)[[:space:]]+${value}|[[:space:]]+-[^[:space:]]*)*"
+# next word: -R and --repo of gh, -C, -c and four more of git, and the flags of `gh api` below. A word can
+# hold a text in quotes, with spaces in it, as --jq='.[] | .name' does.
+rest="(([^[:space:]\"']|\"[^\"]*\"|'[^']*')*|[^[:space:]]*)"
+value="(([^[:space:]\"']|\"[^\"]*\"|'[^']*')+|[^[:space:]]+)"
+flag="[[:space:]]+-${rest}"
+flags="([[:space:]]+(-R|--repo)[[:space:]]+${value}|${flag})*"
+gitflags="([[:space:]]+(-[Cc]|--git-dir|--work-tree|--namespace|--exec-path)[[:space:]]+${value}|${flag})*"
+apiflags="([[:space:]]+(-R|--repo|-H|--header|-f|-F|--field|--raw-field|-X|--method|--input|-q|--jq|-t|--template|--cache|-p|--preview|--hostname)[[:space:]]+${value}|${flag})*"
+
+# count prints how many times a pattern matches in the command.
+count() { { printf '%s\n' "$cmd" | grep -oE "$1" || true; } | wc -l | tr -d '[:space:]'; }
 
 # The verbs of `gh pr` that write.
 if printf '%s' "$cmd" | grep -qE "${start}gh${flags}[[:space:]]+pr${flags}[[:space:]]+(review|comment|merge|edit|close|ready|reopen|create|checkout|update-branch|lock|unlock|revert)([[:space:]]|\$)"; then
@@ -72,13 +82,18 @@ if printf '%s' "$cmd" | grep -qE "${start}gh${flags}[[:space:]]+(issue${flags}[[
   deny "A gadfly agent never writes to GitHub: the verbs of gh issue, release, workflow, run, repo, label, secret, variable and gist that write are denied."
 fi
 
-if printf '%s' "$cmd" | grep -qE "${start}gh${flags}[[:space:]]+api([[:space:]]|\$)"; then
+api="${start}gh${flags}[[:space:]]+api"
+if printf '%s' "$cmd" | grep -qE "${api}([[:space:]]|\$)"; then
   # A method that writes, given outright. Its value can follow the flag at once, as in -XDELETE, and can
   # be in quotes.
   if printf '%s' "$cmd" | grep -qiE "(^|[[:space:]])(-X|--method)[[:space:]=]*[\"']?(POST|PUT|PATCH|DELETE)[\"']?([[:space:]]|\$)"; then
     deny "A gadfly agent never writes to GitHub: gh api with the method POST, PUT, PATCH or DELETE is denied."
   fi
-  if printf '%s' "$cmd" | grep -qE '(^|[[:space:]])graphql([[:space:]]|$)'; then
+  # A call of the GraphQL endpoint is one whose first word after the flags is graphql. The word anywhere
+  # else, such as in the text of a comment, makes no call a GraphQL one.
+  calls=$(count "${api}([[:space:]]|\$)")
+  graphql=$(count "${api}${apiflags}[[:space:]]+[\"']?graphql[\"']?([[:space:]]|\$)")
+  if [ "$graphql" -gt 0 ]; then
     # A mutation in the command, or one in a file that this script cannot read.
     if printf '%s' "$cmd" | grep -qE '(^|[^[:alnum:]_])mutation([^[:alnum:]_]|$)'; then
       deny "A gadfly agent never writes to GitHub: a GraphQL mutation is denied."
@@ -86,11 +101,17 @@ if printf '%s' "$cmd" | grep -qE "${start}gh${flags}[[:space:]]+api([[:space:]]|
     if printf '%s' "$cmd" | grep -qE "(^|[[:space:]])(--input([[:space:]=]|\$)|(-[fF]|--field|--raw-field)[[:space:]=]*[\"']?query=@)"; then
       deny "A gadfly agent never writes to GitHub: a GraphQL query from a file is denied, because a mutation in a file cannot be checked here. Pass the query in the command, with -f query=."
     fi
+  fi
   # A body field on a REST endpoint makes gh api send a POST, unless the method is given as GET, which sends
-  # the fields as query parameters. The field's value can follow -f and -F at once, as in -fbody=hi.
-  elif printf '%s' "$cmd" | grep -qE '(^|[[:space:]])(-[fF]|--field|--raw-field|--input)' &&
+  # the fields as query parameters. The field can follow -f and -F at once, as a name and an equals sign:
+  # -fbody=hi. A flag of another program with no equals sign, such as -f1 of cut, is no field. This rule
+  # holds while the command has one call of gh api that is not a GraphQL one.
+  if [ "$calls" -gt "$graphql" ] &&
+    printf '%s' "$cmd" | grep -qE "(^|[[:space:]])((-[fF]|--field|--raw-field|--input)([[:space:]=]|\$)|-[fF][^[:space:]=]+=)" &&
     ! printf '%s' "$cmd" | grep -qiE "(^|[[:space:]])(-X|--method)[[:space:]=]*[\"']?GET[\"']?([[:space:]]|\$)"; then
-    deny "A gadfly agent never writes to GitHub: gh api with -f, -F, --field, --raw-field or --input sends a POST. Use a plain GET, or pass -X GET to send the fields as query parameters."
+    also=""
+    [ "$graphql" -eq 0 ] || also=" Run a GraphQL query and a call of another endpoint as two commands."
+    deny "A gadfly agent never writes to GitHub: gh api with -f, -F, --field, --raw-field or --input sends a POST. Use a plain GET, or pass -X GET to send the fields as query parameters.${also}"
   fi
 fi
 

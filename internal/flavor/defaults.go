@@ -20,9 +20,12 @@ const defaultsName = "defaults.json"
 // defaults.json is a fault. A key that this gadfly does not know is passed over, so that a flavor which
 // was written for a newer gadfly still reads.
 //
-// A value that is no value of its key is a fault too, with the file and the key: a review stops on it like
-// on any other fault of a flavor, and does not go on with a default that every command would refuse.
-func Defaults(chain Chain, env settings.Env) (func(key string) (raw any, flavor string, ok bool), error) {
+// A value that is no value of its key on any machine is a fault too, with the file and the key: a review
+// stops on it like on any other fault of a flavor, and does not go on with a default that every command
+// would refuse. What depends on the machine or on the release is no fault, because the flavor is shared: a
+// folder that is not there, and a word that this gadfly does not have among a key's named values. The read
+// of the key judges those, after a value of the machine's own.
+func Defaults(chain Chain) (func(key string) (raw any, flavor string, ok bool), error) {
 	type layerDefaults struct {
 		name   string
 		values map[string]any
@@ -45,7 +48,7 @@ func Defaults(chain Chain, env settings.Env) (func(key string) (raw any, flavor 
 			if key, known := settings.Find(path); known && key.NoFlavor {
 				return nil, fault(file, "sets "+path+", which a flavor cannot default: it is the machine's own choice")
 			}
-			if err := settings.CheckDefault(env, path, values[path]); err != nil {
+			if err := settings.CheckDefault(path, values[path]); err != nil {
 				return nil, fault(file, "gives "+path+" a value that is not valid: "+err.Error())
 			}
 		}
@@ -69,7 +72,7 @@ func SettingsDefaults(major string) func(env settings.Env, chosen string) (func(
 		if err != nil {
 			return nil, err
 		}
-		return Defaults(chain, env)
+		return Defaults(chain)
 	}
 }
 

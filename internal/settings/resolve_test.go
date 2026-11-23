@@ -428,6 +428,57 @@ func TestAFlavorsValueIsCheckedAsEveryOtherIs(t *testing.T) {
 	}
 }
 
+func TestAFlavorsDefaultIsJudgedByWhatIsTheSameOnEveryMachine(t *testing.T) {
+	for raw, want := range map[string]string{
+		`{"batch": {"max": 0}}`:                                    "must be at least 1",
+		`{"batch": {"max": "two"}}`:                                "must be a whole number",
+		`{"bot": {"sweepSchedule": "hourly"}}`:                     `"hourly" is not five cron fields`,
+		`{"orgs": ["bad org"]}`:                                    `"bad org" is not letters, digits and dashes only`,
+		`{"update": {"harnesses": "claude"}}`:                      "must be a list of text",
+		`{"bot": {"projectFolder": "projects"}}`:                   `"projects" is no full path, and a folder in a flavor's defaults starts with / or with ~/`,
+		`{"bot": {"projectFolder": ""}}`:                           `"" is no full path, and a folder in a flavor's defaults starts with / or with ~/`,
+		`{"bot": {"precheckPath": ["~/bin", "~other/bin"]}}`:       `"~other/bin" is no full path, and a folder in a flavor's defaults starts with / or with ~/`,
+		`{"bot": {"projectFolder": "/not/there"}}`:                 "",
+		`{"bot": {"projectFolder": "~"}}`:                          "",
+		`{"bot": {"precheckPath": ["/not/there", "~/not/there"]}}`: "",
+		`{"update": {"harnesses": ["a-later-harness"]}}`:           "",
+		`{"update": {"attestation": "a-later-word"}}`:              "",
+		`{"lensModels": {"a-later-harness": {"a-tier": "m"}}}`:     "",
+		`{"someday": {"key": 1}}`:                                  "",
+	} {
+		values, err := ParseDefaults("defaults.json", []byte(raw))
+		if err != nil {
+			t.Fatalf("%s: %v", raw, err)
+		}
+		got := ""
+		for path, value := range values {
+			if err := CheckDefault(path, value); err != nil {
+				got = err.Error()
+			}
+		}
+		if got != want {
+			t.Errorf("%s: %q, want %q", raw, got, want)
+		}
+	}
+	// The read of the key still refuses what the file's check left to it, and names the flavor.
+	s := load(t, machine(t, "", nil))
+	s.FlavorDefaults = func(key string) (any, string, bool) { return "/not/there", "acme", key == "bot.projectFolder" }
+	_, err := s.Resolve("bot.projectFolder")
+	if want := `the setting bot.projectFolder from the flavor acme is not valid: "/not/there" is not a folder`; err == nil || err.Error() != want {
+		t.Errorf("the read = %v, want %q", err, want)
+	}
+	// A value of the machine's own goes before it.
+	env := machine(t, "", nil)
+	if _, _, err := Set(env, "bot.projectFolder", []string{env.Home}); err != nil {
+		t.Fatal(err)
+	}
+	s = load(t, env)
+	s.FlavorDefaults = func(key string) (any, string, bool) { return "/not/there", "acme", key == "bot.projectFolder" }
+	if v, err := s.Resolve("bot.projectFolder"); err != nil || v.V != env.Home {
+		t.Errorf("with the machine's own value: %v, %v", v, err)
+	}
+}
+
 func TestTheOrderIsBlamedOnTheKeyThatWasSet(t *testing.T) {
 	// The limit was lowered in the file. Both keys of the pair are not valid, and both name the one to mend.
 	env := machine(t, `{"bot": {"precheckSeconds": 30}}`, nil)

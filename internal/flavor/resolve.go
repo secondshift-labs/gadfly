@@ -64,7 +64,7 @@ type ManifestOverride struct {
 func (t *Tree) manifest() Manifest {
 	m := Manifest{Version: 1, ID: t.ID, Chain: []ManifestFlavor{}, Files: []ManifestFile{}, Overrides: []ManifestOverride{}}
 	for _, layer := range t.Chain {
-		m.Chain = append(m.Chain, ManifestFlavor{Name: layer.Name, Folder: layer.Dir})
+		m.Chain = append(m.Chain, ManifestFlavor{Name: layer.Name, Folder: layer.Real})
 	}
 	for _, e := range t.Entries {
 		m.Files = append(m.Files, ManifestFile{Path: e.Path, Slot: e.Slot, From: e.From, SHA256: e.Sum})
@@ -154,19 +154,55 @@ func tmpName(base, id string) (string, error) {
 	return filepath.Join(base, "."+id+"."+hex.EncodeToString(suffix[:])+".tmp"), nil
 }
 
-// whole reports whether a folder holds the tree: its manifest, and each file with the bytes that the tree
-// has for it.
+// errNotWhole stops the walk of a folder that is not the tree.
+var errNotWhole = errors.New("not the tree")
+
+// whole reports whether a folder holds the tree and nothing else: the manifest as the tree writes it, each
+// file with the bytes that the tree has for it, and no other file. A file that the tree lacks counts,
+// because a skill and the routing script read a slot's folder by listing it, so a lens that somebody added
+// to the folder would be routed. A link counts too, whatever it leads to.
 func (t *Tree) whole(dir string) bool {
-	if _, err := os.Stat(filepath.Join(dir, manifestName)); err != nil {
+	manifest, err := t.manifestBytes()
+	if err != nil {
 		return false
 	}
+	sums := map[string]string{manifestName: sum(manifest)}
 	for _, e := range t.Entries {
-		b, err := os.ReadFile(filepath.Join(dir, filepath.FromSlash(e.Path)))
-		if err != nil || sum(b) != e.Sum {
-			return false
-		}
+		sums[e.Path] = e.Sum
 	}
-	return true
+	found := 0
+	err = filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() {
+			return nil
+		}
+		rel, err := filepath.Rel(dir, path)
+		if err != nil {
+			return err
+		}
+		want, listed := sums[filepath.ToSlash(rel)]
+		if !listed || !d.Type().IsRegular() {
+			return errNotWhole
+		}
+		b, err := os.ReadFile(path)
+		if err != nil || sum(b) != want {
+			return errNotWhole
+		}
+		found++
+		return nil
+	})
+	return err == nil && found == len(sums)
+}
+
+// manifestBytes is the text of the tree's manifest.json.
+func (t *Tree) manifestBytes() ([]byte, error) {
+	b, err := json.MarshalIndent(t.manifest(), "", "  ")
+	if err != nil {
+		return nil, err
+	}
+	return append(b, '\n'), nil
 }
 
 func (t *Tree) writeInto(dir string) error {
@@ -179,12 +215,12 @@ func (t *Tree) writeInto(dir string) error {
 			return err
 		}
 	}
-	b, err := json.MarshalIndent(t.manifest(), "", "  ")
+	b, err := t.manifestBytes()
 	if err != nil {
 		return err
 	}
-	// The manifest is written last: a folder that has one is whole.
-	return os.WriteFile(filepath.Join(dir, manifestName), append(b, '\n'), 0o444)
+	// The manifest is written last: a folder that has none is not whole.
+	return os.WriteFile(filepath.Join(dir, manifestName), b, 0o444)
 }
 
 // removeTree removes a folder. What cannot be removed is left.

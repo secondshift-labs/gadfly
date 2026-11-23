@@ -221,13 +221,19 @@ func TestAFlavorAddsFilesAndReplacesOneWithAnOverride(t *testing.T) {
 		t.Errorf("coverage = %q, want %q", res.Coverage, want)
 	}
 
-	// A second resolve of the same files is the same folder, and writes nothing into it: a file that the
-	// test put beside the tree's own is still there.
+	// A second resolve of the same files is the same folder, and writes nothing into it: an empty folder
+	// that the test put beside the tree's own is still there.
 	marker := filepath.Join(res.Dir, "marker")
-	w.write(marker, "put here by the test\n")
+	mark := func() {
+		t.Helper()
+		if err := os.MkdirAll(marker, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mark()
 	again := w.mustResolve()
-	if again.Dir != res.Dir || read(t, marker) != "put here by the test\n" {
-		t.Errorf("the second resolve gave %s, and the folder was written again", again.Dir)
+	if _, err := os.Stat(marker); again.Dir != res.Dir || err != nil {
+		t.Errorf("the second resolve gave %s, and the folder was written again: %v", again.Dir, err)
 	}
 	// The tree's files are read-only, so that nothing changes one by accident.
 	lens := filepath.Join(res.Dir, "core", "lenses", "security.md")
@@ -247,8 +253,45 @@ func TestAFlavorAddsFilesAndReplacesOneWithAnOverride(t *testing.T) {
 	if _, err := os.Stat(marker); err == nil {
 		t.Error("the folder with the changed file was kept, and not written again")
 	}
+	// So does a file that the tree lacks. The routing script reads a slot's folder by listing it, so a lens
+	// that somebody put there would be routed, though the manifest does not name it.
+	planted := filepath.Join(res.Dir, "core", "lenses", "planted.md")
+	mark()
+	w.write(planted, "---\nname: planted\nrequired: true\n---\n")
+	again = w.mustResolve()
+	if _, err := os.Stat(planted); again.Dir != res.Dir || err == nil {
+		t.Errorf("after a file was added: the resolve gave %s, and the file is still there (%v)", again.Dir, err)
+	}
+	if _, err := os.Stat(marker); err == nil {
+		t.Error("the folder with the added file was kept, and not written again")
+	}
+	// So does a link in the place of a file, though it leads to the same bytes.
+	mark()
+	aside := filepath.Join(w.home, "security.md")
+	w.write(aside, read(t, lens))
+	if err := os.Remove(lens); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(aside, lens); err != nil {
+		t.Fatal(err)
+	}
+	again = w.mustResolve()
+	if info, err := os.Lstat(lens); again.Dir != res.Dir || err != nil || !info.Mode().IsRegular() {
+		t.Errorf("after a file became a link: the resolve gave %s, and the file is %v (%v)", again.Dir, info.Mode(), err)
+	}
+	// So does a manifest that somebody changed: a skill reads the files of a slot from it.
+	mark()
+	manifest := filepath.Join(res.Dir, manifestName)
+	if err := os.Chmod(manifest, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	w.write(manifest, strings.Replace(read(t, manifest), `"from": "default"`, `"from": "acme"`, 1))
+	w.mustResolve()
+	if _, err := os.Stat(marker); err == nil {
+		t.Error("the folder with the changed manifest was kept, and not written again")
+	}
 	// So does a folder whose manifest is gone, such as one whose removal stopped half way.
-	if err := os.Remove(filepath.Join(res.Dir, manifestName)); err != nil {
+	if err := os.Remove(manifest); err != nil {
 		t.Fatal(err)
 	}
 	if again, err := w.resolve(); err != nil || again.Dir != res.Dir {
@@ -325,7 +368,7 @@ func TestAChildFlavorOverridesItsParentsOverride(t *testing.T) {
 	}
 
 	// The defaults: the first flavor that gives a key decides, from the chosen one toward the default.
-	lookup, err := Defaults(res.Chain, w.env())
+	lookup, err := Defaults(res.Chain)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -447,7 +490,7 @@ func TestAFlavorsDefaultsCannotSetWhatIsTheMachinesOwn(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		_, err = Defaults(chain, w.env())
+		_, err = Defaults(chain)
 		if f := faultOf(t, err); f.File != filepath.Join(dir, defaultsName) || !strings.Contains(f.Msg, "which a flavor cannot default") {
 			t.Errorf("%s: the fault = %+v", name, f)
 		}
@@ -457,11 +500,11 @@ func TestAFlavorsDefaultsCannotSetWhatIsTheMachinesOwn(t *testing.T) {
 	dir := w.flavor("acme", "")
 	w.write(filepath.Join(dir, defaultsName), `[1, 2]`)
 	chain, _ := Load(dir, "4", w.home)
-	if _, err := Defaults(chain, w.env()); faultOf(t, err).File != filepath.Join(dir, defaultsName) {
+	if _, err := Defaults(chain); faultOf(t, err).File != filepath.Join(dir, defaultsName) {
 		t.Errorf("a list: %v", err)
 	}
 	w.write(filepath.Join(dir, defaultsName), `{"someday": {"key": 1}, "orgs": ["acme"]}`)
-	lookup, err := Defaults(chain, w.env())
+	lookup, err := Defaults(chain)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -471,13 +514,23 @@ func TestAFlavorsDefaultsCannotSetWhatIsTheMachinesOwn(t *testing.T) {
 	// A value that is no value of its key is a fault of the file, with the key: a review stops on it, and
 	// does not go on with a default that every command would refuse.
 	for text, want := range map[string]string{
-		`{"batch": {"max": "two"}}`:                       "gives batch.max a value that is not valid: must be a whole number",
-		`{"batch": {"max": 0}}`:                           "gives batch.max a value that is not valid: must be at least 1",
-		`{"flavors": {"keepDays": 0}, "orgs": ["a"]}`:     "gives flavors.keepDays a value that is not valid: must be at least 1",
-		`{"cloneRoots": ["/a/folder/that/is/not/there"]}`: "",
+		`{"batch": {"max": "two"}}`:                      "gives batch.max a value that is not valid: must be a whole number",
+		`{"batch": {"max": 0}}`:                          "gives batch.max a value that is not valid: must be at least 1",
+		`{"flavors": {"keepDays": 0}, "orgs": ["a"]}`:    "gives flavors.keepDays a value that is not valid: must be at least 1",
+		`{"bot": {"projectFolder": "orca/projects"}}`:    `"orca/projects" is no full path`,
+		`{"bot": {"precheckPath": ["/usr/bin", "bin"]}}`: `"bin" is no full path`,
+		// What depends on the machine or on the release is left to the read of the key: a folder that is not
+		// there, and a word that only a newer gadfly has among a key's named values.
+		`{"cloneRoots": ["/a/folder/that/is/not/there"]}`:               "",
+		`{"bot": {"projectFolder": "/a/folder/that/is/not/there"}}`:     "",
+		`{"bot": {"precheckPath": ["/usr/bin", "~/not/there/bin"]}}`:    "",
+		`{"update": {"harnesses": ["claude", "a-later-harness"]}}`:      "",
+		`{"update": {"attestation": "a-later-word"}}`:                   "",
+		`{"extensions": {"syncOn": ["precheck", "a-later-time"]}}`:      "",
+		`{"lensModels": {"a-later-harness": {"default": "<a model>"}}}`: "",
 	} {
 		w.write(filepath.Join(dir, defaultsName), text)
-		_, err := Defaults(chain, w.env())
+		_, err := Defaults(chain)
 		if want == "" {
 			if err != nil {
 				t.Errorf("%s: %v", text, err)
@@ -576,10 +629,56 @@ func TestTwoChainsWithTheSameFilesAreTwoFolders(t *testing.T) {
 	}
 }
 
+func TestAFlavorThroughALinkIsTheFolderOfItsOwnPath(t *testing.T) {
+	// A terminal and a review can spell one flavor in two ways. Both give one resolved folder, or the
+	// command that writes the folder ahead of a review would write another than the review asks for.
+	w := newWorld(t)
+	dir := w.flavor("acme", "")
+	w.write(filepath.Join(dir, "lenses", "design-system.md"), "Acme's own lens.\n")
+	link := filepath.Join(w.home, "the-flavor")
+	if err := os.Symlink(dir, link); err != nil {
+		t.Fatal(err)
+	}
+	w.vars["GADFLY_FLAVOR"] = dir
+	direct := w.mustResolve()
+	w.vars["GADFLY_FLAVOR"] = link
+	linked := w.mustResolve()
+	if direct.Dir != linked.Dir {
+		t.Errorf("the flavor by its path gives %s, and through a link %s", direct.Dir, linked.Dir)
+	}
+	// The manifest names the folder itself both times, so the second resolve wrote nothing.
+	if m, err := ReadManifest(linked.Dir); err != nil || m.Chain[0].Folder != dir {
+		t.Errorf("the manifest names %+v, %v, want the folder %s", m.Chain, err, dir)
+	}
+	// A fault still names the path that the setting gave.
+	w.write(filepath.Join(dir, TopFile), "---\nname: acme\nsupports: 3\n---\n")
+	if _, err := w.resolve(); faultOf(t, err).File != filepath.Join(link, TopFile) {
+		t.Errorf("the fault names %s, want the file under %s", faultOf(t, err).File, link)
+	}
+}
+
 func TestAFileThatTheFrontmatterReaderCannotReadIsAFaultAndIsNotKept(t *testing.T) {
 	for name, form := range map[string]func(string) string{
 		"Windows line endings": func(text string) string { return strings.ReplaceAll(text, "\n", "\r\n") },
 		"a byte-order mark":    func(text string) string { return "\ufeff" + text },
+		// The first line ends in a plain line break and the others do not, as after an edit on another
+		// system. The closing line is then no closing line.
+		"Windows line endings after the first line": func(text string) string {
+			return "---\n" + strings.ReplaceAll(strings.TrimPrefix(text, "---\n"), "\n", "\r\n")
+		},
+		// One line of the frontmatter alone has the other ending.
+		"one Windows line ending in the frontmatter": func(text string) string {
+			first := strings.Index(text, "\n") + 1
+			second := first + strings.Index(text[first:], "\n")
+			return text[:second] + "\r" + text[second:]
+		},
+		// The closing line has it, and the text below holds a rule, which the reader would take for the
+		// closing line.
+		"a Windows closing line above a rule in the text": func(text string) string {
+			return strings.Replace(text, "\n---\n", "\n---\r\n", 1) + "\nA rule:\n\n---\n\nand more.\n"
+		},
+		"carriage returns alone": func(text string) string { return strings.ReplaceAll(text, "\n", "\r") },
+		"no closing line":        func(text string) string { return strings.Replace(text, "\n---\n", "\n", 1) },
 	} {
 		// A top file.
 		w := newWorld(t)

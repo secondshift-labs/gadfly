@@ -57,7 +57,7 @@ func Check(ctx context.Context, chosen, pluginVersion string, env settings.Env, 
 	if len(chain) == 0 {
 		return report, nil
 	}
-	if _, err := Defaults(chain, env); err != nil {
+	if _, err := Defaults(chain); err != nil {
 		return nil, err
 	}
 	// The files that each override replaces, as the tree had them when the override was applied.

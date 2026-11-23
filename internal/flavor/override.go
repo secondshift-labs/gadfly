@@ -162,7 +162,7 @@ func buildWith(source fs.FS, chain Chain, unrecorded bool) (*Tree, [][]byte, err
 	// flavors that only give defaults, are two folders: the manifest names the flavors and where each file
 	// came from, and a skill reads that.
 	for _, layer := range chain {
-		h.Write([]byte("flavor " + layer.Name + " " + layer.Dir + "\n"))
+		h.Write([]byte("flavor " + layer.Name + " " + layer.Real + "\n"))
 	}
 	for _, e := range tree.Entries {
 		h.Write([]byte(e.Path + " " + e.Sum + " " + e.From + "\n"))

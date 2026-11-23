@@ -54,7 +54,7 @@ func flavorError(err error) error {
 		// has to read those too. The plain command reads the binary's own copy, which names another folder
 		// where the plugin is at another release.
 		if notWritten.Root != "" {
-			return fault(notWritten.Error(), "run `gadfly flavor resolve --root "+notWritten.Root+"` in a terminal, where the folder can be written")
+			return fault(notWritten.Error(), "run `gadfly flavor resolve --root "+shellWord(notWritten.Root)+"` in a terminal, where the folder can be written")
 		}
 		return fault(notWritten.Error(), "gadfly flavor resolve")
 	}

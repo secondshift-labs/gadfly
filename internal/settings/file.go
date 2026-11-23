@@ -393,18 +393,46 @@ func ParseDefaults(path string, b []byte) (map[string]any, error) {
 	return known, nil
 }
 
-// CheckDefault reports why a raw value, as a flavor's defaults.json holds it, is no value of a key: it has
-// the wrong kind, or it fails the key's own check. A path that is no key of the table gives nil, because
-// such a member is passed over. The order that two keys are held in is not judged here: it depends on what
-// the other key's source gives, and is judged when a key is read.
-func CheckDefault(env Env, path string, raw any) error {
+// CheckDefault reports why a raw value, as a flavor's defaults.json holds it, is no value of a key on any
+// machine: it has the wrong kind, or it fails a check whose answer is the same wherever the file is read. A
+// flavor is shared, so three things are left to the read of the key, which names the flavor when it refuses
+// a value, and which a value of the machine's own goes before:
+//
+//   - whether a folder is there, which depends on the machine. A folder has to be a full path all the same,
+//     or start with ~/, because a flavor's file is read from every working folder.
+//   - whether a word is one of the key's named values, or a harness or a tier of the models. That depends on
+//     the release: a flavor that was written for a newer one can name a value that this one lacks.
+//   - the order that two keys are held in, which depends on what the other key's source gives.
+//
+// A path that is no key of the table gives nil, because such a member is passed over.
+func CheckDefault(path string, raw any) error {
 	key, known := Find(path)
 	if !known {
 		return nil
 	}
 	v, err := fromJSON(key, raw)
-	if err == nil {
-		_, err = (&Settings{world: newWorld(env)}).checked(key, v)
+	switch {
+	case err != nil:
+		return err
+	case key.Folder:
+		return fullPaths(v)
+	case len(key.Choices) > 0 || key.Kind == Models:
+		return nil
 	}
+	_, err = (&Settings{world: newWorld(Env{})}).checked(key, v)
 	return err
+}
+
+// fullPaths reports the first folder of a value that is no full path and does not start at the home folder.
+func fullPaths(v any) error {
+	items, _ := v.([]string)
+	if s, ok := v.(string); ok {
+		items = []string{s}
+	}
+	for _, item := range items {
+		if !filepath.IsAbs(item) && item != "~" && !strings.HasPrefix(item, "~/") {
+			return fmt.Errorf("%q is no full path, and a folder in a flavor's defaults starts with / or with ~/", item)
+		}
+	}
+	return nil
 }

@@ -309,6 +309,19 @@ func TestAFlavorThatCannotBeUsedStopsTheReviewAndNamesItsFile(t *testing.T) {
 		!strings.HasSuffix(errOut, "fix: run `gadfly flavor resolve --root "+root+"` in a terminal, where the folder can be written\n") {
 		t.Errorf("a folder that cannot be written: status %d, stdout %q, stderr %q", status, out, errOut)
 	}
+	// A root with a space or a quote in it is one word of that command, so that the line can be pasted.
+	spaced := filepath.Join(t.TempDir(), "Application Support", "it's a plugin")
+	if err := os.MkdirAll(filepath.Dir(spaced), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(root, spaced); err != nil {
+		t.Fatal(err)
+	}
+	quoted := "'" + filepath.Dir(spaced) + `/it'\''s a plugin'`
+	if _, errOut, status := gadfly(t, deps, "method", "resolve", "--root", spaced); status != 3 ||
+		!strings.HasSuffix(errOut, "fix: run `gadfly flavor resolve --root "+quoted+"` in a terminal, where the folder can be written\n") {
+		t.Errorf("a root with a space and a quote: status %d, stderr %q", status, errOut)
+	}
 	// Ahead of a review, with no plugin's folder to name, the fix is the plain command.
 	if _, errOut, status := gadfly(t, deps, "flavor", "resolve"); status != 3 || !strings.HasSuffix(errOut, "fix: gadfly flavor resolve\n") {
 		t.Errorf("flavor resolve with a folder that cannot be written: status %d, stderr %q", status, errOut)

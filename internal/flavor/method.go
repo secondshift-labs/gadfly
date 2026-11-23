@@ -98,7 +98,7 @@ func Resolve(req Request) (*Result, error) {
 	}
 	// A defaults file with a fault stops a review like any other fault of a flavor, also where the review
 	// reads no setting that the file could give.
-	if _, err = Defaults(out.Chain, req.Settings); err != nil {
+	if _, err = Defaults(out.Chain); err != nil {
 		return nil, err
 	}
 	if len(out.Chain) == 0 {
