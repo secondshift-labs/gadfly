@@ -28,14 +28,13 @@ import lock as bench_lock  # noqa: E402
 GB = 10**9
 DOCKER_TIMEOUT = 20
 SANDBOX = re.compile(r"sandbox-([0-9]+)")
-# ps joins the arguments with spaces, so only an absolute path can hold a space here. A shell
-# command that names an absolute script path can then read as a gate, which only refuses.
-_PATH = r"(?:/(?:.*\S)?/|\S*/)?"
-_SCRIPT = r"(?:bench/run\.sh|run_variance\.py|crb_judge\.py)"
 # The judge and the harness can also run without run.sh, and they write into the same workspace.
-# Only a script that runs counts, as the program or as an interpreter's script: a shell command,
-# an editor or a pager can name one too.
-GATE = re.compile(rf"{_PATH}{_SCRIPT}(?:\s|$)|{_PATH}(?:bash|sh|zsh|python[0-9.]*|Python)(?:\s+-\S+)*\s+{_PATH}{_SCRIPT}(?:\s|$)")
+GATE_SCRIPTS = ("bench/run.sh", "run_variance.py", "crb_judge.py")
+# ps joins the arguments with spaces, so no parse can tell where a path ends. A false refusal costs
+# one more cleanup run, and a false pass can delete a live sandbox. So any process that names a
+# gate script counts as a gate, unless its program only reads files.
+VIEWERS = {"ack", "ag", "awk", "bat", "cat", "egrep", "emacs", "fgrep", "grep", "head", "less", "more",
+           "nano", "nvim", "rg", "sed", "tail", "vi", "view", "vim", "wc"}
 
 
 class Refused(Exception):
@@ -43,17 +42,23 @@ class Refused(Exception):
 
 
 def processes() -> list[tuple[int, str]]:
-    out = subprocess.run(["ps", "-axo", "pid=,command="], capture_output=True, text=True, check=True).stdout
+    ps = subprocess.Popen(["ps", "-axo", "pid=,command="], stdout=subprocess.PIPE, text=True)
+    out, _ = ps.communicate()
+    if ps.returncode != 0:
+        raise Refused(f"ps exited {ps.returncode}, so no running gate could be ruled out")
     rows = []
     for line in out.splitlines():
         pid, _, command = line.strip().partition(" ")
-        if pid.isdigit():
+        if pid.isdigit() and int(pid) != ps.pid:
             rows.append((int(pid), command.strip()))
     return rows
 
 
 def is_gate(command: str) -> bool:
-    return GATE.match(command.strip()) is not None
+    if not any(script in command for script in GATE_SCRIPTS):
+        return False
+    words = command.split()
+    return not words or os.path.basename(words[0]) not in VIEWERS
 
 
 def running_gates() -> list[tuple[int, str]]:
@@ -182,7 +187,8 @@ def main(argv: list[str]) -> int:
     gates = running_gates()
     if gates:
         listed = "; ".join(f"PID {pid}: {cmd}" for pid, cmd in gates)
-        print(f"clean.py: a gate is running, so nothing was removed. Run it again after the gate ends. {listed}",
+        print(f"clean.py: a process that names a gate script is running, so nothing was removed. If it is no "
+              f"gate, such as a shell command that names one, let it end, then run this again. {listed}",
               file=sys.stderr)
         return 2
 
