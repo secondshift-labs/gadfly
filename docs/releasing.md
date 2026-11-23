@@ -5,11 +5,11 @@ release-please cuts every release from `main`, in `.github/workflows/release.yml
 ## The flow
 
 1. Each push to `main` runs `release.yml`. release-please opens or updates the release pull request on the branch `release-please--branches--main`. That pull request bumps `.release-please-manifest.json`, `CHANGELOG.md`, and every file under `extra-files` in `release-please-config.json`.
-2. Run the regression check on a commit with the method you will release, normally `main`'s head. `bench/README.md` says how, and what it costs. On a pass, add its line to `bench/passes.txt`, as **Recording a pass** in `bench/README.md` describes, and push that commit to `main`. The workflow then refreshes the release pull request, so the line reaches the release branch.
+2. Run the regression check on a commit with the method you will release, normally `main`'s head. `bench/README.md` says how, and what it costs. On a pass, add its line to `bench/passes.txt`, as **Recording a pass** in `bench/README.md` describes, and land that commit on `main` through a pull request. The workflow then refreshes the release pull request, so the line reaches the release branch.
 3. Run `mise run release -- --dry-run`, then `mise run release`. The task fetches `main` and the release branch, checks that the branch contains `main`, runs the release gate and the package check on the branch's head, and pushes that head to `main` as a fast-forward. GitHub marks the release pull request as merged.
 4. That push runs `release.yml` again. release-please tags `vX.Y.Z` at the release commit and creates the GitHub Release, with the changelog section as its notes.
 
-Daily work does not change: commit on a branch, fast-forward `main`, and push. Only the release goes through a pull request, and you MUST merge it with `mise run release`. A merge with GitHub's button skips the gate, and nothing else stops the tag.
+Daily work lands through pull requests with **Rebase and merge**, as [CONTRIBUTING.md](../CONTRIBUTING.md) describes. The release pull request is the exception: you MUST merge it with `mise run release`. A merge with GitHub's button skips the gate, and nothing else stops the tag.
 
 ## Commit subjects
 
@@ -42,7 +42,7 @@ A pull request opened with `GITHUB_TOKEN` starts no workflow, so the release pul
 
 ## Recovering
 
-- **The gate refused.** `main` has not moved. Record a pass that covers the release, push it to `main`, wait for the release pull request to refresh, and run `mise run release` again. If the method changed since the last pass, bench `main`'s head first.
+- **The gate refused.** `main` has not moved. Record a pass that covers the release, land it on `main`, wait for the release pull request to refresh, and run `mise run release` again. If the method changed since the last pass, bench `main`'s head first.
 - **`mise run release` says the branch is behind `main`.** The workflow has not refreshed the release pull request yet. Wait for the run on `main`'s newest push, then try again.
 - **A release went out wrong.** You MUST NOT move or delete its tag. Fix forward and cut the next patch release.
-- **A commit with no recognized type reached `main`.** It gets no changelog entry and no bump. If it should have bumped the version, push an empty commit with the right subject, such as `git commit --allow-empty -m "fix: <summary>"`.
+- **A commit with no recognized type reached `main`.** It gets no changelog entry and no bump. If it should have bumped the version, land an empty commit with the right subject, such as `git commit --allow-empty -m "fix: <summary>"`.
