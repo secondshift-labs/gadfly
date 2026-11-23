@@ -1,0 +1,78 @@
+# Contributing to gadfly
+
+This guide is for anyone who changes gadfly: a fix, a new checklist or lens, a new harness, or a docs change. [README.md](README.md) is for people who install and use gadfly.
+
+## Setup
+
+Run these once per clone:
+
+```sh
+mise trust && mise install
+mise exec -- lefthook install
+```
+
+[mise](https://mise.jdx.dev) installs the pinned tools. The lefthook hooks run `mise run check` before each commit and check each commit subject.
+
+## Layout
+
+- `skills/` holds the four skills. A reference that one skill reads stays in that skill's `references/` folder.
+- `core/` holds the shared method: `references/` for the flow steps, `scripts/` for routing, and the slot folders `lenses/`, `checklists/`, and `recon/`. A slot is a folder that a review loads files from by their frontmatter.
+- `agents/` holds the agent contracts. Claude Code loads them as agents. Pi and Codex read them by path.
+- `harnesses/<name>/runtime.md` maps the skills' Claude Code mechanics onto one harness. Each skill reads it at its first step.
+- `.claude-plugin/`, `.codex-plugin/`, `.agents/plugins/`, and `package.json` are the manifests for Claude Code, Codex, and Pi.
+- `scripts/check_package.py` checks the package. `scripts/release_gate.py` and `scripts/release.sh` run the release. `scripts/check_commit_msg.py` is the commit-msg hook.
+- `bench/` runs the regression check, and `bench/passes.txt` records each pass. `bench/experiments/` records one-off measurements of the method, with their result.
+- `tests/` holds the tests that `mise run check` runs.
+- `docs/` holds the user guides that the README links to, plus `releasing.md`. `assets/` holds the logo and the Slack emoji.
+
+**The method** is `skills/`, `core/`, `agents/`, `harnesses/`, `package.json`, `.claude-plugin/plugin.json`, and `.codex-plugin/plugin.json`, except `skills/gadfly-review-batch/`, which the bench never runs. A change to the method changes what a review does.
+
+## Making a change
+
+1. Branch from `main`.
+2. Commit each logical change on its own. `mise run check` MUST pass for each commit, and the pre-commit hook runs it.
+3. Run `gadfly-review-local` over the branch, and fix the small, clear findings. Where an agent wrote the change, run the review on a model from another vendor.
+4. Rebase onto `origin/main` and open a pull request against `main`.
+5. A maintainer reviews it and lands it with **Rebase and merge**, the only merge method the repository allows. `main` keeps a linear history with no merge commits.
+
+No CI runs on a pull request, so your local `mise run check` is the check. Say in the pull request what you ran and what you could not verify.
+
+## Commit messages
+
+A rebase merge puts each of your commits on `main`, and release-please reads their subjects to pick the version and write the changelog. So every commit subject MUST be a Conventional Commit: `type(scope): summary`, with a lowercase imperative summary of at most 72 characters and no trailing period.
+
+Pick the type for what a gadfly user would notice. Use `feat` or `fix` for a change to what a review finds or reports. Use `docs`, `test`, `build`, `ci`, or `chore` for a change that users do not see. [Releasing](docs/releasing.md#commit-subjects) lists which types bump what.
+
+## Rules
+
+`mise run check` enforces most of these.
+
+- Shared text MUST NOT name a home or work setting. `scripts/deny-strings.txt` lists the patterns, and `scripts/check_package.py` refuses them in `core/`, `skills/`, `agents/`, and `harnesses/`. Setting-specific text goes in an overlay, a folder outside this repository that [Overlays](docs/overlays.md) describes.
+- Skill descriptions MUST name only gadfly skills.
+- You MUST NOT link to a slot file or name its path from another file. Prose MAY name a lens or a checklist as a word.
+- The versions in `package.json`, `.claude-plugin/plugin.json`, `.codex-plugin/plugin.json`, `.release-please-manifest.json`, and every `skills/*/SKILL.md` MUST match. release-please bumps them, so you MUST NOT edit them by hand. A SKILL.md version line MUST end with `# x-release-please-version`, or release-please skips it.
+- A test that runs git MUST run it in its own temporary repository with `git -C <dir>`. git exports `GIT_DIR` and `GIT_INDEX_FILE` to a hook, so the pre-commit hook unsets them before `mise run check`. A new hook that runs the tests MUST do the same, or the tests write into this repository.
+
+## Extending gadfly
+
+Each extension MUST add exactly what its line below lists, with that frontmatter. No other file needs an edit. `mise run check` enforces the frontmatter, the links, and the rules above.
+
+- **A stack checklist:** add `core/checklists/<stack>.md` with an `applies-to` list of path globs or short conditions. A checklist that loads with another one says so in its own `applies-to`.
+- **A lens:** add `core/lenses/<name>.md` with `name`, `when`, `required`, and `model-tier` (`default` or `second-opinion`). Each runtime file maps the tiers to models.
+- **A recon axis:** add `core/recon/<axis>.md` with `skills` (full skill names) and `when`.
+- **A grounding or after-review step:** add it to an overlay. The core has none.
+- **A reviewer agent:** add `agents/<agent>.md`, `harnesses/pi/agents/<agent>.md`, and an `[<agent>]` entry in `harnesses/codex/models.toml`. It runs only once a skill spawns it.
+- **A harness:** add `harnesses/<name>/runtime.md` with `agent-adapters` in its frontmatter (a path pattern with `<agent>`, or `none`), its adapters, and its manifest at the root.
+- **A skill:** add `skills/<name>/SKILL.md` with a `version:` line that matches the others and carries the release-please marker. The glob in `release-please-config.json` picks it up.
+
+[core/references/slots.md](core/references/slots.md) gives the slot frontmatter in full.
+
+## The bench and releases
+
+A change to the method MUST get a regression run on the bench before it is released, but not before it is merged. A bench run costs real model quota, so a maintainer runs it before a release. [bench/README.md](bench/README.md) says how.
+
+Maintainers cut releases with `mise run release`, which runs the release gate. [Releasing](docs/releasing.md) gives the whole procedure. release-please keeps a release pull request open on `release-please--branches--main`. That pull request MUST NOT be merged with GitHub's button, because the button skips the gate.
+
+## License
+
+By contributing, you agree that your contribution is licensed under the [MIT License](LICENSE).

@@ -78,7 +78,7 @@ mise exec -- lefthook install
 mise run check
 ```
 
-The first two lines set up a clone and its git hooks. `mise run check` runs the package check and the tests, and it MUST pass before a commit. [AGENTS.md](AGENTS.md) covers the layout, the rules, how to extend gadfly, and how a change reaches `main`. [Releasing](docs/releasing.md) covers how a release is cut, and the [regression bench](bench/README.md) is the check a method change must pass before release.
+The first two lines set up a clone and its git hooks. `mise run check` runs the package check and the tests, and it MUST pass before a commit. [CONTRIBUTING.md](CONTRIBUTING.md) covers the layout, the rules, how to extend gadfly, and how a pull request reaches `main`. [Releasing](docs/releasing.md) covers how a release is cut, and the [regression bench](bench/README.md) is the check a method change must pass before release.
 
 ## License
 
