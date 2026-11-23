@@ -50,16 +50,7 @@ loupe is a local tool that holds review comments as a draft until you publish th
 
 For local changes or a pull request, ask for "an in-depth review with multiple agents" to get a team of lens reviewers instead of one. A lens is a reviewer's single focus, such as security, performance, or tests. A large or cross-cutting change gets a team without the request.
 
-### The report
-
-A local review shows its report in the session. A PR review puts the findings in a loupe draft and the rest in the session. A repository review has no Withdrawn list.
-
-| Section | What it holds |
-|---|---|
-| Findings | Real problems, each with a file, a line, and what goes wrong. Labels follow [Conventional Comments](https://conventionalcomments.org). |
-| Needs human judgment | Questions about intent or a product rule. The review first tries to settle each one from the repository and its history. A PR review asks you the rest during the run. |
-| Coverage | What the review did not check, and why. A gap is named, so it never reads as a pass. |
-| Withdrawn | Comments that change nothing a user or caller would notice, such as style or naming. They are listed so you can bring one back. |
+A report has four sections: Findings, Needs human judgment, Coverage, and Withdrawn. A repository review leaves out Withdrawn. [How it works](docs/how-it-works.md#the-report) says what each one holds.
 
 ## Configuration
 
