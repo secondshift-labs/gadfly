@@ -150,6 +150,12 @@ type Caller struct {
 	// this package.
 	Usable func(name, folder string) error
 
+	// Shared says that another sync's result will do for this caller. A sync that waited for another one
+	// then takes what that one recorded and asks the extension nothing: an answer that this caller's Usable
+	// takes, or a failure. A review's refresh and the syncs at the times of extensions.syncOn are shared. A
+	// command that a person ran to ask the extension is not: it asks, once the other sync has ended.
+	Shared bool
+
 	// grace and alive are a test's: how long a sync waits for another one beyond the limits of its two
 	// calls, and whether a process is running. With no value they are five seconds and the real answer.
 	grace time.Duration

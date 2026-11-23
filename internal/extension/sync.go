@@ -156,9 +156,10 @@ var ErrNoFlavor = errors.New("the extension provides no flavor")
 // One sync of an extension runs at a time. A sync holds the extension's lock from before it reads the
 // record until it has written it, so the answers of two calls are recorded in the order of the calls, and
 // each call is told the folder that the call before it left on record. A sync that finds the lock held
-// waits for it. Where the other sync recorded an answer meanwhile, that answer is this sync's too, and the
-// extension is not asked again. A lock that is held for longer than a sync may take gives a *Busy, and
-// nothing is asked or recorded.
+// waits for it, and then asks the extension itself. A caller that is Shared takes what the other sync
+// recorded meanwhile in place of a call of its own: an answer that its own Usable takes, or a failure,
+// which comes back as a *Failed. A lock that is still held after the time that a sync may take gives a
+// *Busy: nothing is asked or written, and the record that comes back holds the failure in hand.
 func (c Caller) Sync(ctx context.Context, env settings.Env, e Entry, now time.Time) (Record, error) {
 	before, _, err := ReadRecord(env, e.Name)
 	if err != nil {
@@ -169,6 +170,11 @@ func (c Caller) Sync(ctx context.Context, env settings.Env, e Entry, now time.Ti
 	}
 	release, waited, err := c.alone(ctx, env, e.Name)
 	if err != nil {
+		var busy *Busy
+		if errors.As(err, &busy) {
+			// The caller hears the failure and shows it. It is not written: this sync holds no lock.
+			before.TriedAt, before.LastError = stamp(now), busy.Error()
+		}
 		return before, err
 	}
 	defer release()
@@ -176,8 +182,19 @@ func (c Caller) Sync(ctx context.Context, env settings.Env, e Entry, now time.Ti
 	if err != nil {
 		return Record{}, err
 	}
-	if waited && (rec.SyncedAt != before.SyncedAt || rec.Folder != before.Folder) {
-		return rec, nil
+	if c.Shared && waited {
+		switch {
+		case rec.SyncedAt != before.SyncedAt || rec.Folder != before.Folder:
+			// Another sync recorded an answer while this one waited. It is this caller's too where its
+			// own judge takes the folder: the other sync can be that of another gadfly release.
+			if c.Usable == nil || c.Usable(e.Name, rec.Folder) == nil {
+				return rec, nil
+			}
+		case rec.TriedAt != before.TriedAt && rec.LastError != "":
+			// The other sync failed a moment ago. A call of this one's own would wait for the same
+			// failure once more.
+			return rec, &Failed{Name: e.Name, Call: "flavor", Reason: rec.LastError}
+		}
 	}
 	d, err := c.Describe(ctx, e)
 	if err == nil && !d.Gives(ProvidesFlavor) {
@@ -226,7 +243,11 @@ func lockPath(env settings.Env, name string) string {
 
 // alone takes the lock of an extension's sync, and returns what releases it. It waits while another process
 // holds the lock, for as long as that process's two calls may take and a little more, and waited says that
-// it did. A lock that a process left when it died is taken over.
+// it did.
+//
+// A lock that was left behind is taken over. That is one whose process is gone, and one that is older than
+// a sync may take: a sync's calls are stopped at their limits, so no sync holds its lock for longer. The age
+// counts because a command that was killed leaves its lock, and another program can get its process id.
 //
 // Where the lock cannot be made at all, it goes on without one. That is a state folder that cannot be
 // written, as in Codex's sandbox at a review, and nothing is recorded there either.
@@ -240,9 +261,21 @@ func (c Caller) alone(ctx context.Context, env settings.Env, name string) (relea
 	if grace == 0 {
 		grace = 5 * time.Second
 	}
-	deadline := time.Now().Add(c.Limits.Describe + c.Limits.Flavor + grace)
+	limit := c.Limits.Describe + c.Limits.Flavor + grace
+	deadline := time.Now().Add(limit)
+	running := c.alive
+	if running == nil {
+		running = lock.Running
+	}
+	holds := func(pid int) bool {
+		if !running(pid) {
+			return false
+		}
+		info, err := os.Stat(path)
+		return err != nil || time.Since(info.ModTime()) < limit
+	}
 	for {
-		held, err := lock.Take(path, lock.Options{Alive: c.alive})
+		held, err := lock.Take(path, lock.Options{Alive: holds})
 		if err == nil {
 			return func() { _ = held.Release() }, waited, nil
 		}
@@ -264,8 +297,8 @@ func (c Caller) alone(ctx context.Context, env settings.Env, name string) (relea
 	}
 }
 
-// Busy is a sync that did not start: another gadfly command held the extension's lock for longer than a
-// sync may take. The extension was not asked, and nothing is recorded. Path is the lock's file.
+// Busy is a sync that did not start: other gadfly commands held the extension's lock for as long as this
+// one could wait. The extension was not asked, and nothing is written. Path is the lock's file.
 type Busy struct {
 	Name string
 	Path string

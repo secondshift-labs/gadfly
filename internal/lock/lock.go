@@ -223,6 +223,10 @@ func read(path string) (holder, error) {
 	return h, nil
 }
 
+// Running reports whether a process exists, as Take asks it of a lock's holder. It is for a caller that
+// gives Options an Alive of its own, with one more condition.
+func Running(pid int) bool { return pidAlive(pid) }
+
 // pidAlive reports whether a process exists. A process that this one may not signal still exists.
 func pidAlive(pid int) bool {
 	if pid <= 0 {
