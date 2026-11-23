@@ -67,16 +67,16 @@ def read_cases(cases_file: Path) -> list[str]:
 
 
 def slots(bench_dir: Path, cases: list[str], arms: dict[str, int], dry_arms: list[str]) -> set[tuple]:
-    """The (subject, case, run) sandboxes the gate will clone that are not on disk yet.
+    """The (subject, case, run) sandboxes the gate will clone.
 
     A dry run clones run 1 of the first case without --skip-complete. A full arm clones only
-    the runs that --skip-complete reruns. An existing sandbox is removed before its clone.
+    the runs that --skip-complete reruns. A sandbox that an unfinished run left counts in full,
+    because it can be a partial clone, and the harness deletes it and clones it whole.
     """
     out = {(s, cases[0], 1) for s in dry_arms}
     for subject, case, nos in quota.missing(bench_dir, list(arms), cases, max(arms.values(), default=0)):
         out.update((subject, case, n) for n in nos if n <= arms[subject])
-    root = variance_root(bench_dir)
-    return {(s, c, n) for s, c, n in out if not (root / s / c / "delegated" / f"sandbox-{n}").exists()}
+    return out
 
 
 def need_bytes(bench_dir: Path, cases: list[str], arms: dict[str, int], dry_arms: list[str]) -> int:
