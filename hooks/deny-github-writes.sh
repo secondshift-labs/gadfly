@@ -110,23 +110,47 @@ fi
 # A text in $'...' is read as a shell reads it: a backslash keeps the next character, an apostrophe too.
 #
 # Where a quote or a parenthesis is still open at the command's end, the split cannot be trusted. The whole
-# command is then one part with an empty second line, as it is where awk cannot run.
-parts=$(printf '%s\n' "$lines" | LC_ALL=C awk 'function add(t) { raw[d] = raw[d] t; bare[d] = bare[d] t }
+# command is then one part with an empty second line, as it is where awk cannot run. So it is where a
+# parenthesis closes a command inside a case statement, which can be the end of a pattern.
+#
+# A long command is not split either, because a hook that runs past its time limit guards nothing. The
+# split's time grows with the square of the text that it reads character by character, so it gives up after
+# 100,000 characters of commands. The lines of a here-document are not read that way and do not count. A
+# command of more than a million characters is not handed to the split at all.
+if [ "${#lines}" -gt 1000000 ]; then
+  parts=$(printf '%s' "$cmd" | tr '\n' ' ')
+else
+  parts=$(printf '%s\n' "$lines" | LC_ALL=C awk 'function add(t) { raw[d] = raw[d] t; bare[d] = bare[d] t }
 function addq(t) { raw[d] = raw[d] t; seg[d] = seg[d] t; if (t ~ /[ \t]/) wide[d] = 1 }
-function openq(c, written) { q[d] = c; seg[d] = ""; wide[d] = 0; held[d] = 0; raw[d] = raw[d] written }
+function openq(c, written) { q[d] = c; seg[d] = ""; wide[d] = 0; raw[d] = raw[d] written }
 function closeq() {
-  # A text in double quotes that held a command and that names gh beside it is not trusted: a parenthesis
-  # that the split took for the end of the command, as the one of a case pattern, leaves the rest of the
-  # command in the text.
-  if (held[d] && seg[d] ~ /gh[ \t]/) blind[d] = 1
+  # Once a text in double quotes of a part has held a command, a text in quotes of that part with the word gh
+  # in it is not trusted: a parenthesis that the split took for the end of the command, as the one inside
+  # ${x//)/}, leaves the rest of the command in such a text.
+  if (nest[d] && seg[d] ~ /(^|[^A-Za-z0-9])gh[ \t]/) blind[d] = 1
   raw[d] = raw[d] (q[d] == "A" ? SQ : q[d]); bare[d] = bare[d] (wide[d] ? "_" : seg[d]); q[d] = ""
 }
-function emit() {
-  if (raw[d] != "") printf "%s\n%s\n", raw[d], (blind[d] ? "" : bare[d])
-  raw[d] = ""; bare[d] = ""; blind[d] = 0
+# cased counts the case statements that are open at a level, from the words of the part that ends.
+function cased() {
+  if (bare[d] ~ /(^|[ \t;&|(])case[ \t]+[^ \t]+[ \t]+in([ \t]|$)/) cases[d]++
+  if (bare[d] ~ /(^|[ \t;&|(])esac([ \t]|$)/ && cases[d] > 0) cases[d]--
 }
-function push() { d++; q[d] = ""; raw[d] = ""; bare[d] = ""; blind[d] = 0 }
-function pop() { emit(); d--; if (q[d] == "") add("_"); else { held[d] = 1; addq("_") } }
+function emit() {
+  if (!counted) cased()
+  counted = 0
+  if (raw[d] != "") printf "%s\n%s\n", raw[d], (blind[d] ? "" : bare[d])
+  raw[d] = ""; bare[d] = ""; blind[d] = 0; nest[d] = 0
+}
+function push() { d++; q[d] = ""; raw[d] = ""; bare[d] = ""; blind[d] = 0; nest[d] = 0; cases[d] = 0 }
+function pop() {
+  # Inside a case statement a parenthesis ends a pattern, and the split cannot tell it from the one that ends
+  # the command around the statement. So the split gives up, and the whole command is one part. A statement
+  # whose patterns open with a parenthesis too is read as it is.
+  cased()
+  if (cases[d] > 0) exit 3
+  counted = 1
+  emit(); d--; if (q[d] == "") add("_"); else { nest[d] = 1; addq("_") }
+}
 # heredoc notes the word that ends a here-document, with its quotes taken off.
 function heredoc(t,    dash, w, k, ch, qq) {
   dash = 0
@@ -148,6 +172,8 @@ END {
   SQ = "\047"; d = 0; q[0] = ""; nh = 0; joined = 0
   for (ln = 1; ln <= NR; ln++) {
     s = line[ln]; n = length(s)
+    scanned += n
+    if (scanned > 100000) exit 3
     if (!joined) p = ""
     joined = 0
     for (i = 1; i <= n; i++) {
@@ -164,10 +190,12 @@ END {
         else if (c == "$" && nx == "(") { push(); i++; c = "(" }
         else { if (c == "`") blind[d] = 1; addq(c) }
       }
-      else if (c == "$" && nx == SQ) { openq("A", "$" SQ); i++; c = SQ }
+      else if (c == "$" && nx == SQ && p != "$") { openq("A", "$" SQ); i++; c = SQ }
       else if (c == SQ || c == "\"") openq(c, c)
       else if (c == "\\" && i == n) { joined = 1; break }
-      else if (c == "\\") { add(substr(s, i, 2)); i++ }
+      else if (c == "\\") {
+        raw[d] = raw[d] substr(s, i, 2); bare[d] = bare[d] ((nx == " " || nx == "\t") ? "_" : substr(s, i, 2)); i++
+      }
       else if (c == "#" && (p == "" || p == " " || p == "\t" || p == ";" || p == "&" || p == "|" || p == "(")) break
       else if (c == "(") push()
       else if (c == ")" && d > 0) pop()
@@ -191,9 +219,8 @@ END {
           if (t == word[k]) last = j
         }
         if (!last) continue
-        body = ""
-        for (j = ln + 1; j < last; j++) body = body line[j] " "
-        if (body != "") printf "%s\n\n", body
+        for (j = ln + 1; j < last; j++) printf "%s ", line[j]
+        if (last > ln + 1) printf "\n\n"
         ln = last
       }
       nh = 0
@@ -203,6 +230,7 @@ END {
   # A last line that ended in a backslash is still held, and is a part like any other.
   emit()
 }' 2>/dev/null) || parts=$(printf '%s' "$cmd" | tr '\n' ' ')
+fi
 
 # A call of the GraphQL endpoint is one whose first word after `api` and its flags is graphql. Whether a call
 # is one decides which rule judges it, and a wrong yes would let a write of another endpoint pass. So this
@@ -225,10 +253,14 @@ anygraphql=0
 while IFS= read -r part; do
   # A part is two lines. The second can be empty and the last, and the read then finds no line.
   IFS= read -r bare || true
+  # A part with no gh and no api behind it holds no call. This is asked here, with no program started, so
+  # that a command of thousands of lines is still judged in time.
+  case "$part" in *gh*api*) ;; *) continue ;; esac
   printf '%s' "$part" | grep -qE "${api}([[:space:]]|\$)" || continue
   # A method that writes, given outright. Its value can follow the flag at once, as in -XDELETE, and can
-  # be in quotes.
-  if printf '%s' "$part" | grep -qiE "(^|[[:space:]])(-i*X|--method)[[:space:]=]*[\"']?(POST|PUT|PATCH|DELETE)[\"']?([[:space:]]|\$)"; then
+  # be in quotes. It is looked for in the part as it was written and as the program gets it, where the
+  # quotes of a text such as $'DELETE' are off.
+  if printf '%s\n%s' "$part" "$bare" | grep -qiE "(^|[[:space:]])(-i*X|--method)[[:space:]=]*[\"']?(POST|PUT|PATCH|DELETE)[\"']?([[:space:]]|\$)"; then
     deny "A gadfly agent never writes to GitHub: gh api with the method POST, PUT, PATCH or DELETE is denied."
   fi
   calls=$(count "$part" "${api}([[:space:]]|\$)")

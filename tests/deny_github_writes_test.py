@@ -10,6 +10,7 @@ import os
 import shutil
 import subprocess
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -223,9 +224,21 @@ class DeniedInsideAnAgent(unittest.TestCase):
                 # A command in backticks is not read, so a GET beside it excuses nothing.
                 'gh api -X GET search/issues -f q="`gh api repos/acme/widget/issues -f title=x`"',
                 "gh api -X GET search/issues -f q=`gh api repos/acme/widget/issues -f title=x`",
-                # A parenthesis that the split takes for a command's end leaves the rest of the command in
-                # the text in quotes. Such a text, with gh in it, makes the part one that was not read.
+                # Inside a case statement a parenthesis can end a pattern, so the split gives up, and the
+                # whole command is one part: with a text in quotes before the call, over lines, and with
+                # the GET of another program in a branch.
                 'gh api -X GET search/issues -f q="$(case $x in a) gh api repos/acme/widget/issues -f title=x;; esac)"',
+                'gh api -X GET search/issues -f q="$(case $x in a) echo "none";; b) gh api repos/acme/widget/issues -f title=x;; esac)"',
+                'gh api -X GET search/issues -f q="$(case $x in\n  a) gh api repos/acme/widget/issues -f title=x;;\nesac)"',
+                "gh api repos/acme/widget/issues -f title=$(case $x in a) curl -X GET https://example.test/x;; esac)",
+                "gh api repos/acme/widget/issues -f title=$(case $x in\n  a) curl -X GET https://example.test/x;;\nesac)",
+                # A space behind a backslash ends no word: the GET is part of the field's value.
+                "gh api repos/acme/widget/issues -f title=hi\\ -XGET",
+                # A parenthesis that the split takes for a command's end leaves the rest of the command in
+                # a text in quotes. Such a text with gh in it, here or later in the part, makes the part one
+                # that was not read.
+                'gh api -X GET search/issues -f q="$(echo ${x//)/}; gh api repos/acme/widget/issues -f title=x)"',
+                'gh api -X GET search/issues -f q="$(echo ${x//)/} "none"; gh api repos/acme/widget/issues -f title=x)"',
                 # A call in a text for another shell is no call that the split read.
                 'bash -c "gh api -X GET search/issues -f q=x; gh api repos/acme/widget/issues -f title=x"'):
             self.denied(command, "could not be read as this call's own")
@@ -248,7 +261,32 @@ class DeniedInsideAnAgent(unittest.TestCase):
     def test_a_text_in_dollar_quotes_is_read_as_a_shell_reads_it(self):
         # $'\'' is one whole text. The command after it is a command, and no text in quotes.
         self.denied("gh api -X GET search/issues -f q=$'\\''; gh api repos/acme/widget/issues -f title=x; echo \\'", "Use a plain GET")
-        self.denied("echo $'it\\'s'; gh api repos/acme/widget/issues -f title=x # isn't", "Use a plain GET")
+        self.denied("gh api -X GET search/issues -f q=$'it\\'s'; gh api repos/acme/widget/issues -f title=x # isn't", "Use a plain GET")
+        # $$ is the shell's own number, and the quote behind it opens a plain text.
+        self.denied("gh api -X GET search/issues -f q=$$'\\'; gh api repos/acme/widget/issues -f title=x; echo $$'\\'", "Use a plain GET")
+        # A method in such a text is the call's method.
+        self.denied("gh api -X $'DELETE' repos/acme/widget/issues/comments/9", "method")
+
+    def test_a_very_long_command_is_judged_as_one_part_and_in_time(self):
+        # The split is not run on it, so no GET excuses, and a write behind the long text is still seen.
+        long_text = "a" * 120000
+        for command, word in ((f'gh api -X GET search/issues -f q=x; echo "{long_text}"', "could not be read as this call's own"),
+                              (f'echo "{long_text}"; gh api repos/acme/widget/issues -f title=x', "sends a POST"),
+                              (f'echo "{long_text}"; gh pr merge 7', "gh pr")):
+            began = time.monotonic()
+            self.denied(command, word)
+            self.assertLess(time.monotonic() - began, 8, "the hook has 10 seconds")
+        # A command under the limit is split, and its read is its own. The lines of a here-document do not
+        # count toward the limit, and thousands of short commands are judged in time too.
+        for command in (f'gh api -X GET search/issues -f q=x; echo "{"a" * 60000}"',
+                        "cat > /tmp/notes.md <<'EOF'\n" + "It's a line of a long note.\n" * 12000 + "EOF\ngh api -X GET search/issues -f q=x",
+                        "gh api -X GET search/issues -f q=x\n" + "echo hello\n" * 6000):
+            began = time.monotonic()
+            decision, _, stderr, status = run_hook(command)
+            self.assertEqual((decision, status, stderr), ("allow", 0, ""), command[:80])
+            self.assertLess(time.monotonic() - began, 8, "the hook has 10 seconds")
+        # A write in the lines of a long here-document that a shell reads is still seen.
+        self.denied("bash <<'EOF'\n" + "echo hello\n" * 12000 + "gh api repos/acme/widget/issues -f title=x\nEOF", "sends a POST")
 
     def test_a_call_inside_another_command_is_judged_on_its_own(self):
         # The GET of the call around it excuses no field of a call in $( ), in <( ) or in parentheses.
@@ -357,6 +395,13 @@ class Allowed(unittest.TestCase):
                         'gh api search/issues -X GET -f q="how to use gh api in scripts"',
                         # A GET in quotes is still the call's own word.
                         'gh api search/issues --method "GET" -f q="is:pr is:open"',
+                        # A word that ends in gh beside a command in quotes names no gh.
+                        'gh api -X GET search/issues -f q="is:open label:high sort:updated-desc updated:>$(date +%F)"',
+                        'gh api -X GET search/issues -f q="author:singh is:pr created:>$(date -v-7d +%F)"',
+                        # A case statement whose patterns open with a parenthesis is read as it is, and one
+                        # outside every other command is too.
+                        'gh api -X GET search/issues -f q="$(case $x in (a) echo is:open;; (*) echo is:closed;; esac)"',
+                        "case $x in a) gh api -X GET search/issues -f q=is:open;; esac",
                         # A text in $'...' with an apostrophe in it is one field.
                         "gh api -X GET search/issues -f q=$'it\\'s open'",
                         # A last line that ends in a backslash is the call's own, with its GET.
