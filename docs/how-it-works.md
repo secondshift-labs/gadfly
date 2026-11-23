@@ -45,3 +45,14 @@ The votes decide what happens to the issue.
 | Split, or can't tell | Goes to Needs human judgment with the panel's doubt noted, and loses any blocking severity. |
 
 A claim about design or intent skips the vote and goes straight to Needs human judgment. A finding that the run already proved by execution, such as a failing test, also skips the vote and is kept with that evidence. A local review skips the panel, because you read its output yourself. `core/references/verification-panel.md` has the full rules.
+
+## The report
+
+A local review shows its report in the session. A PR review puts the findings in a loupe draft and the rest in the session. A repository review has no Withdrawn list.
+
+| Section | What it holds |
+|---|---|
+| Findings | Real problems, each with a file, a line, and what goes wrong. Labels follow [Conventional Comments](https://conventionalcomments.org). |
+| Needs human judgment | Questions about intent or a product rule. The review first tries to settle each one from the repository and its history. A PR review asks you the rest during the run. |
+| Coverage | What the review did not check, and why. A gap is named, so it never reads as a pass. |
+| Withdrawn | Comments that change nothing a user or caller would notice, such as style or naming. They are listed so you can bring one back. |
