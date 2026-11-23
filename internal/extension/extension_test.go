@@ -389,7 +389,7 @@ func TestDescribeReadsWhatAnExtensionIsAndEachWayThatItDoesNotAnswer(t *testing.
 	long := caller()
 	long.Limits.Describe = 2 * time.Minute
 	_, err = long.Describe(ctx, acme)
-	if failed := failedOf(t, err); !regexp.MustCompile(`ran past the ([0-9]+ms|1s) that it had`).MatchString(failed.Reason) {
+	if failed := failedOf(t, err); !regexp.MustCompile(`ran past the ([0-9]+ms|1s) that the command which asked had left for it, with its own limit at `).MatchString(failed.Reason) {
 		t.Errorf("a call that its caller's time ended: %+v", failed)
 	}
 	// A call that prints without end is stopped long before its time limit, and is a call that failed.
@@ -848,6 +848,23 @@ func TestOneSyncOfAnExtensionRunsAtATime(t *testing.T) {
 	if _, err := os.Stat(lockFile); !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("the lock is still there after that sync: %v", err)
 	}
+	// A caller whose time ends as its sync gets the lock asks nothing: here the look at the dead holder
+	// is where the time ends.
+	hold()
+	ending, stop := context.WithCancel(ctx)
+	late := caller()
+	late.alive = func(int) bool {
+		stop()
+		return false
+	}
+	asked := len(d.Calls("acme-cli"))
+	if _, err := late.Sync(ending, env, acme, at.Add(8*time.Hour+30*time.Minute)); !errors.Is(err, context.Canceled) || len(d.Calls("acme-cli")) != asked {
+		t.Errorf("a caller whose time ended as it got the lock: %v, and %d calls", err, len(d.Calls("acme-cli"))-asked)
+	}
+	if _, err := os.Stat(lockFile); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("the lock is still there after that sync: %v", err)
+	}
+
 	// So is a lock that nobody touches, though a process with its id is running: another program can have
 	// the id of a command that was killed. The sync watches the lock stay as it is, and then takes it.
 	hold()
@@ -922,7 +939,7 @@ func TestOneSyncOfAnExtensionRunsAtATime(t *testing.T) {
 		_ = os.Chtimes(lockFile, now, now)
 		return true
 	}
-	asked := len(d.Calls("acme-cli"))
+	asked = len(d.Calls("acme-cli"))
 	rec, err = quick.Sync(ctx, env, acme, at.Add(10*time.Hour))
 	var busy *Busy
 	if !errors.As(err, &busy) || busy.Path != lockFile || len(d.Calls("acme-cli")) != asked {

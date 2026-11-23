@@ -191,6 +191,11 @@ func (c Caller) Sync(ctx context.Context, env settings.Env, e Entry, now time.Ti
 	if err != nil {
 		return Record{}, err
 	}
+	if err := ctx.Err(); err != nil {
+		// The caller's time ended as this sync got the lock. No program is started for a call that could
+		// only be recorded as one that ran past no time at all.
+		return rec, err
+	}
 	if c.Shared && waited && (rec.SyncedAt != before.SyncedAt || rec.Folder != before.Folder) {
 		// Another sync recorded an answer while this one waited. It is this caller's too where its own
 		// judge takes the folder: the other sync can be that of another gadfly release.

@@ -710,7 +710,7 @@ func TestAPrecheckWhoseTimeIsOverAsksNoMoreExtensionsAndRecordsNothingForThem(t 
 	}
 	// The one that hung is recorded with the time that it had, which is what was left of the precheck's
 	// share of two seconds, and not the two minutes of its own limit.
-	if rec, _, _ := extension.ReadRecord(deps.extensionEnv(), "slow"); !regexp.MustCompile(`it ran past the ([0-9]+ms|[12]s) that it had`).MatchString(rec.LastError) {
+	if rec, _, _ := extension.ReadRecord(deps.extensionEnv(), "slow"); !regexp.MustCompile(`it ran past the ([0-9]+ms|[12]s) that the command which asked had left for it, with its own limit at `).MatchString(rec.LastError) {
 		t.Errorf("the record of the extension that hung: %+v", rec)
 	}
 	// The one after it was not started, and has no record of a failure that was never its own.
@@ -1221,6 +1221,11 @@ func TestAReviewsRefreshShowsEachSyncThatFailed(t *testing.T) {
 	if got, say := refreshed(last, answered, nil); got != answered || !say {
 		t.Errorf("a sync that answered: %+v, %v", got, say)
 	}
+	// A sync that gave no record at all, as where the record could not be read, leaves the review with
+	// the one that it read before.
+	if got, say := refreshed(last, extension.Record{}, &extension.Fault{Msg: "the record cannot be read"}); got != last || say {
+		t.Errorf("a sync with no record: %+v, %v, want the record before and no word", got, say)
+	}
 	// An extension that provides no flavor was not refreshed, and the chain's own check says why.
 	if got, say := refreshed(last, extension.Record{}, extension.ErrNoFlavor); got != last || say {
 		t.Errorf("an extension with no flavor: %+v, %v, want the record before and no word", got, say)
@@ -1427,7 +1432,7 @@ func TestASyncWhoseLockWasTakenOverSaysWhichRecordStands(t *testing.T) {
 		t.Fatal("add failed")
 	}
 	out, errOut, status := gadfly(t, deps, "extension", "sync")
-	want := "acme: its flavor was not refreshed: another gadfly command took this sync's lock over, so this sync recorded nothing; the folder on record now is " + old + ", and that command can record another\n"
+	want := "acme: its flavor was not refreshed: another gadfly command took this sync's lock over, so this sync recorded nothing; the folder on record now is " + old + ", and another command can record a later one\n"
 	if status != 1 || out != want {
 		t.Errorf("status %d, stderr %q\n%s\nwant\n%s", status, errOut, out, want)
 	}
@@ -1469,7 +1474,7 @@ func TestAReviewGivesTheRefreshOfItsFlavorNinetySecondsInAll(t *testing.T) {
 	if took := time.Since(started); status != 0 || took > 15*time.Second {
 		t.Fatalf("a review behind a call that hangs: status %d after %s, stderr %q\n%s", status, took, errOut, out)
 	}
-	if !regexp.MustCompile(`coverage: warning: the extension acme could not refresh its flavor at [^ ]+: it ran past the [0-9.ms]+ that it had`).MatchString(out) || strings.Contains(out, newer) {
+	if !regexp.MustCompile(`coverage: warning: the extension acme could not refresh its flavor at [^ ]+: it ran past the [0-9.ms]+ that the command which asked had left for it, with its own limit at 2m0s`).MatchString(out) || strings.Contains(out, newer) {
 		t.Errorf("Coverage after a call that the review's time cut off:\n%s", out)
 	}
 

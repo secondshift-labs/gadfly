@@ -202,6 +202,11 @@ func (c Caller) answer(ctx context.Context, e Entry, limit time.Duration, into a
 	case errors.Is(err, proc.ErrOutput):
 		return failed("it printed more than a call may, which is 1 MB")
 	case errors.Is(err, proc.ErrTimeout):
+		if had < limit {
+			// The caller's own time ended the call, and not the call's limit. The reason says so: a
+			// person who reads it would else raise a limit that was never reached.
+			return failed("it ran past the " + span(had) + " that the command which asked had left for it, with its own limit at " + span(limit))
+		}
 		return failed("it ran past the " + span(had) + " that it had")
 	case err != nil:
 		return failed(err.Error())
