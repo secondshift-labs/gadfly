@@ -107,18 +107,26 @@ fi
 # for a text that the split did not read as a shell reads it: the lines of a here-document, and a part with
 # a backtick, whose command the split does not read.
 #
+# A text in $'...' is read as a shell reads it: a backslash keeps the next character, an apostrophe too.
+#
 # Where a quote or a parenthesis is still open at the command's end, the split cannot be trusted. The whole
 # command is then one part with an empty second line, as it is where awk cannot run.
 parts=$(printf '%s\n' "$lines" | LC_ALL=C awk 'function add(t) { raw[d] = raw[d] t; bare[d] = bare[d] t }
 function addq(t) { raw[d] = raw[d] t; seg[d] = seg[d] t; if (t ~ /[ \t]/) wide[d] = 1 }
-function openq(c) { q[d] = c; seg[d] = ""; wide[d] = 0; raw[d] = raw[d] c }
-function closeq() { raw[d] = raw[d] q[d]; bare[d] = bare[d] (wide[d] ? "_" : seg[d]); q[d] = "" }
+function openq(c, written) { q[d] = c; seg[d] = ""; wide[d] = 0; held[d] = 0; raw[d] = raw[d] written }
+function closeq() {
+  # A text in double quotes that held a command and that names gh beside it is not trusted: a parenthesis
+  # that the split took for the end of the command, as the one of a case pattern, leaves the rest of the
+  # command in the text.
+  if (held[d] && seg[d] ~ /gh[ \t]/) blind[d] = 1
+  raw[d] = raw[d] (q[d] == "A" ? SQ : q[d]); bare[d] = bare[d] (wide[d] ? "_" : seg[d]); q[d] = ""
+}
 function emit() {
   if (raw[d] != "") printf "%s\n%s\n", raw[d], (blind[d] ? "" : bare[d])
   raw[d] = ""; bare[d] = ""; blind[d] = 0
 }
 function push() { d++; q[d] = ""; raw[d] = ""; bare[d] = ""; blind[d] = 0 }
-function pop() { emit(); d--; if (q[d] == "") add("_"); else addq("_") }
+function pop() { emit(); d--; if (q[d] == "") add("_"); else { held[d] = 1; addq("_") } }
 # heredoc notes the word that ends a here-document, with its quotes taken off.
 function heredoc(t,    dash, w, k, ch, qq) {
   dash = 0
@@ -145,13 +153,19 @@ END {
     for (i = 1; i <= n; i++) {
       c = substr(s, i, 1); nx = substr(s, i + 1, 1)
       if (q[d] == SQ) { if (c == SQ) closeq(); else addq(c) }
+      else if (q[d] == "A") {
+        if (c == "\\") { addq(substr(s, i, 2)); i++ }
+        else if (c == SQ) closeq()
+        else addq(c)
+      }
       else if (q[d] == "\"") {
         if (c == "\\") { addq(substr(s, i, 2)); i++ }
         else if (c == "\"") closeq()
         else if (c == "$" && nx == "(") { push(); i++; c = "(" }
         else { if (c == "`") blind[d] = 1; addq(c) }
       }
-      else if (c == SQ || c == "\"") openq(c)
+      else if (c == "$" && nx == SQ) { openq("A", "$" SQ); i++; c = SQ }
+      else if (c == SQ || c == "\"") openq(c, c)
       else if (c == "\\" && i == n) { joined = 1; break }
       else if (c == "\\") { add(substr(s, i, 2)); i++ }
       else if (c == "#" && (p == "" || p == " " || p == "\t" || p == ";" || p == "&" || p == "|" || p == "(")) break
@@ -186,6 +200,8 @@ END {
     }
   }
   if (d > 0 || q[0] != "") exit 3
+  # A last line that ended in a backslash is still held, and is a part like any other.
+  emit()
 }' 2>/dev/null) || parts=$(printf '%s' "$cmd" | tr '\n' ' ')
 
 # A call of the GraphQL endpoint is one whose first word after `api` and its flags is graphql. Whether a call
