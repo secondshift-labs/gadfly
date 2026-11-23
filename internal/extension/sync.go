@@ -165,7 +165,7 @@ func (c Caller) Sync(ctx context.Context, env settings.Env, e Entry, now time.Ti
 	}
 	folder := ""
 	if err == nil {
-		folder, err = c.flavorCall(ctx, e)
+		folder, err = c.flavorCall(ctx, e, rec.Folder)
 	}
 	var failed *Failed
 	var bad *Fault

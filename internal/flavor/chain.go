@@ -103,7 +103,15 @@ func Chosen(env settings.Env) (string, error) {
 // `supports` that differs from major, a chain that comes back to a flavor that it holds, an extension that
 // is not registered, and one that has given no folder yet.
 func Load(chosen, major string, env settings.Env) (Chain, error) {
-	return load(chosen, major, env, nil)
+	chain, _, err := load(chosen, major, env, walk{})
+	return chain, err
+}
+
+// walk says how a chain is read. refresh, when it is not nil, is asked about each extension that the chain
+// names. own stops the walk at the first parent that an extension supplies, and leaves that parent out.
+type walk struct {
+	refresh Refresh
+	own     bool
 }
 
 // Refresh is asked about each extension that a chain names, with the record of its last sync. It returns
@@ -112,8 +120,30 @@ func Load(chosen, major string, env settings.Env) (Chain, error) {
 // and the record of a refresh reaches the review also where its file could not be written.
 type Refresh func(e extension.Entry, last extension.Record) (now extension.Record, asked bool)
 
-// load is Load with a refresh, which can be nil.
-func load(chosen, major string, env settings.Env, refresh Refresh) (chain Chain, err error) {
+// syncFix is the fix of a fault in a flavor that an extension supplies.
+func syncFix(name string) string {
+	return "run `gadfly extension sync`, which asks the extension " + name + " for its flavor again"
+}
+
+// supplied gives a fault its fix when its file is in a flavor that an extension supplies, and returns the
+// error as it is. It is for the faults that are found after the chain was read: in a flavor's defaults, and
+// in its overrides.
+func (c Chain) supplied(err error) error {
+	var bad *Fault
+	if !errors.As(err, &bad) || bad.Fix != "" {
+		return err
+	}
+	for _, layer := range c {
+		if layer.Extension != "" && (bad.File == layer.Dir || strings.HasPrefix(bad.File, layer.Dir+string(filepath.Separator))) {
+			bad.Fix = syncFix(layer.Extension)
+		}
+	}
+	return err
+}
+
+// load is Load with the way of the walk. whole is false where the walk stopped at a parent that an extension
+// supplies, and the chain then holds the flavors above that parent alone.
+func load(chosen, major string, env settings.Env, how walk) (chain Chain, whole bool, err error) {
 	// supplier is the extension that supplies the flavor which is being read. A fault in that flavor is the
 	// extension's to mend: after a major release of gadfly, the record still names the folder that the
 	// extension gave for the release before, until the extension is asked again.
@@ -121,20 +151,26 @@ func load(chosen, major string, env settings.Env, refresh Refresh) (chain Chain,
 	defer func() {
 		var bad *Fault
 		if supplier != "" && errors.As(err, &bad) && bad.Fix == "" {
-			bad.Fix = "run `gadfly extension sync`, which asks the extension " + supplier + " for its flavor again"
+			bad.Fix = syncFix(supplier)
 		}
 	}()
 	seen := map[string]bool{}
 	value, namedBy, base := chosen, "the setting flavor", ""
 	for value != "" {
+		// What is wrong with the name of the next flavor is no fault of the extension that supplied the
+		// last one, and a sync of that extension would not mend it.
+		supplier = ""
 		if len(chain) >= maxDepth {
-			return nil, fault(namedBy, "the chain of parents is longer than "+strconv.Itoa(maxDepth)+" flavors")
+			return nil, false, fault(namedBy, "the chain of parents is longer than "+strconv.Itoa(maxDepth)+" flavors")
 		}
 		layer := Layer{}
 		if name, named := strings.CutPrefix(value, extensionPrefix); named {
-			rec, err := extensionFolder(env, name, namedBy, refresh)
+			if how.own {
+				return chain, false, nil
+			}
+			rec, err := extensionFolder(env, name, namedBy, how.refresh)
 			if err != nil {
-				return nil, err
+				return nil, false, err
 			}
 			layer.Extension, layer.Synced, value = name, rec, rec.Folder
 		}
@@ -146,7 +182,7 @@ func load(chosen, major string, env settings.Env, refresh Refresh) (chain Chain,
 			// The chosen flavor has no flavor that names it, so a path that is not full would start in the
 			// working folder. At a review that is the repository under review, and a pull request could
 			// then supply the review's own lenses.
-			return nil, fault(namedBy, "names the flavor "+value+", which is no full path: give the folder's whole path, or one that starts with ~")
+			return nil, false, fault(namedBy, "names the flavor "+value+", which is no full path: give the folder's whole path, or one that starts with ~")
 		default:
 			// A parent's path starts from the folder of the flavor that names it.
 			dir = filepath.Join(base, dir)
@@ -155,18 +191,18 @@ func load(chosen, major string, env settings.Env, refresh Refresh) (chain Chain,
 		info, err := os.Stat(dir)
 		switch {
 		case errors.Is(err, fs.ErrNotExist):
-			return nil, fault(dir, "the flavor's folder does not exist ("+namedBy+" names it)")
+			return nil, false, fault(dir, "the flavor's folder does not exist ("+namedBy+" names it)")
 		case err != nil:
-			return nil, fault(dir, "the flavor's folder cannot be read: "+err.Error())
+			return nil, false, fault(dir, "the flavor's folder cannot be read: "+err.Error())
 		case !info.IsDir():
-			return nil, fault(dir, "a flavor is a folder, and this is a file ("+namedBy+" names it)")
+			return nil, false, fault(dir, "a flavor is a folder, and this is a file ("+namedBy+" names it)")
 		}
 		real, err := filepath.EvalSymlinks(dir)
 		if err != nil {
 			real = dir
 		}
 		if seen[real] {
-			return nil, fault(namedBy, "the chain of parents comes back to "+dir)
+			return nil, false, fault(namedBy, "the chain of parents comes back to "+dir)
 		}
 		seen[real] = true
 
@@ -177,27 +213,27 @@ func load(chosen, major string, env settings.Env, refresh Refresh) (chain Chain,
 			text, err = os.ReadFile(top)
 		}
 		if errors.Is(err, fs.ErrNotExist) {
-			return nil, fault(dir, "the folder holds no "+TopFile)
+			return nil, false, fault(dir, "the folder holds no "+TopFile)
 		}
 		if err != nil {
-			return nil, fault(top, "cannot be read: "+err.Error())
+			return nil, false, fault(top, "cannot be read: "+err.Error())
 		}
 		keys, has := frontmatter(string(text))
 		switch {
 		case unreadable(string(text)) != "":
-			return nil, fault(top, unreadable(string(text)))
+			return nil, false, fault(top, unreadable(string(text)))
 		case !has:
-			return nil, fault(top, "has no frontmatter, which gives a flavor its name and the gadfly version that it supports")
+			return nil, false, fault(top, "has no frontmatter, which gives a flavor its name and the gadfly version that it supports")
 		case keys["name"] == "":
-			return nil, fault(top, "gives the flavor no name")
+			return nil, false, fault(top, "gives the flavor no name")
 		case keys["supports"] != major:
-			return nil, fault(top, "supports gadfly "+shown(keys["supports"])+", and this is gadfly "+major)
+			return nil, false, fault(top, "supports gadfly "+shown(keys["supports"])+", and this is gadfly "+major)
 		}
 		layer.Name, layer.Dir, layer.Top, layer.Real = keys["name"], dir, top, real
 		chain = append(chain, layer)
 		value, namedBy, base = keys["parent"], top, dir
 	}
-	return chain, nil
+	return chain, true, nil
 }
 
 // extensionFolder returns the record of the extension that a value of extension:<name> names. The extension

@@ -154,13 +154,20 @@ func TestUpdateInstallsARelease(t *testing.T) {
 func TestUpdateKeepsTheBinaryWhenTheStepsThatFollowFail(t *testing.T) {
 	// The new binary is started to finish, and a harness's plugin fails there: status 1. A fault there is a
 	// fault here. The binary stays in both cases.
-	for finish, want := range map[int]int{1: 1, 3: 3} {
+	// A status above 128 is the one of a binary that a signal ended, such as an interrupt from the keyboard.
+	// That binary said nothing of it, so this one does, and names the command that does the steps again.
+	stopped := "error: the new binary was stopped by a signal (status 130) before it finished the steps that follow: run `gadfly update` again, which does them\n"
+	for finish, want := range map[int]int{1: 1, 3: 3, 130: 3} {
 		deps, d, target := updateMachine(t, "3.4.0", "3.5.0")
 		marker := filepath.Join(deps.Home, "finished")
 		publishRelease(t, d, "3.5.0", marker, finish)
 		out, errOut, status := gadfly(t, deps, "update")
-		if status != want || errOut != "" {
-			t.Errorf("the new binary's finish exits %d: status %d, want %d; stderr %q\n%s", finish, status, want, errOut, out)
+		said := ""
+		if finish > 128 {
+			said = stopped
+		}
+		if status != want || errOut != said {
+			t.Errorf("the new binary's finish exits %d: status %d, want %d; stderr %q, want %q\n%s", finish, status, want, errOut, said, out)
 		}
 		if !strings.Contains(out, "installed gadfly 3.5.0 over 3.4.0") {
 			t.Errorf("the output does not say that the binary was installed:\n%s", out)

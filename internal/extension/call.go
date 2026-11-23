@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -23,7 +24,8 @@ import (
 //
 // Each call gets two variables beside gadfly's own environment: GADFLY_EXTENSION_API, the version of this
 // API, and GADFLY_VERSION, the version of the gadfly that calls. An extension reads them to answer with the
-// flavor that fits, across a release of either.
+// flavor that fits, across a release of either. The `flavor` call gets a third, GADFLY_FLAVOR_IN_USE: the
+// folder that gadfly has on record and reads now, which the extension has to leave as it is.
 
 // API is the version of the extension API that this gadfly speaks.
 const API = 1
@@ -75,8 +77,10 @@ type Failed struct {
 	Call   string
 	Reason string
 	// Gone says that the program is no longer at the path that the registry holds, as after a tool moved
-	// with a new version of its runtime. No call can answer until the extension is registered again.
+	// with a new version of its runtime. No call can answer until the extension is registered again. Args
+	// then holds the arguments that it was registered with, for the command that registers it again.
 	Gone bool
+	Args []string
 }
 
 func (f *Failed) Error() string {
@@ -89,7 +93,22 @@ func (f *Failed) Fix() string {
 	if !f.Gone {
 		return ""
 	}
-	return "register it where it is now, with `gadfly extension add " + f.Name + " -- <program> [arguments]`"
+	words := []string{"gadfly extension add", f.Name, "--", "<the program's path>"}
+	for _, arg := range f.Args {
+		words = append(words, shellWord(arg))
+	}
+	return "register it where it is now, with `" + strings.Join(words, " ") + "`"
+}
+
+// plainWord matches an argument that a shell reads as one word with no quoting.
+var plainWord = regexp.MustCompile(`^[A-Za-z0-9_@%+=:,./-]+$`)
+
+// shellWord writes an argument as one word of a command that a fix gives a person to run.
+func shellWord(arg string) string {
+	if plainWord.MatchString(arg) {
+		return arg
+	}
+	return "'" + strings.ReplaceAll(arg, "'", `'\''`) + "'"
 }
 
 // Limits holds the time that each call may take. `run` has none.
@@ -147,8 +166,9 @@ func (c Caller) environment() []string {
 	return env
 }
 
-// answer runs one call and reads its one JSON object into a value.
-func (c Caller) answer(ctx context.Context, e Entry, limit time.Duration, into any, call string) error {
+// answer runs one call and reads its one JSON object into a value. more holds variables that this call gets
+// beside the ones of every call.
+func (c Caller) answer(ctx context.Context, e Entry, limit time.Duration, into any, call string, more ...string) error {
 	failed := func(reason string) error { return &Failed{Name: e.Name, Call: call, Reason: reason} }
 	args := append(slices.Clone(e.Args), call)
 	// The time that the call has is its own limit, or what is left of the caller's, when that is less: the
@@ -157,10 +177,10 @@ func (c Caller) answer(ctx context.Context, e Entry, limit time.Duration, into a
 	if end, set := ctx.Deadline(); set && time.Until(end) < had {
 		had = time.Until(end)
 	}
-	res, err := c.Run.Capture(ctx, proc.Cmd{Name: e.Program, Args: args, Dir: c.Dir, Env: c.environment(), Limit: limit, MaxOutput: maxAnswer})
+	res, err := c.Run.Capture(ctx, proc.Cmd{Name: e.Program, Args: args, Dir: c.Dir, Env: append(c.environment(), more...), Limit: limit, MaxOutput: maxAnswer})
 	switch {
 	case errors.Is(err, proc.ErrNotFound):
-		return &Failed{Name: e.Name, Call: call, Reason: "its program " + e.Program + " is not there, or is no program that you can run", Gone: true}
+		return &Failed{Name: e.Name, Call: call, Reason: "its program " + e.Program + " is not there, or is no program that you can run", Gone: true, Args: e.Args}
 	case errors.Is(err, proc.ErrOutput):
 		return failed("it printed more than a call may, which is 1 MB")
 	case errors.Is(err, proc.ErrTimeout):
@@ -230,17 +250,20 @@ func (c Caller) Flavor(ctx context.Context, e Entry) (folder string, d Descripti
 	if !d.Gives(ProvidesFlavor) {
 		return "", d, &Failed{Name: e.Name, Call: "flavor", Reason: "it says that it provides no flavor"}
 	}
-	folder, err = c.flavorCall(ctx, e)
+	folder, err = c.flavorCall(ctx, e, "")
 	return folder, d, err
 }
 
-// flavorCall is the `flavor` call alone, for a caller that has made describe.
-func (c Caller) flavorCall(ctx context.Context, e Entry) (string, error) {
+// flavorCall is the `flavor` call alone, for a caller that has made describe. inUse is the folder that gadfly
+// has on record, or no text. The extension is told it, because it is the one folder that the extension has
+// to leave as it is: gadfly reads it until another answer is recorded, and an answer can be refused, or its
+// record not written, with no word to the extension.
+func (c Caller) flavorCall(ctx context.Context, e Entry, inUse string) (string, error) {
 	failed := func(reason string) error { return &Failed{Name: e.Name, Call: "flavor", Reason: reason} }
 	var answer struct {
 		Path string `json:"path"`
 	}
-	if err := c.answer(ctx, e, c.Limits.Flavor, &answer, "flavor"); err != nil {
+	if err := c.answer(ctx, e, c.Limits.Flavor, &answer, "flavor", "GADFLY_FLAVOR_IN_USE="+inUse); err != nil {
 		return "", err
 	}
 	switch info, statErr := os.Stat(answer.Path); {
