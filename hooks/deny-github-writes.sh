@@ -59,6 +59,14 @@ else
   cmd=${cmd//$'\\\n'/ }
 fi
 
+# has reports whether a text holds a match of a pattern, and hasi does so with no regard to the case of
+# letters. grep counts the matches, and so reads the whole text. With -q it would stop at the first match,
+# and the writer on the other side of the pipe would fail on a closed pipe where it had not yet written
+# the whole text: a long command behind a write, or a text of two lines. Under pipefail that failure is the
+# pipeline's, and the rule that asked would not fire.
+has() { printf '%s\n' "$1" | grep -cE -- "$2" >/dev/null; }
+hasi() { printf '%s\n' "$1" | grep -ciE -- "$2" >/dev/null; }
+
 deny() {
   jq -nc --arg reason "$1" '{hookSpecificOutput: {hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: $reason}}'
   exit 0
@@ -80,12 +88,12 @@ flags="([[:space:]]+(-R|--repo)[[:space:]]+${value}|${flag})*"
 gitflags="([[:space:]]+(-[Cc]|--git-dir|--work-tree|--namespace|--exec-path)[[:space:]]+${value}|${flag})*"
 
 # The verbs of `gh pr` that write.
-if printf '%s' "$cmd" | grep -qE "${start}gh${flags}[[:space:]]+pr${flags}[[:space:]]+(review|comment|merge|edit|close|ready|reopen|create|checkout|update-branch|lock|unlock|revert)([[:space:]]|\$)"; then
+if has "$cmd" "${start}gh${flags}[[:space:]]+pr${flags}[[:space:]]+(review|comment|merge|edit|close|ready|reopen|create|checkout|update-branch|lock|unlock|revert)([[:space:]]|\$)"; then
   deny "A gadfly agent never writes to GitHub: gh pr review, comment, merge, edit, close, ready, reopen, create, checkout, update-branch, lock, unlock and revert are denied. Report the finding. The skill files it, and the person publishes."
 fi
 
 # The verbs of the other gh groups that write.
-if printf '%s' "$cmd" | grep -qE "${start}gh${flags}[[:space:]]+(issue${flags}[[:space:]]+(comment|create|close|edit|delete|reopen|lock|unlock|pin|unpin|transfer|develop)|release${flags}[[:space:]]+(create|delete|edit|upload|delete-asset)|workflow${flags}[[:space:]]+(run|enable|disable)|run${flags}[[:space:]]+(rerun|cancel|delete)|repo${flags}[[:space:]]+(create|delete|edit|rename|archive|unarchive|fork|sync)|label${flags}[[:space:]]+(create|edit|delete|clone)|secret${flags}[[:space:]]+(set|delete)|variable${flags}[[:space:]]+(set|delete)|gist${flags}[[:space:]]+(create|edit|delete))([[:space:]]|\$)"; then
+if has "$cmd" "${start}gh${flags}[[:space:]]+(issue${flags}[[:space:]]+(comment|create|close|edit|delete|reopen|lock|unlock|pin|unpin|transfer|develop)|release${flags}[[:space:]]+(create|delete|edit|upload|delete-asset)|workflow${flags}[[:space:]]+(run|enable|disable)|run${flags}[[:space:]]+(rerun|cancel|delete)|repo${flags}[[:space:]]+(create|delete|edit|rename|archive|unarchive|fork|sync)|label${flags}[[:space:]]+(create|edit|delete|clone)|secret${flags}[[:space:]]+(set|delete)|variable${flags}[[:space:]]+(set|delete)|gist${flags}[[:space:]]+(create|edit|delete))([[:space:]]|\$)"; then
   deny "A gadfly agent never writes to GitHub: the verbs of gh issue, release, workflow, run, repo, label, secret, variable and gist that write are denied."
 fi
 
@@ -136,16 +144,16 @@ function closeq() {
 }
 # cased counts the case statements that are open at a level, from the words of the part that ends. Each
 # `case <word> in` of the part opens one. An esac closes one where it is the first word of the part, or
-# stands right behind the ) of a pattern or the } of a group, which is where the shell reads it as the end
-# of a statement: as an argument, as in `grep esac`, it is a word like any other. An esac with no statement
-# open means that the split did not see where one began, so it gives up.
+# stands behind the } of a group, which is where the shell reads it as the end of a statement: as an
+# argument, as in `grep esac`, it is a word like any other. An esac with no statement open means that the
+# split did not see where one began, so it gives up.
 function cased(    t) {
   t = bare[d]
-  while (match(t, /(^|[ \t;&|(])case[ \t]+[^ \t]+[ \t]+in([ \t]|$)/)) {
+  while (match(t, /(^|[ \t;&|(`])case[ \t]+[^ \t]+[ \t]+in([ \t]|$)/)) {
     cases[d]++
     t = substr(t, RSTART + RLENGTH - 1)
   }
-  if (bare[d] ~ /^[ \t]*([})_][ \t]*)*esac([ \t;&|)<>]|$)/) {
+  if (bare[d] ~ /^[ \t]*(}[ \t]*)*esac([ \t;&|)<>`]|$)/) {
     if (cases[d] == 0) exit 3
     cases[d]--
   }
@@ -278,11 +286,11 @@ while IFS= read -r part; do
   # A part with no gh and no api behind it holds no call. This is asked here, with no program started, so
   # that a command of thousands of lines is still judged in time.
   case "$part" in *gh*api*) ;; *) continue ;; esac
-  printf '%s' "$part" | grep -qE "${api}([[:space:]]|\$)" || continue
+  has "$part" "${api}([[:space:]]|\$)" || continue
   # A method that writes, given outright. Its value can follow the flag at once, as in -XDELETE, and can
   # be in quotes. It is looked for in the part as it was written and as the program gets it, where the
   # quotes of a text such as $'DELETE' are off.
-  if printf '%s\n%s' "$part" "$bare" | grep -qiE "(^|[[:space:]])(-i*X|--method)[[:space:]=]*[\"']?(POST|PUT|PATCH|DELETE)[\"']?([[:space:]]|\$)"; then
+  if hasi "$part"$'\n'"$bare" "(^|[[:space:]])(-i*X|--method)[[:space:]=]*[\"']?(POST|PUT|PATCH|DELETE)[\"']?([[:space:]]|\$)"; then
     deny "A gadfly agent never writes to GitHub: gh api with the method POST, PUT, PATCH or DELETE is denied."
   fi
   calls=$(count "$part" "${api}([[:space:]]|\$)")
@@ -290,7 +298,7 @@ while IFS= read -r part; do
   if [ "$graphql" -gt 0 ]; then
     anygraphql=1
     # A query from a file, which this script cannot read.
-    if printf '%s' "$part" | grep -qE "(^|[[:space:]])(--input([[:space:]=]|\$)|(-i*[fF]|--field|--raw-field)[[:space:]=]*[\"']?query=@)"; then
+    if has "$part" "(^|[[:space:]])(--input([[:space:]=]|\$)|(-i*[fF]|--field|--raw-field)[[:space:]=]*[\"']?query=@)"; then
       deny "A gadfly agent never writes to GitHub: a GraphQL query from a file is denied, because a mutation in a file cannot be checked here. Pass the query in the command, with -f query=."
     fi
   fi
@@ -304,12 +312,12 @@ while IFS= read -r part; do
   # that the split could not cut, whose second line is empty: the lines of a here-document, a part with a
   # backtick, and the whole command after a quote that never closed.
   excused=0
-  if [ "$(count "$bare" "${api}([[:space:]]|\$)")" -eq 1 ] && printf '%s' "$bare" | grep -qiE "$getflag"; then
+  if [ "$(count "$bare" "${api}([[:space:]]|\$)")" -eq 1 ] && hasi "$bare" "$getflag"; then
     excused=1
   fi
   if [ "$calls" -gt "$graphql" ] && [ "$excused" -eq 0 ] &&
-    printf '%s' "$part" | grep -qE "(^|[[:space:]])((-i*[fF]|--field|--raw-field|--input)([[:space:]=]|\$)|-i*[fF][^[:space:]=]+=)"; then
-    if printf '%s' "$part" | grep -qiE "$getflag"; then
+    has "$part" "(^|[[:space:]])((-i*[fF]|--field|--raw-field|--input)([[:space:]=]|\$)|-i*[fF][^[:space:]=]+=)"; then
+    if hasi "$part" "$getflag"; then
       deny "A gadfly agent never writes to GitHub: gh api with -f, -F, --field, --raw-field or --input sends a POST, and the GET beside it could not be read as this call's own. Run the read as a command of its own: one gh api call with -X GET, and no backtick, here-document or second gh api call beside it."
     fi
     deny "A gadfly agent never writes to GitHub: gh api with -f, -F, --field, --raw-field or --input sends a POST. Use a plain GET, or pass -X GET to send the fields as query parameters."
@@ -320,16 +328,16 @@ PARTS
 
 # A mutation is looked for in the whole command, because the query can stand in a variable that another
 # part of the line sets.
-if [ "$anygraphql" -eq 1 ] && printf '%s' "$cmd" | grep -qE '(^|[^[:alnum:]_])mutation([^[:alnum:]_]|$)'; then
+if [ "$anygraphql" -eq 1 ] && has "$cmd" '(^|[^[:alnum:]_])mutation([^[:alnum:]_]|$)'; then
   deny "A gadfly agent never writes to GitHub: a GraphQL mutation is denied."
 fi
 
 # git push, with any global options between git and push.
-if printf '%s' "$cmd" | grep -qE "${start}git${gitflags}[[:space:]]+push([[:space:]]|\$)"; then
+if has "$cmd" "${start}git${gitflags}[[:space:]]+push([[:space:]]|\$)"; then
   deny "A gadfly agent never pushes: git push is denied. Nothing that an agent does in a review's tree is meant to leave the machine."
 fi
 
-if printf '%s' "$cmd" | grep -qE "${start}loupe[[:space:]]+(publish|review)([[:space:]]|\$)"; then
+if has "$cmd" "${start}loupe[[:space:]]+(publish|review)([[:space:]]|\$)"; then
   deny "loupe publish and loupe review are for the person alone, and a gadfly agent files nothing into loupe: the skill does, from the main session."
 fi
 

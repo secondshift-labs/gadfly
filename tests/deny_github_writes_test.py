@@ -244,6 +244,8 @@ class DeniedInsideAnAgent(unittest.TestCase):
                 # A here-document word of more than 200 characters would be found in no line, and its
                 # lines would be read as commands, so the split gives up.
                 "cat <<" + "E" * 210 + " >/dev/null\ngh api -X GET search/issues -f q=it's a note\n" + "E" * 210 + "\ngh api repos/acme/widget/issues -f title=x\n# it's done",
+                # So does an esac that is the first word behind a ; inside parentheses.
+                "gh api repos/acme/widget/issues -f title=x; (case $s\nin *) curl -X GET https://example.test/x; esac)",
                 # The esac is the part's first word behind a ; and at a line's start, also with a redirect
                 # at once behind it.
                 "gh api repos/acme/widget/issues -f title=$(cd /tmp; case $x\nin a) curl -X GET https://example.test/x; esac)",
@@ -304,6 +306,18 @@ class DeniedInsideAnAgent(unittest.TestCase):
             began = time.monotonic()
             decision, _, stderr, status = run_hook(command)
             self.assertEqual((decision, status, stderr), ("allow", 0, ""), command[:80])
+            self.assertLess(time.monotonic() - began, 8, "the hook has 10 seconds")
+        # A write at the start of a long command is seen: the rule reads the whole text, and does not stop
+        # at its first match with the rest of the text still unwritten.
+        for command, word in ((f'gh pr merge 7; echo "{long_text}"', "gh pr"),
+                              (f'gh issue close 3; echo "{long_text}"', "that write"),
+                              (f'git push origin HEAD; echo "{long_text}"', "git push"),
+                              (f'loupe publish acme/widget#7@1; echo "{long_text}"', "loupe"),
+                              (f'gh api -X POST repos/acme/widget/issues; echo "{long_text}"', "method"),
+                              (f'gh api repos/acme/widget/issues -f title=x; echo "{long_text}"', "sends a POST"),
+                              (f"gh api graphql -f query='mutation {{ x }}'; echo \"{long_text}\"", "mutation")):
+            began = time.monotonic()
+            self.denied(command, word)
             self.assertLess(time.monotonic() - began, 8, "the hook has 10 seconds")
         # A word that ends no here-document is known at once, a line that goes on in the next is joined in
         # time, and so is a command of more than a million characters.
@@ -454,6 +468,12 @@ class Allowed(unittest.TestCase):
                         "gh api -X GET search/issues -f q=is:pr${x%)} --jq '.items | length'",
                         "gh api -X GET search/issues -f q=is:pr${x//(/}",
                         "gh api -X GET search/issues -f q=updated:>${D:-$(date +%F)}",
+                        # A case statement in backticks is counted like any other, so its ;; is no sign.
+                        "kind=`case $f in *.go) echo go;; *) echo other;; esac`; gh api -X GET repos/acme/widget/pulls/42/files -f per_page=100 --jq '.[].filename'",
+                        "x=$(k=`case $f in (a) echo 1;; esac`; echo $k); gh api -X GET search/issues -f q=x",
+                        # An esac behind a command in parentheses ends no statement that the split has to
+                        # doubt: this read is a read.
+                        "gh api -X GET search/issues -f q=is:open; (case $s\nin *) esac)",
                         # The words case and esac as arguments open and close no statement, and neither does
                         # the ;; of a loop that counts.
                         "gh api -X GET repos/acme/widget/pulls/7/files -f per_page=100 --jq '.[].filename' | grep -c esac",
