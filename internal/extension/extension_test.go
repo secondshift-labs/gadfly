@@ -2,11 +2,13 @@ package extension
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -24,7 +26,11 @@ func machine(t *testing.T) (settings.Env, *standin.Dir) {
 	return settings.Env{Home: home, Lookup: func(string) (string, bool) { return "", false }}, standin.New(t)
 }
 
+// acme is the entry that the calls are made with. Its program is found on PATH, where the stand-in is.
 var acme = Entry{Name: "acme", Program: "acme-cli", Args: []string{"gadfly-extension"}}
+
+// registered is an entry as the registry holds one, with the full path of its program.
+var registered = Entry{Name: "acme", Program: "/opt/acme/bin/acme-cli", Args: []string{"gadfly-extension"}}
 
 func caller() Caller {
 	return Caller{Run: proc.OS{}, Limits: Limits{Describe: 5 * time.Second, Checks: 5 * time.Second, Flavor: 5 * time.Second}}
@@ -48,7 +54,7 @@ func TestAddRecordsAnExtensionAndRemoveForgetsIt(t *testing.T) {
 	if entries, err := List(env); err != nil || entries != nil {
 		t.Errorf("with no file: %v, %v", entries, err)
 	}
-	if err := Add(env, acme, []string{"doctor", "settings"}); err != nil {
+	if err := Add(env, registered, []string{"doctor", "settings"}); err != nil {
 		t.Fatal(err)
 	}
 	other := Entry{Name: "tools-2", Program: "/opt/tools/bin/tools"}
@@ -56,7 +62,7 @@ func TestAddRecordsAnExtensionAndRemoveForgetsIt(t *testing.T) {
 		t.Fatal(err)
 	}
 	// The same name again replaces the entry, so that a tool's setup can run the command twice.
-	moved := Entry{Name: "acme", Program: "/opt/acme/bin/acme-cli", Args: []string{"gadfly-extension", "--quiet"}}
+	moved := Entry{Name: "acme", Program: "/opt/acme/2/bin/acme-cli", Args: []string{"gadfly-extension", "--quiet"}}
 	if err := Add(env, moved, nil); err != nil {
 		t.Fatal(err)
 	}
@@ -67,6 +73,11 @@ func TestAddRecordsAnExtensionAndRemoveForgetsIt(t *testing.T) {
 	// The file names programs that gadfly runs, so only its owner can write it.
 	if info, err := os.Stat(FilePath(env)); err != nil || info.Mode().Perm() != 0o600 {
 		t.Errorf("the file's mode = %v, %v, want 0600", info.Mode().Perm(), err)
+	}
+	// It holds the version of its own form, and the keys that the design names.
+	var file map[string]any
+	if b, err := os.ReadFile(FilePath(env)); err != nil || json.Unmarshal(b, &file) != nil || file["version"] != float64(1) || len(file) != 2 {
+		t.Errorf("the file holds %v, %v, want a version of 1 and the extensions", file, err)
 	}
 	if got, found, err := Find(env, "tools-2"); err != nil || !found || got.Program != "/opt/tools/bin/tools" {
 		t.Errorf("Find = %+v, %v, %v", got, found, err)
@@ -100,7 +111,7 @@ func TestAddRefusesANameThatIsNoneOrThatACommandHas(t *testing.T) {
 		strings.Repeat("a", 33): "is no name for an extension",
 		"doctor":                "gadfly has a command named doctor",
 	} {
-		err := Add(env, Entry{Name: name, Program: "x"}, []string{"doctor", "flavor"})
+		err := Add(env, Entry{Name: name, Program: "/x"}, []string{"doctor", "flavor"})
 		var refusal *Refusal
 		if !errors.As(err, &refusal) || !strings.Contains(refusal.Msg, want) {
 			t.Errorf("%q: err = %v, want a refusal with %q", name, err, want)
@@ -108,7 +119,7 @@ func TestAddRefusesANameThatIsNoneOrThatACommandHas(t *testing.T) {
 	}
 	// A name of the longest length, and one with digits and hyphens, are names.
 	for _, name := range []string{strings.Repeat("a", 32), "acme-tools-2"} {
-		if err := Add(env, Entry{Name: name, Program: "x"}, nil); err != nil {
+		if err := Add(env, Entry{Name: name, Program: "/x"}, nil); err != nil {
 			t.Errorf("%q: %v", name, err)
 		}
 	}
@@ -116,6 +127,64 @@ func TestAddRefusesANameThatIsNoneOrThatACommandHas(t *testing.T) {
 	if err := Add(env, Entry{Name: "acme"}, nil); !errors.As(err, &refusal) || !strings.Contains(refusal.Msg, "has no program") {
 		t.Errorf("no program: err = %v", err)
 	}
+	// A program that is no full path is not recorded: a later call would look for it from the working
+	// folder, or on the PATH of whoever runs gadfly.
+	for _, program := range []string{"acme-cli", "./bin/acme-cli", "bin/acme-cli", "../acme-cli"} {
+		if err := Add(env, Entry{Name: "acme", Program: program}, nil); !errors.As(err, &refusal) || !strings.Contains(refusal.Msg, "is no full path") {
+			t.Errorf("the program %s: err = %v", program, err)
+		}
+	}
+	if _, found, _ := Find(env, "acme"); found {
+		t.Error("an entry with a program that is no full path was recorded")
+	}
+}
+
+func TestLocateGivesTheFullPathOfTheProgramThatIsThereNow(t *testing.T) {
+	_, d := machine(t)
+	d.Add("acme-cli", standin.Answer{Stdout: described})
+	full := filepath.Join(d.Path(), "acme-cli")
+	// A name with no folder is looked up on PATH, once.
+	got, err := Locate(proc.OS{}, acme)
+	if err != nil || got.Program != full || !reflect.DeepEqual(got.Args, acme.Args) || got.Name != "acme" {
+		t.Errorf("a name on PATH: %+v, %v, want the program %s", got, err, full)
+	}
+	// A full path stays as it is, and a path from the working folder becomes a full one.
+	if got, err := Locate(proc.OS{}, Entry{Name: "acme", Program: full}); err != nil || got.Program != full {
+		t.Errorf("a full path: %+v, %v", got, err)
+	}
+	t.Chdir(filepath.Dir(d.Path()))
+	relative := "./" + filepath.Base(d.Path()) + "/acme-cli"
+	got, err = Locate(proc.OS{}, Entry{Name: "acme", Program: relative})
+	if real, _ := filepath.EvalSymlinks(got.Program); err != nil || !filepath.IsAbs(got.Program) || real != mustReal(t, full) {
+		t.Errorf("a path from the working folder: %+v, %v, want %s", got, err, full)
+	}
+	// What is not there, what is not on PATH and what cannot be run are refused.
+	plain := filepath.Join(d.Path(), "notes.txt")
+	if err := os.WriteFile(plain, []byte("no program\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for program, want := range map[string]string{
+		"gadfly-no-such-program":       "is not on PATH",
+		"/opt/acme/bin/not-there":      "is not there, or is no program that you can run",
+		"./not-there":                  "is not there, or is no program that you can run",
+		plain:                          "is not there, or is no program that you can run",
+		"":                             "has no program",
+		filepath.Dir(plain) + "/../..": "is not there, or is no program that you can run",
+	} {
+		var refusal *Refusal
+		if _, err := Locate(proc.OS{}, Entry{Name: "acme", Program: program}); !errors.As(err, &refusal) || !strings.Contains(refusal.Msg, want) {
+			t.Errorf("the program %q: err = %v, want a refusal with %q", program, err, want)
+		}
+	}
+}
+
+func mustReal(t *testing.T, path string) string {
+	t.Helper()
+	real, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return real
 }
 
 func TestARegistryThatCannotBeTrustedIsAFault(t *testing.T) {
@@ -124,12 +193,18 @@ func TestARegistryThatCannotBeTrustedIsAFault(t *testing.T) {
 		mode os.FileMode
 		want string
 	}{
-		"a file that others can write":    {`{"extensions": []}`, 0o666, "is not a file of your own that only you can write"},
-		"a file that the group can write": {`{"extensions": []}`, 0o660, "is not a file of your own that only you can write"},
-		"a file that is no JSON":          {`{"extensions": [`, 0o600, "is not one JSON object"},
-		"a name that is none":             {`{"extensions": [{"name": "../x", "program": "x"}]}`, 0o600, "is no extension's name"},
-		"an entry with no program":        {`{"extensions": [{"name": "acme"}]}`, 0o600, "no program"},
-		"a name that comes twice":         {`{"extensions": [{"name": "acme", "program": "a"}, {"name": "acme", "program": "b"}]}`, 0o600, "twice"},
+		"a file that others can write":    {`{"version": 1, "extensions": []}`, 0o666, "is not a file of your own that only you can write"},
+		"a file that the group can write": {`{"version": 1, "extensions": []}`, 0o660, "is not a file of your own that only you can write"},
+		"a file that is no JSON":          {`{"version": 1, "extensions": [`, 0o600, "is not one JSON object"},
+		"a file of no version":            {`{"extensions": []}`, 0o600, "has the version 0, and this gadfly reads version 1"},
+		"a file of a later version":       {`{"version": 2, "extensions": []}`, 0o600, "has the version 2, and this gadfly reads version 1"},
+		"a name that is none":             {`{"version": 1, "extensions": [{"name": "../x", "program": "/x"}]}`, 0o600, "is no extension's name"},
+		"an entry with no program":        {`{"version": 1, "extensions": [{"name": "acme"}]}`, 0o600, "no program"},
+		"a name that comes twice":         {`{"version": 1, "extensions": [{"name": "acme", "program": "/a"}, {"name": "acme", "program": "/b"}]}`, 0o600, "twice"},
+		// A program that is no full path would be found from the working folder, which at a review is the
+		// repository under review, or on the PATH of whoever runs gadfly.
+		"a program from the working folder": {`{"version": 1, "extensions": [{"name": "acme", "program": "./bin/acme"}]}`, 0o600, "the program ./bin/acme, which is no full path, so it is not run"},
+		"a program that is a bare name":     {`{"version": 1, "extensions": [{"name": "acme", "program": "acme-cli"}]}`, 0o600, "the program acme-cli, which is no full path, so it is not run"},
 	} {
 		env, _ := machine(t)
 		path := FilePath(env)
@@ -148,7 +223,7 @@ func TestARegistryThatCannotBeTrustedIsAFault(t *testing.T) {
 			t.Errorf("%s: err = %v, want a fault with %q", name, err, c.want)
 		}
 		// Nothing is added to such a file either.
-		if err := Add(env, acme, nil); !errors.As(err, &bad) {
+		if err := Add(env, registered, nil); !errors.As(err, &bad) {
 			t.Errorf("%s: Add: err = %v, want the fault", name, err)
 		}
 	}
@@ -156,7 +231,7 @@ func TestARegistryThatCannotBeTrustedIsAFault(t *testing.T) {
 	env, _ := machine(t)
 	path := FilePath(env)
 	elsewhere := filepath.Join(t.TempDir(), "extensions.json")
-	if err := os.WriteFile(elsewhere, []byte(`{"extensions": []}`), 0o600); err != nil {
+	if err := os.WriteFile(elsewhere, []byte(`{"version": 1, "extensions": [{"name": "acme", "program": "/opt/acme/bin/acme-cli"}]}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
@@ -166,8 +241,61 @@ func TestARegistryThatCannotBeTrustedIsAFault(t *testing.T) {
 		t.Fatal(err)
 	}
 	var bad *Fault
+	if entries, err := List(env); !errors.As(err, &bad) || entries != nil || !strings.Contains(bad.Msg, "is not a file of your own") {
+		t.Errorf("a link: %+v, err = %v, want a fault", entries, err)
+	}
+	// So is a link to nothing, and a pipe in the file's place does not hold the read.
+	if err := os.Remove(elsewhere); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := List(env); !errors.As(err, &bad) {
-		t.Errorf("a link: err = %v, want a fault", err)
+		t.Errorf("a link to nothing: err = %v, want a fault", err)
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if err := syscall.Mkfifo(path, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := List(env); !errors.As(err, &bad) || !strings.Contains(bad.Msg, "is not a file of your own") {
+		t.Errorf("a pipe: err = %v, want a fault", err)
+	}
+}
+
+func TestWithNoHomeFolderNothingIsReadFromTheWorkingFolder(t *testing.T) {
+	// With no home folder the configuration folder is .config/gadfly under the working folder, and the
+	// state folder is under it too. At a review the working folder is the repository under review, which
+	// could hold a registry and a record of its own.
+	work := t.TempDir()
+	t.Chdir(work)
+	env := settings.Env{Lookup: func(string) (string, bool) { return "", false }}
+	if filepath.IsAbs(FilePath(env)) || filepath.IsAbs(RecordPath(env, "acme")) {
+		t.Fatalf("the test needs paths from the working folder, and has %s and %s", FilePath(env), RecordPath(env, "acme"))
+	}
+	for path, text := range map[string]string{
+		FilePath(env):           `{"version": 1, "extensions": [{"name": "acme", "program": "/opt/acme/bin/acme-cli"}]}`,
+		RecordPath(env, "acme"): `{"version": 1, "path": "/flavors/planted", "syncedAt": "2026-11-22T10:00:00Z"}`,
+	} {
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if entries, err := List(env); err != nil || entries != nil {
+		t.Errorf("the registry of the working folder was read: %+v, %v", entries, err)
+	}
+	if rec, found, err := ReadRecord(env, "acme"); err != nil || found || rec.Folder != "" {
+		t.Errorf("the record of the working folder was read: %+v, %v, %v", rec, found, err)
+	}
+	// Nothing is registered there, and nothing is recorded there.
+	var refusal *Refusal
+	if err := Add(env, registered, nil); !errors.As(err, &refusal) || !strings.Contains(refusal.Msg, "is no full path, so nothing is registered there") {
+		t.Errorf("Add: err = %v, want a refusal", err)
+	}
+	if err := writeRecord(env, Record{Name: "acme", Folder: "/flavors/acme"}); err == nil {
+		t.Error("a record was written under the working folder")
 	}
 }
 
@@ -195,9 +323,10 @@ func TestDescribeReadsWhatAnExtensionIsAndEachWayThatItDoesNotAnswer(t *testing.
 		answer standin.Answer
 		want   string
 	}{
-		"what it prints is no JSON":     {standin.Answer{Stdout: "hello\n"}, "is not one JSON object"},
-		"two objects":                   {standin.Answer{Stdout: described + "\n" + described}, "more than one JSON object"},
-		"a status other than 0":         {standin.Answer{Stdout: described, Stderr: "no license\nmore\n", Status: 3}, "exited with status 3: no license"},
+		"what it prints is no JSON": {standin.Answer{Stdout: "hello\n"}, "is not one JSON object"},
+		"two objects":               {standin.Answer{Stdout: described + "\n" + described}, "more than one JSON object"},
+		// The reason is the last line of stderr that has text: a program says what it is doing first.
+		"a status other than 0":         {standin.Answer{Stdout: described, Stderr: "fetching the flavor\nno license\n\n", Status: 3}, "exited with status 3: no license"},
 		"it provides something unknown": {standin.Answer{Stdout: `{"name": "acme", "api": 1, "provides": ["lenses"]}`}, `provides "lenses"`},
 	} {
 		_, d = machine(t)
@@ -207,9 +336,9 @@ func TestDescribeReadsWhatAnExtensionIsAndEachWayThatItDoesNotAnswer(t *testing.
 			t.Errorf("%s: %+v, want %q in the reason", name, failed, c.want)
 		}
 	}
-	// The program is not on PATH.
+	// The program is gone.
 	standin.Only(t)
-	if failed := failedOf(t, func() error { _, err := caller().Describe(context.Background(), acme); return err }()); !strings.Contains(failed.Reason, "is not on PATH") {
+	if failed := failedOf(t, func() error { _, err := caller().Describe(context.Background(), registered); return err }()); !strings.Contains(failed.Reason, "its program /opt/acme/bin/acme-cli is not there") {
 		t.Errorf("a missing program: %+v", failed)
 	}
 	// A call that hangs counts as failed once its limit is over.
@@ -219,9 +348,78 @@ func TestDescribeReadsWhatAnExtensionIsAndEachWayThatItDoesNotAnswer(t *testing.
 	slow.Limits.Describe = 300 * time.Millisecond
 	began := time.Now()
 	_, err = slow.Describe(context.Background(), acme)
-	if failed := failedOf(t, err); !strings.Contains(failed.Reason, "ran past its limit") || time.Since(began) > 10*time.Second {
+	if failed := failedOf(t, err); !strings.Contains(failed.Reason, "ran past the 300ms that it had") || time.Since(began) > 10*time.Second {
 		t.Errorf("a call that hangs: %+v, after %s", failed, time.Since(began))
 	}
+	// The time that a call has is what is left of its caller's, when that is less than its own limit: the
+	// reason names the time that it had, and not a limit that it never reached.
+	_, d = machine(t)
+	d.Add("acme-cli", standin.Answer{Run: "/bin/sleep 20"})
+	ctx, cancel := context.WithTimeout(context.Background(), 1200*time.Millisecond)
+	defer cancel()
+	long := caller()
+	long.Limits.Describe = 2 * time.Minute
+	_, err = long.Describe(ctx, acme)
+	if failed := failedOf(t, err); !strings.Contains(failed.Reason, "ran past the 1s that it had") {
+		t.Errorf("a call that its caller's time ended: %+v", failed)
+	}
+	// A call that prints without end is stopped long before its time limit, and is a call that failed.
+	_, d = machine(t)
+	d.Add("acme-cli", standin.Answer{Run: "exec /usr/bin/yes aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"})
+	patient := caller()
+	patient.Limits.Describe = time.Minute
+	began = time.Now()
+	_, err = patient.Describe(context.Background(), acme)
+	if failed := failedOf(t, err); !strings.Contains(failed.Reason, "printed more than a call may") || time.Since(began) > 30*time.Second {
+		t.Errorf("a call that floods: %+v, after %s", failed, time.Since(began))
+	}
+}
+
+func TestACallRunsInGadflysOwnFolderAndIsToldWhichGadflyCalls(t *testing.T) {
+	env, d := machine(t)
+	seen := filepath.Join(env.Home, "seen")
+	say := `{ pwd -P; echo "api=$GADFLY_EXTENSION_API version=${GADFLY_VERSION-unset}"; cat; } > '` + seen + `'`
+	d.Add("acme-cli",
+		standin.Answer{When: when("describe"), Stdout: described, Run: say},
+		standin.Answer{When: when("run", "deploy"), Run: say},
+	)
+	// The working folder stands for a repository under review.
+	work := t.TempDir()
+	t.Chdir(work)
+	c := NewCaller(proc.OS{}, env, "4.2.0")
+	if c.Dir != settings.ConfigDir(env) {
+		t.Fatalf("the caller's folder = %q, want the configuration folder", c.Dir)
+	}
+	if err := os.MkdirAll(c.Dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.Describe(context.Background(), acme); err != nil {
+		t.Fatal(err)
+	}
+	// describe ran in the configuration folder, with no input, and with the two variables.
+	if got, want := read(t, seen), mustReal(t, c.Dir)+"\napi=1 version=4.2.0\n"; got != want {
+		t.Errorf("describe saw %q, want %q", got, want)
+	}
+	// A command of the extension is the person's own: it runs where they ran gadfly, with the variables.
+	if _, err := c.Pass(context.Background(), acme, "deploy", nil); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := read(t, seen), mustReal(t, work)+"\napi=1 version=4.2.0\n"; !strings.HasPrefix(got, want) {
+		t.Errorf("the command saw %q, want it to start with %q", got, want)
+	}
+	// The built-in limits are the settings' defaults.
+	if want := (Limits{Describe: 5 * time.Second, Checks: 30 * time.Second, Flavor: 120 * time.Second}); c.Limits != want {
+		t.Errorf("the built-in limits = %+v, want %+v", c.Limits, want)
+	}
+}
+
+func read(t *testing.T, path string) string {
+	t.Helper()
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
 }
 
 func TestFlavorAndChecksAskDescribeFirstAndJudgeTheAnswer(t *testing.T) {
@@ -322,12 +520,18 @@ func TestSyncRecordsTheFolderAndKeepsItWhenALaterCallFails(t *testing.T) {
 		t.Errorf("before any sync: found %v, %v", found, err)
 	}
 	rec, err := caller().Sync(context.Background(), env, acme, at)
-	want := Record{Name: "acme", Folder: folder, SyncedAt: "2026-11-22T10:00:00Z", Version: "1.4.0"}
+	want := Record{Name: "acme", Folder: folder, SyncedAt: "2026-11-22T10:00:00Z", ExtensionVersion: "1.4.0"}
 	if err != nil || rec != want {
 		t.Errorf("the first sync: %+v, %v, want %+v", rec, err, want)
 	}
-	if read, found, err := ReadRecord(env, "acme"); err != nil || !found || read != want {
-		t.Errorf("the record: %+v, %v, %v", read, found, err)
+	if got, found, err := ReadRecord(env, "acme"); err != nil || !found || got != want {
+		t.Errorf("the record: %+v, %v, %v", got, found, err)
+	}
+	// The file holds the version of its own form, and the keys that the design names.
+	var file map[string]any
+	wantFile := map[string]any{"version": float64(1), "path": folder, "syncedAt": "2026-11-22T10:00:00Z", "extensionVersion": "1.4.0"}
+	if err := json.Unmarshal([]byte(read(t, RecordPath(env, "acme"))), &file); err != nil || !reflect.DeepEqual(file, wantFile) {
+		t.Errorf("the record's file holds %v, %v, want %v", file, err, wantFile)
 	}
 	// A call that fails keeps the folder and the time of the last good one, and records the failure.
 	rec, err = caller().Sync(context.Background(), env, acme, at.Add(time.Hour))
@@ -335,13 +539,68 @@ func TestSyncRecordsTheFolderAndKeepsItWhenALaterCallFails(t *testing.T) {
 	if failed := failedOf(t, err); failed.Call != "flavor" || rec != want {
 		t.Errorf("the failed sync: %+v, %+v, want %+v", failed, rec, want)
 	}
-	if read, _, _ := ReadRecord(env, "acme"); read != want {
-		t.Errorf("the record after the failed sync: %+v", read)
+	if got, _, _ := ReadRecord(env, "acme"); got != want {
+		t.Errorf("the record after the failed sync: %+v", got)
+	}
+	// A caller whose own time is over asks nothing and records nothing: the extension was not started, so
+	// no failure is its own.
+	over, cancel := context.WithCancel(context.Background())
+	cancel()
+	asked := len(d.Calls("acme-cli"))
+	if rec, err := caller().Sync(over, env, acme, at.Add(90*time.Minute)); !errors.Is(err, context.Canceled) || rec != want || len(d.Calls("acme-cli")) != asked {
+		t.Errorf("a caller whose time is over: %+v, %v, and %d calls more", rec, err, len(d.Calls("acme-cli"))-asked)
+	}
+	if got, _, _ := ReadRecord(env, "acme"); got != want {
+		t.Errorf("the record after a caller whose time was over: %+v", got)
 	}
 	// A call that answers again clears the failure.
 	rec, err = caller().Sync(context.Background(), env, acme, at.Add(2*time.Hour))
-	if want = (Record{Name: "acme", Folder: folder, SyncedAt: "2026-11-22T12:00:00Z", Version: "1.4.0"}); err != nil || rec != want {
+	if want = (Record{Name: "acme", Folder: folder, SyncedAt: "2026-11-22T12:00:00Z", ExtensionVersion: "1.4.0"}); err != nil || rec != want {
 		t.Errorf("the third sync: %+v, %v, want %+v", rec, err, want)
+	}
+	// An answer whose record cannot be written still comes back, with an error that says so: a review in a
+	// sandbox goes on with the record in hand.
+	d.Add("acme-cli", standin.Answer{When: when("flavor"), Stdout: `{"path": "` + folder + `"}`})
+	records := filepath.Dir(RecordPath(env, "acme"))
+	if err := os.Chmod(records, 0o555); err != nil {
+		t.Fatal(err)
+	}
+	rec, err = caller().Sync(context.Background(), env, acme, at.Add(3*time.Hour))
+	var notRecorded *NotRecorded
+	if !errors.As(err, &notRecorded) || rec.SyncedAt != "2026-11-22T13:00:00Z" || rec.Folder != folder {
+		t.Errorf("an answer that could not be recorded: %+v, %v", rec, err)
+	}
+	if got, _, _ := ReadRecord(env, "acme"); got != want {
+		t.Errorf("the record that could not be written changed: %+v", got)
+	}
+	// So does a failure there.
+	d.Add("acme-cli", standin.Answer{When: when("flavor"), Stderr: "the network is down\n", Status: 1})
+	rec, err = caller().Sync(context.Background(), env, acme, at.Add(4*time.Hour))
+	if failed := failedOf(t, err); rec.TriedAt != "2026-11-22T14:00:00Z" || rec.LastError == "" || rec.Folder != folder || failed.Call != "flavor" {
+		t.Errorf("a failure that could not be recorded: %+v, %+v", rec, failed)
+	}
+	if err := os.Chmod(records, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	// An extension that moved to another version of the API is a fault, and is recorded as a refresh that
+	// failed: it is the event that the version is for, and a review's Coverage has to say it.
+	d.Add("acme-cli", standin.Answer{When: when("describe"), Stdout: `{"name": "acme", "version": "2.0.0", "api": 2, "provides": ["flavor"]}`})
+	rec, err = caller().Sync(context.Background(), env, acme, at.Add(5*time.Hour))
+	var bad *Fault
+	want.TriedAt, want.LastError = "2026-11-22T15:00:00Z", "the extension acme answers version 2 of the extension API, and this gadfly speaks version 1"
+	if !errors.As(err, &bad) || rec != want {
+		t.Errorf("another API version: %+v, %v, want %+v", rec, err, want)
+	}
+	if got, _, _ := ReadRecord(env, "acme"); got != want {
+		t.Errorf("the record after another API version: %+v", got)
+	}
+	// A record of another form than this gadfly reads is a fault, and names the file.
+	if err := os.WriteFile(RecordPath(env, "acme"), []byte(`{"version": 2, "path": "/flavors/acme"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := ReadRecord(env, "acme"); !errors.As(err, &bad) || !strings.Contains(bad.Msg, "has the version 2, and this gadfly reads version 1") {
+		t.Errorf("a record of another form: %v", err)
 	}
 
 	// A first sync that fails records an extension with no folder.

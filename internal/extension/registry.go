@@ -10,19 +10,22 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 
+	"github.com/secondshift-labs/gadfly/internal/proc"
 	"github.com/secondshift-labs/gadfly/internal/settings"
 )
 
 // Entry is one registered extension: its name, and the program with its arguments that gadfly starts for a
-// call, with the call's name as one more argument.
+// call, with the call's name as one more argument. The program of a registered entry is a full path.
 type Entry struct {
 	Name    string   `json:"name"`
 	Program string   `json:"program"`
@@ -53,6 +56,12 @@ func (f *Fault) Error() string { return f.Msg }
 // fileName is the registry, beside the settings file.
 const fileName = "extensions.json"
 
+// fileVersion is the version of the registry's own form, and of a record's. Each file holds it as `version`.
+const fileVersion = 1
+
+// maxFile is the most that is read of the registry or of a record. Each is a few lines.
+const maxFile = 1 << 20
+
 // namePattern is a name: a lower-case letter, and up to 31 lower-case letters, digits or hyphens after it.
 var namePattern = regexp.MustCompile(`^[a-z][a-z0-9-]{0,31}$`)
 
@@ -62,44 +71,74 @@ func FilePath(env settings.Env) string {
 }
 
 type registry struct {
+	Version    int     `json:"version"`
 	Extensions []Entry `json:"extensions"`
 }
 
 // List returns the registered extensions, in the order that they were added. A file that does not exist
-// gives none. The file names programs that gadfly will run, so one that is no regular file of this user's
-// own, or that somebody else can write, is a fault, and so is one that is not the JSON that `add` writes.
+// gives none. The file names programs that gadfly will run, so each of these is a fault: a file that is no
+// regular file of this user's own, one that somebody else can write, one that is not the JSON that `add`
+// writes, and an entry whose program is no full path.
+//
+// A registry's path that is no full path gives none either, and nothing is read: with no home folder the
+// path would start in the working folder, which at a review is the repository under review.
 func List(env settings.Env) ([]Entry, error) {
 	path := FilePath(env)
-	info, err := os.Lstat(path)
-	if errors.Is(err, fs.ErrNotExist) {
+	if !filepath.IsAbs(path) {
 		return nil, nil
 	}
+	notOwn := &Fault{Msg: "the extensions file " + path + " is not a file of your own that only you can write, so no program in it is run",
+		Fix: "chmod 600 " + path + ", after you read what it holds"}
+	// The file is opened once, and judged and read through that one handle: a file that was put in its
+	// place between a check of the path and a read of the path would be read with no check. A link in the
+	// file's place is not followed, and a pipe there does not hold the open.
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return nil, nil
+	case errors.Is(err, syscall.ELOOP):
+		return nil, notOwn
+	case err != nil:
+		return nil, &Fault{Msg: "the extensions file " + path + " cannot be read: " + err.Error()}
+	}
+	defer func() { _ = f.Close() }()
+	info, err := f.Stat()
 	if err != nil {
 		return nil, &Fault{Msg: "the extensions file " + path + " cannot be read: " + err.Error()}
 	}
 	owner, known := info.Sys().(*syscall.Stat_t)
 	if !info.Mode().IsRegular() || !known || int(owner.Uid) != os.Getuid() || info.Mode().Perm()&0o022 != 0 {
-		return nil, &Fault{Msg: "the extensions file " + path + " is not a file of your own that only you can write, so no program in it is run",
-			Fix: "chmod 600 " + path + ", after you read what it holds"}
+		return nil, notOwn
 	}
-	b, err := os.ReadFile(path)
+	b, err := io.ReadAll(io.LimitReader(f, maxFile+1))
 	if err != nil {
 		return nil, &Fault{Msg: "the extensions file " + path + " cannot be read: " + err.Error()}
 	}
+	mend := "mend " + path + ", or move it away and register each extension again"
 	var reg registry
-	if err := json.Unmarshal(b, &reg); err != nil {
-		return nil, &Fault{Msg: "the extensions file " + path + " is not one JSON object: " + err.Error(),
-			Fix: "mend " + path + ", or move it away and register each extension again"}
+	switch err := json.Unmarshal(b, &reg); {
+	case len(b) > maxFile:
+		return nil, &Fault{Msg: "the extensions file " + path + " is larger than gadfly reads", Fix: mend}
+	case err != nil:
+		return nil, &Fault{Msg: "the extensions file " + path + " is not one JSON object: " + err.Error(), Fix: mend}
+	case reg.Version != fileVersion:
+		return nil, &Fault{Msg: "the extensions file " + path + " has the version " + strconv.Itoa(reg.Version) + ", and this gadfly reads version " + strconv.Itoa(fileVersion),
+			Fix: "update gadfly, or move the file away and register each extension again"}
 	}
 	seen := map[string]bool{}
 	for _, e := range reg.Extensions {
 		switch {
 		case !namePattern.MatchString(e.Name):
-			return nil, &Fault{Msg: fmt.Sprintf("the extensions file %s holds the name %q, which is no extension's name", path, e.Name)}
+			return nil, &Fault{Msg: fmt.Sprintf("the extensions file %s holds the name %q, which is no extension's name", path, e.Name), Fix: mend}
 		case e.Program == "":
-			return nil, &Fault{Msg: "the extensions file " + path + " gives the extension " + e.Name + " no program"}
+			return nil, &Fault{Msg: "the extensions file " + path + " gives the extension " + e.Name + " no program", Fix: mend}
+		case !filepath.IsAbs(e.Program):
+			// A program that is no full path would be looked for from the working folder, or on the PATH of
+			// whoever runs gadfly, and either could give another file than the one that was registered.
+			return nil, &Fault{Msg: "the extensions file " + path + " gives the extension " + e.Name + " the program " + e.Program + ", which is no full path, so it is not run",
+				Fix: "gadfly extension add " + e.Name + " -- <the program's full path>, after you moved the file away"}
 		case seen[e.Name]:
-			return nil, &Fault{Msg: "the extensions file " + path + " holds the extension " + e.Name + " twice"}
+			return nil, &Fault{Msg: "the extensions file " + path + " holds the extension " + e.Name + " twice", Fix: mend}
 		}
 		seen[e.Name] = true
 	}
@@ -133,14 +172,48 @@ func CheckName(name string, builtins []string) error {
 	return nil
 }
 
+// Locate returns an entry with its program as a full path, which is the form that the registry holds. A
+// name with no folder in it is looked up on PATH here, once. Every later call then starts that one file,
+// whatever the PATH and the working folder of the caller are: a precheck runs with a short PATH, and a
+// review runs in the repository under review, where a path from the working folder would name a file of
+// the pull request.
+func Locate(run proc.Runner, e Entry) (Entry, error) {
+	usage := "gadfly extension add " + e.Name + " -- <program> [arguments]"
+	if e.Program == "" {
+		return e, &Refusal{Msg: "the extension " + e.Name + " has no program", Fix: usage}
+	}
+	found := e.Program
+	if !strings.ContainsRune(found, filepath.Separator) {
+		var err error
+		if found, err = run.LookPath(e.Program); err != nil {
+			return e, &Refusal{Msg: "the program " + e.Program + " is not on PATH", Fix: "give the program's full path, or install it first"}
+		}
+	}
+	full, err := filepath.Abs(found)
+	if err != nil {
+		return e, &Refusal{Msg: "the program " + e.Program + " has no full path: " + err.Error(), Fix: usage}
+	}
+	if _, err := run.LookPath(full); err != nil {
+		return e, &Refusal{Msg: "the program " + full + " is not there, or is no program that you can run", Fix: usage}
+	}
+	e.Program = full
+	return e, nil
+}
+
 // Add records an extension. An extension of the same name is replaced, so that a tool's setup can run the
-// command again.
+// command again. The entry's program is a full path, which Locate gives.
 func Add(env settings.Env, entry Entry, builtins []string) error {
 	if err := CheckName(entry.Name, builtins); err != nil {
 		return err
 	}
-	if entry.Program == "" {
+	switch {
+	case entry.Program == "":
 		return &Refusal{Msg: "the extension " + entry.Name + " has no program", Fix: "gadfly extension add " + entry.Name + " -- <program> [arguments]"}
+	case !filepath.IsAbs(entry.Program):
+		return &Refusal{Msg: "the program " + entry.Program + " is no full path", Fix: "gadfly extension add " + entry.Name + " -- <the program's full path> [arguments]"}
+	case !filepath.IsAbs(FilePath(env)):
+		return &Refusal{Msg: "the configuration folder " + settings.ConfigDir(env) + " is no full path, so nothing is registered there",
+			Fix: "set HOME to your home folder, and run the command again"}
 	}
 	entries, err := List(env)
 	if err != nil {
@@ -187,7 +260,7 @@ func write(env settings.Env, entries []Entry) error {
 	if entries == nil {
 		entries = []Entry{}
 	}
-	b, err := json.MarshalIndent(registry{Extensions: entries}, "", "  ")
+	b, err := json.MarshalIndent(registry{Version: fileVersion, Extensions: entries}, "", "  ")
 	if err != nil {
 		return err
 	}

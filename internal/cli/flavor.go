@@ -11,7 +11,6 @@ import (
 	"github.com/spf13/cobra"
 
 	shipped "github.com/secondshift-labs/gadfly"
-	"github.com/secondshift-labs/gadfly/internal/extension"
 	"github.com/secondshift-labs/gadfly/internal/flavor"
 	"github.com/secondshift-labs/gadfly/internal/ghcli"
 	"github.com/secondshift-labs/gadfly/internal/settings"
@@ -124,12 +123,13 @@ Exits 0 when done, 1 when the plugin and gadfly are two major versions, and 3 fo
 			if harnessName != "" && !slices.Contains(methodHarnesses, harnessName) {
 				return usage("--harness takes " + strings.Join(methodHarnesses, ", ") + ", and got '" + harnessName + "'")
 			}
-			// With review in the setting extensions.syncOn, an extension whose last answer is older than
-			// extensions.reviewMaxAgeHours is asked for its flavor now, and the review waits for it. One that
-			// does not answer stops nothing: the review reads the folder of its last answer, and Coverage
-			// says so.
-			deps.syncWhen(cmd.Context(), extension.OnReview)
-			res, err := flavor.Resolve(deps.flavorRequest(root))
+			// With review in the setting extensions.syncOn, an extension of the flavor's chain whose last
+			// answer is older than extensions.reviewMaxAgeHours is asked for its flavor now, and the review
+			// waits for it. One that does not answer stops nothing: the review reads the folder of its last
+			// answer, and Coverage says so.
+			req := deps.flavorRequest(root)
+			req.Refresh = deps.reviewRefresh(cmd.Context())
+			res, err := flavor.Resolve(req)
 			if err != nil {
 				return flavorError(err)
 			}

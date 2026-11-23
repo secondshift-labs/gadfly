@@ -39,10 +39,9 @@ func Keep(file, pluginVersion string, env settings.Env, core fs.FS) (Record, err
 	flavorDir := filepath.Dir(dir)
 	// A flavor that an extension supplies is a copy that the extension brings up to date. A record that
 	// was written there would be gone at the next sync, so the override is kept in the extension's source.
-	entries, err := extension.List(env)
-	if err != nil {
-		return Record{}, err
-	}
+	// A registry that cannot be read names no extension, and stops nothing here: no flavor of an extension
+	// is in use then, and a flavor that names one is a fault of the chain below.
+	entries, _ := extension.List(env)
 	for _, e := range entries {
 		if rec, _, err := extension.ReadRecord(env, e.Name); err == nil && rec.Folder != "" && sameFolder(rec.Folder, flavorDir) {
 			return Record{}, fault(file, "is in the flavor that the extension "+e.Name+" supplies, which that extension writes: keep the override in the extension's own source")

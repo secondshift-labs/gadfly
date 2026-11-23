@@ -118,8 +118,14 @@ func updateCheck(ctx context.Context, deps Deps, env update.Env) error {
 	// schedule. The sync gets two thirds of the check's time at most, so that the decision below keeps
 	// the rest, and a sync that fails or runs out changes nothing of the answer.
 	syncCtx, stop := context.WithTimeout(ctx, time.Duration(seconds)*time.Second*2/3)
-	deps.syncWhen(syncCtx, extension.OnPrecheck)
+	asked := deps.syncWhen(syncCtx, extension.OnPrecheck)
 	stop()
+	if asked {
+		// The folder that a review of the flavor reads is written now, from what the extensions gave. On
+		// a day with no release the run stops at this precheck, and a review in Codex cannot write the
+		// folder itself. A flavor that cannot be resolved is not said here: a review says it.
+		_, _ = deps.flavorAhead()
+	}
 	due, err := update.Check(ctx, env)
 	// An automation whose prompt, precheck or precheck time limit differs from what this gadfly writes is
 	// a reason to run too: the run ends with the bot's update, which rewrites it.
@@ -150,7 +156,7 @@ func updateFinish(ctx context.Context, deps Deps, env update.Env) error {
 	bots := deps.botUpdate(ctx)
 	// An update always asks each extension for its flavor. One that does not answer is said in a line, and
 	// stops nothing: the folder of its last answer is kept.
-	if lines, _, err := deps.syncExtensions(ctx, 0); err != nil {
+	if lines, _, err := deps.syncExtensions(ctx); err != nil {
 		deps.warn("the extensions were not asked for their flavors: %s", err)
 	} else if len(lines) > 0 {
 		_, _ = fmt.Fprintln(deps.Stdout, strings.Join(lines, "\n"))

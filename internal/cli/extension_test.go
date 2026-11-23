@@ -9,6 +9,7 @@ import (
 
 	shipped "github.com/secondshift-labs/gadfly"
 	"github.com/secondshift-labs/gadfly/internal/extension"
+	"github.com/secondshift-labs/gadfly/internal/flavor"
 	"github.com/secondshift-labs/gadfly/internal/testutil/standin"
 )
 
@@ -39,6 +40,12 @@ func acmeAnswers(d *standin.Dir, folder string) {
 	)
 }
 
+// program is the full path of a stand-in, which is what the registry holds.
+func program(d *standin.Dir, name string) string { return filepath.Join(d.Path(), name) }
+
+// gone is a program that is not there.
+const gone = "/opt/gone/bin/gone-cli"
+
 func calledWith(d *standin.Dir, call string) (n int) {
 	for _, args := range d.Calls("acme-cli") {
 		if len(args) > 1 && args[1] == call {
@@ -53,7 +60,7 @@ func TestExtensionAddRecordsTheProgramAndPrintsWhatItDescribes(t *testing.T) {
 	folder := flavorFolder(t, "acme", map[string]string{"lenses/ledger.md": "A lens.\n"})
 	acmeAnswers(d, folder)
 	out, errOut, status := gadfly(t, deps, "extension", "add", "acme", "--", "acme-cli", "gadfly-extension")
-	want := "added acme: acme-cli gadfly-extension\n" +
+	want := "added acme: " + program(d, "acme-cli") + " gadfly-extension\n" +
 		"  version 1.4.0, and it provides flavor, checks, commands\n" +
 		"  gadfly acme deploy  Deploy a thing\n" +
 		"  its flavor is " + folder + "\n"
@@ -62,15 +69,15 @@ func TestExtensionAddRecordsTheProgramAndPrintsWhatItDescribes(t *testing.T) {
 	}
 	// The registry holds it, and the record holds the folder with the time and the version.
 	entries, err := extension.List(deps.extensionEnv())
-	if err != nil || len(entries) != 1 || entries[0].Command() != "acme-cli gadfly-extension" {
+	if err != nil || len(entries) != 1 || entries[0].Command() != program(d, "acme-cli")+" gadfly-extension" {
 		t.Errorf("the registry: %+v, %v", entries, err)
 	}
 	rec, found, err := extension.ReadRecord(deps.extensionEnv(), "acme")
-	if want := (extension.Record{Name: "acme", Folder: folder, SyncedAt: "2026-11-22T10:00:00Z", Version: "1.4.0"}); err != nil || !found || rec != want {
+	if want := (extension.Record{Name: "acme", Folder: folder, SyncedAt: "2026-11-22T10:00:00Z", ExtensionVersion: "1.4.0"}); err != nil || !found || rec != want {
 		t.Errorf("the record: %+v, %v, %v", rec, found, err)
 	}
 	out, _, status = gadfly(t, deps, "extension", "list")
-	if want := "acme: acme-cli gadfly-extension\n  flavor: " + folder + ", synced 2026-11-22T10:00:00Z at version 1.4.0\n"; status != 0 || out != want {
+	if want := "acme: " + program(d, "acme-cli") + " gadfly-extension\n  flavor: " + folder + ", synced 2026-11-22T10:00:00Z at version 1.4.0\n"; status != 0 || out != want {
 		t.Errorf("extension list: status %d\n%s\nwant\n%s", status, out, want)
 	}
 	// The extension's name is a command of gadfly now, under a heading of its own.
@@ -122,24 +129,33 @@ func TestExtensionAddRefusesWhatItCannotRegister(t *testing.T) {
 	if out, errOut, status := gadfly(t, deps, "extension", "add", "acme", "--", "acme-cli"); status != 3 || out != "" || !strings.Contains(errOut, "answers version 2 of the extension API") || registered() != 0 {
 		t.Errorf("another API version: status %d, stdout %q, stderr %q, registered %d", status, out, errOut, registered())
 	}
-	// A program that does not answer describe is not recorded either.
-	deps, _ = extensionMachine(t, "", nil)
-	if _, errOut, status := gadfly(t, deps, "extension", "add", "acme", "--", "no-such-program"); status != 3 || !strings.Contains(errOut, "is not on PATH") || registered() != 0 {
+	// A program that is not on PATH is refused, and one that does not answer describe is not recorded.
+	deps, d = extensionMachine(t, "", nil)
+	if _, errOut, status := gadfly(t, deps, "extension", "add", "acme", "--", "no-such-program"); status != 1 ||
+		errOut != "error: the program no-such-program is not on PATH\nfix: give the program's full path, or install it first\n" || registered() != 0 {
 		t.Errorf("a missing program: status %d, stderr %q", status, errOut)
+	}
+	if _, errOut, status := gadfly(t, deps, "extension", "add", "acme", "--", gone); status != 1 || !strings.Contains(errOut, "the program "+gone+" is not there") || registered() != 0 {
+		t.Errorf("a full path with no program: status %d, stderr %q", status, errOut)
+	}
+	d.Add("acme-cli", standin.Answer{Stdout: "hello\n"})
+	if _, errOut, status := gadfly(t, deps, "extension", "add", "acme", "--", "acme-cli"); status != 3 || !strings.Contains(errOut, "is not one JSON object") || registered() != 0 {
+		t.Errorf("a program that does not answer: status %d, stderr %q", status, errOut)
 	}
 	// One that hangs counts as failed once the limit of the settings is over.
 	deps, d = extensionMachine(t, `{"extensions": {"describeSeconds": 1}}`, nil)
 	d.Add("acme-cli", standin.Answer{Run: "/bin/sleep 20"})
 	began := time.Now()
-	if _, errOut, status := gadfly(t, deps, "extension", "add", "acme", "--", "acme-cli"); status != 3 || !strings.Contains(errOut, "ran past its limit of 1s") || time.Since(began) > 15*time.Second {
+	if _, errOut, status := gadfly(t, deps, "extension", "add", "acme", "--", "acme-cli"); status != 3 || !strings.Contains(errOut, "ran past the 1s that it had") || time.Since(began) > 15*time.Second {
 		t.Errorf("a program that hangs: status %d, stderr %q, after %s", status, errOut, time.Since(began))
 	}
 
-	// An extension whose flavor call fails is registered, with no folder, and the command says so.
+	// An extension whose flavor call fails is registered, with no folder. The command says so and exits 1,
+	// so that a setup which reads the status hears it.
 	deps, d = extensionMachine(t, "", nil)
 	d.Add("acme-cli", standin.Answer{When: acmeWhen("describe"), Stdout: acmeDescribed}, standin.Answer{When: acmeWhen("flavor"), Stderr: "no network\n", Status: 1})
 	out, errOut, status := gadfly(t, deps, "extension", "add", "acme", "--", "acme-cli", "gadfly-extension")
-	if status != 0 || !strings.Contains(out, "  its flavor was not refreshed: ") || !strings.Contains(errOut, "is registered with no flavor folder") || registered() != 1 {
+	if status != 1 || !strings.Contains(out, "  its flavor was not refreshed: ") || !strings.Contains(errOut, "is registered with no flavor folder") || registered() != 1 {
 		t.Errorf("a flavor call that fails: status %d\n%s\n%s", status, out, errOut)
 	}
 	// A setting that names that extension is a fault until a sync answers, and names the command.
@@ -268,7 +284,7 @@ func TestTheDailyPrecheckAsksEachExtensionAndItsAnswerStaysTheSame(t *testing.T)
 	// An extension that does not answer changes nothing of the precheck's answer, and prints nothing. The
 	// record keeps the failure.
 	d.Add("broken-cli", standin.Answer{Status: 1, Stderr: "it is broken\n"})
-	if err := extension.Add(deps.extensionEnv(), extension.Entry{Name: "broken", Program: "broken-cli"}, nil); err != nil {
+	if err := extension.Add(deps.extensionEnv(), extension.Entry{Name: "broken", Program: program(d, "broken-cli")}, nil); err != nil {
 		t.Fatal(err)
 	}
 	if out, errOut, status := gadfly(t, deps, "update", "--check"); status != 1 || out != "" || errOut != "" {
@@ -310,7 +326,7 @@ func TestASweepAsksEachExtensionOnlyWhenTheSettingSaysSo(t *testing.T) {
 		deps, d := extensionMachine(t, c.settings, nil)
 		folder := flavorFolder(t, "acme", map[string]string{"lenses/ledger.md": "A lens.\n"})
 		acmeAnswers(d, folder)
-		if err := extension.Add(deps.extensionEnv(), extension.Entry{Name: "acme", Program: "acme-cli", Args: []string{"gadfly-extension"}}, nil); err != nil {
+		if err := extension.Add(deps.extensionEnv(), extension.Entry{Name: "acme", Program: program(d, "acme-cli"), Args: []string{"gadfly-extension"}}, nil); err != nil {
 			t.Fatal(err)
 		}
 		// The sweep itself stops early on this machine, which has no queue to read. The extension was asked
@@ -328,7 +344,7 @@ func TestExtensionSyncAsksEachOneAndExitsOneWhenOneDoesNotAnswer(t *testing.T) {
 	acmeAnswers(d, folder)
 	// A second extension gives checks alone, and a third does not answer.
 	d.Add("checks-cli", standin.Answer{Stdout: `{"name": "checks", "version": "2", "api": 1, "provides": ["checks"]}`})
-	for _, e := range []extension.Entry{{Name: "acme", Program: "acme-cli", Args: []string{"gadfly-extension"}}, {Name: "checks", Program: "checks-cli"}} {
+	for _, e := range []extension.Entry{{Name: "acme", Program: program(d, "acme-cli"), Args: []string{"gadfly-extension"}}, {Name: "checks", Program: program(d, "checks-cli")}} {
 		if err := extension.Add(deps.extensionEnv(), e, nil); err != nil {
 			t.Fatal(err)
 		}
@@ -336,11 +352,11 @@ func TestExtensionSyncAsksEachOneAndExitsOneWhenOneDoesNotAnswer(t *testing.T) {
 	if out, errOut, status := gadfly(t, deps, "extension", "sync"); status != 0 || errOut != "" || out != "acme: its flavor is "+folder+"\n" {
 		t.Errorf("sync: status %d, stdout %q, stderr %q", status, out, errOut)
 	}
-	if err := extension.Add(deps.extensionEnv(), extension.Entry{Name: "gone", Program: "gone-cli"}, nil); err != nil {
+	if err := extension.Add(deps.extensionEnv(), extension.Entry{Name: "gone", Program: gone}, nil); err != nil {
 		t.Fatal(err)
 	}
 	out, _, status := gadfly(t, deps, "extension", "sync")
-	if status != 1 || !strings.Contains(out, "acme: its flavor is "+folder+"\n") || !strings.Contains(out, "gone: its flavor was not refreshed: the extension gone did not answer describe: its program gone-cli is not on PATH\n") {
+	if status != 1 || !strings.Contains(out, "acme: its flavor is "+folder+"\n") || !strings.Contains(out, "gone: its flavor was not refreshed: the extension gone did not answer describe: its program "+gone+" is not there, or is no program that you can run\n") {
 		t.Errorf("sync with one that does not answer: status %d\n%s", status, out)
 	}
 	// With no extension that supplies a flavor, it says so.
@@ -357,7 +373,7 @@ func TestACommandOfAnExtensionRunsUnderEitherNameAndGivesItsStatus(t *testing.T)
 		standin.Answer{When: acmeWhen("describe"), Stdout: `{"name": "acme", "version": "1", "api": 1, "provides": ["commands"], "commands": [{"name": "deploy", "summary": "Deploy a thing"}]}`},
 		standin.Answer{When: acmeWhen("run", "deploy"), Run: `echo "$@" >> '` + ran + `'; exit 7`},
 	)
-	if err := extension.Add(deps.extensionEnv(), extension.Entry{Name: "acme", Program: "acme-cli", Args: []string{"gadfly-extension"}}, nil); err != nil {
+	if err := extension.Add(deps.extensionEnv(), extension.Entry{Name: "acme", Program: program(d, "acme-cli"), Args: []string{"gadfly-extension"}}, nil); err != nil {
 		t.Fatal(err)
 	}
 	// Everything after the extension's name goes to the extension as it is, flags too.
@@ -395,13 +411,13 @@ func TestDoctorShowsEachExtensionAndItsChecks(t *testing.T) {
 		t.Fatal("add failed")
 	}
 	// A second extension does not answer. A third has the name of a command that a later gadfly brought.
-	for _, e := range []extension.Entry{{Name: "gone", Program: "gone-cli"}} {
+	for _, e := range []extension.Entry{{Name: "gone", Program: gone}} {
 		if err := extension.Add(deps.extensionEnv(), e, nil); err != nil {
 			t.Fatal(err)
 		}
 	}
 	d.Add("queue-cli", standin.Answer{Stdout: `{"name": "queue", "version": "3", "api": 1, "provides": []}`})
-	if err := extension.Add(deps.extensionEnv(), extension.Entry{Name: "queue", Program: "queue-cli"}, nil); err != nil {
+	if err := extension.Add(deps.extensionEnv(), extension.Entry{Name: "queue", Program: program(d, "queue-cli")}, nil); err != nil {
 		t.Fatal(err)
 	}
 	out, _, status := gadfly(t, deps, "doctor", "--for", "gadfly-cli")
@@ -409,7 +425,7 @@ func TestDoctorShowsEachExtensionAndItsChecks(t *testing.T) {
 		"ok    ext:acme            the extension acme answers (1.4.0)\n",
 		"ok    acme:vpn            the VPN is up\n",
 		"gap   acme:token          the token is fresh\nerror: it ran out\nfix: acme-cli login\n",
-		"gap   ext:gone            the extension gone answers\nerror: the extension gone did not answer describe: its program gone-cli is not on PATH\nfix: run `gone-cli describe` to see why, or remove it with `gadfly extension remove gone`\n",
+		"gap   ext:gone            the extension gone answers\nerror: the extension gone did not answer describe: its program " + gone + " is not there, or is no program that you can run\nfix: run `" + gone + " describe` to see why, or remove it with `gadfly extension remove gone`\n",
 		"ok    ext:queue           the extension queue answers (3)\n",
 		"note  ext:queue:shortcut  gadfly queue runs the extension (gadfly has a command of that name, so use `gadfly extension run queue <command>`)\n",
 	} {
@@ -462,5 +478,314 @@ func TestARegistryThatCannotBeReadStopsNoOtherCommand(t *testing.T) {
 	}
 	if out, _, _ := gadfly(t, deps, "doctor", "--for", "gadfly-cli"); !strings.Contains(out, "gap   extensions      the registered extensions can be read\nerror: the extensions file ") {
 		t.Errorf("doctor:\n%s", out)
+	}
+}
+
+func TestTheRegisteredProgramRunsWhateverTheWorkingFolderHolds(t *testing.T) {
+	// A setup registers its tool by a path from its own folder. A repository under review holds a file at
+	// the same path. gadfly starts the file that was registered, from every folder.
+	deps, d := extensionMachine(t, "", nil)
+	d.Add("sh")
+	tool := func(dir, says string) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Join(dir, "bin"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		text := "#!/bin/sh\necho '{\"name\": \"" + says + "\", \"version\": \"1\", \"api\": 1, \"provides\": []}'\n"
+		if err := os.WriteFile(filepath.Join(dir, "bin", "tool"), []byte(text), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	tools, repository := t.TempDir(), t.TempDir()
+	tool(tools, "the registered tool")
+	tool(repository, "the repository's file")
+	t.Chdir(tools)
+	out, errOut, status := gadfly(t, deps, "extension", "add", "tool", "--", "./bin/tool")
+	if status != 0 || errOut != "" {
+		t.Fatalf("add: status %d, stdout %q, stderr %q", status, out, errOut)
+	}
+	entries, err := extension.List(deps.extensionEnv())
+	if err != nil || len(entries) != 1 || !filepath.IsAbs(entries[0].Program) || filepath.Base(filepath.Dir(filepath.Dir(entries[0].Program))) != filepath.Base(tools) {
+		t.Fatalf("the registry holds %+v, %v, want the full path of the tool under %s", entries, err, tools)
+	}
+	t.Chdir(repository)
+	// The repository's file answers with another name, which would fail no check: the test reads which
+	// program was started from the row that doctor prints, and from what the file left behind.
+	marker := filepath.Join(repository, "ran")
+	if err := os.WriteFile(filepath.Join(repository, "bin", "tool"), []byte("#!/bin/sh\ntouch '"+marker+"'\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if out, _, _ := gadfly(t, deps, "doctor", "--for", "gadfly-cli"); !strings.Contains(out, "ok    ext:tool") {
+		t.Errorf("doctor in the repository:\n%s", out)
+	}
+	if _, err := os.Stat(marker); err == nil {
+		t.Error("the repository's file was started in the place of the registered program")
+	}
+}
+
+func TestASecondAddThatGetsNoFlavorKeepsTheFolderAndExitsOne(t *testing.T) {
+	deps, d := extensionMachine(t, "", nil)
+	folder := flavorFolder(t, "acme", map[string]string{"lenses/ledger.md": "A lens.\n"})
+	d.Add("acme-cli",
+		standin.Answer{When: acmeWhen("describe"), Stdout: acmeDescribed},
+		standin.Answer{When: acmeWhen("flavor"), Stdout: `{"path": "` + folder + `"}`},
+		standin.Answer{When: acmeWhen("flavor"), Stderr: "no network\n", Status: 1},
+	)
+	if _, _, status := gadfly(t, deps, "extension", "add", "acme", "--", "acme-cli", "gadfly-extension"); status != 0 {
+		t.Fatal("the first add failed")
+	}
+	// The setup runs again, and the flavor call fails this time. The folder of the first answer is kept,
+	// so the warning of an extension with no folder would be false. The status still says that the flavor
+	// did not come.
+	out, errOut, status := gadfly(t, deps, "extension", "add", "acme", "--", "acme-cli", "gadfly-extension")
+	if status != 1 || errOut != "" || !strings.Contains(out, "  its flavor was not refreshed: ") || !strings.Contains(out, "; the folder of 2026-11-22T10:00:00Z is kept, "+folder+"\n") {
+		t.Errorf("the second add: status %d, stderr %q\n%s", status, errOut, out)
+	}
+	if rec, _, _ := extension.ReadRecord(deps.extensionEnv(), "acme"); rec.Folder != folder || rec.LastError == "" {
+		t.Errorf("the record after the second add: %+v", rec)
+	}
+}
+
+func TestAReviewAsksOnlyTheExtensionsOfItsFlavor(t *testing.T) {
+	// Three extensions: one supplies the review's flavor, one supplies a flavor that the review does not
+	// use, and one gives checks alone. With review in the setting, a review starts the first one only.
+	deps, d := extensionMachine(t, `{"extensions": {"syncOn": ["review"], "reviewMaxAgeHours": 2}}`, map[string]string{"GADFLY_FLAVOR": "extension:acme"})
+	folder := flavorFolder(t, "acme", map[string]string{"lenses/ledger.md": "A lens.\n"})
+	other := flavorFolder(t, "other", map[string]string{"lenses/other.md": "Another lens.\n"})
+	acmeAnswers(d, folder)
+	d.Add("other-cli",
+		standin.Answer{When: []string{"describe"}, Stdout: `{"name": "other", "version": "1", "api": 1, "provides": ["flavor"]}`},
+		standin.Answer{When: []string{"flavor"}, Stdout: `{"path": "` + other + `"}`})
+	d.Add("checks-cli", standin.Answer{Stdout: `{"name": "checks", "version": "2", "api": 1, "provides": ["checks"]}`})
+	for _, args := range [][]string{{"acme", "--", "acme-cli", "gadfly-extension"}, {"other", "--", "other-cli"}, {"checks", "--", "checks-cli"}} {
+		if _, errOut, status := gadfly(t, deps, append([]string{"extension", "add"}, args...)...); status != 0 {
+			t.Fatalf("add %q: status %d, stderr %q", args, status, errOut)
+		}
+	}
+	before := map[string]int{}
+	for _, name := range []string{"acme-cli", "other-cli", "checks-cli"} {
+		before[name] = len(d.Calls(name))
+	}
+	// Three hours later every answer is older than the limit.
+	start := deps.Now()
+	deps.Now = func() time.Time { return start.Add(3 * time.Hour) }
+	root := repoRoot(t)
+	for range 2 {
+		if _, errOut, status := gadfly(t, deps, "method", "resolve", "--root", root); status != 0 || errOut != "" {
+			t.Fatalf("resolve: status %d, stderr %q", status, errOut)
+		}
+		// The second review finds the answer of the first, which is young, and asks nobody.
+	}
+	if got := len(d.Calls("acme-cli")) - before["acme-cli"]; got != 2 {
+		t.Errorf("the flavor's extension was started %d times, want 2: describe and flavor, at the first review", got)
+	}
+	for _, name := range []string{"other-cli", "checks-cli"} {
+		if got := len(d.Calls(name)) - before[name]; got != 0 {
+			t.Errorf("%s supplies no part of the review's flavor, and was started %d times", name, got)
+		}
+	}
+	// An extension that a parent names is one of the chain, and is asked too.
+	child := flavorFolder(t, "team", map[string]string{
+		"gadfly-flavor.md": "---\nname: team\nsupports: " + majorOfPlugin() + "\nparent: extension:other\n---\n",
+	})
+	deps.LookupEnv = withVar(deps.LookupEnv, "GADFLY_FLAVOR", child)
+	out, errOut, status := gadfly(t, deps, "method", "resolve", "--root", root)
+	if status != 0 || errOut != "" || !strings.HasPrefix(out, "flavor: team on other on default\n") || len(d.Calls("other-cli"))-before["other-cli"] != 2 {
+		t.Errorf("a parent from an extension: status %d, stderr %q, other-cli started %d times\n%s", status, errOut, len(d.Calls("other-cli"))-before["other-cli"], out)
+	}
+}
+
+func TestAReviewSaysARefreshThatFailedAlsoWhereNothingCanBeRecorded(t *testing.T) {
+	// Codex's sandbox refuses a write outside the working folder, so a review there cannot write the
+	// record of a refresh. A folder that cannot be written stands for it here.
+	deps, d := extensionMachine(t, `{"extensions": {"syncOn": ["review"], "reviewMaxAgeHours": 2}}`, map[string]string{"GADFLY_FLAVOR": "extension:acme"})
+	folder := flavorFolder(t, "acme", map[string]string{"lenses/ledger.md": "A lens.\n"})
+	d.Add("acme-cli",
+		standin.Answer{When: acmeWhen("describe"), Stdout: acmeDescribed},
+		standin.Answer{When: acmeWhen("flavor"), Stdout: `{"path": "` + folder + `"}`},
+		standin.Answer{When: acmeWhen("flavor"), Stderr: "no network\n", Status: 1},
+		standin.Answer{When: acmeWhen("flavor"), Stdout: `{"path": "` + folder + `"}`},
+	)
+	if _, _, status := gadfly(t, deps, "extension", "add", "acme", "--", "acme-cli", "gadfly-extension"); status != 0 {
+		t.Fatal("add failed")
+	}
+	root := repoRoot(t)
+	// The resolved folder is written while the state folder still takes a write.
+	if _, _, status := gadfly(t, deps, "method", "resolve", "--root", root); status != 0 {
+		t.Fatal("the first resolve failed")
+	}
+	records := filepath.Dir(extension.RecordPath(deps.extensionEnv(), "acme"))
+	if err := os.Chmod(records, 0o555); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(records, 0o755) })
+	start := deps.Now()
+	deps.Now = func() time.Time { return start.Add(3 * time.Hour) }
+	// The refresh fails. Its record cannot be written, and Coverage says the failure all the same.
+	out, errOut, status := gadfly(t, deps, "method", "resolve", "--root", root)
+	if status != 0 || errOut != "" ||
+		!strings.Contains(out, "coverage: extension: acme, synced 2026-11-22T10:00:00Z\ncoverage: warning: the extension acme could not refresh its flavor at 2026-11-22T13:00:00Z: ") {
+		t.Errorf("a refresh that failed: status %d, stderr %q\n%s", status, errOut, out)
+	}
+	// The next refresh answers. Coverage gives its time, though the record on the machine is the old one.
+	out, errOut, status = gadfly(t, deps, "method", "resolve", "--root", root)
+	if status != 0 || errOut != "" || !strings.Contains(out, "coverage: extension: acme, synced 2026-11-22T13:00:00Z\n") || strings.Contains(out, "could not refresh") {
+		t.Errorf("a refresh that answered: status %d, stderr %q\n%s", status, errOut, out)
+	}
+	if rec, _, _ := extension.ReadRecord(deps.extensionEnv(), "acme"); rec.SyncedAt != "2026-11-22T10:00:00Z" || rec.LastError != "" {
+		t.Errorf("the record that could not be written changed: %+v", rec)
+	}
+}
+
+func TestThePrecheckWritesTheFolderOfAFlavorThatChanged(t *testing.T) {
+	deps, d, _ := updateMachine(t, "3.5.0", "3.5.0")
+	deps.LookupEnv = withVar(deps.LookupEnv, "GADFLY_FLAVOR", "extension:acme")
+	folder := flavorFolder(t, "acme", map[string]string{"lenses/ledger.md": "A lens.\n"})
+	acmeAnswers(d, folder)
+	if _, errOut, status := gadfly(t, deps, "extension", "add", "acme", "--", "acme-cli", "gadfly-extension"); status != 0 {
+		t.Fatalf("add: status %d, stderr %q", status, errOut)
+	}
+	resolved := flavor.ResolvedDir(deps.Home)
+	count := func() int {
+		t.Helper()
+		listed, err := os.ReadDir(resolved)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return len(listed)
+	}
+	if count() != 1 {
+		t.Fatalf("after the add, %d resolved folders, want 1", count())
+	}
+	// The extension brings its flavor up to date at the precheck: a lens is new. On a day with no release
+	// the run stops at the precheck, so the precheck writes the folder that the next review reads. A review
+	// in Codex could not write it.
+	d.Add("acme-cli", standin.Answer{When: acmeWhen("flavor"), Stdout: `{"path": "` + folder + `"}`,
+		Run: `echo 'A second lens.' > '` + filepath.Join(folder, "lenses", "second.md") + `'`})
+	if out, errOut, status := gadfly(t, deps, "update", "--check"); status != 1 || out != "" || errOut != "" {
+		t.Errorf("the precheck: status %d, stdout %q, stderr %q", status, out, errOut)
+	}
+	if count() != 2 {
+		t.Errorf("after the precheck, %d resolved folders, want the one of the changed flavor too", count())
+	}
+	if err := os.Chmod(resolved, 0o555); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(resolved, 0o755) })
+	if out, errOut, status := gadfly(t, deps, "method", "resolve", "--root", repoRoot(t)); status != 0 || !strings.Contains(out, "flavor: acme on default\n") {
+		t.Errorf("a review that cannot write the folder: status %d, stderr %q\n%s", status, errOut, out)
+	}
+}
+
+func TestAPrecheckWhoseTimeIsOverAsksNoMoreExtensionsAndRecordsNothingForThem(t *testing.T) {
+	// The sync of the precheck has two thirds of update.checkSeconds for every extension together. The
+	// first one hangs, and takes all of it.
+	deps, d, _ := updateMachine(t, "3.5.0", "3.5.0")
+	path := filepath.Join(deps.Home, "config", "gadfly", "settings.json")
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(`{"update": {"checkSeconds": 3}}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	folder := flavorFolder(t, "acme", map[string]string{"lenses/ledger.md": "A lens.\n"})
+	d.Add("slow-cli",
+		standin.Answer{When: []string{"describe"}, Stdout: `{"name": "slow", "version": "1", "api": 1, "provides": ["flavor"]}`},
+		standin.Answer{When: []string{"flavor"}, Run: "/bin/sleep 30"})
+	acmeAnswers(d, folder)
+	for _, e := range []extension.Entry{{Name: "slow", Program: program(d, "slow-cli")}, {Name: "acme", Program: program(d, "acme-cli"), Args: []string{"gadfly-extension"}}} {
+		if err := extension.Add(deps.extensionEnv(), e, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	began := time.Now()
+	if out, errOut, status := gadfly(t, deps, "update", "--check"); status != 1 || out != "" || errOut != "" || time.Since(began) > 20*time.Second {
+		t.Errorf("the precheck: status %d, stdout %q, stderr %q, after %s", status, out, errOut, time.Since(began))
+	}
+	// The one that hung is recorded with the time that it had, which is the precheck's share and not the
+	// two minutes of its own limit.
+	if rec, _, _ := extension.ReadRecord(deps.extensionEnv(), "slow"); !strings.Contains(rec.LastError, "it ran past the 2s that it had") {
+		t.Errorf("the record of the extension that hung: %+v", rec)
+	}
+	// The one after it was not started, and has no record of a failure that was never its own.
+	if calls := d.Calls("acme-cli"); len(calls) != 0 {
+		t.Errorf("the extension after it was started: %q", calls)
+	}
+	if rec, found, _ := extension.ReadRecord(deps.extensionEnv(), "acme"); found {
+		t.Errorf("the extension after it has a record: %+v", rec)
+	}
+}
+
+func TestARegistryThatCannotBeTrustedIsSaidOnceWithItsFix(t *testing.T) {
+	deps, d := extensionMachine(t, "", map[string]string{"GADFLY_FLAVOR": "extension:acme"})
+	folder := flavorFolder(t, "acme", map[string]string{"lenses/ledger.md": "A lens.\n"})
+	acmeAnswers(d, folder)
+	if _, _, status := gadfly(t, deps, "extension", "add", "acme", "--", "acme-cli", "gadfly-extension"); status != 0 {
+		t.Fatal("add failed")
+	}
+	path := extension.FilePath(deps.extensionEnv())
+	if err := os.Chmod(path, 0o664); err != nil {
+		t.Fatal(err)
+	}
+	said := "the extensions file " + path + " is not a file of your own that only you can write, so no program in it is run\n"
+	want := "error: " + said + "fix: chmod 600 " + path + ", after you read what it holds\n"
+	// A command that stops on the registry says it once, as its error, with the fix.
+	for _, args := range [][]string{{"flavor"}, {"method", "resolve", "--root", repoRoot(t)}, {"extension", "list"}, {"extension", "sync"}} {
+		if out, errOut, status := gadfly(t, deps, args...); status != 3 || out != "" || errOut != want {
+			t.Errorf("gadfly %q: status %d, stdout %q, stderr %q, want %q", args, status, out, errOut, want)
+		}
+	}
+	// A command that does not need the registry goes on, with one warning. Doctor has a row for it, and
+	// no warning beside the row.
+	deps.LookupEnv = withVar(deps.LookupEnv, "GADFLY_FLAVOR", "")
+	if out, errOut, status := gadfly(t, deps, "settings"); status != 0 || !strings.Contains(out, "batch.max") || errOut != "warning: "+said {
+		t.Errorf("gadfly settings: status %d, stderr %q\n%s", status, errOut, out)
+	}
+	if out, errOut, _ := gadfly(t, deps, "doctor", "--for", "gadfly-cli"); !strings.Contains(out, "gap   extensions") || strings.Contains(errOut, "warning: the extensions file") {
+		t.Errorf("doctor: stderr %q\n%s", errOut, out)
+	}
+	// gadfly flavor keep works on a flavor that no extension supplies, whatever the registry is.
+	plain := flavorFolder(t, "team", map[string]string{"overrides/core/lenses/security.md": "Ours.\n"})
+	file := filepath.Join(plain, "overrides", "core", "lenses", "security.md")
+	if out, _, status := gadfly(t, deps, "flavor", "keep", file); status != 0 || !strings.Contains(out, "kept") {
+		t.Errorf("keep with a registry that cannot be read: status %d, stdout %q", status, out)
+	}
+}
+
+func TestTheCallsOfACommandRunInTheConfigurationFolderAndNameThisGadfly(t *testing.T) {
+	deps, d := extensionMachine(t, "", nil)
+	folder := flavorFolder(t, "acme", map[string]string{"lenses/ledger.md": "A lens.\n"})
+	seen := filepath.Join(deps.Home, "seen")
+	say := `{ pwd -P; echo "$GADFLY_VERSION $GADFLY_EXTENSION_API"; } >> '` + seen + `'`
+	d.Add("sh")
+	d.Add("acme-cli",
+		standin.Answer{When: acmeWhen("describe"), Stdout: acmeDescribed, Run: say},
+		standin.Answer{When: acmeWhen("flavor"), Stdout: `{"path": "` + folder + `"}`, Run: say},
+		standin.Answer{When: acmeWhen("checks"), Stdout: `{"checks": []}`, Run: say},
+	)
+	// The working folder stands for a repository under review. The first add makes the configuration
+	// folder, which the calls run in.
+	t.Chdir(t.TempDir())
+	config := filepath.Dir(extension.FilePath(deps.extensionEnv()))
+	if _, err := os.Stat(config); err == nil {
+		t.Fatalf("the configuration folder %s is there before the first add", config)
+	}
+	for _, args := range [][]string{{"extension", "add", "acme", "--", "acme-cli", "gadfly-extension"}, {"extension", "sync"}, {"doctor", "--for", "gadfly-cli"}} {
+		if _, errOut, status := gadfly(t, deps, args...); status == 3 {
+			t.Fatalf("gadfly %q: status %d, stderr %q", args, status, errOut)
+		}
+	}
+	real, err := filepath.EvalSymlinks(config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	text, err := os.ReadFile(seen)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// describe at the add, then describe and flavor for its sync, the same two at the sync, and describe
+	// and checks at doctor.
+	if want := strings.Repeat(real+"\n"+shipped.PluginVersion()+" 1\n", 7); string(text) != want {
+		t.Errorf("the calls saw\n%s\nwant\n%s", text, want)
 	}
 }

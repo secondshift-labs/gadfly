@@ -100,6 +100,17 @@ func Chosen(env settings.Env) (string, error) {
 // `supports` that differs from major, a chain that comes back to a flavor that it holds, an extension that
 // is not registered, and one that has given no folder yet.
 func Load(chosen, major string, env settings.Env) (Chain, error) {
+	return load(chosen, major, env, nil)
+}
+
+// Refresh is asked about each extension that a chain names, with the record of its last sync. It returns
+// the record to go on with, and true where it asked the extension now. A review's first step supplies one
+// when the settings say that a review refreshes a flavor. So only the extensions of the chain are asked,
+// and the record of a refresh reaches the review also where its file could not be written.
+type Refresh func(e extension.Entry, last extension.Record) (now extension.Record, asked bool)
+
+// load is Load with a refresh, which can be nil.
+func load(chosen, major string, env settings.Env, refresh Refresh) (Chain, error) {
 	var chain Chain
 	seen := map[string]bool{}
 	value, namedBy, base := chosen, "the setting flavor", ""
@@ -109,7 +120,7 @@ func Load(chosen, major string, env settings.Env) (Chain, error) {
 		}
 		layer := Layer{}
 		if name, named := strings.CutPrefix(value, extensionPrefix); named {
-			rec, err := extensionFolder(env, name, namedBy)
+			rec, err := extensionFolder(env, name, namedBy, refresh)
 			if err != nil {
 				return nil, err
 			}
@@ -178,8 +189,8 @@ func Load(chosen, major string, env settings.Env) (Chain, error) {
 
 // extensionFolder returns the record of the extension that a value of extension:<name> names. The extension
 // has to be registered, and to have answered a sync with a folder at least once.
-func extensionFolder(env settings.Env, name, namedBy string) (extension.Record, error) {
-	_, registered, err := extension.Find(env, name)
+func extensionFolder(env settings.Env, name, namedBy string, refresh Refresh) (extension.Record, error) {
+	entry, registered, err := extension.Find(env, name)
 	switch {
 	case err != nil:
 		return extension.Record{}, err
@@ -187,10 +198,15 @@ func extensionFolder(env settings.Env, name, namedBy string) (extension.Record, 
 		return extension.Record{}, fault(namedBy, "names the flavor "+extensionPrefix+name+", and no extension of that name is registered: `gadfly extension list` shows the ones that are")
 	}
 	rec, _, err := extension.ReadRecord(env, name)
-	switch {
-	case err != nil:
+	if err != nil {
 		return extension.Record{}, err
-	case rec.Folder == "":
+	}
+	if refresh != nil {
+		if now, asked := refresh(entry, rec); asked {
+			rec = now
+		}
+	}
+	if rec.Folder == "" {
 		why := ""
 		if rec.LastError != "" {
 			why = " (its last sync failed: " + rec.LastError + ")"

@@ -54,7 +54,7 @@ func (e Env) get(name string) string {
 }
 
 // ConfigDir is the folder that holds the settings file: gadfly under XDG_CONFIG_HOME, or under ~/.config when
-// that variable is not set or is empty.
+// that variable is not set, is empty, or is no full path.
 func ConfigDir(e Env) string {
 	return filepath.Join(xdg(e, "XDG_CONFIG_HOME", ".config"), "gadfly")
 }
@@ -77,8 +77,11 @@ func FilePath(e Env) string {
 	return filepath.Join(ConfigDir(e), "settings.json")
 }
 
+// xdg returns the folder that an XDG variable names, or the fallback under the home folder. A value that is
+// no full path is passed over, as the XDG specification says: it would be read from the working folder,
+// which at a review is the repository under review.
 func xdg(e Env, name, fallback string) string {
-	if dir := e.get(name); dir != "" {
+	if dir := e.get(name); filepath.IsAbs(dir) {
 		return dir
 	}
 	return filepath.Join(e.Home, fallback)

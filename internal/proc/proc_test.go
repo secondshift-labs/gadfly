@@ -54,6 +54,45 @@ func TestCaptureStopsAChildPastItsLimit(t *testing.T) {
 	}
 }
 
+func TestCaptureStopsAChildThatPrintsMoreThanItMay(t *testing.T) {
+	// A child that never stops printing would fill this process's memory long before its time limit.
+	for name, script := range map[string]string{
+		"on stdout": "while :; do echo aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa; done",
+		"on stderr": "while :; do echo aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa >&2; done",
+	} {
+		start := time.Now()
+		res, err := OS{}.Capture(context.Background(), Cmd{Name: "sh", Args: []string{"-c", script}, Limit: 20 * time.Second, MaxOutput: 4096})
+		if !errors.Is(err, ErrOutput) || errors.Is(err, ErrTimeout) {
+			t.Errorf("%s: err = %v, want ErrOutput", name, err)
+		}
+		if took := time.Since(start); took > 10*time.Second {
+			t.Errorf("%s: the call took %s, so the child was not stopped when it printed too much", name, took)
+		}
+		if len(res.Stdout) > 4096 || len(res.Stderr) > 4096 {
+			t.Errorf("%s: kept %d and %d bytes, want 4096 at most", name, len(res.Stdout), len(res.Stderr))
+		}
+	}
+	// A child that prints as much as it may, and no more, is an answer.
+	res, err := OS{}.Capture(context.Background(), Cmd{Name: "sh", Args: []string{"-c", "printf abcdefgh; printf 12345678 >&2"}, MaxOutput: 8})
+	if err != nil || string(res.Stdout) != "abcdefgh" || string(res.Stderr) != "12345678" {
+		t.Errorf("at the limit: %q, %q, %v", res.Stdout, res.Stderr, err)
+	}
+	// With no limit, nothing is cut.
+	res, err = OS{}.Capture(context.Background(), Cmd{Name: "sh", Args: []string{"-c", "head -c 100000 /dev/zero"}})
+	if err != nil || len(res.Stdout) != 100000 {
+		t.Errorf("with no limit: %d bytes, %v", len(res.Stdout), err)
+	}
+}
+
+func TestPassWaitsForAChildThatAnInterruptDidNotEnd(t *testing.T) {
+	// The terminal sends an interrupt to this process and to the child. The child here catches it and goes
+	// on, as a program that cleans up would. The interrupt of this process is sent by the child itself.
+	status, err := OS{}.Pass(context.Background(), Cmd{Name: "sh", Args: []string{"-c", `trap : INT; kill -INT "$PPID"; sleep 1; exit 7`}})
+	if err != nil || status != 7 {
+		t.Errorf("status = %d, %v, want the child's own 7", status, err)
+	}
+}
+
 func TestHostileArgumentsReachAChildWhole(t *testing.T) {
 	hostile := []string{
 		"plain",

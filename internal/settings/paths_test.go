@@ -38,6 +38,19 @@ func TestTheFoldersFollowTheXDGVariables(t *testing.T) {
 	if got := StateDir(Env{Home: "/home/u"}); got != "/home/u/.local/state/gadfly" {
 		t.Errorf("StateDir with no Lookup = %q", got)
 	}
+
+	// So does one that is no full path. It would name a folder under the working folder, which at a review
+	// is the repository under review, and that repository could then supply the settings.
+	relative := vars("/home/u", map[string]string{"XDG_CONFIG_HOME": "cfg", "XDG_STATE_HOME": "./state"})
+	if got := ConfigDir(relative); got != "/home/u/.config/gadfly" {
+		t.Errorf("ConfigDir with a variable that is no full path = %q", got)
+	}
+	if got := StateDir(relative); got != "/home/u/.local/state/gadfly" {
+		t.Errorf("StateDir with a variable that is no full path = %q", got)
+	}
+	if got := BatchStateDir(relative); got != "/home/u/.local/state/gadfly-review-batch" {
+		t.Errorf("BatchStateDir with a variable that is no full path = %q", got)
+	}
 }
 
 func TestExpandHome(t *testing.T) {

@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -11,6 +13,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/secondshift-labs/gadfly/internal/extension"
+	"github.com/secondshift-labs/gadfly/internal/flavor"
 	"github.com/secondshift-labs/gadfly/internal/settings"
 )
 
@@ -21,7 +24,7 @@ const extensionNotes = `An extension is a program of your own, or of your organi
 It can supply a flavor, add checks to gadfly doctor, and add its own commands under gadfly.
 gadfly runs only a program that extension add registered, with the rights that you have.
 gadfly <name> <command> is short for gadfly extension run <name> <command>.
-Exits 0 when done, 1 for a refusal or a sync that failed, and 3 for a fault.`
+Exits 0 when done, 1 for a refusal or a flavor that was not refreshed, and 3 for a fault.`
 
 const extensionExamples = `gadfly extension add acme -- acme-cli gadfly-extension
 gadfly extension list
@@ -35,15 +38,16 @@ func (d Deps) extensionEnv() settings.Env { return d.settingsEnv().Lenient(nil) 
 
 // extensionCaller makes the calls, with the time limits of the settings.
 func (d Deps) extensionCaller() (extension.Caller, error) {
-	s, err := settings.Load(d.extensionEnv())
+	env := d.extensionEnv()
+	s, err := settings.Load(env)
 	if err != nil {
 		return extension.Caller{}, err
 	}
-	limits, err := extension.LimitsFrom(s)
-	if err != nil {
+	caller := extension.NewCaller(d.Run, env, d.version())
+	if caller.Limits, err = extension.LimitsFrom(s); err != nil {
 		return extension.Caller{}, err
 	}
-	return extension.Caller{Run: d.Run, Limits: limits}, nil
+	return caller, nil
 }
 
 // extensionError gives a kind to an error of the extension package: a refusal exits 1 with its two lines,
@@ -71,29 +75,32 @@ func (d Deps) clock() time.Time {
 	return time.Now()
 }
 
-// syncOne asks one extension for its flavor and returns the line that says what came of it. failed says
-// that the extension did not answer. An extension that provides no flavor gives no line.
-func (d Deps) syncOne(ctx context.Context, caller extension.Caller, e extension.Entry) (line string, failed bool) {
+// syncOne asks one extension for its flavor and returns the line that says what came of it, with the
+// record. failed says that the flavor was not refreshed. An extension that provides no flavor gives no line.
+func (d Deps) syncOne(ctx context.Context, caller extension.Caller, e extension.Entry) (line string, rec extension.Record, failed bool) {
 	rec, err := caller.Sync(ctx, d.extensionEnv(), e, d.clock())
+	var notRecorded *extension.NotRecorded
 	switch {
 	case errors.Is(err, extension.ErrNoFlavor):
-		return "", false
+		return "", rec, false
 	case err == nil:
-		return e.Name + ": its flavor is " + rec.Folder, false
+		return e.Name + ": its flavor is " + rec.Folder, rec, false
+	case errors.As(err, &notRecorded):
+		// The extension answered, and the next command reads the record that was there before.
+		return e.Name + ": its flavor is " + rec.Folder + ", and " + err.Error(), rec, true
 	}
 	line = e.Name + ": its flavor was not refreshed: " + err.Error()
 	if rec.Folder != "" {
 		line += "; the folder of " + rec.SyncedAt + " is kept, " + rec.Folder
 	}
-	return line, true
+	return line, rec, true
 }
 
-// syncExtensions asks each registered extension for its flavor. Only the extensions whose last answer is
-// older than olderThan are asked, and zero asks each one. It returns one line for each extension that was
-// asked and that provides a flavor, and how many did not answer.
-func (d Deps) syncExtensions(ctx context.Context, olderThan time.Duration) (lines []string, failed int, err error) {
-	env := d.extensionEnv()
-	entries, err := extension.List(env)
+// syncExtensions asks each registered extension for its flavor. It returns one line for each extension
+// that was asked and that provides a flavor, and how many flavors were not refreshed. Once the caller's own
+// time is over, the sync of each extension that is left starts no program and records nothing.
+func (d Deps) syncExtensions(ctx context.Context) (lines []string, failed int, err error) {
+	entries, err := extension.List(d.extensionEnv())
 	if err != nil || len(entries) == 0 {
 		return nil, 0, err
 	}
@@ -102,12 +109,7 @@ func (d Deps) syncExtensions(ctx context.Context, olderThan time.Duration) (line
 		return nil, 0, err
 	}
 	for _, e := range entries {
-		if olderThan > 0 {
-			if rec, _, err := extension.ReadRecord(env, e.Name); err == nil && !rec.OlderThan(olderThan, d.clock()) {
-				continue
-			}
-		}
-		line, bad := d.syncOne(ctx, caller, e)
+		line, _, bad := d.syncOne(ctx, caller, e)
 		if line != "" {
 			lines = append(lines, line)
 		}
@@ -118,27 +120,58 @@ func (d Deps) syncExtensions(ctx context.Context, olderThan time.Duration) (line
 	return lines, failed, nil
 }
 
-// syncWhen runs the sync at one of the times that the setting extensions.syncOn can name, when it names
-// that time. A sync that fails stops nothing here and prints nothing: the record keeps the failure, which
-// `gadfly doctor` and a review's Coverage show. For a review, only an answer that is older than
-// extensions.reviewMaxAgeHours is asked for again.
-func (d Deps) syncWhen(ctx context.Context, when string) {
+// syncWhen runs the sync of every extension at the daily precheck or before a sweep, when the setting
+// extensions.syncOn names that time, and reports whether it did. A sync that fails stops nothing here and
+// prints nothing: the record keeps the failure, which `gadfly doctor` and a review's Coverage show.
+func (d Deps) syncWhen(ctx context.Context, when string) (asked bool) {
 	s, err := settings.Load(d.extensionEnv())
 	if err != nil {
-		return
+		return false
 	}
 	if due, err := extension.Due(s, when); err != nil || !due {
-		return
+		return false
 	}
-	olderThan := time.Duration(0)
-	if when == extension.OnReview {
-		hours, err := s.Int("extensions.reviewMaxAgeHours")
-		if err != nil {
-			return
+	_, _, _ = d.syncExtensions(ctx)
+	return true
+}
+
+// reviewRefresh is what a review's first step hands the flavor code when the setting extensions.syncOn
+// holds review, and nil when it does not. It is asked about each extension that the flavor's chain names,
+// so an extension that supplies no part of the review's flavor is not started. An extension whose last
+// answer is older than extensions.reviewMaxAgeHours is asked for its flavor now, and the review waits for
+// it. One that does not answer stops nothing: the record that comes back holds the folder of its last
+// answer and the failure, which Coverage says, also where the record's file cannot be written.
+func (d Deps) reviewRefresh(ctx context.Context) flavor.Refresh {
+	env := d.extensionEnv()
+	s, err := settings.Load(env)
+	if err != nil {
+		return nil
+	}
+	if due, err := extension.Due(s, extension.OnReview); err != nil || !due {
+		return nil
+	}
+	hours, err := s.Int("extensions.reviewMaxAgeHours")
+	if err != nil {
+		return nil
+	}
+	caller, err := d.extensionCaller()
+	if err != nil {
+		return nil
+	}
+	return func(e extension.Entry, last extension.Record) (extension.Record, bool) {
+		if !last.OlderThan(time.Duration(hours)*time.Hour, d.clock()) {
+			return last, false
 		}
-		olderThan = time.Duration(hours) * time.Hour
+		rec, err := caller.Sync(ctx, env, e, d.clock())
+		var failed *extension.Failed
+		var bad *extension.Fault
+		var notRecorded *extension.NotRecorded
+		if err != nil && !errors.As(err, &failed) && !errors.As(err, &bad) && !errors.As(err, &notRecorded) {
+			// It provides no flavor, or the record cannot be read: the chain's own check says which.
+			return last, false
+		}
+		return rec, true
 	}
-	_, _, _ = d.syncExtensions(ctx, olderThan)
 }
 
 // extensionRun runs one command of an extension, with this process's input and output, and gives the
@@ -182,9 +215,11 @@ func newExtension(deps Deps, builtins func() []string) *cobra.Command {
 		Use:   "add <name> -- <program> [arguments...]",
 		Short: "Register a program as an extension, and ask it what it provides",
 		Long: `gadfly starts the program with its arguments and one more, the name of a call.
+It records the program's full path: a name with no folder is looked up on PATH now, once.
 It asks describe first, and records nothing when the program does not answer.
 For an extension that supplies a flavor it then asks for the flavor's folder.
-The same name again replaces the program. A name that a gadfly command has is refused.`,
+The same name again replaces the program. A name that a gadfly command has is refused.
+Exits 1 when the extension was registered and its flavor's folder did not come.`,
 		Example: "gadfly extension add acme -- acme-cli gadfly-extension",
 		Args: func(cmd *cobra.Command, args []string) error {
 			if cmd.ArgsLenAtDash() != 1 || len(args) < 2 {
@@ -197,9 +232,21 @@ The same name again replaces the program. A name that a gadfly command has is re
 			if err := extension.CheckName(entry.Name, builtins()); err != nil {
 				return extensionError(err)
 			}
+			// The registry holds the program's full path, found now. Each later call starts that file,
+			// whatever the PATH and the working folder of the caller are.
+			entry, err := extension.Locate(deps.Run, entry)
+			if err != nil {
+				return extensionError(err)
+			}
 			caller, err := deps.extensionCaller()
 			if err != nil {
 				return extensionError(err)
+			}
+			// The calls run in the configuration folder, which a first registration makes.
+			if filepath.IsAbs(caller.Dir) {
+				if err := os.MkdirAll(caller.Dir, 0o755); err != nil {
+					return fault("the configuration folder "+caller.Dir+" cannot be made: "+err.Error(), "")
+				}
 			}
 			described, err := caller.Describe(cmd.Context(), entry)
 			if err != nil {
@@ -213,7 +260,7 @@ The same name again replaces the program. A name that a gadfly command has is re
 			for _, info := range described.Commands {
 				lines = append(lines, "  gadfly "+entry.Name+" "+info.Name+"  "+info.Summary)
 			}
-			synced, failed := deps.syncOne(cmd.Context(), caller, entry)
+			synced, rec, failed := deps.syncOne(cmd.Context(), caller, entry)
 			if synced != "" {
 				lines = append(lines, "  "+strings.TrimPrefix(synced, entry.Name+": "))
 			}
@@ -221,8 +268,12 @@ The same name again replaces the program. A name that a gadfly command has is re
 				return err
 			}
 			if failed {
-				deps.warn("the extension %s is registered with no flavor folder: `gadfly extension sync` asks it again", entry.Name)
-				return nil
+				// The extension is registered, and its flavor is not what was asked for: a setup that
+				// reads the status has to hear that.
+				if rec.Folder == "" {
+					deps.warn("the extension %s is registered with no flavor folder: `gadfly extension sync` asks it again", entry.Name)
+				}
+				return &Error{Kind: Refused}
 			}
 			// A flavor that the settings already name is ready for the next review.
 			deps.flavorAheadQuietly()
@@ -277,7 +328,7 @@ It names an extension whose shortcut a gadfly command has taken.`,
 				case err != nil:
 					lines = append(lines, "  its record cannot be read: "+err.Error())
 				case found && rec.Folder != "":
-					lines = append(lines, "  flavor: "+rec.Folder+", synced "+rec.SyncedAt+" at version "+orNone(rec.Version))
+					lines = append(lines, "  flavor: "+rec.Folder+", synced "+rec.SyncedAt+" at version "+orNone(rec.ExtensionVersion))
 				}
 				if found && rec.LastError != "" {
 					lines = append(lines, "  the sync of "+rec.TriedAt+" failed: "+rec.LastError)
@@ -296,10 +347,10 @@ It names an extension whose shortcut a gadfly command has taken.`,
 		Long: `An extension brings its flavor up to date before it answers. gadfly update runs this too.
 The setting extensions.syncOn names more times: the daily precheck, a sweep, and a review.
 When an extension does not answer, the folder of its last answer is kept.
-Exits 1 when an extension did not answer.`,
+Exits 1 when a flavor was not refreshed, whatever the reason.`,
 		Args: cobra.NoArgs,
 		RunE: run(func(cmd *cobra.Command, _ []string) error {
-			lines, failed, err := deps.syncExtensions(cmd.Context(), 0)
+			lines, failed, err := deps.syncExtensions(cmd.Context())
 			if err != nil {
 				return extensionError(err)
 			}
@@ -364,12 +415,12 @@ func extensionNames(deps Deps) func(*cobra.Command, []string, string) ([]string,
 
 // shortcuts returns one command for each registered extension whose name no gadfly command has:
 // `gadfly <name> <command>` is `gadfly extension run <name> <command>`. A registry that cannot be read
-// gives a warning and no shortcut, so that one bad file does not stop every command.
-func (d Deps) shortcuts(builtins []string) []*cobra.Command {
+// gives no shortcut and its error, which is said as a warning, so that one bad file does not stop every
+// command.
+func (d Deps) shortcuts(builtins []string) ([]*cobra.Command, error) {
 	entries, err := extension.List(d.extensionEnv())
 	if err != nil {
-		d.warn("%s", err)
-		return nil
+		return nil, err
 	}
 	var out []*cobra.Command
 	for _, e := range entries {
@@ -393,7 +444,7 @@ func (d Deps) shortcuts(builtins []string) []*cobra.Command {
 			},
 		})
 	}
-	return out
+	return out, nil
 }
 
 // builtinsOf returns the names of gadfly's own commands: every command of the root but the shortcuts of the

@@ -94,6 +94,8 @@ ok    flavor          the flavor in effect can be used (default)
 | `--for <name>` | Run only the checks that one skill needs. `<name>` is a skill's name, such as `gadfly-review-local`, or `bot` for the Orca bot that runs the sweep. The bot runs the sweep of `gadfly-review-batch`, so `bot` also runs each check of that skill. Any other name is a usage error. |
 | `--fix` | Install loupe when it is missing, then run the checks. It fixes nothing else. |
 
+The rows of each registered extension come last: `ext:<name>` for whether it answers, `<name>:<id>` for each check of its own, and `ext:<name>:flavor` when the last sync of its flavor failed or is old.
+
 `--fix` downloads the installer of loupe's latest release with `gh`, compares it with the release's checksums, and runs it. The installer also sets up loupe's own plugin in each harness. `--fix` refuses in three cases, and prints the command to run instead:
 
 - No terminal is attached to its input and output. Somebody must watch an install.
@@ -217,15 +219,15 @@ An extension is a program that a person registered on this machine. It can suppl
 
 | Command | What it does |
 |---|---|
-| `add` | Asks the program to describe itself, records it in `extensions.json` beside the settings file, and asks for its flavor's folder. The same name again replaces the program. A name that a gadfly command has is refused. |
+| `add` | Asks the program to describe itself, records its full path in `extensions.json` beside the settings file, and asks for its flavor's folder. The same name again replaces the program. A name that a gadfly command has is refused. |
 | `remove` | Takes it out of the registry, with the record of its last sync. |
 | `list` | Prints each extension, its program and its flavor's last sync. It starts no program. |
 | `sync` | Asks each extension for its flavor's folder and records the answer. One that does not answer keeps the folder of its last answer, and the command exits `1`. |
 | `run` | Runs one command of an extension with gadfly's input and output, and exits with its status. The extension's name works as a command of gadfly too, in the place of `extension run <name>`, while no gadfly command has that name. |
 
-`gadfly settings set flavor extension:<name>` chooses an extension's flavor. A review reads the folder of the last sync and starts no program. `gadfly update` syncs too, and `extensions.syncOn` names more times: `precheck`, the default, `sweep`, and `review`, which asks during a review when the answer is older than `extensions.reviewMaxAgeHours`.
+`gadfly settings set flavor extension:<name>` chooses an extension's flavor. A review reads the folder of the last sync and starts no program. `gadfly update` syncs too, and `extensions.syncOn` names more times: `precheck`, the default, `sweep`, and `review`, which asks the flavor's own extensions during a review when the answer is older than `extensions.reviewMaxAgeHours`.
 
-It exits `0` when done, `1` for a refusal or a sync that failed, and `3` for a fault, such as an extension of another API version.
+It exits `0` when done, `1` for a refusal or a flavor that was not refreshed, and `3` for a fault, such as an extension of another API version.
 
 ## `gadfly update`
 
@@ -243,7 +245,7 @@ It takes these steps, and stops at the first that fails:
 4. It runs the new binary twice, with `--version` and with `update --check`.
 5. It keeps the present binary as `gadfly.previous` in the same folder, and puts the new one in its place.
 6. It runs the binary where it now is. When that fails, it puts the previous binary back, and skips that release from then on.
-7. It starts the new binary, which installs the plugin in each harness, and then brings the bot's automations up to date, as `gadfly bot update` does.
+7. It starts the new binary, which installs the plugin in each harness, brings the bot's automations up to date, as `gadfly bot update` does, and asks each extension for its flavor.
 
 A release has no attestation while the repository is private. Once a machine has installed a release that had one, it installs only a release that has one, and no setting turns that off: a release with none, after releases that had one, is what a release that somebody tampered with looks like. `update.version` can still name a release from before the first one that passed on that machine, so that a machine can go back. `update.attestation` set to `required` asks for an attestation from the start, and a release that `update.version` names is installed all the same. When GitHub cannot be asked, a machine that needs an attestation refuses and says that the question failed.
 
@@ -254,7 +256,7 @@ For the plugin, `update` acts on each harness on `PATH`, or on the ones that `up
 | Flag | Effect |
 |---|---|
 | `--plugins` | Install the plugin at the binary's own version in each harness, and download no binary. |
-| `--check` | The precheck of the daily automation. Exit 0 when a release is there to install, when an automation of the bot has a prompt, a precheck or a precheck time limit that differs from what this gadfly writes, and also on any error, so that a fault never skips a run. Exit 1 when there is nothing to do. It gives up after `update.checkSeconds`, 45 seconds by default. |
+| `--check` | The precheck of the daily automation. Exit 0 when a release is there to install, when an automation of the bot has a prompt, a precheck or a precheck time limit that differs from what this gadfly writes, and also on any error, so that a fault never skips a run. Exit 1 when there is nothing to do. It gives up after `update.checkSeconds`, 45 seconds by default. With `precheck` in `extensions.syncOn`, it first asks each extension for its flavor. |
 
 `update` refuses three things, and prints the command to run instead: a build from a clone, a binary that mise or Homebrew installed, and a folder that it cannot write.
 

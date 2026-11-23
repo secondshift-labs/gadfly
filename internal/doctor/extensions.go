@@ -36,7 +36,7 @@ func extensionRows(ctx context.Context, env Env) []Check {
 	case len(entries) == 0:
 		return nil
 	}
-	caller := extension.Caller{Run: env.Run, Limits: extension.Limits{Describe: 5 * time.Second, Checks: 30 * time.Second, Flavor: 120 * time.Second}}
+	caller := extension.NewCaller(env.Run, lenient, env.Version)
 	warnDays := 7
 	if s, err := settings.Load(lenient); err == nil {
 		if limits, err := extension.LimitsFrom(s); err == nil {

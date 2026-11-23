@@ -115,11 +115,34 @@ func Execute(deps Deps, args []string) int {
 	stderr, flush := painted(deps.Stderr, deps.styleFor(deps.StderrIsTerminal), paintLabel)
 	ctx := context.Background()
 	cmd, err := root.ExecuteContextC(ctx)
+	// A registry of extensions that cannot be read took the shortcuts away. That is a warning for every
+	// command but one that says it itself: a command whose own error it is, and doctor, which has a row
+	// for it.
+	if msg := root.Annotations[registryFault]; msg != "" && !saysRegistryFault(cmd, err, msg) {
+		deps.warn("%s", msg)
+	}
 	status := report(stderr, err)
 	// The error's lines go out whole before the notice, which is written to the same stream.
 	flush()
 	notice(ctx, deps, cmd)
 	return status
+}
+
+// registryFault is the annotation of the first command that holds why the registry of extensions could not
+// be read. saysRegistry marks a command that reports such a registry in its own output.
+const (
+	registryFault = "gadfly/registry-fault"
+	saysRegistry  = "gadfly/says-registry"
+)
+
+// saysRegistryFault reports whether the command that ran has said that the registry cannot be read: its own
+// error is that one, or the command reports the registry itself.
+func saysRegistryFault(cmd *cobra.Command, err error, msg string) bool {
+	var e *Error
+	if errors.As(err, &e) && e.Msg == msg {
+		return true
+	}
+	return cmd != nil && cmd.Annotations[saysRegistry] == "true"
 }
 
 // The groups that the first command's help lists the commands under.
@@ -179,8 +202,13 @@ gadfly skills get gadfly-cli prints a guide that describes each command at lengt
 		}
 	}
 	builtins = builtinsOf(root)
-	// Each registered extension is a command of its own, under a heading of its own.
-	if shortcuts := deps.shortcuts(builtins); len(shortcuts) > 0 {
+	// Each registered extension is a command of its own, under a heading of its own. A registry that cannot
+	// be read gives none, and Execute says so once the command has run.
+	shortcuts, err := deps.shortcuts(builtins)
+	if err != nil {
+		root.Annotations = map[string]string{registryFault: err.Error()}
+	}
+	if len(shortcuts) > 0 {
 		root.AddGroup(&cobra.Group{ID: extensions, Title: "Extensions:"})
 		for _, cmd := range shortcuts {
 			cmd.GroupID = extensions

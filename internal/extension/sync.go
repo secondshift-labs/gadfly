@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"time"
 
 	"github.com/secondshift-labs/gadfly/internal/settings"
@@ -26,17 +27,24 @@ const (
 )
 
 // Record is what gadfly keeps of an extension's last sync, in extensions/<name>.json in the state folder.
+// The file's name holds the extension's.
 type Record struct {
-	Name string `json:"name"`
+	Name string `json:"-"`
 	// Folder is the flavor's folder, from the last call that answered. It has no text until one did.
-	Folder string `json:"folder"`
-	// SyncedAt is the time of that call, and Version the extension's version then.
-	SyncedAt string `json:"syncedAt"`
-	Version  string `json:"version"`
+	Folder string `json:"path"`
+	// SyncedAt is the time of that call, and ExtensionVersion the extension's own version then.
+	SyncedAt         string `json:"syncedAt"`
+	ExtensionVersion string `json:"extensionVersion"`
 	// TriedAt and LastError are the time and the reason of a later call that failed. Both have no text
 	// once a call answers again.
 	TriedAt   string `json:"triedAt,omitempty"`
 	LastError string `json:"lastError,omitempty"`
+}
+
+// recordFile is a record as its file holds it, with the version of the file's own form.
+type recordFile struct {
+	Version int `json:"version"`
+	Record
 }
 
 // RecordPath is the file of an extension's record.
@@ -44,9 +52,14 @@ func RecordPath(env settings.Env, name string) string {
 	return filepath.Join(settings.StateDir(env), "extensions", name+".json")
 }
 
-// ReadRecord reads an extension's record. found is false where no sync was ever tried.
+// ReadRecord reads an extension's record. found is false where no sync was ever tried. A record's path that
+// is no full path is not read, as the registry's is not: it would start in the working folder, and a record
+// names the folder that a review takes its flavor from.
 func ReadRecord(env settings.Env, name string) (rec Record, found bool, err error) {
 	path := RecordPath(env, name)
+	if !filepath.IsAbs(path) {
+		return Record{Name: name}, false, nil
+	}
 	b, err := os.ReadFile(path)
 	if errors.Is(err, fs.ErrNotExist) {
 		return Record{Name: name}, false, nil
@@ -54,16 +67,24 @@ func ReadRecord(env settings.Env, name string) (rec Record, found bool, err erro
 	if err != nil {
 		return Record{}, false, fmt.Errorf("read %s: %w", path, err)
 	}
-	if err := json.Unmarshal(b, &rec); err != nil {
-		return Record{}, false, &Fault{Msg: "the record " + path + " is not one JSON object: " + err.Error(), Fix: "remove it, and run `gadfly extension sync`"}
+	again := "remove it, and run `gadfly extension sync`"
+	var file recordFile
+	switch err := json.Unmarshal(b, &file); {
+	case err != nil:
+		return Record{}, false, &Fault{Msg: "the record " + path + " is not one JSON object: " + err.Error(), Fix: again}
+	case file.Version != fileVersion:
+		return Record{}, false, &Fault{Msg: "the record " + path + " has the version " + strconv.Itoa(file.Version) + ", and this gadfly reads version " + strconv.Itoa(fileVersion), Fix: again}
 	}
-	rec.Name = name
-	return rec, true, nil
+	file.Name = name
+	return file.Record, true, nil
 }
 
 func writeRecord(env settings.Env, rec Record) error {
 	path := RecordPath(env, rec.Name)
-	b, err := json.MarshalIndent(rec, "", "  ")
+	if !filepath.IsAbs(path) {
+		return fmt.Errorf("write %s: the state folder is no full path", path)
+	}
+	b, err := json.MarshalIndent(recordFile{Version: fileVersion, Record: rec}, "", "  ")
 	if err != nil {
 		return err
 	}
@@ -96,13 +117,21 @@ var ErrNoFlavor = errors.New("the extension provides no flavor")
 
 // Sync asks an extension for its flavor and records the answer. A call that fails keeps the folder of the
 // last good answer, and records when it was tried and why it failed: the error is a *Failed, and the record
-// that comes back is still the one to use. A record that cannot be written is an error of its own, and so
-// is an extension of an API version that this gadfly does not speak. An extension that provides no flavor
-// gives ErrNoFlavor.
+// that comes back is still the one to use. An extension of an API version that this gadfly does not speak
+// is recorded the same way, and its error is a *Fault. An extension that provides no flavor gives
+// ErrNoFlavor.
+//
+// The record that comes back holds what the call gave also where the file could not be written, which
+// Codex's sandbox refuses at a review: the error is then a *NotRecorded, and a review goes on with the
+// record in hand. A caller whose own time is over is told so, and nothing is recorded: the extension was
+// not asked.
 func (c Caller) Sync(ctx context.Context, env settings.Env, e Entry, now time.Time) (Record, error) {
 	rec, _, err := ReadRecord(env, e.Name)
 	if err != nil {
 		return Record{}, err
+	}
+	if err := ctx.Err(); err != nil {
+		return rec, err
 	}
 	d, err := c.Describe(ctx, e)
 	if err == nil && !d.Gives(ProvidesFlavor) {
@@ -113,22 +142,40 @@ func (c Caller) Sync(ctx context.Context, env settings.Env, e Entry, now time.Ti
 		folder, err = c.flavorCall(ctx, e)
 	}
 	var failed *Failed
+	var bad *Fault
 	switch {
 	case errors.As(err, &failed):
 		rec.TriedAt, rec.LastError = stamp(now), failed.Reason
-		// A record that cannot be written here is passed over: Codex's sandbox refuses the write, and the
-		// failure of the call is what the caller has to hear.
-		_ = writeRecord(env, rec)
-		return rec, err
+	case errors.As(err, &bad):
+		rec.TriedAt, rec.LastError = stamp(now), bad.Msg
 	case err != nil:
 		return rec, err
 	}
-	rec = Record{Name: e.Name, Folder: folder, SyncedAt: stamp(now), Version: d.Version}
-	if err := writeRecord(env, rec); err != nil {
+	if err != nil {
+		// A record that cannot be written here is passed over: the failure of the call is what the caller
+		// has to hear, and the record that it gets holds it.
+		_ = writeRecord(env, rec)
 		return rec, err
+	}
+	rec = Record{Name: e.Name, Folder: folder, SyncedAt: stamp(now), ExtensionVersion: d.Version}
+	if err := writeRecord(env, rec); err != nil {
+		return rec, &NotRecorded{Name: e.Name, Err: err}
 	}
 	return rec, nil
 }
+
+// NotRecorded is a sync that answered, and whose record could not be written. The next command reads the
+// record that was there before.
+type NotRecorded struct {
+	Name string
+	Err  error
+}
+
+func (n *NotRecorded) Error() string {
+	return "the answer of the extension " + n.Name + " could not be recorded: " + n.Err.Error()
+}
+
+func (n *NotRecorded) Unwrap() error { return n.Err }
 
 // Due reports whether the setting extensions.syncOn names a time.
 func Due(s *settings.Settings, when string) (bool, error) {

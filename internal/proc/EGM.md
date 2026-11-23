@@ -9,7 +9,7 @@ This package starts child processes. It is the one package in gadfly that does, 
 - `Cmd` names one child: `Name`, `Args`, `Dir`, `Env` and `Limit`. [proc.go:Cmd]
 - `Runner` is the interface that the other packages take. `OS` is the implementation that starts real processes. A test can supply another. [proc.go:Runner] [proc.go:OS]
 - `LookPath(name)` returns the program's path, or an error that wraps `ErrNotFound`. [proc.go:LookPath]
-- `Capture(ctx, cmd)` runs the child to its end with no input and returns its stdout, its stderr and its exit status. A status other than 0 is an answer and not an error. The error wraps `ErrNotFound` for a missing program and `ErrTimeout` for a child that was stopped at its limit. `Limit` of zero means `DefaultLimit`, 30 seconds. [proc.go:Capture] [proc.go:DefaultLimit]
+- `Capture(ctx, cmd)` runs the child to its end with no input and returns its stdout, its stderr and its exit status. A status other than 0 is an answer and not an error. The error wraps `ErrNotFound` for a missing program, `ErrTimeout` for a child that was stopped at its limit, and `ErrOutput` for a child that was stopped because it printed more than `MaxOutput` bytes on stdout or on stderr. `Limit` of zero means `DefaultLimit`, 30 seconds, and `MaxOutput` of zero means no limit. [proc.go:Capture] [proc.go:DefaultLimit] [proc.go:capped]
 - `Pass(ctx, cmd)` runs the child with this process's stdin, stdout and stderr and returns its status. [proc.go:Pass]
 - `Detach(cmd, logPath)` starts the child in its own session, with stdout and stderr added to the log file, and returns at once. [proc.go:Detach]
 - **Environment.** `Capture` and `Pass` add `Env` to this process's environment. `Detach` uses `Env` as the whole environment when it is not nil, and this process's environment when it is. [proc.go:Capture] [proc.go:Detach]
@@ -19,6 +19,8 @@ This package starts child processes. It is the one package in gadfly that does, 
 - No function takes a command line as one string. [proc.go:Cmd]
 - A captured child leads its own process group, and the stop at the limit kills the whole group, so that a process that the child started ends with it. [proc.go:Capture]
 - A child of `Pass` stays in this process's group. A child that reads the terminal from a background group would be stopped by the terminal. [proc.go:Pass]
+- While a child of `Pass` runs, this process takes no interrupt and no quit signal: the terminal sends them to the child too, and this process waits for the child and gives its status. [proc.go:Pass] [proc_test.go:TestPassWaitsForAChildThatAnInterruptDidNotEnd]
+- `Capture` holds a child's output in memory. A command for a program that somebody registered sets `MaxOutput`, so that such a program cannot fill it. [proc.go:Capture] [proc_test.go:TestCaptureStopsAChildThatPrintsMoreThanItMay]
 - A child that a signal ended is an error, and not a status. [proc.go:exitStatus]
 - The package uses `syscall` calls that exist on macOS and Linux only. The binary is built for those two.
 
@@ -30,4 +32,4 @@ This package starts child processes. It is the one package in gadfly that does, 
 ## Verification
 
 - Run: `mise run check` from the repository root, or `go test ./internal/proc/`.
-- The tests start `sh`. They cover a child stopped past its limit, hostile arguments that reach a child whole, and a detached child that outlives the call.
+- The tests start `sh`. They cover a child stopped past its limit, a child stopped because it printed too much, a child that an interrupt did not end, hostile arguments that reach a child whole, and a detached child that outlives the call.
