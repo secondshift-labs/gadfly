@@ -717,8 +717,8 @@ func TestOneSyncOfAnExtensionRunsAtATime(t *testing.T) {
 		standin.Answer{When: when("describe"), Stdout: described},
 		// The call leaves a file where the lock is there while it runs.
 		standin.Answer{When: when("flavor"), Stdout: `{"path": "` + first + `"}`, Run: `test -f '` + lockFile + `' && touch '` + seen + `'`},
+		// Every later call answers the second folder.
 		standin.Answer{When: when("flavor"), Stdout: `{"path": "` + second + `"}`},
-		standin.Answer{When: when("flavor"), Stdout: `{"path": "` + first + `"}`},
 	)
 	at := time.Date(2026, 11, 22, 10, 0, 0, 0, time.UTC)
 	ctx := context.Background()
@@ -743,81 +743,147 @@ func TestOneSyncOfAnExtensionRunsAtATime(t *testing.T) {
 	}
 	// waiting gives a caller, and a channel that closes once its sync has found the lock held: the lock
 	// asks whether the holder is running.
-	waiting := func() (Caller, chan struct{}) {
+	waiting := func(shared bool) (Caller, chan struct{}) {
 		found := make(chan struct{})
 		var once sync.Once
 		c := caller()
+		c.Shared = shared
 		c.alive = func(int) bool {
 			once.Do(func() { close(found) })
 			return true
 		}
 		return c, found
 	}
-	// then runs what the other command does once this sync waits for it.
-	then := func(found chan struct{}, do func() error) chan error {
+	// behind runs a sync behind the lock of another command. Once the sync waits, the other command does
+	// what it does, and lets go of the lock. It returns what the sync gave, and how many calls it made.
+	behind := func(c Caller, found chan struct{}, hour int, other func() error) (Record, int, error) {
+		t.Helper()
+		hold()
+		asked := len(d.Calls("acme-cli"))
 		done := make(chan error, 1)
 		go func() {
 			<-found
-			done <- do()
+			err := other()
+			if rmErr := os.Remove(lockFile); err == nil {
+				err = rmErr
+			}
+			done <- err
 		}()
-		return done
-	}
-
-	// The other sync records an answer and lets go of the lock. This sync waited for it, takes that answer,
-	// and asks the extension nothing: the two answers can then never be recorded out of order.
-	hold()
-	theirs := Record{Name: "acme", Folder: second, SyncedAt: "2026-11-22T10:30:00Z", ExtensionVersion: "1.5.0"}
-	asked := len(d.Calls("acme-cli"))
-	c, found := waiting()
-	done := then(found, func() error {
-		if err := writeRecord(env, theirs); err != nil {
-			return err
+		rec, err := c.Sync(ctx, env, acme, at.Add(time.Duration(hour)*time.Hour))
+		if e := <-done; e != nil {
+			t.Fatal(e)
 		}
-		return os.Remove(lockFile)
-	})
-	rec, err = c.Sync(ctx, env, acme, at.Add(time.Hour))
-	if e := <-done; e != nil {
-		t.Fatal(e)
+		return rec, len(d.Calls("acme-cli")) - asked, err
 	}
-	if err != nil || rec != theirs || len(d.Calls("acme-cli")) != asked {
-		t.Errorf("a sync that waited for another one's answer: %+v, %v, and %d calls, want %+v and none", rec, err, len(d.Calls("acme-cli"))-asked, theirs)
+	nothing := func() error { return nil }
+	records := func(rec Record) func() error {
+		return func() error { return writeRecord(env, rec) }
 	}
 
-	// The other sync recorded nothing, as one that failed with no record to write on. This sync asks.
-	hold()
-	c, found = waiting()
-	done = then(found, func() error { return os.Remove(lockFile) })
-	rec, err = c.Sync(ctx, env, acme, at.Add(2*time.Hour))
-	if e := <-done; e != nil {
-		t.Fatal(e)
+	// A command that a person ran waits for the other sync, and then asks the extension itself: the other
+	// sync's answer can be that of another program, which `add` has just replaced.
+	theirs := Record{Name: "acme", Folder: first, SyncedAt: "2026-11-22T10:30:00Z", ExtensionVersion: "1.5.0"}
+	c, found := waiting(false)
+	rec, calls, err := behind(c, found, 1, records(theirs))
+	if err != nil || rec.Folder != second || rec.SyncedAt != "2026-11-22T11:00:00Z" || calls != 2 {
+		t.Errorf("a command's sync behind another one's answer: %+v, %v, and %d calls, want its own answer from two", rec, err, calls)
 	}
-	if err != nil || rec.Folder != second || rec.SyncedAt != "2026-11-22T12:00:00Z" || len(d.Calls("acme-cli")) != asked+2 {
-		t.Errorf("a sync that waited for one with no answer: %+v, %v, and %d calls, want its own answer from two", rec, err, len(d.Calls("acme-cli"))-asked)
+
+	// A shared sync takes the answer that the other one recorded, and asks nothing: reviews that start
+	// together ask once. An answer is one with another time, or with another folder at the same time.
+	for name, theirs := range map[string]Record{
+		"another time":   {Name: "acme", Folder: second, SyncedAt: "2026-11-22T11:30:00Z", ExtensionVersion: "1.5.0"},
+		"another folder": {Name: "acme", Folder: first, SyncedAt: "2026-11-22T11:00:00Z", ExtensionVersion: "1.4.0"},
+	} {
+		// Each case starts from the record of the sync before it.
+		if err := writeRecord(env, Record{Name: "acme", Folder: second, SyncedAt: "2026-11-22T11:00:00Z", ExtensionVersion: "1.4.0"}); err != nil {
+			t.Fatal(err)
+		}
+		c, found = waiting(true)
+		rec, calls, err = behind(c, found, 2, records(theirs))
+		if err != nil || rec != theirs || calls != 0 {
+			t.Errorf("a shared sync behind an answer with %s: %+v, %v, and %d calls, want %+v and none", name, rec, err, calls, theirs)
+		}
+	}
+
+	// Its own judge has to take that folder. The other sync can be that of another gadfly release, whose
+	// folder this one cannot use: the shared sync then asks.
+	c, found = waiting(true)
+	c.Usable = func(_, folder string) error {
+		if folder == first {
+			return errors.New("supports another gadfly")
+		}
+		return nil
+	}
+	theirs = Record{Name: "acme", Folder: first, SyncedAt: "2026-11-22T12:30:00Z", ExtensionVersion: "1.5.0"}
+	rec, calls, err = behind(c, found, 3, records(theirs))
+	if err != nil || rec.Folder != second || rec.SyncedAt != "2026-11-22T13:00:00Z" || calls != 2 {
+		t.Errorf("a shared sync behind an answer that it cannot use: %+v, %v, and %d calls", rec, err, calls)
+	}
+
+	// The other sync failed. A shared sync takes the failure too: a call of its own would wait for the
+	// same failure once more.
+	failing := rec
+	failing.TriedAt, failing.LastError = "2026-11-22T13:30:00Z", "the network is down"
+	c, found = waiting(true)
+	rec, calls, err = behind(c, found, 4, records(failing))
+	if failed := failedOf(t, err); failed.Reason != "the network is down" || rec != failing || calls != 0 {
+		t.Errorf("a shared sync behind a failure: %+v, %+v, and %d calls", rec, failed, calls)
+	}
+	// The other sync recorded nothing new at all, so a shared sync asks.
+	c, found = waiting(true)
+	rec, calls, err = behind(c, found, 5, nothing)
+	if err != nil || rec.SyncedAt != "2026-11-22T15:00:00Z" || calls != 2 {
+		t.Errorf("a shared sync behind one that recorded nothing: %+v, %v, and %d calls", rec, err, calls)
 	}
 
 	// A lock that a command left when it died is taken over.
 	hold()
 	gone := caller()
 	gone.alive = func(int) bool { return false }
-	rec, err = gone.Sync(ctx, env, acme, at.Add(3*time.Hour))
-	if err != nil || rec.Folder != first || rec.SyncedAt != "2026-11-22T13:00:00Z" {
+	rec, err = gone.Sync(ctx, env, acme, at.Add(6*time.Hour))
+	if err != nil || rec.SyncedAt != "2026-11-22T16:00:00Z" {
 		t.Errorf("a sync behind a dead command's lock: %+v, %v", rec, err)
 	}
 	if _, err := os.Stat(lockFile); !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("the lock is still there after that sync: %v", err)
 	}
+	// So is a lock that is older than a sync may take, though a process with its id is running: another
+	// program can have the id of a command that was killed. The sync does not wait for it.
+	hold()
+	old := time.Now().Add(-time.Hour)
+	if err := os.Chtimes(lockFile, old, old); err != nil {
+		t.Fatal(err)
+	}
+	began := time.Now()
+	rec, err = caller().Sync(ctx, env, acme, at.Add(7*time.Hour))
+	if err != nil || rec.SyncedAt != "2026-11-22T17:00:00Z" || time.Since(began) > 5*time.Second {
+		t.Errorf("a sync behind a lock that was left long ago: %+v, %v, after %s", rec, err, time.Since(began))
+	}
 
-	// A lock that is held for longer than a sync may take: nothing is asked, and nothing is recorded.
+	// A lock that other commands hold for as long as a sync can wait: nothing is asked and nothing is
+	// written, and the record that comes back holds the failure for the caller to show.
 	hold()
 	quick := caller()
 	quick.Limits = Limits{Describe: 50 * time.Millisecond, Checks: 50 * time.Millisecond, Flavor: 50 * time.Millisecond}
 	quick.grace = 50 * time.Millisecond
-	asked = len(d.Calls("acme-cli"))
+	// The lock is made anew at each look, as by commands that take it one after another.
+	quick.alive = func(int) bool {
+		now := time.Now()
+		_ = os.Chtimes(lockFile, now, now)
+		return true
+	}
+	asked := len(d.Calls("acme-cli"))
 	kept, _, _ := ReadRecord(env, "acme")
-	rec, err = quick.Sync(ctx, env, acme, at.Add(4*time.Hour))
+	rec, err = quick.Sync(ctx, env, acme, at.Add(8*time.Hour))
 	var busy *Busy
-	if !errors.As(err, &busy) || busy.Path != lockFile || rec != kept || len(d.Calls("acme-cli")) != asked {
+	if !errors.As(err, &busy) || busy.Path != lockFile || len(d.Calls("acme-cli")) != asked {
 		t.Fatalf("a sync behind a lock that is not let go: %+v, %v, and %d calls", rec, err, len(d.Calls("acme-cli"))-asked)
+	}
+	inHand := kept
+	inHand.TriedAt, inHand.LastError = "2026-11-22T18:00:00Z", err.Error()
+	if rec != inHand {
+		t.Errorf("the record in hand = %+v, want %+v", rec, inHand)
 	}
 	if got, want := busy.Fix(), "if no gadfly command is running, delete "+lockFile; got != want {
 		t.Errorf("the fix = %q, want %q", got, want)
@@ -829,9 +895,10 @@ func TestOneSyncOfAnExtensionRunsAtATime(t *testing.T) {
 		t.Errorf("the record changed behind a lock that was not let go: %+v", got)
 	}
 	// A caller whose own time is over while it waits is told so.
+	hold()
 	over, cancel := context.WithTimeout(ctx, 150*time.Millisecond)
 	defer cancel()
-	if rec, err := caller().Sync(over, env, acme, at.Add(5*time.Hour)); !errors.Is(err, context.DeadlineExceeded) || rec != kept || len(d.Calls("acme-cli")) != asked {
+	if rec, err := caller().Sync(over, env, acme, at.Add(9*time.Hour)); !errors.Is(err, context.DeadlineExceeded) || rec != kept || len(d.Calls("acme-cli")) != asked {
 		t.Errorf("a caller whose time is over while it waits: %+v, %v", rec, err)
 	}
 	if err := os.Remove(lockFile); err != nil {

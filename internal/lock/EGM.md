@@ -11,7 +11,7 @@ This package is the lock that lets one sweep, or one update, run at a time. It i
 - `Wait(ctx, path, limit, every, options)` calls `Take`, and tries again every `every` while a live process holds the lock, until `limit` has passed or the context ends. It then returns the `*Held` of the last try. [lock.go:Wait]
 - `(*Lock).Release()` removes the lock. [lock.go:Release]
 - **Errors.** `*Held` says that a live process holds the lock, with its path, process id and start time. `*Busy` says that the lock could not be taken for another reason, with a `Fix` for a person when one exists. Any other error is a fault of the file system. [lock.go:Held] [lock.go:Busy]
-- `Options{Pid, Now, Alive, Log}` replaces what the package reads from the process. The zero value is the real process: `os.Getpid`, `time.Now`, and a signal 0 to test whether a process runs. [lock.go:Options] [lock.go:pidAlive]
+- `Options{Pid, Now, Alive, Log}` replaces what the package reads from the process. The zero value is the real process: `os.Getpid`, `time.Now`, and a signal 0 to test whether a process runs. `Running(pid)` is that test, for a caller whose own `Alive` adds a condition to it. [lock.go:Options] [lock.go:pidAlive] [lock.go:Running]
 
 ## Invariants
 

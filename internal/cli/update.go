@@ -159,7 +159,7 @@ func updateFinish(ctx context.Context, deps Deps, env update.Env) error {
 	bots := deps.botUpdate(ctx)
 	// An update always asks each extension for its flavor. One that does not answer is said in a line, and
 	// stops nothing: the folder of its last answer is kept.
-	if lines, _, err := deps.syncExtensions(ctx); err != nil {
+	if lines, _, err := deps.syncExtensions(ctx, false); err != nil {
 		if !deps.isRegistryFault(err) {
 			deps.warn("the extensions were not asked for their flavors: %s", err)
 		}

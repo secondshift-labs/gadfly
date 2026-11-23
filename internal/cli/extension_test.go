@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -1191,5 +1192,108 @@ func TestTheFixOfASyncIsOnlyForAFlavorThatTheExtensionSupplies(t *testing.T) {
 		if _, errOut, status := gadfly(t, deps, "flavor"); status != 3 || !strings.Contains(errOut, want) || strings.Contains(errOut, "fix:") {
 			t.Errorf("the parent %s: status %d, stderr %q, want the fault and no fix of a sync", parent, status, errOut)
 		}
+	}
+}
+
+func TestAReviewsRefreshShowsEachSyncThatFailed(t *testing.T) {
+	last := extension.Record{Name: "acme", Folder: "/flavors/acme", SyncedAt: "2026-11-01T00:00:00Z"}
+	// The record that a failed sync gives holds the failure, which Coverage then says.
+	rec := last
+	rec.TriedAt, rec.LastError = "2026-11-22T10:00:00Z", "why it failed"
+	for name, err := range map[string]error{
+		"a call that did not answer":         &extension.Failed{Name: "acme", Call: "flavor", Reason: "why it failed"},
+		"an extension of another API":        &extension.Fault{Msg: "why it failed"},
+		"a record that could not be written": &extension.NotRecorded{Name: "acme", Err: errors.New("why it failed")},
+		// Other commands held the extension's lock for as long as the refresh could wait.
+		"a lock that stayed held": &extension.Busy{Name: "acme", Path: "/state/extensions/acme.lock", Err: errors.New("why it failed")},
+	} {
+		if got, say := refreshed(last, rec, err); got != rec || !say {
+			t.Errorf("%s: the refresh gave %+v, %v, want the record of the sync and a word in Coverage", name, got, say)
+		}
+	}
+	answered := extension.Record{Name: "acme", Folder: "/flavors/acme-2", SyncedAt: "2026-11-22T10:00:00Z"}
+	if got, say := refreshed(last, answered, nil); got != answered || !say {
+		t.Errorf("a sync that answered: %+v, %v", got, say)
+	}
+	// An extension that provides no flavor was not refreshed, and the chain's own check says why.
+	if got, say := refreshed(last, extension.Record{}, extension.ErrNoFlavor); got != last || say {
+		t.Errorf("an extension with no flavor: %+v, %v, want the record before and no word", got, say)
+	}
+}
+
+func TestAddAsksTheProgramThatItRegistersBehindAnotherCommandsSync(t *testing.T) {
+	// A sync of the program that was registered before is in its call while `add` registers another program
+	// under the same name. `add` waits for that sync, and then asks the new program: the answer that the
+	// other sync recorded is the old program's.
+	deps, d := extensionMachine(t, "", nil)
+	old := flavorFolder(t, "acme", map[string]string{"lenses/ledger.md": "A lens.\n"})
+	// The old program's second answer is another folder, so the record changes while `add` waits: the
+	// machine's clock stands still, and the time alone would not show it.
+	again := flavorFolder(t, "acme", map[string]string{"lenses/ledger.md": "The old program's next lens.\n"})
+	newer := flavorFolder(t, "acme", map[string]string{"lenses/ledger.md": "Another lens.\n"})
+	signals := t.TempDir()
+	inCall, goOn := filepath.Join(signals, "in-call"), filepath.Join(signals, "go-on")
+	d.Add("acme-cli",
+		standin.Answer{When: acmeWhen("describe"), Stdout: acmeDescribed},
+		standin.Answer{When: acmeWhen("flavor"), Stdout: `{"path": "` + old + `"}`},
+		// Its second call stays in the call until the test lets it go.
+		standin.Answer{When: acmeWhen("flavor"), Stdout: `{"path": "` + again + `"}`,
+			// The tools are named by their paths: the stand-ins' folder is the whole of PATH here.
+			Run: `: > '` + inCall + `'; while [ ! -f '` + goOn + `' ]; do /bin/sleep 0.05; done`},
+	)
+	d.Add("new-cli",
+		standin.Answer{When: acmeWhen("describe"), Stdout: `{"name": "acme", "version": "2.0.0", "api": 1, "provides": ["flavor"]}`},
+		standin.Answer{When: acmeWhen("flavor"), Stdout: `{"path": "` + newer + `"}`},
+	)
+	if _, _, status := gadfly(t, deps, "extension", "add", "acme", "--", "acme-cli", "gadfly-extension"); status != 0 {
+		t.Fatal("the first add failed")
+	}
+	// until waits for something that another process does.
+	until := func(what string, done func() bool) {
+		t.Helper()
+		for end := time.Now().Add(20 * time.Second); !done(); time.Sleep(20 * time.Millisecond) {
+			if time.Now().After(end) {
+				t.Fatalf("%s did not happen", what)
+			}
+		}
+	}
+	synced := make(chan int, 1)
+	go func() {
+		_, _, status := gadfly(t, deps, "extension", "sync")
+		synced <- status
+	}()
+	until("the old program's call", func() bool { _, err := os.Stat(inCall); return err == nil })
+
+	type result struct {
+		out, errOut string
+		status      int
+	}
+	added := make(chan result, 1)
+	go func() {
+		out, errOut, status := gadfly(t, deps, "extension", "add", "acme", "--", "new-cli", "gadfly-extension")
+		added <- result{out, errOut, status}
+	}()
+	// Once the new program has described itself, `add` goes on to its sync, which finds the lock held.
+	until("the new program's describe", func() bool { return len(d.Calls("new-cli")) > 0 })
+	time.Sleep(300 * time.Millisecond)
+	if err := os.WriteFile(goOn, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if status := <-synced; status != 0 {
+		t.Errorf("the sync of the old program: status %d", status)
+	}
+	got := <-added
+	if got.status != 0 || !strings.Contains(got.out, "version 2.0.0") || !strings.Contains(got.out, "its flavor is "+newer) {
+		t.Errorf("add behind another command's sync: status %d, stderr %q\n%s", got.status, got.errOut, got.out)
+	}
+	asked := false
+	for _, call := range d.Calls("new-cli") {
+		asked = asked || strings.Join(call, " ") == "gadfly-extension flavor"
+	}
+	if !asked {
+		t.Errorf("the new program was not asked for its flavor: %q", d.Calls("new-cli"))
+	}
+	if out, _, _ := gadfly(t, deps, "extension", "list"); !strings.Contains(out, "flavor: "+newer) {
+		t.Errorf("the record after both:\n%s", out)
 	}
 }

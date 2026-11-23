@@ -124,7 +124,10 @@ func (d Deps) syncOne(ctx context.Context, caller extension.Caller, e extension.
 // syncExtensions asks each registered extension for its flavor. It returns one line for each extension
 // that was asked and that provides a flavor, and how many flavors were not refreshed. Once the caller's own
 // time is over, the sync of each extension that is left starts no program and records nothing.
-func (d Deps) syncExtensions(ctx context.Context) (lines []string, failed int, err error) {
+//
+// shared says that the result of another command's sync will do, as at the times of extensions.syncOn. A
+// command that a person ran to ask the extensions asks each one itself.
+func (d Deps) syncExtensions(ctx context.Context, shared bool) (lines []string, failed int, err error) {
 	entries, err := extension.List(d.extensionEnv())
 	if err != nil || len(entries) == 0 {
 		return nil, 0, err
@@ -133,6 +136,7 @@ func (d Deps) syncExtensions(ctx context.Context) (lines []string, failed int, e
 	if err != nil {
 		return nil, 0, err
 	}
+	caller.Shared = shared
 	for _, e := range entries {
 		line, _, bad := d.syncOne(ctx, caller, e)
 		if line != "" {
@@ -161,7 +165,7 @@ func (d Deps) syncWhen(ctx context.Context, when string) (asked bool) {
 	if due, err := extension.Due(s, when); err != nil || !due {
 		return false
 	}
-	_, _, _ = d.syncExtensions(ctx)
+	_, _, _ = d.syncExtensions(ctx, true)
 	return true
 }
 
@@ -188,22 +192,31 @@ func (d Deps) reviewRefresh(ctx context.Context) flavor.Refresh {
 	if err != nil {
 		return nil
 	}
+	// Reviews that start together ask an extension once: the others wait and take that answer.
+	caller.Shared = true
 	return func(e extension.Entry, last extension.Record) (extension.Record, bool) {
 		if !last.OlderThan(time.Duration(hours)*time.Hour, d.clock()) {
 			return last, false
 		}
 		rec, err := caller.Sync(ctx, env, e, d.clock())
-		var failed *extension.Failed
-		var bad *extension.Fault
-		var notRecorded *extension.NotRecorded
-		if err != nil && !errors.As(err, &failed) && !errors.As(err, &bad) && !errors.As(err, &notRecorded) {
-			// It provides no flavor, or the record cannot be read: the chain's own check says which. Or
-			// another command held the extension's lock for too long, and the review goes on with the
-			// record as it is.
-			return last, false
-		}
-		return rec, true
+		return refreshed(last, rec, err)
 	}
+}
+
+// refreshed is what a review's refresh makes of a sync: the record that the review goes on with, and whether
+// Coverage has something to say of the refresh. A sync that failed says so with the record that it gave,
+// which holds the failure: a call that did not answer, an extension of another API version, a record that
+// could not be written, and a lock that other commands held for as long as the sync could wait.
+func refreshed(last, rec extension.Record, err error) (extension.Record, bool) {
+	var failed *extension.Failed
+	var bad *extension.Fault
+	var notRecorded *extension.NotRecorded
+	var busy *extension.Busy
+	if err != nil && !errors.As(err, &failed) && !errors.As(err, &bad) && !errors.As(err, &notRecorded) && !errors.As(err, &busy) {
+		// It provides no flavor, or the record cannot be read: the chain's own check says which.
+		return last, false
+	}
+	return rec, true
 }
 
 // extensionRun runs one command of an extension, with this process's input and output, and gives the
@@ -382,7 +395,7 @@ When an extension does not answer, the folder of its last answer is kept.
 Exits 1 when a flavor was not refreshed, whatever the reason.`,
 		Args: cobra.NoArgs,
 		RunE: run(func(cmd *cobra.Command, _ []string) error {
-			lines, failed, err := deps.syncExtensions(cmd.Context())
+			lines, failed, err := deps.syncExtensions(cmd.Context(), false)
 			if err != nil {
 				return extensionError(err)
 			}
