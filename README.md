@@ -73,7 +73,7 @@ Settings are environment variables. Set them at user level.
 ## How it works
 
 1. The skill reads the change and its context, and loads the checklists for its stack.
-2. Reviewer agents with no edit tools find the problems: one reviewer, or a team with one lens each.
+2. Read-only reviewer agents find the problems: one reviewer, or a team with one lens each.
 3. For a pull request or a repository, three blind verifiers on a different model vote on each checkable defect. A refuted claim is dropped, and a judgment call goes to you as the reviewer's opinion.
 4. The skill merges duplicates and hands back the report, which names what went unchecked.
 
