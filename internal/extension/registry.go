@@ -87,8 +87,9 @@ func List(env settings.Env) ([]Entry, error) {
 	if !filepath.IsAbs(path) {
 		return nil, nil
 	}
-	notOwn := &Fault{Msg: "the extensions file " + path + " is not a file of your own that only you can write, so no program in it is run",
-		Fix: "chmod 600 " + path + ", after you read what it holds"}
+	// A link, a pipe and another user's file are not mended by a mode: the file itself has to be put there.
+	said := "the extensions file " + path + " is not a file of your own that only you can write, so no program in it is run"
+	notOwn := &Fault{Msg: said, Fix: "move " + path + " away, and register each extension again"}
 	// The file is opened once, and judged and read through that one handle: a file that was put in its
 	// place between a check of the path and a read of the path would be read with no check. A link in the
 	// file's place is not followed, and a pipe there does not hold the open.
@@ -107,8 +108,11 @@ func List(env settings.Env) ([]Entry, error) {
 		return nil, &Fault{Msg: "the extensions file " + path + " cannot be read: " + err.Error()}
 	}
 	owner, known := info.Sys().(*syscall.Stat_t)
-	if !info.Mode().IsRegular() || !known || int(owner.Uid) != os.Getuid() || info.Mode().Perm()&0o022 != 0 {
+	switch {
+	case !info.Mode().IsRegular() || !known || int(owner.Uid) != os.Getuid():
 		return nil, notOwn
+	case info.Mode().Perm()&0o022 != 0:
+		return nil, &Fault{Msg: said, Fix: "chmod 600 " + path + ", after you read what it holds"}
 	}
 	b, err := io.ReadAll(io.LimitReader(f, maxFile+1))
 	if err != nil {
@@ -135,8 +139,7 @@ func List(env settings.Env) ([]Entry, error) {
 		case !filepath.IsAbs(e.Program):
 			// A program that is no full path would be looked for from the working folder, or on the PATH of
 			// whoever runs gadfly, and either could give another file than the one that was registered.
-			return nil, &Fault{Msg: "the extensions file " + path + " gives the extension " + e.Name + " the program " + e.Program + ", which is no full path, so it is not run",
-				Fix: "gadfly extension add " + e.Name + " -- <the program's full path>, after you moved the file away"}
+			return nil, &Fault{Msg: "the extensions file " + path + " gives the extension " + e.Name + " the program " + e.Program + ", which is no full path, so no program in it is run", Fix: mend}
 		case seen[e.Name]:
 			return nil, &Fault{Msg: "the extensions file " + path + " holds the extension " + e.Name + " twice", Fix: mend}
 		}

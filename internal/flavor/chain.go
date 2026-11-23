@@ -37,6 +37,9 @@ const maxDepth = 32
 type Fault struct {
 	File string
 	Msg  string
+	// Fix is what mends the fault, where the flavor code can say. It has text for a flavor that an
+	// extension supplies: the extension is asked for its flavor again.
+	Fix string
 }
 
 func (f *Fault) Error() string { return f.File + ": " + f.Msg }
@@ -110,8 +113,17 @@ func Load(chosen, major string, env settings.Env) (Chain, error) {
 type Refresh func(e extension.Entry, last extension.Record) (now extension.Record, asked bool)
 
 // load is Load with a refresh, which can be nil.
-func load(chosen, major string, env settings.Env, refresh Refresh) (Chain, error) {
-	var chain Chain
+func load(chosen, major string, env settings.Env, refresh Refresh) (chain Chain, err error) {
+	// supplier is the extension that supplies the flavor which is being read. A fault in that flavor is the
+	// extension's to mend: after a major release of gadfly, the record still names the folder that the
+	// extension gave for the release before, until the extension is asked again.
+	supplier := ""
+	defer func() {
+		var bad *Fault
+		if supplier != "" && errors.As(err, &bad) && bad.Fix == "" {
+			bad.Fix = "run `gadfly extension sync`, which asks the extension " + supplier + " for its flavor again"
+		}
+	}()
 	seen := map[string]bool{}
 	value, namedBy, base := chosen, "the setting flavor", ""
 	for value != "" {
@@ -126,6 +138,7 @@ func load(chosen, major string, env settings.Env, refresh Refresh) (Chain, error
 			}
 			layer.Extension, layer.Synced, value = name, rec, rec.Folder
 		}
+		supplier = layer.Extension
 		dir := settings.ExpandHome(value, env.Home)
 		switch {
 		case filepath.IsAbs(dir):

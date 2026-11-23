@@ -36,7 +36,7 @@ func extensionRows(ctx context.Context, env Env) []Check {
 	case len(entries) == 0:
 		return nil
 	}
-	caller := extension.NewCaller(env.Run, lenient, env.Version)
+	caller := extension.NewCaller(env.Run, lenient, env.PluginVersion)
 	warnDays := 7
 	if s, err := settings.Load(lenient); err == nil {
 		if limits, err := extension.LimitsFrom(s); err == nil {
@@ -53,15 +53,23 @@ func extensionRows(ctx context.Context, env Env) []Check {
 	var rows []Check
 	for _, e := range entries {
 		id, answers := "ext:"+e.Name, "the extension "+e.Name+" answers"
+		// silent says that the extension did not describe itself, so a sync would fail as this did.
+		silent := false
 		checks, described, err := caller.Checks(ctx, e)
 		var failed *extension.Failed
 		var fault *extension.Fault
 		switch {
 		case errors.As(err, &fault):
+			silent = true
 			rows = append(rows, fixed(id, answers, Result{Outcome: Gap, Error: fault.Msg, Fix: orElse(fault.Fix, "gadfly extension remove "+e.Name)}))
 		case errors.As(err, &failed) && failed.Call == "describe":
-			rows = append(rows, fixed(id, answers, Result{Outcome: Gap, Error: failed.Error(),
-				Fix: "run `" + e.Command() + " describe` to see why, or remove it with `gadfly extension remove " + e.Name + "`"}))
+			silent = true
+			fix := "run `" + e.Command() + " describe` to see why, or remove it with `gadfly extension remove " + e.Name + "`"
+			if failed.Gone {
+				// The program moved, as with a new version of its runtime. Nothing that runs it can mend that.
+				fix = failed.Fix() + ", or remove it with `gadfly extension remove " + e.Name + "`"
+			}
+			rows = append(rows, fixed(id, answers, Result{Outcome: Gap, Error: failed.Error(), Fix: fix}))
 		case err != nil:
 			// It describes itself, and its checks did not come.
 			rows = append(rows, fixed(id, answers, Result{Outcome: OK, Detail: described.Version}),
@@ -84,8 +92,12 @@ func extensionRows(ctx context.Context, env Env) []Check {
 				if rec.Folder != "" {
 					kept = "the folder of " + rec.SyncedAt + " is in use"
 				}
+				again := "gadfly extension sync"
+				if silent {
+					again = "mend " + id + " first, then run `gadfly extension sync`"
+				}
 				rows = append(rows, fixed(id+":flavor", "the flavor of the extension "+e.Name+" is fresh",
-					Result{Outcome: Gap, Error: "the refresh of " + rec.TriedAt + " failed: " + rec.LastError + "; " + kept, Fix: "gadfly extension sync"}))
+					Result{Outcome: Gap, Error: "the refresh of " + rec.TriedAt + " failed: " + rec.LastError + "; " + kept, Fix: again}))
 			case rec.Folder != "" && rec.OlderThan(time.Duration(warnDays)*24*time.Hour, now):
 				rows = append(rows, fixed(id+":flavor", "the flavor of the extension "+e.Name+" is fresh",
 					Result{Outcome: Note, Detail: "last synced " + rec.SyncedAt + ", more than " + strconv.Itoa(warnDays) + " days ago; `gadfly extension sync` asks again"}))

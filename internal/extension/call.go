@@ -74,10 +74,22 @@ type Failed struct {
 	Name   string
 	Call   string
 	Reason string
+	// Gone says that the program is no longer at the path that the registry holds, as after a tool moved
+	// with a new version of its runtime. No call can answer until the extension is registered again.
+	Gone bool
 }
 
 func (f *Failed) Error() string {
 	return "the extension " + f.Name + " did not answer " + f.Call + ": " + f.Reason
+}
+
+// Fix is what mends the failure, where gadfly can say: the command that registers the extension again, for
+// a program that is gone. It has no text for a failure that only the extension's own output explains.
+func (f *Failed) Fix() string {
+	if !f.Gone {
+		return ""
+	}
+	return "register it where it is now, with `gadfly extension add " + f.Name + " -- <program> [arguments]`"
 }
 
 // Limits holds the time that each call may take. `run` has none.
@@ -111,8 +123,12 @@ type Caller struct {
 	// is the repository under review, where a tool that looks for a project's own configuration would find
 	// the pull request's. A command of `run` is the person's own, and runs where they ran it.
 	Dir string
-	// Version is the version of this gadfly, which each call gets as GADFLY_VERSION.
+	// Version is the version of this gadfly's plugin, which each call gets as GADFLY_VERSION. Its major
+	// version is the one that a flavor has to support.
 	Version string
+	// Usable, when it is not nil, judges the folder that a `flavor` call gave: it returns why no review
+	// could use it as a flavor, or nil. The flavor code supplies it, because that code reads this package.
+	Usable func(folder string) error
 }
 
 // NewCaller returns the caller of a machine, with the built-in time limits. A command that has read the
@@ -144,7 +160,7 @@ func (c Caller) answer(ctx context.Context, e Entry, limit time.Duration, into a
 	res, err := c.Run.Capture(ctx, proc.Cmd{Name: e.Program, Args: args, Dir: c.Dir, Env: c.environment(), Limit: limit, MaxOutput: maxAnswer})
 	switch {
 	case errors.Is(err, proc.ErrNotFound):
-		return failed("its program " + e.Program + " is not there, or is no program that you can run")
+		return &Failed{Name: e.Name, Call: call, Reason: "its program " + e.Program + " is not there, or is no program that you can run", Gone: true}
 	case errors.Is(err, proc.ErrOutput):
 		return failed("it printed more than a call may, which is 1 MB")
 	case errors.Is(err, proc.ErrTimeout):
@@ -235,7 +251,15 @@ func (c Caller) flavorCall(ctx context.Context, e Entry) (string, error) {
 	case statErr != nil || !info.IsDir():
 		return "", failed("the path " + answer.Path + " that it gave is no folder")
 	}
-	return filepath.Clean(answer.Path), nil
+	folder := filepath.Clean(answer.Path)
+	if c.Usable != nil {
+		// A flavor of another major version, or one with no top file, would stop every review. It is a call
+		// that failed, so the folder of the last answer stays in use.
+		if err := c.Usable(folder); err != nil {
+			return "", failed("the folder that it gave cannot be used as a flavor: " + err.Error())
+		}
+	}
+	return folder, nil
 }
 
 // Checks asks an extension for its checks, after describe. An extension that provides none gives none.

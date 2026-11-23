@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"strings"
 	"syscall"
 	"testing"
@@ -203,8 +204,8 @@ func TestARegistryThatCannotBeTrustedIsAFault(t *testing.T) {
 		"a name that comes twice":         {`{"version": 1, "extensions": [{"name": "acme", "program": "/a"}, {"name": "acme", "program": "/b"}]}`, 0o600, "twice"},
 		// A program that is no full path would be found from the working folder, which at a review is the
 		// repository under review, or on the PATH of whoever runs gadfly.
-		"a program from the working folder": {`{"version": 1, "extensions": [{"name": "acme", "program": "./bin/acme"}]}`, 0o600, "the program ./bin/acme, which is no full path, so it is not run"},
-		"a program that is a bare name":     {`{"version": 1, "extensions": [{"name": "acme", "program": "acme-cli"}]}`, 0o600, "the program acme-cli, which is no full path, so it is not run"},
+		"a program from the working folder": {`{"version": 1, "extensions": [{"name": "acme", "program": "./bin/acme"}]}`, 0o600, "the program ./bin/acme, which is no full path, so no program in it is run"},
+		"a program that is a bare name":     {`{"version": 1, "extensions": [{"name": "acme", "program": "acme-cli"}]}`, 0o600, "the program acme-cli, which is no full path, so no program in it is run"},
 	} {
 		env, _ := machine(t)
 		path := FilePath(env)
@@ -221,6 +222,14 @@ func TestARegistryThatCannotBeTrustedIsAFault(t *testing.T) {
 		var bad *Fault
 		if !errors.As(err, &bad) || !strings.Contains(bad.Msg, c.want) {
 			t.Errorf("%s: err = %v, want a fault with %q", name, err, c.want)
+		}
+		// A mode mends a file that others can write. Every other fault of the file is mended in the file
+		// itself, and its fix never says to register one extension alone: that would drop the others.
+		if byMode := c.mode != 0o600; bad != nil && strings.HasPrefix(bad.Fix, "chmod 600 ") != byMode {
+			t.Errorf("%s: the fix = %q", name, bad.Fix)
+		}
+		if bad != nil && strings.Contains(bad.Fix, "gadfly extension add acme") {
+			t.Errorf("%s: the fix registers one extension: %q", name, bad.Fix)
 		}
 		// Nothing is added to such a file either.
 		if err := Add(env, registered, nil); !errors.As(err, &bad) {
@@ -243,6 +252,10 @@ func TestARegistryThatCannotBeTrustedIsAFault(t *testing.T) {
 	var bad *Fault
 	if entries, err := List(env); !errors.As(err, &bad) || entries != nil || !strings.Contains(bad.Msg, "is not a file of your own") {
 		t.Errorf("a link: %+v, err = %v, want a fault", entries, err)
+	}
+	// No mode mends a link: the file itself has to be put there.
+	if want := "move " + path + " away, and register each extension again"; bad == nil || bad.Fix != want {
+		t.Errorf("a link: the fix = %+v, want %q", bad, want)
 	}
 	// So is a link to nothing, and a pipe in the file's place does not hold the read.
 	if err := os.Remove(elsewhere); err != nil {
@@ -338,8 +351,15 @@ func TestDescribeReadsWhatAnExtensionIsAndEachWayThatItDoesNotAnswer(t *testing.
 	}
 	// The program is gone.
 	standin.Only(t)
-	if failed := failedOf(t, func() error { _, err := caller().Describe(context.Background(), registered); return err }()); !strings.Contains(failed.Reason, "its program /opt/acme/bin/acme-cli is not there") {
-		t.Errorf("a missing program: %+v", failed)
+	if failed := failedOf(t, func() error { _, err := caller().Describe(context.Background(), registered); return err }()); !strings.Contains(failed.Reason, "its program /opt/acme/bin/acme-cli is not there") ||
+		!failed.Gone || failed.Fix() != "register it where it is now, with `gadfly extension add acme -- <program> [arguments]`" {
+		t.Errorf("a missing program: %+v, with the fix %q", failed, failed.Fix())
+	}
+	// Any other failure has no fix that gadfly can name.
+	_, d = machine(t)
+	d.Add("acme-cli", standin.Answer{Status: 3})
+	if failed := failedOf(t, func() error { _, err := caller().Describe(context.Background(), acme); return err }()); failed.Gone || failed.Fix() != "" {
+		t.Errorf("a program that exits 3: %+v, with the fix %q", failed, failed.Fix())
 	}
 	// A call that hangs counts as failed once its limit is over.
 	_, d = machine(t)
@@ -360,7 +380,7 @@ func TestDescribeReadsWhatAnExtensionIsAndEachWayThatItDoesNotAnswer(t *testing.
 	long := caller()
 	long.Limits.Describe = 2 * time.Minute
 	_, err = long.Describe(ctx, acme)
-	if failed := failedOf(t, err); !strings.Contains(failed.Reason, "ran past the 1s that it had") {
+	if failed := failedOf(t, err); !regexp.MustCompile(`ran past the ([0-9]+ms|1s) that it had`).MatchString(failed.Reason) {
 		t.Errorf("a call that its caller's time ended: %+v", failed)
 	}
 	// A call that prints without end is stopped long before its time limit, and is a call that failed.
@@ -462,6 +482,19 @@ func TestFlavorAndChecksAskDescribeFirstAndJudgeTheAnswer(t *testing.T) {
 		if failed := failedOf(t, err); !strings.Contains(failed.Reason, c.want) || failed.Call != "flavor" {
 			t.Errorf("%s: %+v, want %q in the reason", name, failed, c.want)
 		}
+	}
+	// A folder that the caller's judge refuses is a call that failed, with the judge's reason.
+	_, d = machine(t)
+	d.Add("acme-cli", standin.Answer{When: when("describe"), Stdout: described}, standin.Answer{When: when("flavor"), Stdout: `{"path": "` + folder + `"}`})
+	picky := caller()
+	picky.Usable = func(got string) error {
+		if got != folder {
+			t.Errorf("the judge was asked about %q, want %q", got, folder)
+		}
+		return errors.New("it supports gadfly 9")
+	}
+	if _, _, err := picky.Flavor(context.Background(), acme); !strings.Contains(failedOf(t, err).Reason, "the folder that it gave cannot be used as a flavor: it supports gadfly 9") {
+		t.Errorf("a folder that the judge refuses: %v", err)
 	}
 	// An extension that provides no checks is asked for none. A check with no id is no answer.
 	_, d = machine(t)
@@ -594,6 +627,16 @@ func TestSyncRecordsTheFolderAndKeepsItWhenALaterCallFails(t *testing.T) {
 	}
 	if got, _, _ := ReadRecord(env, "acme"); got != want {
 		t.Errorf("the record after another API version: %+v", got)
+	}
+	// Records lists the records by their files, with no word from the registry.
+	if err := writeRecord(env, Record{Name: "other", Folder: "/flavors/other"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(records, "notes.txt"), []byte("no record\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got := Records(env); len(got) != 2 || got[0].Name != "acme" || got[0].Folder != folder || got[1].Name != "other" || got[1].Folder != "/flavors/other" {
+		t.Errorf("Records = %+v, want the two records", got)
 	}
 	// A record of another form than this gadfly reads is a fault, and names the file.
 	if err := os.WriteFile(RecordPath(env, "acme"), []byte(`{"version": 2, "path": "/flavors/acme"}`), 0o644); err != nil {

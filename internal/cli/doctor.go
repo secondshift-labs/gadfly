@@ -21,8 +21,6 @@ A gap is followed by an error line and a fix line.
 --fix needs a terminal.
 Exits 0 with no gap, 1 with a gap, 2 for wrong arguments, and 3 for a fault.`,
 		Args: cobra.NoArgs,
-		// Doctor has a row for a registry of extensions that cannot be read.
-		Annotations: map[string]string{saysRegistry: "true"},
 		RunE: run(func(cmd *cobra.Command, _ []string) error {
 			env := doctor.Env{Run: deps.Run, Version: deps.version(), PluginVersion: deps.pluginVersion(), Settings: deps.settingsEnv(),
 				Now: deps.Now, Builtins: builtinsOf(cmd.Root())}
@@ -43,6 +41,9 @@ Exits 0 with no gap, 1 with a gap, 2 for wrong arguments, and 3 for a fault.`,
 					return err
 				}
 			}
+			// The rows hold one for a registry of extensions that cannot be read, so the first command's
+			// warning of it is left out from here on.
+			saidRegistry(cmd)
 			out, flush := painted(deps.Stdout, deps.styleFor(deps.StdoutIsTerminal), paintDoctor)
 			gaps, err := doctor.Run(cmd.Context(), out, env, target)
 			flush()
