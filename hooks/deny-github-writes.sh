@@ -51,8 +51,13 @@ cmd=$(printf '%s' "$cmd" | sed -E \
 # its line's end, also where that line ends in a backslash.
 lines=$cmd
 # A backslash at a line's end joins the next line to it, and each rule that reads the whole command reads one
-# line.
-cmd=${cmd//$'\\\n'/ }
+# line. awk does the join, because the shell's own replace takes time that grows with the square of the
+# number of lines that it joins.
+if joined=$(printf '%s\n' "$cmd" | LC_ALL=C awk '{ if (sub(/\\$/, " ")) printf "%s", $0; else print }' 2>/dev/null); then
+  cmd=$joined
+else
+  cmd=${cmd//$'\\\n'/ }
+fi
 
 deny() {
   jq -nc --arg reason "$1" '{hookSpecificOutput: {hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: $reason}}'
@@ -109,18 +114,16 @@ fi
 #
 # A text in $'...' is read as a shell reads it: a backslash keeps the next character, an apostrophe too.
 #
-# Where a quote or a parenthesis is still open at the command's end, the split cannot be trusted. The whole
-# command is then one part with an empty second line, as it is where awk cannot run. So it is where a
-# parenthesis closes a command inside a case statement, which can be the end of a pattern.
+# Where a quote or a parenthesis is still open at the command's end, the split cannot be trusted. The
+# whole command is then one part with an empty second line, as it is where awk cannot run. So it is where a
+# parenthesis closes a command inside a case statement, which can be the end of a pattern, and where a ;; or
+# an esac stands with no case statement open, which says that the split did not see where one began. A
+# parenthesis inside ${ } closes nothing.
 #
 # A long command is not split either, because a hook that runs past its time limit guards nothing. The
 # split's time grows with the square of the text that it reads character by character, so it gives up after
-# 100,000 characters of commands. The lines of a here-document are not read that way and do not count. A
-# command of more than a million characters is not handed to the split at all.
-if [ "${#lines}" -gt 1000000 ]; then
-  parts=$(printf '%s' "$cmd" | tr '\n' ' ')
-else
-  parts=$(printf '%s\n' "$lines" | LC_ALL=C awk 'function add(t) { raw[d] = raw[d] t; bare[d] = bare[d] t }
+# 100,000 characters of commands. The lines of a here-document are not read that way and do not count.
+parts=$(printf '%s\n' "$lines" | LC_ALL=C awk 'function add(t) { raw[d] = raw[d] t; bare[d] = bare[d] t }
 function addq(t) { raw[d] = raw[d] t; seg[d] = seg[d] t; if (t ~ /[ \t]/) wide[d] = 1 }
 function openq(c, written) { q[d] = c; seg[d] = ""; wide[d] = 0; raw[d] = raw[d] written }
 function closeq() {
@@ -130,10 +133,15 @@ function closeq() {
   if (nest[d] && seg[d] ~ /(^|[^A-Za-z0-9])gh[ \t]/) blind[d] = 1
   raw[d] = raw[d] (q[d] == "A" ? SQ : q[d]); bare[d] = bare[d] (wide[d] ? "_" : seg[d]); q[d] = ""
 }
-# cased counts the case statements that are open at a level, from the words of the part that ends.
-function cased() {
-  if (bare[d] ~ /(^|[ \t;&|(])case[ \t]+[^ \t]+[ \t]+in([ \t]|$)/) cases[d]++
-  if (bare[d] ~ /(^|[ \t;&|(])esac([ \t]|$)/ && cases[d] > 0) cases[d]--
+# cased counts the case statements that are open at a level, from the words of the part that ends. An esac
+# with no statement open means that the split did not see where one began, so it gives up.
+function cased(    t) {
+  t = bare[d]
+  cases[d] += gsub(/(^|[ \t;&|(])case[ \t]+[^ \t]+[ \t]+in/, "&", t)
+  if (bare[d] ~ /(^|[ \t;&|(])esac([ \t;&|)]|$)/) {
+    if (cases[d] == 0) exit 3
+    cases[d]--
+  }
 }
 function emit() {
   if (!counted) cased()
@@ -141,7 +149,7 @@ function emit() {
   if (raw[d] != "") printf "%s\n%s\n", raw[d], (blind[d] ? "" : bare[d])
   raw[d] = ""; bare[d] = ""; blind[d] = 0; nest[d] = 0
 }
-function push() { d++; q[d] = ""; raw[d] = ""; bare[d] = ""; blind[d] = 0; nest[d] = 0; cases[d] = 0 }
+function push() { d++; q[d] = ""; raw[d] = ""; bare[d] = ""; blind[d] = 0; nest[d] = 0; cases[d] = 0; br[d] = 0 }
 function pop() {
   # Inside a case statement a parenthesis ends a pattern, and the split cannot tell it from the one that ends
   # the command around the statement. So the split gives up, and the whole command is one part. A statement
@@ -167,7 +175,9 @@ function heredoc(t,    dash, w, k, ch, qq) {
   }
   if (w != "") { nh++; word[nh] = w; tabs[nh] = dash }
 }
-{ line[NR] = $0 }
+# The lines are kept, with the last place of each line as it is and with its leading tabs off, so that a word
+# which ends no here-document is known at once, and not by a walk over every later line.
+{ line[NR] = $0; lastat[$0] = NR; t = $0; sub(/^\t+/, "", t); lastoff[t] = NR }
 END {
   SQ = "\047"; d = 0; q[0] = ""; nh = 0; joined = 0
   for (ln = 1; ln <= NR; ln++) {
@@ -197,11 +207,14 @@ END {
         raw[d] = raw[d] substr(s, i, 2); bare[d] = bare[d] ((nx == " " || nx == "\t") ? "_" : substr(s, i, 2)); i++
       }
       else if (c == "#" && (p == "" || p == " " || p == "\t" || p == ";" || p == "&" || p == "|" || p == "(")) break
-      else if (c == "(") push()
-      else if (c == ")" && d > 0) pop()
+      else if (c == "$" && nx == "{") { br[d]++; add("${"); i++; c = "{" }
+      else if (c == "}" && br[d] > 0) { br[d]--; add(c) }
+      else if (c == "(" && (br[d] == 0 || p == "$")) push()
+      else if (c == ")" && d > 0 && br[d] == 0) pop()
       else if (c == "<" && nx == "<") { heredoc(substr(s, i + 2)); add("<<"); i++ }
       else if (c == "&" && (p == ">" || p == "<" || nx == ">")) add(c)
       else if (c == "|" && p == ">") add(c)
+      else if (c == ";" && p == ";" && cases[d] == 0) exit 3
       else if (c == ";" || c == "&" || c == "|") emit()
       else { if (c == "`") blind[d] = 1; add(c) }
       p = c
@@ -213,6 +226,7 @@ END {
       # The lines of a here-document are no command of this line. They are one part, which no GET excuses.
       for (k = 1; k <= nh; k++) {
         last = 0
+        if (tabs[k] ? !(word[k] in lastoff) || lastoff[word[k]] <= ln : !(word[k] in lastat) || lastat[word[k]] <= ln) continue
         for (j = ln + 1; j <= NR && !last; j++) {
           t = line[j]
           if (tabs[k]) sub(/^\t+/, "", t)
@@ -230,7 +244,6 @@ END {
   # A last line that ended in a backslash is still held, and is a part like any other.
   emit()
 }' 2>/dev/null) || parts=$(printf '%s' "$cmd" | tr '\n' ' ')
-fi
 
 # A call of the GraphQL endpoint is one whose first word after `api` and its flags is graphql. Whether a call
 # is one decides which rule judges it, and a wrong yes would let a write of another endpoint pass. So this

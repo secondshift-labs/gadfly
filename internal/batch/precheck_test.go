@@ -53,6 +53,23 @@ func checkCalled(b *box, program string, words ...string) bool {
 	return false
 }
 
+// standinState lists the files of a stand-in's own folder with what each holds: the calls that it recorded,
+// its counter, and the answers that were taken.
+func standinState(dir, name string) string {
+	var b strings.Builder
+	root := filepath.Join(dir, ".standin", name)
+	_ = filepath.WalkDir(root, func(path string, d os.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return nil
+		}
+		text, _ := os.ReadFile(path)
+		rel, _ := filepath.Rel(root, path)
+		b.WriteString("  " + rel + ": " + strconv.Quote(string(text)) + "\n")
+		return nil
+	})
+	return b.String()
+}
+
 func TestTheCheckEndsWithOneWhenNothingWaitsAndNothingIsDue(t *testing.T) {
 	// Nothing at all: no worktree, no loupe, an empty queue.
 	b := sweepBare(t)
@@ -135,7 +152,10 @@ func TestTheCheckEndsWithZeroForHousekeepingThatIsDue(t *testing.T) {
 			t.Errorf("status %d, stdout %q, stderr %q, want 0 and nothing", status, out, errOut)
 		}
 		if !checkCalled(s.box, "gh", "pr", "view", "7") || asked != 0 {
-			t.Errorf("gh was asked %q, and the queue %d times", s.Stand.Calls("gh"), asked)
+			// This has failed on the Linux of CI alone, some runs out of ten, with only the call for 8 on
+			// record and no cause found. So the failure prints what the stand-in holds and what git lists.
+			t.Errorf("gh was asked %q, and the queue %d times\nthe stand-in gh holds:\n%sgit lists the worktrees:\n%s\norca was called:\n%s",
+				s.Stand.Calls("gh"), asked, standinState(s.Stand.Path(), "gh"), git(t, s.repo, "worktree", "list"), s.orcaLog())
 		}
 		same(t, s, 7, 8)
 		// The sweep that then runs does retire it, so the check told the truth.
