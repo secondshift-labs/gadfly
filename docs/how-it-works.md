@@ -2,19 +2,11 @@
 
 Every skill shares one method of five stages. Not every skill runs every stage.
 
-```mermaid
-flowchart LR
-    T[Target<br/>read the change] --> R[Route<br/>size it up]
-    R --> V[Review<br/>find problems]
-    V --> P[Verify<br/>try to refute]
-    P --> H[Report<br/>hand it back]
-```
-
 | Stage | What it does | Runs in |
 |---|---|---|
 | Target | Finds the diff and the intent behind it, and loads the checklists for the languages in play. | every skill |
 | Route | Flags risky areas, such as auth or payments, and gathers context that the diff cannot show. | local, PR |
-| Review | Reviewer agents with no edit tools. A local or PR review uses one reviewer, or a team with one lens each for a large or cross-cutting change or on request. A repository review uses one reviewer per directory chunk. | every skill |
+| Review | Read-only reviewer agents. A local or PR review uses one reviewer, or a team with one lens each for a large or cross-cutting change or on request. A repository review uses one reviewer per directory chunk. | every skill |
 | Verify | Three blind verifiers on a different model vote on each checkable issue. | PR, repository |
 | Report | Merges duplicates and says what went unchecked. The local and PR skills also withdraw comments with no runtime effect. | every skill |
 
