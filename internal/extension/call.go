@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -19,9 +20,17 @@ import (
 // The calls. gadfly starts an extension's program with its arguments and one more, the name of the call.
 // For `describe`, `flavor` and `checks` the program prints one JSON object and exits 0. For `run` it does
 // what its command does, with gadfly's own input and output.
+//
+// Each call gets two variables beside gadfly's own environment: GADFLY_EXTENSION_API, the version of this
+// API, and GADFLY_VERSION, the version of the gadfly that calls. An extension reads them to answer with the
+// flavor that fits, across a release of either.
 
 // API is the version of the extension API that this gadfly speaks.
 const API = 1
+
+// maxAnswer is the most that a call may print, on stdout and on stderr each. An answer is a few lines of
+// JSON. A program that prints without end is stopped here, and not when gadfly's memory is full.
+const maxAnswer = 1 << 20
 
 // The three things that an extension can provide, as `describe` names them.
 const (
@@ -58,8 +67,8 @@ type Check struct {
 	Fix     string `json:"fix"`
 }
 
-// Failed is a call that gave no answer: the program is missing, it ran past its limit, it exited with a
-// status other than 0, or what it printed is not the answer of the call. It is never a reason to stop what
+// Failed is a call that gave no answer: the program is missing, it ran past its limit, it printed more
+// than a call may, it exited with a status other than 0, or what it printed is not the answer of the call. It is never a reason to stop what
 // gadfly was doing: the caller keeps what the last good call gave.
 type Failed struct {
 	Name   string
@@ -97,23 +106,54 @@ func LimitsFrom(s *settings.Settings) (Limits, error) {
 type Caller struct {
 	Run    proc.Runner
 	Limits Limits
+	// Dir is the folder that `describe`, `flavor` and `checks` run in: gadfly's configuration folder, which
+	// holds the registry. They never run in the working folder of whoever started gadfly, which at a review
+	// is the repository under review, where a tool that looks for a project's own configuration would find
+	// the pull request's. A command of `run` is the person's own, and runs where they ran it.
+	Dir string
+	// Version is the version of this gadfly, which each call gets as GADFLY_VERSION.
+	Version string
+}
+
+// NewCaller returns the caller of a machine, with the built-in time limits. A command that has read the
+// settings puts their limits in their place.
+func NewCaller(run proc.Runner, env settings.Env, version string) Caller {
+	return Caller{Run: run, Dir: settings.ConfigDir(env), Version: version,
+		Limits: Limits{Describe: 5 * time.Second, Checks: 30 * time.Second, Flavor: 120 * time.Second}}
+}
+
+// environment holds the variables that each call gets beside gadfly's own.
+func (c Caller) environment() []string {
+	env := []string{"GADFLY_EXTENSION_API=" + strconv.Itoa(API)}
+	if c.Version != "" {
+		env = append(env, "GADFLY_VERSION="+c.Version)
+	}
+	return env
 }
 
 // answer runs one call and reads its one JSON object into a value.
 func (c Caller) answer(ctx context.Context, e Entry, limit time.Duration, into any, call string) error {
 	failed := func(reason string) error { return &Failed{Name: e.Name, Call: call, Reason: reason} }
 	args := append(slices.Clone(e.Args), call)
-	res, err := c.Run.Capture(ctx, proc.Cmd{Name: e.Program, Args: args, Limit: limit})
+	// The time that the call has is its own limit, or what is left of the caller's, when that is less: the
+	// daily precheck gives every sync one share of its own time.
+	had := limit
+	if end, set := ctx.Deadline(); set && time.Until(end) < had {
+		had = time.Until(end)
+	}
+	res, err := c.Run.Capture(ctx, proc.Cmd{Name: e.Program, Args: args, Dir: c.Dir, Env: c.environment(), Limit: limit, MaxOutput: maxAnswer})
 	switch {
 	case errors.Is(err, proc.ErrNotFound):
-		return failed("its program " + e.Program + " is not on PATH")
+		return failed("its program " + e.Program + " is not there, or is no program that you can run")
+	case errors.Is(err, proc.ErrOutput):
+		return failed("it printed more than a call may, which is 1 MB")
 	case errors.Is(err, proc.ErrTimeout):
-		return failed(fmt.Sprintf("it ran past its limit of %s", limit))
+		return failed("it ran past the " + span(had) + " that it had")
 	case err != nil:
 		return failed(err.Error())
 	case res.Status != 0:
 		reason := fmt.Sprintf("`%s %s` exited with status %d", e.Program, strings.Join(args, " "), res.Status)
-		if line := firstLine(res.Stderr); line != "" {
+		if line := lastLine(res.Stderr); line != "" {
 			reason += ": " + line
 		}
 		return failed(reason)
@@ -128,9 +168,22 @@ func (c Caller) answer(ctx context.Context, e Entry, limit time.Duration, into a
 	return nil
 }
 
-func firstLine(b []byte) string {
-	line, _, _ := strings.Cut(strings.TrimSpace(string(b)), "\n")
-	return line
+// span writes a length of time for a person: in whole seconds, or in milliseconds below one second.
+func span(d time.Duration) string {
+	if d < time.Second {
+		return max(d, 0).Round(time.Millisecond).String()
+	}
+	return d.Round(time.Second).String()
+}
+
+// lastLine returns the last line of what a call printed on stderr that has text. A program prints what it
+// is doing first and why it stopped last, so the last line is the reason.
+func lastLine(b []byte) string {
+	text := strings.TrimSpace(string(b))
+	if at := strings.LastIndexAny(text, "\r\n"); at >= 0 {
+		text = strings.TrimSpace(text[at+1:])
+	}
+	return text
 }
 
 // Describe asks an extension what it is. An answer of another API version than this gadfly's is a fault:
@@ -224,7 +277,7 @@ func (c Caller) Pass(ctx context.Context, e Entry, command string, args []string
 		}
 		return 0, &Refusal{Msg: "the extension " + e.Name + " has no command named " + command, Fix: fix}
 	}
-	status, err := c.Run.Pass(ctx, proc.Cmd{Name: e.Program, Args: append(append(slices.Clone(e.Args), "run", command), args...)})
+	status, err := c.Run.Pass(ctx, proc.Cmd{Name: e.Program, Args: append(append(slices.Clone(e.Args), "run", command), args...), Env: c.environment()})
 	if err != nil {
 		return 0, &Failed{Name: e.Name, Call: "run " + command, Reason: err.Error()}
 	}

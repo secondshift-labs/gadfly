@@ -12,6 +12,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/secondshift-labs/gadfly/internal/extension"
 	"github.com/secondshift-labs/gadfly/internal/settings"
 	"github.com/secondshift-labs/gadfly/internal/settingsui"
 )
@@ -186,6 +187,12 @@ func settingsError(err error) error {
 	var invalid *settings.Invalid
 	if errors.As(err, &invalid) {
 		return fault(invalid.Error(), "")
+	}
+	// A flavor that names an extension reads the registry, and a registry or a record that cannot be used
+	// comes back through the settings with its fix.
+	var registry *extension.Fault
+	if errors.As(err, &registry) {
+		return fault(registry.Msg, registry.Fix)
 	}
 	return err
 }

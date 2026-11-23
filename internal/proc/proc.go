@@ -9,6 +9,8 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"os/signal"
+	"sync/atomic"
 	"syscall"
 	"time"
 )
@@ -22,6 +24,9 @@ var ErrNotFound = errors.New("program not found")
 // ErrTimeout reports that a captured child ran past its limit and was stopped.
 var ErrTimeout = errors.New("timed out")
 
+// ErrOutput reports that a captured child printed more than the command lets it, and was stopped.
+var ErrOutput = errors.New("printed too much")
+
 // Cmd names one child process.
 type Cmd struct {
 	Name string
@@ -33,6 +38,11 @@ type Cmd struct {
 	Env []string
 	// Limit is the longest that Capture waits. Zero means DefaultLimit.
 	Limit time.Duration
+	// MaxOutput is the most bytes that Capture keeps of the child's stdout, and of its stderr. A child that
+	// prints more on either is stopped. Zero means no limit, which is for a program that gadfly itself
+	// chose to call. A program that somebody registered gets a limit, because Capture holds the output
+	// in memory.
+	MaxOutput int
 }
 
 // Result is what a captured child printed and the status that it exited with.
@@ -48,7 +58,7 @@ type Runner interface {
 	LookPath(name string) (string, error)
 	// Capture runs the child to its end with no input and returns its output. A status other than 0 is an answer
 	// and not an error. The error wraps ErrNotFound for a missing program and ErrTimeout for a child that was
-	// stopped at its limit.
+	// stopped at its limit, and ErrOutput for one that was stopped because it printed more than MaxOutput.
 	Capture(ctx context.Context, c Cmd) (Result, error)
 	// Pass runs the child with this process's input and output and returns its status.
 	Pass(ctx context.Context, c Cmd) (int, error)
@@ -86,6 +96,13 @@ func (o OS) Capture(ctx context.Context, c Cmd) (Result, error) {
 	cmd.Env = append(os.Environ(), c.Env...)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	var flooded atomic.Bool
+	if c.MaxOutput > 0 {
+		// The stop is the one of the time limit: the context ends, and the group is killed.
+		stop := func() { flooded.Store(true); cancel() }
+		cmd.Stdout = &capped{into: &stdout, left: c.MaxOutput, over: stop}
+		cmd.Stderr = &capped{into: &stderr, left: c.MaxOutput, over: stop}
+	}
 	// The child leads its own process group, so that the stop below reaches what it started too.
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
@@ -94,6 +111,9 @@ func (o OS) Capture(ctx context.Context, c Cmd) (Result, error) {
 
 	err = cmd.Run()
 	res := Result{Stdout: stdout.Bytes(), Stderr: stderr.Bytes()}
+	if flooded.Load() {
+		return res, fmt.Errorf("%s: %w: more than %d bytes", c.Name, ErrOutput, c.MaxOutput)
+	}
 	if ctx.Err() == context.DeadlineExceeded {
 		return res, fmt.Errorf("%s: %w after %s", c.Name, ErrTimeout, limit)
 	}
@@ -105,12 +125,39 @@ func (o OS) Capture(ctx context.Context, c Cmd) (Result, error) {
 	return res, nil
 }
 
+// capped keeps the first bytes that a child prints, up to a number, and calls over at the first byte past
+// it. It goes on taking what is written and keeps none of it, so that the child is never left blocked on a
+// full pipe while the stop reaches it.
+type capped struct {
+	into *bytes.Buffer
+	left int
+	over func()
+}
+
+func (w *capped) Write(p []byte) (int, error) {
+	if len(p) <= w.left {
+		w.left -= len(p)
+		return w.into.Write(p)
+	}
+	w.into.Write(p[:w.left])
+	w.left = 0
+	w.over()
+	return len(p), nil
+}
+
 // Pass implements Runner.
 func (o OS) Pass(ctx context.Context, c Cmd) (int, error) {
 	path, err := o.LookPath(c.Name)
 	if err != nil {
 		return 0, err
 	}
+	// The child shares the terminal, so the terminal sends an interrupt to this process and to the child.
+	// It is the child's to answer: this process waits for it, and gives its status. With no handler here,
+	// Ctrl-C would end this process at once, leave a child that catches the signal running with nobody
+	// waiting for it, and lose its status.
+	held := make(chan os.Signal, 1)
+	signal.Notify(held, syscall.SIGINT, syscall.SIGQUIT)
+	defer signal.Stop(held)
 	// No process group of its own: a child that reads the terminal from a background group is stopped by it.
 	cmd := exec.CommandContext(ctx, path, c.Args...)
 	cmd.Dir = c.Dir

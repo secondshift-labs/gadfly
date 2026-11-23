@@ -24,6 +24,9 @@ type Request struct {
 	Core fs.FS
 	// Now is the time of the resolve.
 	Now time.Time
+	// Refresh, when it is not nil, is asked about each extension that the chain names. A review's first
+	// step sets it where the settings say that a review refreshes a flavor.
+	Refresh Refresh
 }
 
 // Result is what a resolve found.
@@ -93,7 +96,7 @@ func Resolve(req Request) (*Result, error) {
 		source = os.DirFS(req.Root)
 		out.CoreDir = filepath.Join(req.Root, "core")
 	}
-	if out.Chain, err = Load(chosen, Major(out.PluginVersion), req.Settings); err != nil {
+	if out.Chain, err = load(chosen, Major(out.PluginVersion), req.Settings, req.Refresh); err != nil {
 		return nil, err
 	}
 	// A defaults file with a fault stops a review like any other fault of a flavor, also where the review
