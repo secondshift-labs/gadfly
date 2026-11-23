@@ -166,6 +166,8 @@ Gates share the config folders, the launcher's run store and the quota meter. So
 - After each gate that ran beside another, every run's `run-N.json` MUST show `skill_loaded` true. A run that does not MUST be rerun, or noted in the `notes` field of the label's `results-row.json` before `results.py record`.
 - You MUST NOT start a login, a dry run or `mise run bench:prepare` while a gate runs.
 
+Every `run.sh`, a dry run included, holds `${XDG_STATE_HOME:-~/.local/state}/gadfly-bench/bench.lock` shared for its whole life. `mise run bench:clean` holds the same lock exclusive. So gates can share it, and the cleanup never runs beside a gate. `run.sh` exits 2 when the cleanup holds the lock. The lock is an `flock` on the shell's file descriptor 9, so the kernel drops it when the gate and every process that it started have exited.
+
 ## Disk space
 
 Each review clones its case checkout into a sandbox at `variance/<subject>/<case>/delegated/sandbox-N` under the workspace, `${XDG_STATE_HOME:-~/.local/state}/gadfly-bench/workspace`. The sandbox stays on disk after its run. Nothing reads it once the run's `run-N.json` and `run-N.md` beside it are stored: a rerun deletes the sandbox and clones it again, and the transcripts live in the config folder.
@@ -188,7 +190,8 @@ At bench data pin 3a3b84a, the estimate is about 6.6 GB for a 10-case candidate 
 - A sandbox stays when its `run-N.json` is not beside it.
 - It never touches `runs/`, a `run-N.json`, a `run-N.md` or `crb-run/`. It leaves a linked sandbox alone, and it stops on a path that leads outside the workspace.
 - It removes the `gadfly-bench:*` images other than the image for this checkout's HEAD, and every `gadfly-bench-test:*` image.
-- It refuses to run, and exits 2, while a shell or Python process runs `bench/run.sh`, `run_variance.py` or `crb_judge.py`.
+- It refuses to run, and exits 2, while a gate holds `bench.lock`. It takes the lock exclusive and holds it until it exits, so no gate can start while it removes.
+- It also refuses, and exits 2, while a shell or Python process runs `bench/run.sh`, `run_variance.py` or `crb_judge.py`. That check covers a harness or a judge started by hand, and a gate from a checkout without the lock.
 - Each docker call has a 20-second timeout. When docker does not answer, it reports that and exits 1, and it still handles the sandboxes.
 
 ## Quota figures
