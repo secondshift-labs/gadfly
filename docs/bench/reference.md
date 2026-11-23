@@ -193,7 +193,7 @@ At bench data pin 3a3b84a, the estimate is about 6.6 GB for a 10-case candidate 
 - It never touches `runs/`, a `run-N.json`, a `run-N.md` or `crb-run/`. It leaves a linked sandbox alone, and it stops on a path that leads outside the workspace.
 - It removes the `gadfly-bench:*` images other than the image for this checkout's HEAD, and every `gadfly-bench-test:*` image.
 - It refuses to run, and exits 2, while a gate holds `bench.lock`. It takes the lock exclusive and holds it until it exits, so no gate can start while it removes.
-- It also refuses, and exits 2, while a shell or Python process runs `bench/run.sh`, `run_variance.py` or `crb_judge.py`. That check covers a harness or a judge started by hand, and a gate from a checkout without the lock.
+- It also refuses, and exits 2, while any process whose command line names `bench/run.sh`, `run_variance.py` or `crb_judge.py` runs, unless that process's program only reads files, such as `grep`, `less` or `vim`. That check covers a command started by hand without `lock.py`, and a gate from a checkout without the lock. It MAY refuse for a process that is no gate, such as a shell command that names a script. The refusal names each process it matched.
 - Each docker call has a 20-second timeout. When docker does not answer, it reports that and exits 1, and it still handles the sandboxes.
 
 ## Quota figures
