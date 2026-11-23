@@ -103,13 +103,15 @@ A child flavor can override a file that its parent overrides. Its record is then
 
 A value comes from the first source that has one: a variable, the settings file, the flavor's defaults from the chosen flavor toward the default one, and then gadfly's built-in value. `gadfly settings` shows each value with its source, such as `flavor acme`. The models of `lensModels` are taken one by one, so your own model for one tier keeps the flavor's model for another.
 
+A value that no machine could use is a fault of the flavor, and stops a review: a text where a number belongs, a number below the key's lowest, or a folder that is not a full path and does not start with `~/`. A folder that one machine lacks is no fault. The commands that read that setting say so on that machine, and a value in its own settings file goes before the flavor's.
+
 A flavor MAY also hold `batch/abbrev.json`, a JSON object such as `{ "widget-api": "wap" }`. A batch labels each review with the repository's initials, and this file gives a repository whose initials collide with another's its own label. A label MUST be lowercase letters and digits. The table is the one of the first flavor of the chain that has the file. A batch stops with an error that names the file when it is malformed.
 
 ## How a review reads a flavor
 
 With a flavor on top of the default one, `gadfly` writes the files in effect into one folder under `~/.local/state/gadfly/resolved`: the default files, each override in the place of the file that it replaces, and each added file. The folder's name is a hash of those files and records, so the same flavor gives the same folder. The review reads its material from there, and its Coverage section names the chain and each override.
 
-A review writes that folder itself where it can. `gadfly settings set flavor`, `gadfly update` and a sweep write it ahead of time, and so does `gadfly flavor resolve`. Codex's sandbox refuses the write during a review. The review then stops, and its error gives the command to run in a terminal: `gadfly flavor resolve --root <the plugin's folder>`, which names the folder from the plugin's own files, as the review does. A folder that nobody used for `flavors.keepDays` days, seven by default, is removed. The files of a resolved folder are read-only, and a resolve writes a folder again when one of them changed.
+A review writes that folder itself where it can. `gadfly settings set flavor`, `gadfly update` and a sweep write it ahead of time, and so does `gadfly flavor resolve`. Codex's sandbox refuses the write during a review. The review then stops, and its error gives the command to run in a terminal: `gadfly flavor resolve --root <the plugin's folder>`, which names the folder from the plugin's own files, as the review does. A folder that nobody used for `flavors.keepDays` days, seven by default, is removed. The files of a resolved folder are read-only, and a resolve writes a folder again when one of them changed, or when the folder holds a file that is not its own.
 
 `gadfly doctor` has a row `flavor`. A flavor that cannot be used is its gap, with the file's name. An override that is behind is a note.
 

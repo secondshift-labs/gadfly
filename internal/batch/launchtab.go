@@ -726,6 +726,14 @@ func (r *run) gadflyAlone(dryRun bool) string {
 	if target, err := os.Readlink(link); err == nil && target == r.e.Executable {
 		return dir
 	}
+	// This gadfly was started through the link: an agent of an earlier launch runs a launch of its own. A
+	// link to that path would name itself, and the agents' first call of gadfly would fail. The link
+	// already names the binary that runs, so it stays.
+	if own, err := os.Lstat(link); err == nil {
+		if started, err := os.Lstat(r.e.Executable); err == nil && os.SameFile(own, started) {
+			return dir
+		}
+	}
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return ""
 	}

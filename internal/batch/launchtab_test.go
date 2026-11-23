@@ -388,6 +388,14 @@ func TestTheFolderOnTheAgentsPathHoldsALinkToThisGadflyAndNothingElse(t *testing
 	if entries, _ := os.ReadDir(dir); len(entries) != 1 {
 		t.Errorf("the folder holds %v, want the one link", entries)
 	}
+	// A gadfly that was started through the link leaves it as it is: a link to that path would name itself.
+	b.Env.Executable = link
+	if got := b.verbs().gadflyAlone(false); got != dir {
+		t.Errorf("started through the link: %q", got)
+	}
+	if target, _ := os.Readlink(link); target != "/opt/gadfly/4.1.0/gadfly" {
+		t.Errorf("started through the link, the link names %q", target)
+	}
 	// With no full path of the binary there is nothing to link to, and the agent keeps its own PATH.
 	b.Env.Executable = "gadfly"
 	if got := b.verbs().gadflyAlone(false); got != "" {

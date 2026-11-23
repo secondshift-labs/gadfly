@@ -16,16 +16,33 @@ var (
 	frontmatterLine  = regexp.MustCompile(`^([A-Za-z][A-Za-z0-9_-]*):\s*(.*)`)
 )
 
-// unreadable says why a file's frontmatter cannot be read though the file starts with one: it has Windows
-// line endings, or a byte-order mark before its first line. The reader takes plain line breaks alone, as the
-// package check's does. Such a file would otherwise pass for one with no frontmatter, and `keep` would put a
-// second block in front of the first. It returns no text for a file that the reader can read.
+// unreadable says why a file's frontmatter cannot be read though the file starts with one: it has a
+// byte-order mark before its first line, a line ending that is no plain line break, or no closing line of
+// three dashes. The reader takes plain line breaks alone, as the package check's does. Such a file would
+// otherwise pass for one with no frontmatter, and `keep` would put a second block in front of the first.
+// One line ending of the other kind is enough: a closing line that ends in a carriage return is no closing
+// line, and the reader would go on to the next line of three dashes in the file's text. It returns no text
+// for a file that the reader can read, and for one that starts with no line of three dashes.
 func unreadable(text string) string {
+	const windows = "has a Windows line ending in its frontmatter, which the frontmatter cannot be read with: save the file with plain line breaks"
 	switch {
 	case strings.HasPrefix(text, "\ufeff"):
 		return "starts with a byte-order mark, which the frontmatter cannot be read behind: save the file without one"
-	case strings.HasPrefix(text, "---\r\n"):
-		return "has Windows line endings, which the frontmatter cannot be read with: save the file with plain line breaks"
+	case strings.HasPrefix(text, "---\r"):
+		return windows
+	case !strings.HasPrefix(text, "---\n"):
+		return ""
+	}
+	block := frontmatterBlock.FindString(text)
+	switch {
+	case block == "":
+		// The closing line may be there with a carriage return, which the rest of the text shows.
+		if strings.Contains(text, "\r") {
+			return windows
+		}
+		return "starts a frontmatter with a line of three dashes and never ends it with one, so the frontmatter cannot be read"
+	case strings.Contains(block, "\r"):
+		return windows
 	}
 	return ""
 }

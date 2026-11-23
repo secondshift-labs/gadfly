@@ -49,6 +49,9 @@ type Layer struct {
 	// Dir is the flavor's folder, and Top its top file.
 	Dir string
 	Top string
+	// Real is the folder with every link in its path followed. The name of a resolved folder is made from
+	// it, so that a flavor which is reached through a link and by its own path gives one folder.
+	Real string
 }
 
 // Chain holds the flavors in effect, from the chosen one down to the one that sits on the default flavor.
@@ -152,7 +155,7 @@ func Load(chosen, major, home string) (Chain, error) {
 		case keys["supports"] != major:
 			return nil, fault(top, "supports gadfly "+shown(keys["supports"])+", and this is gadfly "+major)
 		}
-		chain = append(chain, Layer{Name: keys["name"], Dir: dir, Top: top})
+		chain = append(chain, Layer{Name: keys["name"], Dir: dir, Top: top, Real: real})
 		value, namedBy, base = keys["parent"], top, dir
 	}
 	return chain, nil

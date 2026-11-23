@@ -4,6 +4,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"regexp"
+	"strings"
 )
 
 // Kind is why a command did not succeed. Its number is the exit status.
@@ -32,6 +34,19 @@ func (e *Error) Error() string { return e.Msg }
 func refused(msg, fix string) *Error { return &Error{Kind: Refused, Msg: msg, Fix: fix} }
 func usage(msg string) *Error        { return &Error{Kind: Usage, Msg: msg} }
 func fault(msg, fix string) *Error   { return &Error{Kind: Fault, Msg: msg, Fix: fix} }
+
+// plainWord matches a text that a shell reads as one word with no quoting.
+var plainWord = regexp.MustCompile(`^[A-Za-z0-9_@%+=:,./-]+$`)
+
+// shellWord writes a text as one word of a command that a `fix:` line gives a person to run: as it is where
+// a shell reads it as one word, and in single quotes otherwise. A folder under `Application Support` has a
+// space in its path, and the command would end at it.
+func shellWord(text string) string {
+	if plainWord.MatchString(text) {
+		return text
+	}
+	return "'" + strings.ReplaceAll(text, "'", `'\''`) + "'"
+}
 
 // report prints an error's lines on w and returns the exit status. It is the one place that turns an error into
 // a status. An error that is not an *Error did not come from a command's own code: cobra made it, for a flag or a
