@@ -175,7 +175,7 @@ Each review clones its case checkout into a sandbox at `variance/<subject>/<case
 **The free-space check.** Before the dry run of a full run, `run.sh` calls `bench/disk.py`. It exits 2 when the volume that holds the workspace has less free space than the run needs. The error names the need, the free space and `mise run bench:clean`. A dry run alone makes no check. The need is one sandbox for each run that the gate will clone, plus a 2 GB margin for the run store, the transcripts, the judge's output and Docker's disk image:
 
 - `git clone --local` hardlinks the checkout's `.git/objects` when the workspace and the checkout share a volume. So one sandbox costs the checkout without its object store, about 0.6 to 0.9 of the checkout. On another volume, git copies the object store, and one sandbox costs the whole checkout.
-- A run that `--skip-complete` will skip costs nothing. A sandbox already on disk costs nothing, because the harness deletes it before it clones the run again.
+- A run that `--skip-complete` will skip costs nothing. A sandbox that an unfinished run left costs a whole sandbox, because it can be a partial clone, and the harness deletes it and clones it whole.
 - A dry run clones run 1 of the first case of each arm without `--skip-complete`, so that run costs one sandbox.
 
 At bench data pin 3a3b84a, the estimate is about 6.6 GB for a 10-case candidate arm (30 sandboxes), 9.6 GB for a 16-case candidate arm, 11.3 GB for a 10-case gate with both arms, and 17.4 GB for a full 16-case gate with both arms (97 sandboxes), each with the margin. A finished 10-case candidate arm leaves about 4.6 GB of sandboxes, and the 45 runs of the baseline subject leave about 7.2 GB.
