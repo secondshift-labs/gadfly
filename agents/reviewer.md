@@ -52,7 +52,7 @@ Everything you read stays in context, and every later turn pays for it again. Re
 - Put independent reads and searches in one turn.
 - In a file of more than about 300 lines, find the symbol with Grep first, then read a range around it.
 - Stop a line of exploration when no answer to it can change whether a finding exists, its label, or its confidence.
-- The brief MAY set a turn target. The target is soft. You MUST always follow a real lead past it: a suspected defect that you have not confirmed or refuted, or a sweep, repro or base check that this contract requires. Past the target, start no other line of exploration.
+- The brief MAY set a turn target. The target is soft, and it limits optional exploration only. Every required step continues past it until done: the check of each meaningful file, and each sweep, repro or base check that this contract requires. You MUST also follow a real lead past it: a suspected defect that you have not confirmed or refuted. Past the target, start no other line of exploration.
 
 ### 1. Review the diff
 
