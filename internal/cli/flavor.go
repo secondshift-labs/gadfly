@@ -237,7 +237,8 @@ With the default flavor alone, nothing is written.`,
 For each one it shows how that file changed between the recorded version and this gadfly's.
 It fetches the older file from gadfly's repository with gh.
 When it cannot, it says so, and shows the override against the file as it is now.
-Exits 0 when every override is current, 1 when one is behind, and 3 for a fault.`,
+It also names each word of a flavor's defaults.json that this gadfly does not know.
+Exits 0 when every override is current, 1 when one is behind or such a word is there, and 3 for a fault.`,
 			Args: cobra.NoArgs,
 			RunE: run(func(cmd *cobra.Command, _ []string) error { return deps.flavorCheck(cmd.Context()) }),
 		},

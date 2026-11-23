@@ -22,10 +22,12 @@ func Plugins(ctx context.Context, e Env) (failed int, err error) {
 	if err != nil {
 		return 0, err
 	}
-	names, chosen, err := s.List("update.harnesses")
+	given, err := s.Resolve("update.harnesses")
 	if err != nil {
 		return 0, err
 	}
+	names, _ := given.V.([]string)
+	chosen := names != nil
 	if !chosen {
 		for _, h := range harness.All {
 			if _, err := e.Run.LookPath(h.Name); err == nil {
@@ -34,6 +36,12 @@ func Plugins(ctx context.Context, e Env) (failed int, err error) {
 		}
 	}
 	if len(names) == 0 {
+		if given.Unknown != "" {
+			// The flavor named harnesses, and this gadfly knows none of them. That is no list of every
+			// harness, so nothing is installed, and the line says why.
+			e.say("no harness to install the plugin into: the %s gives update.harnesses %s, which this gadfly does not know", given.Source, given.Unknown)
+			return 0, nil
+		}
 		e.say("no harness to install the plugin into")
 		return 0, nil
 	}

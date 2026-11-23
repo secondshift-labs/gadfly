@@ -9,6 +9,7 @@ import (
 
 	"github.com/secondshift-labs/gadfly/internal/ghcli"
 	"github.com/secondshift-labs/gadfly/internal/proc"
+	"github.com/secondshift-labs/gadfly/internal/settings"
 )
 
 // teamIdentifier finds each team that `codesign -dv` shows for a binary. A team id is ten letters and digits.
@@ -101,7 +102,10 @@ func sameSigner(ctx context.Context, e Env, fresh, running string) error {
 //
 // A question that GitHub did not answer counts as no attestation. That installs a release only on a machine
 // that asks for none.
-func attestation(ctx context.Context, e Env, gh ghcli.Client, st *State, mode string, pinned bool, tag, archive, digest string) error {
+//
+// note says, where it has text, that the mode stands for a word of a flavor which this gadfly does not know.
+// The refusal for a required attestation then names that word, because nobody set the mode by its name.
+func attestation(ctx context.Context, e Env, gh ghcli.Client, st *State, mode, note string, pinned bool, tag, archive, digest string) error {
 	version := versionOf(tag)
 	has, asked := gh.Attested(ctx, Repo, digest)
 	if asked == nil && has {
@@ -120,7 +124,7 @@ func attestation(ctx context.Context, e Env, gh ghcli.Client, st *State, mode st
 	case st.AttestedFrom != "" && (!pinned || !newer(st.AttestedFrom, version)):
 		why = "this machine has installed a release that had one (" + st.AttestedFrom + ")"
 	case mode == "required" && !pinned:
-		why = "the setting update.attestation is required"
+		why = "the setting update.attestation is required" + note
 	}
 	switch {
 	case why == "" && asked != nil:
@@ -135,8 +139,20 @@ func attestation(ctx context.Context, e Env, gh ghcli.Client, st *State, mode st
 		// looks like. No setting is offered as a way past it.
 		return &Refusal{Msg: tag + " has no attestation, and " + why,
 			Fix: "do not install that release, and report it at https://" + Repo + "/issues"}
+	case note != "":
+		return &Refusal{Msg: tag + " has no attestation, and " + why,
+			Fix: "mend that word in the flavor's defaults.json, or run `gadfly settings set update.attestation when-present` on this machine"}
 	default:
 		return &Refusal{Msg: tag + " has no attestation, and " + why, Fix: "gadfly settings set update.attestation when-present"}
 	}
 	return nil
+}
+
+// unknownWord says, for a value that stands for a word of a flavor which this gadfly does not know, which
+// word and which flavor. It has no text for any other value.
+func unknownWord(v settings.Value) string {
+	if v.Unknown == "" {
+		return ""
+	}
+	return ", which stands for " + v.Unknown + " of the " + v.Source + ", a word that this gadfly does not know"
 }
