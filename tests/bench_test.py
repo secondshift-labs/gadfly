@@ -1055,6 +1055,18 @@ class TestArmSelection(unittest.TestCase):
         self.assertIn("/results-row.json", self.result.stderr)
         self.assertIn("results.py record", self.result.stderr)
 
+    def test_each_printed_bench_command_holds_the_lock(self):
+        for env in ({"BENCH_ARMS": "candidate"}, {"BENCH_ARMS": "baseline"}):
+            with self.subTest(env=env):
+                self._run(expect_ok=False, **env)
+                self.assertEqual(self.result.returncode, 0, self.result.stderr)
+                lines = [line for line in self.result.stderr.splitlines()
+                         if any(s in line for s in ("export.py --", "crb_judge.py --", "pass_rule.py --"))]
+                self.assertTrue(lines, self.result.stderr)
+                lock = f"lock.py shared --state-dir {self.tmp / 'state' / 'gadfly-bench'} --"
+                for line in lines:
+                    self.assertIn(lock, line)
+
     def test_run_sh_passes_the_launcher_to_the_harness(self):
         _, calls = self._run(BENCH_ARMS="candidate")
         for call in calls:

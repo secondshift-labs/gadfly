@@ -46,14 +46,14 @@ The copy's `bench/evals/.workspace` links to `${XDG_STATE_HOME:-~/.local/state}/
 
 ```bash
 COPY=$(python3 bench/fetch.py)
-python3 bench/pass_rule.py --store --bench-dir "$COPY/bench" --cases bench/cases.txt \
+python3 bench/lock.py shared -- python3 bench/pass_rule.py --store --bench-dir "$COPY/bench" --cases bench/cases.txt \
     --eval-dir "$COPY/store/crb-run/gadfly-bench-20261117-215501/results/claude-opus-4-5-20251101-batched-cli" \
     --baseline-id gadfly-baseline-68c6c35 --candidate-id gadfly-candidate-2d6ab2a4ae60
 ```
 
 A stored run has no launcher record, and the clone resets its file times. So with `--store` the cost join does not run, and each run's cost is unknown with the reason `stored-run`. The F1 values, the verdict and the lost findings do not change. With `--store`, the row records `runs_from: store`. `pass_rule.py` refuses a label in `store/` without `--store`, and refuses `--json-out` inside `store/`, because `fetch.py` refuses a copy with local changes.
 
-To re-judge stored runs, run `export.py --store --label <new label>`. The label goes to the workspace, and `results/runs-from.txt` records `store`. `pass_rule.py` then refuses to score that label without `--store`, and refuses `--store` on a label whose `runs-from.txt` names the workspace. `export.py` refuses `--store` with `--rerun`, because runs 4 to 6 are new runs in the workspace.
+To re-judge stored runs, run `python3 bench/lock.py shared -- python3 bench/export.py --store --label <new label>`, with the other arguments that `run.sh` prints for an export. The label goes to the workspace, and `results/runs-from.txt` records `store`. `pass_rule.py` then refuses to score that label without `--store`, and refuses `--store` on a label whose `runs-from.txt` names the workspace. `export.py` refuses `--store` with `--rerun`, because runs 4 to 6 are new runs in the workspace.
 
 `mise run bench:prepare` builds what a first run reads in that copy: the CRB clone at the harness's pin, and a checkout of each case in `bench/cases.txt`, the five padded cases (`-pad`) included. Pass `--cases <file>` to build only those cases. It calls the harness's `crb.materialize_all`, the function behind `crb.py --materialize`. That keeps a checkout that already matches its manifest entry and builds the others. Then `prepare` checks each case with the harness's `corpus.require`, which rejects an empty, partial or wrongly pinned checkout, and it exits 2 naming each case that failed. Each case fetches from github.com. A padded case also fetches its older `pad_from` commit, and its build fails when its line and file counts differ from the manifest. A harness without `crb.py --materialize`, such as gadfly-bench `f4e3f8d`, is refused before anything is written.
 
@@ -167,6 +167,8 @@ Gates share the config folders, the launcher's run store and the quota meter. So
 - You MUST NOT start a login, a dry run or `mise run bench:prepare` while a gate runs.
 
 Every `run.sh`, a dry run included, holds `${XDG_STATE_HOME:-~/.local/state}/gadfly-bench/bench.lock` shared for its whole life. `mise run bench:clean` holds the same lock exclusive. So gates can share it, and the cleanup never runs beside a gate. `run.sh` exits 2 when the cleanup holds the lock. The lock is an `flock` on the shell's file descriptor 9, so the kernel drops it when the gate and every process that it started have exited.
+
+The export, judge and score commands that `run.sh` prints for a person to run start with `python3 bench/lock.py shared --state-dir <state folder> --`. `lock.py` takes the same shared lock, then runs the command, which holds the lock until it and its children exit. It exits 2 while the cleanup holds the lock. Any other bench command that you start by hand, such as `export.py`, `crb_judge.py`, `pass_rule.py` or `run_variance.py`, MUST go through `python3 bench/lock.py shared --` too.
 
 ## Disk space
 
