@@ -26,10 +26,14 @@ from pathlib import Path
 GB = 10**9
 DOCKER_TIMEOUT = 20
 SANDBOX = re.compile(r"sandbox-([0-9]+)")
+# ps joins the arguments with spaces, so only an absolute path can hold a space here. A shell
+# command that names an absolute script path can then read as a gate, which only refuses.
+_PATH = r"(?:/(?:.*\S)?/|\S*/)?"
+_SCRIPT = r"(?:bench/run\.sh|run_variance\.py|crb_judge\.py)"
 # The judge and the harness can also run without run.sh, and they write into the same workspace.
-GATE_SCRIPT = re.compile(r"(.*/)?(bench/run\.sh|run_variance\.py|crb_judge\.py)")
-# Only a script that runs counts: a shell command, an editor or a pager can name one too.
-INTERPRETER = re.compile(r"(.*/)?(bash|sh|zsh|python[0-9.]*|Python)")
+# Only a script that runs counts, as the program or as an interpreter's script: a shell command,
+# an editor or a pager can name one too.
+GATE = re.compile(rf"{_PATH}{_SCRIPT}(?:\s|$)|{_PATH}(?:bash|sh|zsh|python[0-9.]*|Python)(?:\s+-\S+)*\s+{_PATH}{_SCRIPT}(?:\s|$)")
 
 
 class Refused(Exception):
@@ -47,13 +51,7 @@ def processes() -> list[tuple[int, str]]:
 
 
 def is_gate(command: str) -> bool:
-    words = command.split()
-    if not words:
-        return False
-    if GATE_SCRIPT.fullmatch(words[0]):
-        return True
-    script = next((w for w in words[1:] if not w.startswith("-")), "")
-    return bool(INTERPRETER.fullmatch(words[0]) and GATE_SCRIPT.fullmatch(script))
+    return GATE.match(command.strip()) is not None
 
 
 def take_lock():

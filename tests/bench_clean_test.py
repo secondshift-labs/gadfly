@@ -188,7 +188,11 @@ class TestGateRunning(StateFolder):
     def test_a_harness_or_judge_alone_counts_as_a_gate(self):
         for cmd in ("python3 /b/evals/harness/run_variance.py --subject s",
                     "/x/Python.app/Contents/MacOS/Python -u /b/evals/harness/crb_judge.py --label l",
-                    "/g/bench/run.sh --judge"):
+                    "/g/bench/run.sh --judge",
+                    "bash /Users/x/Application Support/gadfly/bench/run.sh --dry-run",
+                    "/Library/Application Support/py/Python.app/Contents/MacOS/Python "
+                    "/Users/x/My Bench/evals/harness/run_variance.py --subject s",
+                    "/Users/x/my repo/bench/run.sh"):
             with self.subTest(cmd=cmd):
                 self.ps.return_value = [(7, cmd)]
                 self.assertEqual(self.clean()[0], 2)
