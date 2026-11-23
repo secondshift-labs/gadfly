@@ -117,7 +117,9 @@ fi
 # Where a quote or a parenthesis is still open at the command's end, the split cannot be trusted. The
 # whole command is then one part with an empty second line, as it is where awk cannot run. So it is where a
 # parenthesis closes a command inside a case statement, which can be the end of a pattern, and where an esac
-# ends a statement that the split did not see begin. A parenthesis inside ${ } closes nothing.
+# or a ;; stands with no case statement open, which says that the split did not see where one began. The ;;
+# of a loop inside (( )) is none of these. A parenthesis inside ${ } closes nothing. A here-document word of
+# some 200 characters or more makes the split give up too: it reads so many of a line behind a <<.
 #
 # A long command is not split either, because a hook that runs past its time limit guards nothing. The
 # split's time grows with the square of the text that it reads character by character, so it gives up after
@@ -133,17 +135,17 @@ function closeq() {
   raw[d] = raw[d] (q[d] == "A" ? SQ : q[d]); bare[d] = bare[d] (wide[d] ? "_" : seg[d]); q[d] = ""
 }
 # cased counts the case statements that are open at a level, from the words of the part that ends. Each
-# `case <word> in` of the part opens one. An esac closes one where it is the first word of the part, which is
-# where the shell reads it as the end of a statement: as an argument, as in `grep esac`, it is a word like
-# any other. An esac with no statement open means that the split did not see where one began, so it gives
-# up.
+# `case <word> in` of the part opens one. An esac closes one where it is the first word of the part, or
+# stands right behind the ) of a pattern or the } of a group, which is where the shell reads it as the end
+# of a statement: as an argument, as in `grep esac`, it is a word like any other. An esac with no statement
+# open means that the split did not see where one began, so it gives up.
 function cased(    t) {
   t = bare[d]
   while (match(t, /(^|[ \t;&|(])case[ \t]+[^ \t]+[ \t]+in([ \t]|$)/)) {
     cases[d]++
     t = substr(t, RSTART + RLENGTH - 1)
   }
-  if (bare[d] ~ /^[ \t]*esac([ \t;&|)<>]|$)/) {
+  if (bare[d] ~ /^[ \t]*([})_][ \t]*)*esac([ \t;&|)<>]|$)/) {
     if (cases[d] == 0) exit 3
     cases[d]--
   }
@@ -154,7 +156,7 @@ function emit() {
   if (raw[d] != "") printf "%s\n%s\n", raw[d], (blind[d] ? "" : bare[d])
   raw[d] = ""; bare[d] = ""; blind[d] = 0; nest[d] = 0
 }
-function push() { d++; q[d] = ""; raw[d] = ""; bare[d] = ""; blind[d] = 0; nest[d] = 0; cases[d] = 0; br[d] = 0 }
+function push(inner) { d++; q[d] = ""; raw[d] = ""; bare[d] = ""; blind[d] = 0; nest[d] = 0; cases[d] = 0; br[d] = 0; sums[d] = inner }
 function pop() {
   # Inside a case statement a parenthesis ends a pattern, and the split cannot tell it from the one that ends
   # the command around the statement. So the split gives up, and the whole command is one part. A statement
@@ -178,6 +180,8 @@ function heredoc(t,    dash, w, k, ch, qq) {
     else if (ch ~ /[ \t;&|()<>]/) break
     else w = w ch
   }
+  # A word that runs to the end of the piece can go on behind it, and would then be found in no line.
+  if (k > length(t) && length(t) >= 190) exit 3
   if (w != "") { nh++; word[nh] = w; tabs[nh] = dash }
 }
 # The lines are kept, with the last place of each line as it is and with its leading tabs off, so that a word
@@ -202,7 +206,7 @@ END {
       else if (q[d] == "\"") {
         if (c == "\\") { addq(substr(s, i, 2)); i++ }
         else if (c == "\"") closeq()
-        else if (c == "$" && nx == "(") { push(); i++; c = "(" }
+        else if (c == "$" && nx == "(") { push(0); i++; c = "(" }
         else { if (c == "`") blind[d] = 1; addq(c) }
       }
       else if (c == "$" && nx == SQ && p != "$") { openq("A", "$" SQ); i++; c = SQ }
@@ -214,11 +218,12 @@ END {
       else if (c == "#" && (p == "" || p == " " || p == "\t" || p == ";" || p == "&" || p == "|" || p == "(")) break
       else if (c == "$" && nx == "{") { br[d]++; add("${"); i++; c = "{" }
       else if (c == "}" && br[d] > 0) { br[d]--; add(c) }
-      else if (c == "(" && (br[d] == 0 || p == "$")) push()
+      else if (c == "(" && (br[d] == 0 || p == "$")) push(p == "(")
       else if (c == ")" && d > 0 && br[d] == 0) pop()
       else if (c == "<" && nx == "<") { heredoc(substr(s, i + 2, 200)); add("<<"); i++ }
       else if (c == "&" && (p == ">" || p == "<" || nx == ">")) add(c)
       else if (c == "|" && p == ">") add(c)
+      else if (c == ";" && p == ";" && cases[d] == 0 && !sums[d]) exit 3
       else if (c == ";" || c == "&" || c == "|") emit()
       else { if (c == "`") blind[d] = 1; add(c) }
       p = c
