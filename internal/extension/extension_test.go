@@ -961,10 +961,7 @@ func TestOneSyncOfAnExtensionRunsAtATime(t *testing.T) {
 		t.Fatal(err)
 	}
 	taken := `printf '{"pid": 1, "started_at": "2026-11-22T21:30:00.000Z"}\n' > '` + lockFile + `'`
-	d.Add("acme-cli",
-		standin.Answer{When: when("flavor"), Stdout: `{"path": "` + second + `"}`, Run: taken},
-		standin.Answer{When: when("flavor"), Stderr: "the network is down\n", Status: 1, Run: taken},
-	)
+	d.Add("acme-cli", standin.Answer{When: when("flavor"), Stdout: `{"path": "` + second + `"}`, Run: taken})
 	rec, err = caller().Sync(ctx, env, acme, at.Add(12*time.Hour))
 	// What comes back is the record on file, which is the other command's.
 	var lost *Overtaken
@@ -977,7 +974,23 @@ func TestOneSyncOfAnExtensionRunsAtATime(t *testing.T) {
 	if err := os.Remove(lockFile); err != nil {
 		t.Fatal(err)
 	}
+	// Where the record cannot be read at that moment, the read's error comes back, and not an answer that
+	// is on no file.
+	d.Add("acme-cli", standin.Answer{When: when("flavor"), Stdout: `{"path": "` + second + `"}`,
+		Run: taken + `; echo '{"version": 99}' > '` + RecordPath(env, "acme") + `'`})
+	rec, err = caller().Sync(ctx, env, acme, at.Add(12*time.Hour+30*time.Minute))
+	var overtaken *Overtaken
+	if err == nil || errors.As(err, &overtaken) || rec != (Record{}) {
+		t.Errorf("a sync that lost its lock beside a record that cannot be read: %+v, %v", rec, err)
+	}
+	if err := writeRecord(env, later); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(lockFile); err != nil {
+		t.Fatal(err)
+	}
 	// So does a failure of such a sync.
+	d.Add("acme-cli", standin.Answer{When: when("flavor"), Stderr: "the network is down\n", Status: 1, Run: taken})
 	rec, err = caller().Sync(ctx, env, acme, at.Add(13*time.Hour))
 	if failed := failedOf(t, err); rec.TriedAt != "2026-11-22T23:00:00Z" || failed.Call != "flavor" {
 		t.Errorf("a failure of a sync that lost its lock: %+v, %+v", rec, failed)

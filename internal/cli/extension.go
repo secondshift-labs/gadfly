@@ -103,6 +103,7 @@ func (d Deps) clock() time.Time {
 func (d Deps) syncOne(ctx context.Context, caller extension.Caller, e extension.Entry) (line string, rec extension.Record, failed bool) {
 	rec, err := caller.Sync(ctx, d.extensionEnv(), e, d.clock())
 	var notRecorded *extension.NotRecorded
+	var overtaken *extension.Overtaken
 	switch {
 	case errors.Is(err, extension.ErrNoFlavor):
 		return "", rec, false
@@ -111,6 +112,14 @@ func (d Deps) syncOne(ctx context.Context, caller extension.Caller, e extension.
 	case errors.As(err, &notRecorded):
 		// The extension answered, and the next command reads the record that was there before.
 		return e.Name + ": its flavor is " + rec.Folder + ", and " + err.Error(), rec, true
+	case errors.As(err, &overtaken):
+		// The record is the other command's, or the one from before where that command has not written
+		// its own yet, so the line does not say that the folder is kept.
+		line = e.Name + ": its flavor was not refreshed: " + err.Error()
+		if rec.Folder != "" {
+			line += "; the folder on record now is " + rec.Folder + ", and that command can record another"
+		}
+		return line, rec, true
 	}
 	line = e.Name + ": its flavor was not refreshed: " + err.Error()
 	if rec.Folder != "" {
@@ -177,12 +186,19 @@ func (d Deps) syncWhen(ctx context.Context, when string) (asked bool) {
 	return true
 }
 
+// reviewRefreshTime is the time that a review gives the refresh of its flavor's extensions, all of them
+// together and the wait for another command's sync with it. A harness gives one command two minutes, and a
+// resolve that does not end stops the review, so the refresh ends well before that, whatever the limits of
+// the calls are.
+var reviewRefreshTime = 90 * time.Second
+
 // reviewRefresh is what a review's first step hands the flavor code when the setting extensions.syncOn
 // holds review, and nil when it does not. It is asked about each extension that the flavor's chain names,
 // so an extension that supplies no part of the review's flavor is not started. An extension whose last
 // answer is older than extensions.reviewMaxAgeHours is asked for its flavor now, and the review waits for
-// it. One that does not answer stops nothing: the record that comes back holds the folder of its last
-// answer and the failure, which Coverage says, also where the record's file cannot be written.
+// it, for reviewRefreshTime at most. One that does not answer stops nothing: the record that comes back
+// holds the folder of its last answer and the failure, which Coverage says, also where the record's file
+// cannot be written.
 func (d Deps) reviewRefresh(ctx context.Context) flavor.Refresh {
 	env := d.extensionEnv()
 	s, err := settings.Load(env)
@@ -202,11 +218,22 @@ func (d Deps) reviewRefresh(ctx context.Context) flavor.Refresh {
 	}
 	// Reviews that start together ask an extension once: the others wait and take that answer.
 	caller.Shared = true
+	end := time.Now().Add(reviewRefreshTime)
 	return func(e extension.Entry, last extension.Record) (extension.Record, bool) {
 		if !last.OlderThan(time.Duration(hours)*time.Hour, d.clock()) {
 			return last, false
 		}
-		rec, err := caller.Sync(ctx, env, e, d.clock())
+		within, cancel := context.WithDeadline(ctx, end)
+		defer cancel()
+		rec, err := caller.Sync(within, env, e, d.clock())
+		if errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil {
+			// The review's time was over before the extension could be asked: while this sync waited
+			// for another command's, or with an extension earlier in the chain. A call that the time
+			// cut off comes back as a call that failed, and is not this case.
+			rec.TriedAt = d.clock().UTC().Format(time.RFC3339)
+			rec.LastError = "the " + reviewRefreshTime.String() + " that a review gives the refresh of its flavor were over before this extension could be asked"
+			return rec, true
+		}
 		return refreshed(last, rec, err)
 	}
 }

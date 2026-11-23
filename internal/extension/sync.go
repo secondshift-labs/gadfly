@@ -237,11 +237,13 @@ func (c Caller) Sync(ctx context.Context, env settings.Env, e Entry, now time.Ti
 	if !mine() {
 		// A sync that was stopped for long enough loses its lock, and the command that took it over can
 		// have recorded a later answer. This one's answer does not go over it, and the record that goes
-		// back is the one on file, which the next command reads too.
-		if latest, _, readErr := ReadRecord(env, e.Name); readErr == nil {
-			rec = latest
+		// back is the one on file, which the next command reads too. Where that record cannot be read,
+		// the caller hears that: this sync's own answer is on no file, and is not the folder to go on with.
+		latest, _, readErr := ReadRecord(env, e.Name)
+		if readErr != nil {
+			return Record{}, readErr
 		}
-		return rec, &Overtaken{Name: e.Name}
+		return latest, &Overtaken{Name: e.Name}
 	}
 	if err := writeRecord(env, rec); err != nil {
 		return rec, &NotRecorded{Name: e.Name, Err: err}
@@ -251,13 +253,14 @@ func (c Caller) Sync(ctx context.Context, env settings.Env, e Entry, now time.Ti
 
 // Overtaken is a sync that answered after another command had taken its lock over, as after a stop of ten
 // seconds. It wrote nothing, so that its answer did not go over the other command's, and the record that
-// came back with it is the one on file.
+// came back with it is the one on file at that moment: the other command's, or the one from before where
+// that command is still in its call.
 type Overtaken struct {
 	Name string
 }
 
 func (o *Overtaken) Error() string {
-	return "another gadfly command took this sync's lock over, and its record stands"
+	return "another gadfly command took this sync's lock over, so this sync recorded nothing"
 }
 
 // lockPath is the file that a sync of an extension holds while it asks and records: extensions/<name>.lock

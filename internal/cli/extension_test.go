@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -1426,13 +1427,70 @@ func TestASyncWhoseLockWasTakenOverSaysWhichRecordStands(t *testing.T) {
 		t.Fatal("add failed")
 	}
 	out, errOut, status := gadfly(t, deps, "extension", "sync")
-	want := "acme: its flavor was not refreshed: another gadfly command took this sync's lock over, and its record stands; the folder of "
-	if status != 1 || !strings.HasPrefix(out, want) || !strings.HasSuffix(out, " is kept, "+old+"\n") || strings.Contains(out, newer) {
-		t.Errorf("status %d, stderr %q\n%s", status, errOut, out)
+	want := "acme: its flavor was not refreshed: another gadfly command took this sync's lock over, so this sync recorded nothing; the folder on record now is " + old + ", and that command can record another\n"
+	if status != 1 || out != want {
+		t.Errorf("status %d, stderr %q\n%s\nwant\n%s", status, errOut, out, want)
 	}
 	// The record is the one that was on file, and the folder that was not recorded is not named.
 	if list, _, _ := gadfly(t, deps, "extension", "list"); !strings.Contains(list, "flavor: "+old) {
 		t.Errorf("the record after it:\n%s", list)
+	}
+	if err := os.Remove(lockFile); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestAReviewGivesTheRefreshOfItsFlavorNinetySecondsInAll(t *testing.T) {
+	// A harness gives one command two minutes, so the refresh ends well before that. Here it has one second.
+	before := reviewRefreshTime
+	reviewRefreshTime = time.Second
+	t.Cleanup(func() { reviewRefreshTime = before })
+
+	deps, d := extensionMachine(t, `{"extensions": {"syncOn": ["review"], "reviewMaxAgeHours": 2}}`, map[string]string{"GADFLY_FLAVOR": "extension:acme"})
+	old := flavorFolder(t, "acme", map[string]string{"lenses/ledger.md": "A lens.\n"})
+	newer := flavorFolder(t, "acme", map[string]string{"lenses/ledger.md": "A later lens.\n"})
+	d.Add("acme-cli",
+		standin.Answer{When: acmeWhen("describe"), Stdout: acmeDescribed},
+		standin.Answer{When: acmeWhen("flavor"), Stdout: `{"path": "` + old + `"}`},
+		// The call takes longer than the review has, and well less than its own limit of two minutes.
+		standin.Answer{When: acmeWhen("flavor"), Stdout: `{"path": "` + newer + `"}`, Run: "/bin/sleep 20"},
+	)
+	if _, _, status := gadfly(t, deps, "extension", "add", "acme", "--", "acme-cli", "gadfly-extension"); status != 0 {
+		t.Fatal("add failed")
+	}
+	begin := deps.Now()
+	deps.Now = func() time.Time { return begin.Add(3 * time.Hour) }
+	root := repoRoot(t)
+
+	// The call is cut off when the review's time is over. The review goes on with the folder on record,
+	// and Coverage says that the call ran past the time that it had.
+	started := time.Now()
+	out, errOut, status := gadfly(t, deps, "method", "resolve", "--root", root)
+	if took := time.Since(started); status != 0 || took > 15*time.Second {
+		t.Fatalf("a review behind a call that hangs: status %d after %s, stderr %q\n%s", status, took, errOut, out)
+	}
+	if !regexp.MustCompile(`coverage: warning: the extension acme could not refresh its flavor at [^ ]+: it ran past the [0-9.ms]+ that it had`).MatchString(out) || strings.Contains(out, newer) {
+		t.Errorf("Coverage after a call that the review's time cut off:\n%s", out)
+	}
+
+	// Another command holds the extension's lock for longer than the review has. The review asks nothing,
+	// goes on with the folder on record, and Coverage says why.
+	lockFile := strings.TrimSuffix(extension.RecordPath(deps.extensionEnv(), "acme"), ".json") + ".lock"
+	holder := `{"pid": ` + strconv.Itoa(os.Getpid()) + `, "started_at": "2026-11-22T10:00:00.000Z"}` + "\n"
+	if err := os.WriteFile(lockFile, []byte(holder), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	asked := calledWith(d, "flavor")
+	started = time.Now()
+	out, errOut, status = gadfly(t, deps, "method", "resolve", "--root", root)
+	if took := time.Since(started); status != 0 || errOut != waitsNotice || took > 15*time.Second {
+		t.Fatalf("a review behind another command's lock: status %d after %s, stderr %q\n%s", status, took, errOut, out)
+	}
+	if !strings.Contains(out, "could not refresh its flavor at "+begin.Add(3*time.Hour).UTC().Format(time.RFC3339)+": the 1s that a review gives the refresh of its flavor were over before this extension could be asked\n") {
+		t.Errorf("Coverage after a wait that the review's time ended:\n%s", out)
+	}
+	if calledWith(d, "flavor") != asked {
+		t.Errorf("the extension was asked for its flavor behind another command's lock")
 	}
 	if err := os.Remove(lockFile); err != nil {
 		t.Fatal(err)
