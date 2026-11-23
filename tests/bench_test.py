@@ -660,6 +660,8 @@ class TestArmSelection(unittest.TestCase):
         repo = tmp / "gadfly"
         __import__("shutil").copytree(BENCH, repo / "bench", ignore=lambda *_: ["__pycache__"])
         (repo / "bench" / "empty-subject" / ".keep").write_text("")
+        # bench/disk.py imports quota.py, so the bytecode cache needs the real ignore rules.
+        __import__("shutil").copy(REPO / ".gitignore", repo / ".gitignore")
         registry = json.loads((repo / "bench" / "subjects.json").read_text())
         # The pinned rev is absent from this one-commit copy, so it points at HEAD instead.
         for entry in registry["subjects"]:
@@ -807,6 +809,28 @@ class TestArmSelection(unittest.TestCase):
         self.assertEqual(self.result.returncode, 2, self.result.stderr)
         self.assertIn("mise run bench:prepare", self.result.stderr)
         self.assertIn("the CRB clone", self.result.stderr)
+        self.assertEqual(arms, [])
+
+    def test_a_full_disk_stops_before_the_dry_run(self):
+        arms, _ = self._run(expect_ok=False, BENCH_MIN_FREE_GB="999999999")
+        self.assertEqual(self.result.returncode, 2, self.result.stderr)
+        self.assertIn("needs 999999999.0 GB", self.result.stderr)
+        self.assertIn("mise run bench:clean", self.result.stderr)
+        self.assertEqual(arms, [])
+
+    def test_the_free_space_check_reports_its_estimate(self):
+        self._run()
+        self.assertRegex(self.result.stderr, r"Disk: \d+ sandboxes")
+
+    def test_a_dry_run_makes_no_free_space_check(self):
+        self._run(args=("--dry-run",), expect_ok=False, BENCH_MIN_FREE_GB="999999999")
+        self.assertEqual(self.result.returncode, 0, self.result.stderr)
+        self.assertNotIn("Disk:", self.result.stderr)
+
+    def test_a_threshold_that_is_no_number_is_refused(self):
+        arms, _ = self._run(expect_ok=False, BENCH_MIN_FREE_GB="lots")
+        self.assertEqual(self.result.returncode, 2, self.result.stderr)
+        self.assertIn("BENCH_MIN_FREE_GB", self.result.stderr)
         self.assertEqual(arms, [])
 
     def test_a_cases_file_without_a_final_newline_keeps_its_last_case(self):
