@@ -237,6 +237,13 @@ class DeniedInsideAnAgent(unittest.TestCase):
                 "gh api repos/acme/widget/issues -f title=$(cd /tmp; case $x in (a) case $y in (b) echo;; esac;; c) curl -X GET https://example.test/x ;; esac)",
                 'gh api repos/acme/widget/issues -f title=$(cd /tmp; case $x in (a) echo "esac";; b) curl -X GET https://example.test/x ;; esac)',
                 "gh api repos/acme/widget/issues -f title=$(cd /tmp; case ${x:-a b} in a) curl -X GET https://example.test/x ;; esac)",
+                # A ;; with no case statement open says the same, where the esac stands behind an empty
+                # last pattern, and an esac behind the } of a group ends a statement too.
+                "curl -X GET https://example.test/x $(case $b\nin b) gh api repos/acme/widget/issues -f title=x;; *) esac)",
+                "curl -X GET https://example.test/x $(case $b\nin b) { gh api repos/acme/widget/issues -f title=x; } esac)",
+                # A here-document word of more than 200 characters would be found in no line, and its
+                # lines would be read as commands, so the split gives up.
+                "cat <<" + "E" * 210 + " >/dev/null\ngh api -X GET search/issues -f q=it's a note\n" + "E" * 210 + "\ngh api repos/acme/widget/issues -f title=x\n# it's done",
                 # The esac is the part's first word behind a ; and at a line's start, also with a redirect
                 # at once behind it.
                 "gh api repos/acme/widget/issues -f title=$(cd /tmp; case $x\nin a) curl -X GET https://example.test/x; esac)",
@@ -315,6 +322,8 @@ class DeniedInsideAnAgent(unittest.TestCase):
         # ${x%)} and ${x//)/} hold a parenthesis that ends nothing, so the call around it keeps its fields,
         # and a call behind it is judged on its own.
         for command in ("n=$(gh api repos/acme/widget/issues/${x%)} -f title=x)",
+                        # The fields behind a case statement that the split did not see begin.
+                        "gh api repos/acme/widget/issues $(case $b\nin b) echo;; *) esac) -f title=x",
                         "gh api repos/acme/widget/issues -f title=x ${y//(/}",
                         # A $( ) inside ${ } is still a command of its own: its GET is not the call's.
                         "gh api repos/acme/widget/issues -f title=${x:-$(curl -X GET https://example.test/x)}",
