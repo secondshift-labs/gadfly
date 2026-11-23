@@ -31,7 +31,7 @@ mise exec -- lefthook install
 
 1. Branch from `main`.
 2. Commit each logical change on its own. `mise run check` MUST pass for each commit, and the pre-commit hook runs it.
-3. Run `gadfly-review-local` over the branch, and fix the small, clear findings. Where an agent wrote the change, run the review on a model from another vendor.
+3. Run `gadfly-review-local` over the branch, pinned to its head commit, and fix the small, clear findings. A later commit needs a new review. Where an agent wrote any of the change, the review MUST run on a model from another vendor.
 4. Rebase onto `origin/main` and open a pull request against `main`.
 5. A maintainer reviews it and lands it with **Rebase and merge**, the only merge method the repository allows. `main` keeps a linear history with no merge commits.
 
@@ -61,7 +61,7 @@ Each extension MUST add exactly what its line below lists, with that frontmatter
 - **A lens:** add `core/lenses/<name>.md` with `name`, `when`, `required`, and `model-tier` (`default` or `second-opinion`). Each runtime file maps the tiers to models.
 - **A recon axis:** add `core/recon/<axis>.md` with `skills` (full skill names) and `when`.
 - **A grounding or after-review step:** add it to an overlay. The core has none.
-- **A reviewer agent:** add `agents/<agent>.md`, `harnesses/pi/agents/<agent>.md`, and an `[<agent>]` entry in `harnesses/codex/models.toml`. It runs only once a skill spawns it.
+- **A reviewer agent:** add `agents/<agent>.md`, `harnesses/pi/agents/<agent>.md`, an `[<agent>]` entry in `harnesses/codex/models.toml`, and the agent's name to the `--role` choices in `harnesses/codex/review-agent.py`. It runs only once a skill spawns it.
 - **A harness:** add `harnesses/<name>/runtime.md` with `agent-adapters` in its frontmatter (a path pattern with `<agent>`, or `none`), its adapters, and its manifest at the root.
 - **A skill:** add `skills/<name>/SKILL.md` with a `version:` line that matches the others and carries the release-please marker. The glob in `release-please-config.json` picks it up.
 

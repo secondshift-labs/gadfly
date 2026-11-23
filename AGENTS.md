@@ -5,7 +5,7 @@ This file is for coding agents that change gadfly. [CONTRIBUTING.md](CONTRIBUTIN
 ## Rules
 
 - You MUST run `mise run check` before a commit, and it MUST pass.
-- You MUST NOT merge a pull request, push to `main`, or force-push a branch that someone else pushed. A maintainer decides when a change reaches `main`.
+- You MUST NOT merge a pull request, push to `main`, or force-push a branch that someone else pushed. A maintainer decides when a change reaches `main`. The one exception is `mise run release`, run with a maintainer's go, which pushes the release to `main`.
 - You MUST NOT commit `REPORT.md`, `TODAY.md`, or `overlay-extracts/`. They are local working files that the maintainer excludes through `.git/info/exclude`, so `git status` can show them in another clone.
 
 ## Releases and the bench
