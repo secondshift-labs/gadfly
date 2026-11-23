@@ -289,6 +289,28 @@ if [[ ! -d "${BENCH_DIR}" ]]; then
     echo "run.sh: no bench copy at ${BENCH_DIR}. Fetch it with: mise run bench:fetch" >&2
     exit 2
 fi
+
+# bench/clean.py takes this lock exclusive while it removes sandboxes, so it cannot remove one
+# that a gate is about to use. A gate holds it shared, so a candidate gate and a baseline gate
+# can run together. macOS has no flock(1), so Python locks the shell's fd 9, and the kernel
+# drops the lock when the last process that holds fd 9 exits.
+mkdir -p "${STATE_ROOT}"
+exec 9>>"${STATE_ROOT}/bench.lock"
+lock_rc=0
+python3 -c '
+import fcntl, sys
+try:
+    fcntl.flock(9, fcntl.LOCK_SH | fcntl.LOCK_NB)
+except BlockingIOError:
+    sys.exit(3)
+' || lock_rc=$?
+if (( lock_rc == 3 )); then
+    echo "run.sh: mise run bench:clean is removing sandboxes. Start the gate again when it ends." >&2
+    exit 2
+elif (( lock_rc != 0 )); then
+    echo "run.sh: could not take the shared lock on ${STATE_ROOT}/bench.lock" >&2
+    exit 1
+fi
 if [[ -z "${BENCH_IMAGE:-}" && "${BENCH_HOST:-}" != "1" ]]; then
     echo "run.sh: set BENCH_IMAGE to run each review in a container, as mise run bench does." >&2
     echo "  A host run sees the whole machine and shares subject IDs with container runs." >&2

@@ -43,8 +43,9 @@ class StateFolder(unittest.TestCase):
         (self.workspace / "crb-run" / "gadfly-bench-1").mkdir(parents=True)
         (self.workspace / "crb-run" / "gadfly-bench-1" / "results-row.json").write_text("{}")
         self.docker_log = self.tmp / "docker.jsonl"
+        self.lock = self.tmp / "state" / "gadfly-bench" / "bench.lock"
         env = {"GADFLY_BENCH_DOCKER": str(FAKE_DOCKER), "DOCKER_LOG": str(self.docker_log),
-               "FAKE_DOCKER_IMAGES": ""}
+               "FAKE_DOCKER_IMAGES": "", "XDG_STATE_HOME": str(self.tmp / "state")}
         patcher = mock.patch.dict(os.environ, env)
         patcher.start()
         self.addCleanup(patcher.stop)
@@ -152,6 +153,37 @@ class TestGateRunning(StateFolder):
         self.assertIn("41", err)
         self.assertIn("bench/run.sh", err)
         self.assertEqual(self.docker_calls(), [])
+
+    def test_refuses_while_a_gate_holds_the_lock(self):
+        import fcntl
+        sandbox = self.run_of(GATED, "case-a", 1)
+        self.lock.parent.mkdir(parents=True)
+        with open(self.lock, "a") as f:
+            fcntl.flock(f, fcntl.LOCK_SH)
+            code, _, err = self.clean("--apply")
+        self.assertEqual(code, 2)
+        self.assertTrue(sandbox.is_dir())
+        self.assertIn("gate", err)
+        self.assertEqual(self.docker_calls(), [])
+
+    def test_holds_the_lock_while_it_removes(self):
+        import fcntl
+        self.run_of(GATED, "case-a", 1)
+        seen = []
+        real = clean.shutil.rmtree
+
+        def probe(path, *a, **k):
+            with open(self.lock, "a") as f:
+                try:
+                    fcntl.flock(f, fcntl.LOCK_SH | fcntl.LOCK_NB)
+                    seen.append("free")
+                except BlockingIOError:
+                    seen.append("held")
+            return real(path, *a, **k)
+
+        with mock.patch.object(clean.shutil, "rmtree", side_effect=probe):
+            self.assertEqual(self.clean("--apply")[0], 0)
+        self.assertEqual(seen, ["held"])
 
     def test_a_harness_or_judge_alone_counts_as_a_gate(self):
         for cmd in ("python3 /b/evals/harness/run_variance.py --subject s",
