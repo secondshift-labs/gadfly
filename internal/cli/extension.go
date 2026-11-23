@@ -117,7 +117,7 @@ func (d Deps) syncOne(ctx context.Context, caller extension.Caller, e extension.
 		// its own yet, so the line does not say that the folder is kept.
 		line = e.Name + ": its flavor was not refreshed: " + err.Error()
 		if rec.Folder != "" {
-			line += "; the folder on record now is " + rec.Folder + ", and that command can record another"
+			line += "; the folder on record now is " + rec.Folder + ", and another command can record a later one"
 		}
 		return line, rec, true
 	}
@@ -251,6 +251,12 @@ func refreshed(last, rec extension.Record, err error) (extension.Record, bool) {
 	var overtaken *extension.Overtaken
 	if err != nil && !errors.As(err, &failed) && !errors.As(err, &bad) && !errors.As(err, &notRecorded) && !errors.As(err, &busy) && !errors.As(err, &overtaken) {
 		// It provides no flavor, or the record cannot be read: the chain's own check says which.
+		return last, false
+	}
+	if err != nil && rec == (extension.Record{}) {
+		// The sync gave no record at all, as where the record's file could not be read at that moment.
+		// The review goes on with the record that it read before the refresh: with none, it would stop
+		// and say that the extension has given no folder yet, which is not what happened.
 		return last, false
 	}
 	return rec, true
