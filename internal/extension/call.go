@@ -145,9 +145,10 @@ type Caller struct {
 	// Version is the version of this gadfly's plugin, which each call gets as GADFLY_VERSION. Its major
 	// version is the one that a flavor has to support.
 	Version string
-	// Usable, when it is not nil, judges the folder that a `flavor` call gave: it returns why no review
-	// could use it as a flavor, or nil. The flavor code supplies it, because that code reads this package.
-	Usable func(folder string) error
+	// Usable, when it is not nil, judges the folder that the `flavor` call of an extension gave: it returns
+	// why no review could use it as a flavor, or nil. The flavor code supplies it, because that code reads
+	// this package.
+	Usable func(name, folder string) error
 }
 
 // NewCaller returns the caller of a machine, with the built-in time limits. A command that has read the
@@ -278,7 +279,7 @@ func (c Caller) flavorCall(ctx context.Context, e Entry, inUse string) (string, 
 	if c.Usable != nil {
 		// A flavor of another major version, or one with no top file, would stop every review. It is a call
 		// that failed, so the folder of the last answer stays in use.
-		if err := c.Usable(folder); err != nil {
+		if err := c.Usable(e.Name, folder); err != nil {
 			return "", failed("the folder that it gave cannot be used as a flavor: " + err.Error())
 		}
 	}

@@ -685,6 +685,32 @@ func TestAResolvedFoldersNameIsTheHashOfItsManifest(t *testing.T) {
 	}
 }
 
+func TestAFaultIsTheInnermostFlavorsWhereOneFolderLiesInsideAnother(t *testing.T) {
+	// An organization's flavor, and a team's flavor in a folder inside it. Each comes from an extension. A
+	// fault in the team's file is the team's extension's to mend, though the organization's folder holds
+	// the file too.
+	chain := Chain{
+		{Name: "pay", Dir: "/flavors/org/teams/pay", Extension: "team"},
+		{Name: "org", Dir: "/flavors/org", Extension: "org"},
+	}
+	for file, want := range map[string]string{
+		"/flavors/org/teams/pay/defaults.json": syncFix("team"),
+		"/flavors/org/defaults.json":           syncFix("org"),
+		"/flavors/org-archive/defaults.json":   "",
+		"/elsewhere/defaults.json":             "",
+	} {
+		err := chain.supplied(fault(file, "is not one JSON object"))
+		if got := faultOf(t, err).Fix; got != want {
+			t.Errorf("%s: the fix = %q, want %q", file, got, want)
+		}
+	}
+	// A plain flavor inside an extension's folder is the person's own, and gets no fix of a sync.
+	mixed := Chain{{Name: "mine", Dir: "/flavors/org/mine"}, {Name: "org", Dir: "/flavors/org", Extension: "org"}}
+	if got := faultOf(t, mixed.supplied(fault("/flavors/org/mine/defaults.json", "x"))).Fix; got != "" {
+		t.Errorf("a plain flavor inside an extension's folder: the fix = %q", got)
+	}
+}
+
 func TestAFileThatTheFrontmatterReaderCannotReadIsAFaultAndIsNotKept(t *testing.T) {
 	for name, form := range map[string]func(string) string{
 		"Windows line endings": func(text string) string { return strings.ReplaceAll(text, "\n", "\r\n") },

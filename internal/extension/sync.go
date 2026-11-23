@@ -178,6 +178,13 @@ func (c Caller) Sync(ctx context.Context, env settings.Env, e Entry, now time.Ti
 		return rec, err
 	}
 	if err != nil {
+		// The call took its time, and another sync can have recorded an answer meanwhile. The failure goes
+		// onto the record as it is now, and never puts back the folder that this call read at its start:
+		// the extension may have removed that folder once a later call named another one.
+		if latest, _, readErr := ReadRecord(env, e.Name); readErr == nil {
+			latest.TriedAt, latest.LastError = rec.TriedAt, rec.LastError
+			rec = latest
+		}
 		// A record that cannot be written here is passed over: the failure of the call is what the caller
 		// has to hear, and the record that it gets holds it.
 		_ = writeRecord(env, rec)

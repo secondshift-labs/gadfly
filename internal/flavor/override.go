@@ -142,7 +142,7 @@ func buildWith(source fs.FS, chain Chain, unrecorded bool) (*Tree, [][]byte, err
 	// From the flavor that sits on the default one up to the chosen one.
 	for i := len(chain) - 1; i >= 0; i-- {
 		layer := chain[i]
-		records, below, err := applyOverrides(files, layer, unrecorded)
+		records, below, err := applyOverrides(files, layer, unrecorded, false)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -172,8 +172,27 @@ func buildWith(source fs.FS, chain Chain, unrecorded bool) (*Tree, [][]byte, err
 	return tree, replaced, nil
 }
 
-// applyOverrides puts each override of a flavor in the place of the file that it replaces.
-func applyOverrides(files map[string]Entry, layer Layer, unrecorded bool) (records []Record, replaced [][]byte, err error) {
+// judge reads the overrides and the added files of a chain for the faults that need no file below the chain:
+// an override outside the folders that one can replace, one with no record, one whose record names another
+// file than its place, and an added file with the name of another flavor's of the chain. Whether the file
+// that an override replaces is there is not judged. That depends on the default flavor's files, which are
+// the plugin's at a review and the binary's at a terminal, and on a parent that another extension supplies.
+func judge(chain Chain) error {
+	files := map[string]Entry{}
+	for i := len(chain) - 1; i >= 0; i-- {
+		if _, _, err := applyOverrides(files, chain[i], false, true); err != nil {
+			return err
+		}
+		if err := applyAdded(files, chain[i]); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// applyOverrides puts each override of a flavor in the place of the file that it replaces. With blind, an
+// override of a file that files does not hold is taken as it is: the caller does not know the files below.
+func applyOverrides(files map[string]Entry, layer Layer, unrecorded, blind bool) (records []Record, replaced [][]byte, err error) {
 	root := filepath.Join(layer.Dir, overridesDir)
 	var found []string
 	err = filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
@@ -225,7 +244,7 @@ func applyOverrides(files map[string]Entry, layer Layer, unrecorded bool) (recor
 			return nil, nil, fault(file, "records that it replaces "+keys["replaces"]+", and its place says "+target)
 		case keys["replaces-sha256"] == "" && !unrecorded:
 			return nil, nil, fault(file, "records no `replaces-sha256`, the hash of the file that it replaces; `gadfly flavor keep` writes it")
-		case !exists:
+		case !exists && !blind:
 			return nil, nil, fault(file, "replaces "+target+", which nothing below the flavor "+layer.Name+" holds")
 		}
 		replaced = append(replaced, below.Bytes)

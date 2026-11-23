@@ -493,9 +493,9 @@ func TestFlavorAndChecksAskDescribeFirstAndJudgeTheAnswer(t *testing.T) {
 	_, d = machine(t)
 	d.Add("acme-cli", standin.Answer{When: when("describe"), Stdout: described}, standin.Answer{When: when("flavor"), Stdout: `{"path": "` + folder + `"}`})
 	picky := caller()
-	picky.Usable = func(got string) error {
-		if got != folder {
-			t.Errorf("the judge was asked about %q, want %q", got, folder)
+	picky.Usable = func(name, got string) error {
+		if name != "acme" || got != folder {
+			t.Errorf("the judge was asked about %q of %q, want %q of acme", got, name, folder)
 		}
 		return errors.New("it supports gadfly 9")
 	}
@@ -634,6 +634,26 @@ func TestSyncRecordsTheFolderAndKeepsItWhenALaterCallFails(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	// A call that fails after another sync recorded an answer writes its failure onto that record. It never
+	// puts back the folder that it read at its start: the extension may have removed that folder by now.
+	newer := filepath.Join(env.Home, "newer-flavor")
+	if err := os.MkdirAll(newer, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	meanwhile := `{"version": 1, "path": "` + newer + `", "syncedAt": "2026-11-22T14:30:00Z", "extensionVersion": "1.5.0"}`
+	d.Add("acme-cli", standin.Answer{When: when("flavor"), Stderr: "the network is down\n", Status: 1,
+		Run: `echo '` + meanwhile + `' > '` + RecordPath(env, "acme") + `'`})
+	rec, err = caller().Sync(context.Background(), env, acme, at.Add(4*time.Hour+45*time.Minute))
+	onNewer := Record{Name: "acme", Folder: newer, SyncedAt: "2026-11-22T14:30:00Z", ExtensionVersion: "1.5.0",
+		TriedAt: "2026-11-22T14:45:00Z", LastError: "`acme-cli gadfly-extension flavor` exited with status 1: the network is down"}
+	if failed := failedOf(t, err); failed.Call != "flavor" || rec != onNewer {
+		t.Errorf("a failure beside another sync's answer: %+v, want %+v", rec, onNewer)
+	}
+	if got, _, _ := ReadRecord(env, "acme"); got != onNewer {
+		t.Errorf("the record after it: %+v, want %+v", got, onNewer)
+	}
+	want = onNewer
+
 	// An extension that moved to another version of the API is a fault, and is recorded as a refresh that
 	// failed: it is the event that the version is for, and a review's Coverage has to say it.
 	d.Add("acme-cli", standin.Answer{When: when("describe"), Stdout: `{"name": "acme", "version": "2.0.0", "api": 2, "provides": ["flavor"]}`})
@@ -653,7 +673,7 @@ func TestSyncRecordsTheFolderAndKeepsItWhenALaterCallFails(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(records, "notes.txt"), []byte("no record\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if got := Records(env); len(got) != 2 || got[0].Name != "acme" || got[0].Folder != folder || got[1].Name != "other" || got[1].Folder != "/flavors/other" {
+	if got := Records(env); len(got) != 2 || got[0].Name != "acme" || got[0].Folder != want.Folder || got[1].Name != "other" || got[1].Folder != "/flavors/other" {
 		t.Errorf("Records = %+v, want the two records", got)
 	}
 	// A record of another form than this gadfly reads is a fault, and names the file.

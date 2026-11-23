@@ -108,10 +108,12 @@ func Load(chosen, major string, env settings.Env) (Chain, error) {
 }
 
 // walk says how a chain is read. refresh, when it is not nil, is asked about each extension that the chain
-// names. own stops the walk at the first parent that an extension supplies, and leaves that parent out.
+// names. own stops the walk at the first parent that an extension supplies, and leaves that parent's folder
+// unread. It is for the judge of a folder that an extension answered, and self is that extension's name.
 type walk struct {
 	refresh Refresh
 	own     bool
+	self    string
 }
 
 // Refresh is asked about each extension that a chain names, with the record of its last sync. It returns
@@ -133,10 +135,17 @@ func (c Chain) supplied(err error) error {
 	if !errors.As(err, &bad) || bad.Fix != "" {
 		return err
 	}
-	for _, layer := range c {
-		if layer.Extension != "" && (bad.File == layer.Dir || strings.HasPrefix(bad.File, layer.Dir+string(filepath.Separator))) {
-			bad.Fix = syncFix(layer.Extension)
+	// One flavor's folder can lie inside another's. The file is the innermost one's: the one with the longest
+	// folder that holds it.
+	inner := -1
+	for i, layer := range c {
+		holds := bad.File == layer.Dir || strings.HasPrefix(bad.File, layer.Dir+string(filepath.Separator))
+		if holds && (inner < 0 || len(layer.Dir) > len(c[inner].Dir)) {
+			inner = i
 		}
+	}
+	if inner >= 0 && c[inner].Extension != "" {
+		bad.Fix = syncFix(c[inner].Extension)
 	}
 	return err
 }
@@ -165,12 +174,18 @@ func load(chosen, major string, env settings.Env, how walk) (chain Chain, whole 
 		}
 		layer := Layer{}
 		if name, named := strings.CutPrefix(value, extensionPrefix); named {
-			if how.own {
-				return chain, false, nil
+			if how.own && name == how.self {
+				return nil, false, fault(namedBy, "names the flavor "+extensionPrefix+name+" as its parent, and that extension supplies this flavor itself")
 			}
 			rec, err := extensionFolder(env, name, namedBy, how.refresh)
 			if err != nil {
 				return nil, false, err
+			}
+			if how.own {
+				// The parent is an extension that is registered and that has given a folder. Whether
+				// that folder can be used is its own sync's to judge: its record can still name the
+				// folder of the release before.
+				return chain, false, nil
 			}
 			layer.Extension, layer.Synced, value = name, rec, rec.Folder
 		}

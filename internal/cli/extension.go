@@ -12,7 +12,6 @@ import (
 
 	"github.com/spf13/cobra"
 
-	shipped "github.com/secondshift-labs/gadfly"
 	"github.com/secondshift-labs/gadfly/internal/extension"
 	"github.com/secondshift-labs/gadfly/internal/flavor"
 	"github.com/secondshift-labs/gadfly/internal/settings"
@@ -51,7 +50,7 @@ func (d Deps) extensionCaller() (extension.Caller, error) {
 		return extension.Caller{}, err
 	}
 	// A folder that no review could use is no answer: it is read as a resolve reads a flavor.
-	caller.Usable = func(folder string) error { return flavor.Usable(folder, d.pluginVersion(), env, shipped.Core) }
+	caller.Usable = func(name, folder string) error { return flavor.Usable(name, folder, d.pluginVersion(), env) }
 	return caller, nil
 }
 

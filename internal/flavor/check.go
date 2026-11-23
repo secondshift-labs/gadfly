@@ -67,7 +67,7 @@ func Check(ctx context.Context, chosen, pluginVersion string, env settings.Env, 
 	// The files that each override replaces, as the tree had them when the override was applied.
 	tree, below, err := buildWith(core, chain, false)
 	if err != nil {
-		return nil, err
+		return nil, chain.supplied(err)
 	}
 	for i, r := range tree.Records {
 		v := Verdict{Record: r}

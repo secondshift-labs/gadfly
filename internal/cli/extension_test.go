@@ -1043,10 +1043,105 @@ func TestTheJudgeOfAFolderReadsItsDefaultsAndItsOverridesAsAReviewDoes(t *testin
 				t.Fatal(err)
 			}
 		}
+		fix := "fix: run `gadfly extension sync`, which asks the extension acme for its flavor again\n"
 		if _, errOut, status := gadfly(t, deps, "method", "resolve", "--root", repoRoot(t)); status != 3 || !strings.HasPrefix(errOut, "error: "+good) ||
-			!strings.HasSuffix(errOut, "fix: run `gadfly extension sync`, which asks the extension acme for its flavor again\n") {
+			!strings.HasSuffix(errOut, fix) {
 			t.Errorf("%s: the review with the fault on record: status %d, stderr %q", name, status, errOut)
 		}
+		// Every command that reads the flavor gives the same fix: the folder is the extension's own, so
+		// the person can mend no file of it.
+		if _, errOut, status := gadfly(t, deps, "flavor", "check"); status != 3 || !strings.HasSuffix(errOut, fix) {
+			t.Errorf("%s: flavor check: status %d, stderr %q", name, status, errOut)
+		}
+		if out, _, _ := gadfly(t, deps, "doctor", "--for", "gadfly-cli"); !strings.Contains(out, "gap   flavor") || !strings.Contains(out, fix) {
+			t.Errorf("%s: doctor:\n%s", name, out)
+		}
+		if _, isDefaults := files["defaults.json"]; isDefaults {
+			// The settings read a flavor's defaults, and stop on a fault in them.
+			if _, errOut, status := gadfly(t, deps, "settings"); status != 3 || !strings.HasSuffix(errOut, fix) {
+				t.Errorf("%s: settings: status %d, stderr %q", name, status, errOut)
+			}
+		}
+	}
+}
+
+func TestTheJudgeOfAFolderAsksThatItsParentIsAnExtensionThatCanSupplyAFlavor(t *testing.T) {
+	// The answer names another extension as its parent. The judge reads no folder of that parent, and it
+	// still asks what a review asks first: that the parent is registered, that it has given a folder, and
+	// that it is another extension than the one that answers.
+	for name, c := range map[string]struct {
+		parent string
+		setUp  func(t *testing.T, deps Deps, d *standin.Dir)
+		want   string
+	}{
+		"a parent that is not registered": {"extension:org", func(*testing.T, Deps, *standin.Dir) {}, "no extension of that name is registered"},
+		"a parent that has given no folder yet": {"extension:org", func(t *testing.T, deps Deps, d *standin.Dir) {
+			d.Add("org-cli", standin.Answer{Stdout: `{"name": "org", "version": "1", "api": 1, "provides": ["flavor"]}`})
+			if err := extension.Add(deps.extensionEnv(), extension.Entry{Name: "org", Program: program(d, "org-cli")}, nil); err != nil {
+				t.Fatal(err)
+			}
+		}, "that extension has given no folder yet"},
+		"the extension itself": {"extension:acme", func(*testing.T, Deps, *standin.Dir) {}, "that extension supplies this flavor itself"},
+	} {
+		deps, d := extensionMachine(t, "", map[string]string{"GADFLY_FLAVOR": "extension:acme"})
+		good := flavorFolder(t, "acme", map[string]string{"lenses/ledger.md": "A lens.\n"})
+		next := flavorFolder(t, "acme", map[string]string{
+			"gadfly-flavor.md": "---\nname: acme\nsupports: " + majorOfPlugin() + "\nparent: " + c.parent + "\n---\n",
+		})
+		d.Add("acme-cli",
+			standin.Answer{When: acmeWhen("describe"), Stdout: acmeDescribed},
+			standin.Answer{When: acmeWhen("flavor"), Stdout: `{"path": "` + good + `"}`},
+			standin.Answer{When: acmeWhen("flavor"), Stdout: `{"path": "` + next + `"}`},
+		)
+		if _, _, status := gadfly(t, deps, "extension", "add", "acme", "--", "acme-cli", "gadfly-extension"); status != 0 {
+			t.Fatalf("%s: add failed", name)
+		}
+		c.setUp(t, deps, d)
+		out, _, status := gadfly(t, deps, "extension", "sync")
+		if status != 1 || !strings.Contains(out, "acme: its flavor was not refreshed: ") || !strings.Contains(out, c.want) || !strings.Contains(out, "is kept, "+good) {
+			t.Errorf("%s: the sync: status %d\n%s", name, status, out)
+		}
+		// The folder of the last answer is still the flavor, and a review goes on with it.
+		if _, errOut, status := gadfly(t, deps, "method", "resolve", "--root", repoRoot(t)); status != 0 {
+			t.Errorf("%s: the review after it: status %d, stderr %q", name, status, errOut)
+		}
+	}
+}
+
+func TestTheJudgeOfAFolderNeedsNoFileBelowIt(t *testing.T) {
+	deps, d := extensionMachine(t, "", map[string]string{"GADFLY_FLAVOR": "extension:acme"})
+	base := flavorFolder(t, "base", map[string]string{"lenses/base.md": "The base's lens.\n"})
+	d.Add("base-cli",
+		standin.Answer{When: []string{"describe"}, Stdout: `{"name": "base", "version": "1", "api": 1, "provides": ["flavor"]}`},
+		standin.Answer{When: []string{"flavor"}, Stdout: `{"path": "` + base + `"}`})
+	if _, _, status := gadfly(t, deps, "extension", "add", "base", "--", "base-cli"); status != 0 {
+		t.Fatal("add base failed")
+	}
+	top := "---\nname: acme\nsupports: " + majorOfPlugin() + "\nparent: extension:base\n---\n"
+	// An override of the parent's lens, with a full record: the judge cannot see the parent's file, and
+	// takes the folder. So does it take an override of a file that only a later gadfly's plugin holds: the
+	// binary's own copy of the default flavor is not what a review reads.
+	recorded := flavorFolder(t, "acme", map[string]string{
+		"gadfly-flavor.md":                 top,
+		"overrides/core/lenses/base.md":    "---\nname: base\nreplaces: core/lenses/base.md\nreplaces-sha256: 0000\nreplaces-version: \"\"\n---\n\nOurs.\n",
+		"overrides/core/lenses/a-later.md": "---\nname: a-later\nreplaces: core/lenses/a-later.md\nreplaces-sha256: 0000\nreplaces-version: 9.9.9\n---\n\nOurs.\n",
+	})
+	// The same, with an override that has no record: no review takes that, whatever lies below.
+	bare := flavorFolder(t, "acme", map[string]string{
+		"gadfly-flavor.md":              top,
+		"overrides/core/lenses/base.md": "---\nname: base\n---\n\nOurs.\n",
+	})
+	d.Add("acme-cli",
+		standin.Answer{When: acmeWhen("describe"), Stdout: acmeDescribed},
+		standin.Answer{When: acmeWhen("flavor"), Stdout: `{"path": "` + recorded + `"}`},
+		standin.Answer{When: acmeWhen("flavor"), Stdout: `{"path": "` + bare + `"}`},
+	)
+	if out, errOut, status := gadfly(t, deps, "extension", "add", "acme", "--", "acme-cli", "gadfly-extension"); status != 0 || !strings.Contains(out, "its flavor is "+recorded) {
+		t.Fatalf("an override with a record under a parent from an extension: status %d, stderr %q\n%s", status, errOut, out)
+	}
+	out, _, status := gadfly(t, deps, "extension", "sync")
+	if status != 1 || !strings.Contains(out, "records no `replaces`") || !strings.Contains(out, "is kept, "+recorded) {
+		t.Errorf("an override with no record under a parent from an extension: status %d\n%s", status, out)
 	}
 }
 
