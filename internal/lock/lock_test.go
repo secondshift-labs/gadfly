@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -241,5 +242,69 @@ func TestTheRealProcessTest(t *testing.T) {
 	}
 	if err := l.Release(); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestClearRemovesAFileThatHoldsNoLockAndLeavesALock(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "state", Name)
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// A file that a process left empty when it died as it made the lock.
+	if err := os.WriteFile(path, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := Clear(path); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(path); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("the empty file is still there: %v", err)
+	}
+	// A file that is gone is no fault.
+	if err := Clear(path); err != nil {
+		t.Errorf("a file that is gone: %v", err)
+	}
+	// A lock that another process has made since is left as it is: the caller found the file empty, and
+	// by the time it clears, the file holds a lock.
+	held, err := Take(path, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := Clear(path); err != nil || !held.Mine() {
+		t.Errorf("a lock was cleared: %v, mine %v", err, held.Mine())
+	}
+	// While another process is clearing or taking over, nothing is removed.
+	if err := os.WriteFile(path, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(path+".takeover", 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := Clear(path); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(path); err != nil {
+		t.Errorf("the file was removed while another process was at it: %v", err)
+	}
+}
+
+func TestMineSaysWhetherTheLockIsStillThisProcesss(t *testing.T) {
+	path := filepath.Join(t.TempDir(), Name)
+	held, err := Take(path, Options{})
+	if err != nil || !held.Mine() {
+		t.Fatalf("a lock that was just taken: %v, mine %v", err, held != nil && held.Mine())
+	}
+	// Another process took the lock over.
+	if err := os.WriteFile(path, []byte(`{"pid": 1, "started_at": "2026-11-22T10:00:00.000Z"}`+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if held.Mine() {
+		t.Error("a lock that holds another process id counts as this one's")
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if held.Mine() {
+		t.Error("a lock whose file is gone counts as this one's")
 	}
 }

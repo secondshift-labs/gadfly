@@ -336,9 +336,11 @@ func (c Caller) alone(ctx context.Context, env settings.Env, name string) (mine 
 		}
 		if busy != nil && busy.Why == lock.Unreadable && quiet() {
 			// A file that holds no lock and that nobody writes was left by a command that died as it made
-			// it. No command is its holder, so it is removed, and the next try takes the lock.
-			_ = os.Remove(path)
-			continue
+			// it. No command is its holder, so it is cleared, and the next try takes the lock. Another
+			// sync can have watched the same file, so the lock's own code clears it, one process at a time.
+			// Where it clears nothing, as while another process is at it, this sync goes on waiting like
+			// any other, until its time is over.
+			_ = lock.Clear(path)
 		}
 		if !time.Now().Before(deadline) {
 			return nil, nil, waited, &Busy{Name: name, Path: path, Err: err}

@@ -883,6 +883,29 @@ func TestOneSyncOfAnExtensionRunsAtATime(t *testing.T) {
 		t.Errorf("the lock is still there after that sync: %v", err)
 	}
 
+	// Where such a file cannot be cleared, as while another process is taking the lock over, the sync waits
+	// like behind any other lock, and gives up when its time is over.
+	if err := os.WriteFile(lockFile, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(lockFile+".takeover", 0o755); err != nil {
+		t.Fatal(err)
+	}
+	stuck := caller()
+	stuck.Limits = Limits{Describe: 50 * time.Millisecond, Checks: 50 * time.Millisecond, Flavor: 50 * time.Millisecond}
+	stuck.grace, stuck.silence = 50*time.Millisecond, 100*time.Millisecond
+	began = time.Now()
+	_, err = stuck.Sync(ctx, env, acme, at.Add(9*time.Hour+50*time.Minute))
+	var gaveUp *Busy
+	if took := time.Since(began); !errors.As(err, &gaveUp) || took > 5*time.Second {
+		t.Errorf("a sync behind a file that cannot be cleared: %v, after %s", err, took)
+	}
+	for _, left := range []string{lockFile + ".takeover", lockFile} {
+		if err := os.Remove(left); err != nil {
+			t.Fatal(err)
+		}
+	}
+
 	// A lock that other commands hold for as long as a sync can wait: nothing is asked and nothing is
 	// written, and the record that comes back holds the failure for the caller to show.
 	hold()
