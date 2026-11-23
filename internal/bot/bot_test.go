@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"image/png"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -143,6 +144,47 @@ func refusalOf(t *testing.T, err error) *Refusal {
 		t.Fatalf("err = %v, want a refusal", err)
 	}
 	return refusal
+}
+
+func TestTheBotsImageIsWrittenToANewFileAndSetsNothingInOrca(t *testing.T) {
+	m := newMachine(t)
+	file := filepath.Join(t.TempDir(), ImageName)
+	if err := WriteImage(file); err != nil {
+		t.Fatal(err)
+	}
+	// The file is the image that the binary carries: a PNG of 512 by 512 pixels.
+	f, err := os.Open(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = f.Close() }()
+	if config, err := png.DecodeConfig(f); err != nil || config.Width != 512 || config.Height != 512 {
+		t.Errorf("the image = %+v, %v, want a PNG of 512 by 512", config, err)
+	}
+	// A file that is there is left as it is: the person's own picture of that name stays theirs.
+	if err := os.WriteFile(file, []byte("the person's own"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if refusal := refusalOf(t, WriteImage(file)); !strings.Contains(refusal.Msg, "is already there") {
+		t.Errorf("the refusal = %+v", refusal)
+	}
+	if b, _ := os.ReadFile(file); string(b) != "the person's own" {
+		t.Errorf("the file that was there holds %q", b)
+	}
+	// A folder that is not there is an error, and no refusal.
+	var refusal *Refusal
+	if err := WriteImage(filepath.Join(t.TempDir(), "no", "such", "folder", ImageName)); err == nil || errors.As(err, &refusal) {
+		t.Errorf("a folder that is not there: err = %v", err)
+	}
+	// Orca makes a bot and takes its image in its own app, so nothing was asked of it.
+	if calls := m.calls(); len(calls) != 0 {
+		t.Errorf("WriteImage called orca: %q", calls)
+	}
+	// The steps that say how to make the bot name the command and the file.
+	text, err := Print(m.env, SetupSteps)
+	if err != nil || !strings.Contains(text, "`"+binary+" bot image "+ImageName+"` writes the image to that file") {
+		t.Errorf("the steps do not say how to get the image: %v\n%s", err, text)
+	}
 }
 
 func TestSetupWithNoBotPrintsHowToMakeOneAndRefuses(t *testing.T) {

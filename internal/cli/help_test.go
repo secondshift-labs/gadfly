@@ -44,6 +44,7 @@ Bot:
   bot setup   Create the bot's Orca project and its two automations, both turned off
   bot update  Rewrite an automation's prompt and precheck to what this gadfly writes
   bot print   Print the steps that an automation follows, or how to make the bot
+  bot image   Write the image of gadfly's bot to a file, to give your bot in Orca
 
 Skills:
   skills list  List the guides that this gadfly carries

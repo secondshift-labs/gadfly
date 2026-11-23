@@ -117,6 +117,26 @@ setup says how to make the bot in Orca. Each text holds the settings' values and
 				return err
 			}),
 		},
+		&cobra.Command{
+			Use:   "image <file>",
+			Short: "Write the image of gadfly's bot to a file, to give your bot in Orca",
+			Long: `It writes a PNG file, and leaves a file that is already there as it is.
+Orca takes a bot's image in its own app, as it makes the bot there, so gadfly sets nothing in Orca.`,
+			Example: "gadfly bot image " + bot.ImageName,
+			Args: func(_ *cobra.Command, args []string) error {
+				if len(args) != 1 {
+					return usage("bot image takes the file to write, such as " + bot.ImageName)
+				}
+				return nil
+			},
+			RunE: run(func(_ *cobra.Command, args []string) error {
+				if err := bot.WriteImage(args[0]); err != nil {
+					return botError(err)
+				}
+				_, err := fmt.Fprintf(deps.Stdout, "wrote %s\nchoose it as the bot's image in Orca\n", args[0])
+				return err
+			}),
+		},
 	)
 	return cmd
 }
