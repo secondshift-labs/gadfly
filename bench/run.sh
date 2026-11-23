@@ -9,7 +9,7 @@
 #
 # Prerequisites:
 #   - the agent image from `mise run bench:image`, and one login per config folder from
-#     `mise run bench:login <role>` (see README.md). bench/launch.py runs each review in it.
+#     `mise run bench:login <role>` (see docs/bench/runbook.md). bench/launch.py runs each review in it.
 #   - python3 3.12+ on PATH
 #   - the bench copy from `mise run bench:fetch`, prepared once with `mise run bench:prepare`
 #
