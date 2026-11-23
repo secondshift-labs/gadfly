@@ -4,7 +4,7 @@ This reference covers every part of the bench in detail. The overview is in [ben
 
 ## Setup details
 
-**Bench copy.** `run.sh` reads the bench folder of the copy that `mise run bench:fetch` makes (see Bench data). `BENCH_DIR` names another copy, such as the WSL machine's hand-kept `~/.local/share/gadfly-bench/bench/`. A copy MUST hold the CRB clone at `evals/.workspace/crb/` and a checkout of each case under `evals/corpus/checkouts/`. `run.sh` refuses to start without them, and `mise run bench:prepare` builds them.
+**Bench copy.** `run.sh` reads the bench folder of the copy that `mise run bench:fetch` makes (see [Bench data](#bench-data)). `BENCH_DIR` names another copy, such as the WSL machine's hand-kept `~/.local/share/gadfly-bench/bench/`. A copy MUST hold the CRB clone at `evals/.workspace/crb/` and a checkout of each case under `evals/corpus/checkouts/`. `run.sh` refuses to start without them, and `mise run bench:prepare` builds them.
 
 **Launcher.** The harness launches each review through the program that `BENCH_LAUNCHER` names, and it stops when the variable is unset. `bench/run.sh` sets it to `bench/launch.py`. The launcher runs `claude -p` with stream-json output, the findings schema as `--json-schema`, and `--permission-prompts none`. It removes the variables that route Claude Code to metered billing, and it refuses to start when a settings file the run could load sets `apiKeyHelper` or one of those variables in `env`. So every review runs on the logged-in Claude Code account. The launcher also stops a run as soon as its init event names a key source other than `none`. That stop is best effort: nothing holds the first model call until the launcher reads the event. One path stays open: settings that an organization's server supplies can set `ANTHROPIC_AUTH_TOKEN`, and the run still reports `apiKeySource: "none"`. No local check can see those settings before the run starts. You MUST NOT run the bench from an account whose organization pushes credentials through server-managed settings. Each run leaves a record and its events in `GADFLY_BENCH_RUNS`, which `run.sh` sets to `${XDG_STATE_HOME:-~/.local/state}/gadfly-bench/runs/` when it is unset. `claude` MUST be on `PATH` and logged in.
 
@@ -22,7 +22,7 @@ Before each run, `bench/config.py` writes each folder's `settings.json` whole, f
 
 **Plugin install.** Each folder whose arm loads gadfly as a plugin MUST have that arm's folder in its plugin record: the candidate folder, and the baseline folder when the baseline's kind is `plugin-at-rev`. The arm's folder is the exported rev `${XDG_STATE_HOME:-~/.local/state}/gadfly-bench/rev-src/<sha12>` for a `plugin-at-rev` entry or a `BENCH_CANDIDATE_REV`, and the checkout otherwise. A container run does this by itself: before any review, `run.sh` runs `bench/login.sh --plugin-only <role>` for each plugin arm, so a new rev needs no human step. That mode needs no TTY and no login. It runs `claude plugin marketplace add` and `claude plugin install` only when the record names another folder, and it stops the run with a named error when the record still names another folder afterwards. `mise run bench:login <role> --plugin-only` runs it by hand. It reads `BENCH_BASELINE_ID` and `BENCH_CANDIDATE_REV` as `run.sh` does. A host run does not register the folder, and a failed host dry run prints the interactive commands.
 
-**Judge.** The bench's judge, `crb_judge.py`, runs Claude Opus 4.5 (`claude-opus-4-5-20251101`) on the subscription with `--transport cli`. Each judge call goes through `bench/launch.py ask`, so it gets the launcher's credential checks: the scrub, the settings refusal and the key-source stop. The call runs with no tools, no skills, no MCP servers and no settings files, from an empty folder, in the judge config folder. A plugin that the environment injects still loads: under Orca, each call loads Orca's `orca-agent-view`. Each run record lists the plugins that the call loaded, in `plugins`. The launcher fails a call that any other model answers, and a refusal stops the whole judge. The judge never falls back to another transport or model, and it takes no API key. `run.sh` pins the model. The judge spends weekly quota, so `run.sh` starts it only when you pass `--judge`. Without it, `run.sh` stops after the export and prints the judge command. The judge's method section says how it departs from CRB.
+**Judge.** The bench's judge, `crb_judge.py`, runs Claude Opus 4.5 (`claude-opus-4-5-20251101`) on the subscription with `--transport cli`. Each judge call goes through `bench/launch.py ask`, so it gets the launcher's credential checks: the scrub, the settings refusal and the key-source stop. The call runs with no tools, no skills, no MCP servers and no settings files, from an empty folder, in the judge config folder. A plugin that the environment injects still loads: under Orca, each call loads Orca's `orca-agent-view`. Each run record lists the plugins that the call loaded, in `plugins`. The launcher fails a call that any other model answers, and a refusal stops the whole judge. The judge never falls back to another transport or model, and it takes no API key. `run.sh` pins the model. The judge spends weekly quota, so `run.sh` starts it only when you pass `--judge`. Without it, `run.sh` stops after the export and prints the judge command. [The judge's method](#the-judges-method) says how it departs from CRB.
 
 ## The baseline
 
@@ -122,7 +122,7 @@ So the subscription judge is a new series. Scores from a `-batched-anthropic` fo
 
 ## Variants
 
-Three environment variables change what one run measures. `run.sh` checks each value before it does anything else, and exits 2 on a bad one.
+Four environment variables change what one run measures. `run.sh` checks each value before it does anything else, and exits 2 on a bad one.
 
 - `BENCH_ARMS=candidate` skips the baseline arm in the dry run and the full run. The default is `both`. `BENCH_ARMS=baseline` builds a baseline, as below. The baseline's runs are keyed by its ID and stored in the variance workspace, so the export still reads them, and `pass_rule.py` scores the candidate against them.
 - `BENCH_MODEL=vendor/model` runs every run on that model. `run_variance.py` reads it, and its default is `anthropic/claude-opus-5-5`. When it is set, the candidate ID gains `_<vendor>_<model>`, such as `gadfly-candidate-<commit>_anthropic_claude-sonnet-5-5`, so `--skip-complete` never reuses a run of another model. Neither part of a model name can hold `_`, so no two configurations share an ID. It MUST be used with `BENCH_ARMS=candidate`, because the baseline ID names no model.
@@ -148,7 +148,7 @@ Two more variables control what a run spends, and `run.sh` checks them the same 
 - `BENCH_CASES=<file>` names a cases file that replaces `bench/cases.txt` for the dry run, the full run and the export. Every case in it MUST be in `bench/cases.txt`, because a case outside it has no baseline runs to score against. `run.sh` skips a manifest that holds none of the listed cases. Pass the same file to `pass_rule.py --cases`.
 - `BENCH_QUOTA_STOP=<fraction>`, such as `0.85`, stops the runs when the weekly utilization reaches it. A watcher reads the newest `rate_limit_event` reading from the launcher's run store every minute. A reading counts only when its file changed in the last 10 minutes and its window has not reset. On a stop, `run.sh` sends SIGTERM to `run_variance.py` and to every launcher it started, and each launcher stops its review. Then `run.sh` lists the missing runs, prints the command that resumes them, and exits 3. The reading arrives only as reviews report it, so the runs in flight MAY take the utilization past the limit.
 
-Run a gate in two steps, so a regression shows up before the large cases spend their quota. The commands below set `BENCH_ARMS=candidate`, so the workspace MUST already hold the baseline's runs. The [runbook](runbook.md) runs both arms instead. The 10 small cases cost about 10% of weekly per arm, and each large case costs about 4% per arm. The judge adds about 1 to 2% for a full gate. These figures come from the gate on 2026-11-17. The meter is account-wide, so other work in the same week adds to them.
+Run a gate in two steps, so a regression shows up before the large cases spend their quota. The commands below set `BENCH_ARMS=candidate`, so the workspace MUST already hold the baseline's runs. The [runbook](runbook.md) runs both arms instead. [Quota figures](#quota-figures) gives what each step spends. The meter is account-wide, so other work in the same week adds to it.
 
 ```bash
 BENCH_ARMS=candidate BENCH_CASES=bench/cases-pilot.txt BENCH_QUOTA_STOP=0.85 mise run bench
@@ -156,9 +156,62 @@ BENCH_ARMS=candidate BENCH_CASES=bench/cases-pilot.txt BENCH_QUOTA_STOP=0.85 mis
 BENCH_ARMS=candidate BENCH_QUOTA_STOP=0.85 mise run bench
 ```
 
+## Running gates at once
+
+Gates share the config folders, the launcher's run store and the quota meter. So one gate runs at a time, with one exception:
+
+- Two gates MAY run at once only when one is a candidate-only gate (`BENCH_ARMS=candidate`) and the other is a baseline-only gate (`BENCH_ARMS=baseline`). The two gates run different arms, so they use different config folders.
+- Two candidate gates MUST NOT run at once.
+- `BENCH_WORKERS` MUST stay at its default of 2 in each gate. It sets how many runs of an arm go in parallel.
+- After each gate that ran beside another, every run's `run-N.json` MUST show `skill_loaded` true. A run that does not MUST be rerun, or noted in the `notes` field of the label's `results-row.json` before `results.py record`.
+- You MUST NOT start a login, a dry run or `mise run bench:prepare` while a gate runs.
+
+## Disk space
+
+Each review clones its case checkout into a sandbox at `variance/<subject>/<case>/delegated/sandbox-N` under the workspace, `${XDG_STATE_HOME:-~/.local/state}/gadfly-bench/workspace`. The sandbox stays on disk after its run. Nothing reads it once the run's `run-N.json` and `run-N.md` beside it are stored: a rerun deletes the sandbox and clones it again, and the transcripts live in the config folder.
+
+**The free-space check.** Before the dry run of a full run, `run.sh` calls `bench/disk.py`. It exits 2 when the volume that holds the workspace has less free space than the run needs. The error names the need, the free space and `mise run bench:clean`. A dry run alone makes no check. The need is one sandbox for each run that the gate will clone, plus a 2 GB margin for the run store, the transcripts, the judge's output and Docker's disk image:
+
+- `git clone --local` hardlinks the checkout's `.git/objects` when the workspace and the checkout share a volume. So one sandbox costs the checkout without its object store, about 0.6 to 0.9 of the checkout. On another volume, git copies the object store, and one sandbox costs the whole checkout.
+- A run that `--skip-complete` will skip costs nothing. A sandbox already on disk costs nothing, because the harness deletes it before it clones the run again.
+- A dry run clones run 1 of the first case of each arm without `--skip-complete`, so that run costs one sandbox.
+
+At bench data pin 3a3b84a, the estimate is about 6.6 GB for a 10-case candidate arm (30 sandboxes), 9.6 GB for a 16-case candidate arm, 11.3 GB for a 10-case gate with both arms, and 17.4 GB for a full 16-case gate with both arms (97 sandboxes), each with the margin. A finished 10-case candidate arm leaves about 4.6 GB of sandboxes, and the 45 runs of the baseline subject leave about 7.2 GB.
+
+`BENCH_MIN_FREE_GB` replaces the estimate with a number of GB. `0` skips the check. `run.sh` refuses a value that is not a number.
+
+**Cleaning up.** `mise run bench:clean` runs `bench/clean.py`. Without `--apply` it prints what it would remove and the bytes that the removal frees. With `--apply` it removes them. Its safety rules are:
+
+- It removes the `sandbox-N` folders of each candidate subject that a row in `bench/results.jsonl` names, and of a recorded baseline's `<id>-dryrun` scratch subject.
+- A recorded baseline's sandboxes go only with `--baseline`, because later gates share that baseline.
+- A subject that no ledger row names stays, because its gate may not be recorded yet.
+- A sandbox stays when its `run-N.json` is not beside it.
+- It never touches `runs/`, a `run-N.json`, a `run-N.md` or `crb-run/`. It leaves a linked sandbox alone, and it stops on a path that leads outside the workspace.
+- It removes the `gadfly-bench:*` images other than the image for this checkout's HEAD, and every `gadfly-bench-test:*` image.
+- It refuses to run, and exits 2, while a shell or Python process runs `bench/run.sh`, `run_variance.py` or `crb_judge.py`.
+- Each docker call has a 20-second timeout. When docker does not answer, it reports that and exits 1, and it still handles the sandboxes.
+
+## Quota figures
+
+The figures are points of the seven-day utilization that Claude Code reports, where 100 points is the whole weekly quota. They were measured from 2026-11-21 to 2026-11-22 on one subscription account. The reviews ran in containers, at 2 workers per arm, at bench data pin 3a3b84a, on the default model, Claude Opus 5.5, unless a row names another.
+
+Each figure is read from the launcher records in `~/.local/state/gadfly-bench/runs/`. The reading is the highest `rate_limit_event` utilization in a run's events, as `bench/quota.py` reads it. A figure is the reading of the last run in the work less the reading of the last run before it. Readings come in whole points, so each figure is good to about 1 point. The meter is account-wide, and work outside the bench is not in the run store. So each figure is an upper bound.
+
+| Work | Window (EST) | Reading | Points |
+|---|---|---|---|
+| 10-case baseline arm, gadfly 3.3.0, 30 runs | 2026-11-21 22:53 to 2026-11-22 00:29 | 0.01 to 0.05 | 4 |
+| 10-case candidate arm, gadfly 88bcb77, 30 runs | 2026-11-22 00:29 to 02:02 | 0.05 to 0.08 | 3 |
+| 10-case candidate arm, gadfly f62c369, 30 runs | 2026-11-22 15:42 to 17:27 | 0.45 to 0.48 | 3 |
+| 10-case candidate arm, gadfly acfcfeb, 30 runs | 2026-11-22 18:01 to 19:59 | 0.49 to 0.52 | 3 |
+| 10-case candidate arm on Claude Sonnet 5.5, gadfly dd757cb, 27 runs | 2026-11-22 20:35 to 21:55 | 0.53 to 0.56 | 3 |
+| Judge of a 10-case gate with both arms, 180 calls | after each candidate arm above | | 1 |
+| Padded large-case baseline arm, gadfly 3.3.0, 15 runs and its dry run, label `gadfly-bench-20261122-115744` | 2026-11-22 11:57 to 14:45 | 0.12 to 0.44 | about 25, not isolated |
+
+So one 10-case, 3-run arm spends about 3 to 4 points, and its judge about 1 more. The padded arm shared its window with the end of the 98d7c65 candidate arm, that gate's judge, and most of the b9dd25e candidate arm. The window rose 32 points. Those three take about 6 to 8 points at the rates above, which leaves about 24 to 26 points for the padded arm, about 1.6 points per padded review. `sentry-greptile-5`, the sixth large case, has no measured figure. A first gate on a fresh machine runs both arms, so it spends about twice the arm figures.
+
 ## Cost
 
-The design puts the 16-case, 3-run-per-arm sweep at about **$580** as an upper bound, priced at the most expensive recorded local run. The arms and the judge run on the subscription, so that figure is quota, not a bill.
+The design puts the 16-case, 3-run-per-arm sweep at about **$580** as an upper bound, priced at the most expensive recorded local run. The arms and the judge run on the subscription, so that figure is quota, not a bill. The cost of each recorded gate, as a mean per run and an SD, is in `bench/results.jsonl` and its view, `bench/RESULTS.md`, which are the source of record.
 
 ## D5 = A pass rule
 
