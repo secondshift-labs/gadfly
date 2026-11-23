@@ -99,7 +99,8 @@ func SettingsDefaults(major string) func(env settings.Env, chosen string) (func(
 		if err != nil {
 			return nil, err
 		}
-		return Defaults(chain)
+		lookup, err := Defaults(chain)
+		return lookup, chain.supplied(err)
 	}
 }
 
