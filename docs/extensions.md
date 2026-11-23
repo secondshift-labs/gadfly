@@ -13,7 +13,7 @@ gadfly settings set flavor extension:acme
 
 `add` takes a name, then `--`, then the program with the arguments that come before each call's name. A name is a lower-case letter, and up to 31 lower-case letters, digits or hyphens after it. A name that a gadfly command has is refused.
 
-gadfly records the program's full path. It looks a bare name such as `acme-cli` up on `PATH` once, at `add`, and makes a path from the working folder a full one. Every later call starts that one file, whatever the `PATH` and the working folder of the caller are. So a tool whose program moves, for example with a new version of its runtime, runs `gadfly extension add` again. `add` with the same name replaces the program and its arguments, and keeps the flavor's folder of the last sync.
+gadfly records the program's full path. It looks a bare name such as `acme-cli` up on `PATH` once, at `add`, and makes a path from the working folder a full one. Every later call starts that one file, whatever the `PATH` and the working folder of the caller are. So a tool whose program moves, for example with a new version of its runtime, runs `gadfly extension add` again. Until it does, every call fails, and `gadfly doctor` and `gadfly extension sync` name that command as the fix. `add` with the same name replaces the program and its arguments, and keeps the flavor's folder of the last sync.
 
 The registry is `extensions.json`, beside gadfly's settings file. Only `gadfly extension add` and `gadfly extension remove` write that file. gadfly runs a program only when that file names it, and reads the file only from your own configuration folder, so a repository under review can register nothing. The file MUST be a regular file of your own that nobody else can write, and gadfly refuses any other.
 
@@ -41,10 +41,14 @@ For `describe`, `flavor` and `checks` the program prints one JSON object on stdo
 | Working folder | gadfly's configuration folder, which holds `extensions.json`. It is never the folder that gadfly was started in, which at a review is the repository under review | the folder that the person ran gadfly in |
 | Standard input | none: it reads as empty | gadfly's own, so the terminal |
 | Standard output | read as the answer, up to 1 MB | gadfly's own |
-| Standard error | not shown when the call answers. When it fails, the last line that has text is the reason that gadfly records and prints | gadfly's own |
-| Environment | gadfly's own, and two variables more: `GADFLY_EXTENSION_API`, which is `1`, and `GADFLY_VERSION`, the version of the gadfly that calls, such as `4.2.0` | the same |
+| Standard error | not shown when the call answers. When the program exits with a status other than 0, the last line that has text is the reason that gadfly records and prints | gadfly's own |
+| Environment | gadfly's own, and two variables more: `GADFLY_EXTENSION_API`, which is `1`, and `GADFLY_VERSION`, the version of the gadfly plugin that the calling binary was built with, as three numbers such as `4.2.0` | the same |
 
 A program that needs a file of its own MUST name it by a full path, because the working folder is not the program's.
+
+gadfly's own environment is not always a terminal's. The daily precheck runs with the bot's short `PATH`, and the folders of the setting `bot.precheckPath` after it. A program that starts through `#!/usr/bin/env <interpreter>`, or that calls another tool by its bare name, fails there when that folder is not on it. Name the interpreter and each tool by a full path, or tell the people who register the extension to add the folder to `bot.precheckPath`.
+
+Two calls can run at one time. A precheck, the tool's own `gadfly extension sync` and a review are not held apart, so the `flavor` call MUST bear a second one beside it.
 
 ### A call that fails
 
@@ -56,7 +60,7 @@ Each of these is a call that failed:
 - a call that runs past the time that it has. gadfly then kills the program and every process that it started, at once and with no warning;
 - a program that is no longer at its recorded path.
 
-Print what went wrong as the last line on stderr. That line is what `gadfly doctor`, `gadfly extension list` and a review's Coverage section show.
+To say why a call failed, exit with a status other than 0 and print the reason as the last line on stderr. That line is what `gadfly doctor`, `gadfly extension list` and a review's Coverage section show. For every other failure of the list, gadfly records a reason of its own.
 
 A failed call never stops a review, a sweep or an update. `gadfly extension sync` and `gadfly extension add` exit 1 after a `flavor` call that failed, so that a script can tell.
 
@@ -88,9 +92,12 @@ A failed call never stops a review, a sweep or an update. `gadfly extension sync
 
 `path` is the absolute path of a folder that is there, and that holds the extension's flavor. The extension brings the folder up to date before it answers: it is the one program that knows where its flavor comes from and when it changed. The folder has the layout that [Flavors](flavors.md) gives, with `gadfly-flavor.md` at its top.
 
-gadfly records the path, the time and the extension's version. A review reads that record and starts no program. When a later call fails, gadfly keeps the path of the last answer and records the failure, which `gadfly doctor` and a review's Coverage section show.
+gadfly reads the folder as a review would, and then records the path, the time and the extension's version. A folder that no review could use is a call that failed: one with no `gadfly-flavor.md`, or one whose `supports` is another major version than `GADFLY_VERSION`. A review reads the record and starts no program. When a later call fails, gadfly keeps the path of the last answer and records the failure, which `gadfly doctor` and a review's Coverage section show.
 
-gadfly keeps the path, and copies nothing. A review reads whatever the folder holds when the review starts. So an update of the folder MUST never leave it half written, also when gadfly kills the program at its time limit. Build each update in a new folder, and then either answer that folder's path or put it in the old one's place with one rename.
+gadfly keeps the path, and copies nothing. A review reads whatever the folder holds when the review starts. So an update of the folder MUST never leave it half written, also when gadfly kills the program at its time limit. Build each update in a new folder, and then do one of two things:
+
+- Answer the new folder's path, and keep the folder of the answer before until a later call has answered. Where gadfly could not record the new answer, as in a review in Codex, it still reads the old path.
+- Answer the path of a link to the folder, and put a new link in the old link's place with one rename. A folder that holds files cannot be replaced by a rename, and a link can.
 
 gadfly reads the folder and never writes to it. `gadfly flavor keep` refuses a file there: an override's record is kept in the extension's own source.
 
@@ -109,7 +116,7 @@ Each check has an `id` and a `summary`, which are text, and `ok`, which is true 
 
 ### `run`
 
-`gadfly extension run acme deploy --to staging` starts `acme-cli gadfly-extension run deploy --to staging`, with gadfly's own input and output, and exits with the command's status. Everything after the extension's name goes to the extension as it is, flags too. `gadfly acme deploy --to staging` is the same command, while no gadfly command is named `acme`. A gadfly command wins the name, and `gadfly doctor` and `gadfly extension list` then say that the shortcut is taken.
+`gadfly extension run acme deploy --to staging` starts `acme-cli gadfly-extension run deploy --to staging`, with gadfly's own input and output, and exits with the command's status. A command that a signal ended gives 128 and the signal's number, so 130 for an interrupt. Everything after the extension's name goes to the extension as it is, flags too. `gadfly acme deploy --to staging` is the same command, while no gadfly command is named `acme`. A gadfly command wins the name, and `gadfly doctor` and `gadfly extension list` then say that the shortcut is taken.
 
 While the command runs, an interrupt from the keyboard is the command's to answer. gadfly waits for it, and exits with its status.
 
@@ -127,7 +134,7 @@ The setting `extensions.syncOn` names more times, and holds any of three words:
 | `sweep` | before `gadfly sweep` plans |
 | `review` | at a review's first step, each extension that the review's flavor names, when its last answer is older than `extensions.reviewMaxAgeHours`, 24 by default. The review waits for the extension, up to the call's time limit. An extension that supplies no part of that flavor is not started |
 
-The daily precheck has a time limit of its own, `update.checkSeconds`, 45 seconds by default, and the extensions together get two thirds of it: 30 seconds. An extension that this time does not reach is not started. One whose `flavor` call takes longer than that fails at every precheck, with a reason that names the time that it had. For such an extension, raise `update.checkSeconds`, or take `precheck` out of the setting and use `sweep`.
+The daily precheck has a time limit of its own, `update.checkSeconds`, 45 seconds by default, and the extensions together get two thirds of it: 30 seconds. An extension that this time does not reach is not started. One whose `flavor` call takes longer than that fails at every precheck, with a reason that names the time that it had. For such an extension, take `precheck` out of the setting and use `sweep`, or raise `update.checkSeconds`. That setting has to stay below `bot.precheckSeconds`, which is 60 by default: to go past it, raise `bot.precheckSeconds` first, and then run `gadfly bot update`, which gives Orca the new limit.
 
 A review's Coverage section names the extension and the time of its last sync. `gadfly doctor` notes a flavor whose last sync is older than `extensions.syncWarnDays`, seven by default.
 
@@ -140,23 +147,31 @@ Two versions can change under an extension, and each call names both.
 - **This API.** `GADFLY_EXTENSION_API` is the version that the calling gadfly speaks. An extension answers that number as `api`. A later version of the API will say here what it changes. An extension that can answer more than one version reads the variable to choose.
 - **gadfly's major version.** A flavor's `gadfly-flavor.md` says `supports: <major>`, and a review stops on a flavor that supports another major version than the gadfly plugin's. `GADFLY_VERSION` is the version of the gadfly that calls. An extension that keeps a flavor for each major version reads it to answer with the folder that fits, so that an engineer who updates gadfly before the tool, or after it, has a flavor that works.
 
+The record of the last sync still names the folder of the old major version until something asks the extension again. On a machine where `gadfly update` installs the release, its last step asks. Where Homebrew or mise installed it, the next precheck or sweep asks, when the setting names one. Until then a review stops on `supports`, and its `fix:` line names `gadfly extension sync`.
+
 ## Try an extension
 
-A scratch home folder keeps a trial away from your own registry and settings:
+A scratch home folder keeps a trial away from your own registry and settings. The parentheses keep it away from the rest of your terminal too:
 
 ```sh
-export HOME="$(mktemp -d)"
-unset XDG_CONFIG_HOME XDG_STATE_HOME
-gadfly extension add acme -- /full/path/to/acme-cli gadfly-extension
-gadfly extension list
-gadfly extension sync
-gadfly settings set flavor extension:acme
-gadfly flavor
-gadfly doctor
-gadfly acme deploy --to staging
+(
+  export HOME="$(mktemp -d)"
+  unset XDG_CONFIG_HOME XDG_STATE_HOME
+  gadfly extension add acme -- /full/path/to/acme-cli gadfly-extension
+  gadfly extension list
+  gadfly extension sync
+  gadfly settings set flavor extension:acme
+  gadfly flavor
+  gadfly doctor
+  gadfly acme deploy --to staging
+)
 ```
 
-`gadfly doctor` shows `ext:acme` for whether the extension answers, a row for each of its checks, and `ext:acme:flavor` when the last sync of its flavor failed. To see a call as gadfly makes it, run it by hand from another folder, with no input: `acme-cli gadfly-extension describe < /dev/null`.
+`gadfly doctor` shows `ext:acme` for whether the extension answers, a row for each of its checks, and `ext:acme:flavor` when the last sync of its flavor failed. To see a call as gadfly makes it, run it by hand in gadfly's configuration folder, with the two variables and no input:
+
+```sh
+(cd ~/.config/gadfly && GADFLY_EXTENSION_API=1 GADFLY_VERSION=4.2.0 acme-cli gadfly-extension describe < /dev/null)
+```
 
 ## What gadfly refuses
 

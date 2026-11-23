@@ -17,6 +17,7 @@ import (
 	"golang.org/x/sys/unix"
 
 	shipped "github.com/secondshift-labs/gadfly"
+	"github.com/secondshift-labs/gadfly/internal/extension"
 	"github.com/secondshift-labs/gadfly/internal/flavor"
 	"github.com/secondshift-labs/gadfly/internal/ghcli"
 	"github.com/secondshift-labs/gadfly/internal/harness"
@@ -435,9 +436,14 @@ func probeFlavor(ctx context.Context, env Env) (Result, error) {
 	// No older file is fetched here: `gadfly flavor check` shows how a file changed.
 	report, err := flavor.Check(ctx, chosen, env.PluginVersion, env.Settings, shipped.Core, nil)
 	var bad *flavor.Fault
+	var registry *extension.Fault
 	switch {
 	case errors.As(err, &bad):
-		return Result{Outcome: Gap, Error: bad.Error(), Fix: fix}, nil
+		return Result{Outcome: Gap, Error: bad.Error(), Fix: orElse(bad.Fix, fix)}, nil
+	case errors.As(err, &registry):
+		// The flavor names an extension, and the registry or that extension's record cannot be used. The
+		// rows of the extensions say the same below, and the rows between still run.
+		return Result{Outcome: Gap, Error: registry.Msg, Fix: orElse(registry.Fix, fix)}, nil
 	case err != nil:
 		return Result{}, &Fault{Msg: err.Error()}
 	}

@@ -93,6 +93,21 @@ func TestPassWaitsForAChildThatAnInterruptDidNotEnd(t *testing.T) {
 	}
 }
 
+func TestPassGivesAChildThatASignalEndedAStatus(t *testing.T) {
+	// The person pressed Ctrl-C, and the command ended on it. That is the command's end, with the status
+	// that a shell gives for it, and no error of this process.
+	for script, want := range map[string]int{`kill -INT $$; sleep 5`: 130, `kill -TERM $$; sleep 5`: 143} {
+		status, err := OS{}.Pass(context.Background(), Cmd{Name: "sh", Args: []string{"-c", script}})
+		if err != nil || status != want {
+			t.Errorf("%s: status = %d, %v, want %d", script, status, err, want)
+		}
+	}
+	// A captured child that a signal ended is still an error: nothing of what it printed is an answer.
+	if _, err := (OS{}).Capture(context.Background(), Cmd{Name: "sh", Args: []string{"-c", `kill -TERM $$; sleep 5`}}); err == nil || !strings.Contains(err.Error(), "ended by a signal") {
+		t.Errorf("a captured child that a signal ended: err = %v", err)
+	}
+}
+
 func TestHostileArgumentsReachAChildWhole(t *testing.T) {
 	hostile := []string{
 		"plain",

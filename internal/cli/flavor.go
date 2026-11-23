@@ -64,7 +64,7 @@ func flavorError(err error) error {
 	}
 	var bad *flavor.Fault
 	if errors.As(err, &bad) {
-		return fault(bad.Error(), "")
+		return fault(bad.Error(), bad.Fix)
 	}
 	return settingsError(err)
 }
@@ -87,7 +87,7 @@ func (d Deps) flavorAheadFrom(root string) (*flavor.Result, error) {
 // update, a sweep. A flavor that cannot be resolved does not stop that work. It is said as a warning, and a
 // review then says it again where it stops.
 func (d Deps) flavorAheadQuietly() {
-	if _, err := d.flavorAhead(); err != nil {
+	if _, err := d.flavorAhead(); err != nil && !d.isRegistryFault(err) {
 		d.warn("the flavor's resolved folder was not written ahead of time: %s", err)
 	}
 }
@@ -134,7 +134,7 @@ Exits 0 when done, 1 when the plugin and gadfly are two major versions, and 3 fo
 				return flavorError(err)
 			}
 			lines := []string{"flavor: " + res.Chain.String(), "core: " + res.CoreDir}
-			models, err := deps.lensModels(harnessName)
+			models, err := deps.lensModels(harnessName, res.Chain)
 			if err != nil {
 				return flavorError(err)
 			}
@@ -159,11 +159,17 @@ Exits 0 when done, 1 when the plugin and gadfly are two major versions, and 3 fo
 // lensModels returns one line for each lens tier whose model the settings or a flavor set for a harness, in
 // the order of the tiers. With no harness, and for a harness that takes no model from the settings, it
 // returns none.
-func (d Deps) lensModels(harnessName string) ([]string, error) {
+//
+// chain is the chain that the resolve built, and the flavor's defaults are read from it. The settings would
+// read the chain again on their own, from the records on the machine. Where a review just refreshed an
+// extension's flavor and the record could not be written, that is the folder of an older answer, or none.
+func (d Deps) lensModels(harnessName string, chain flavor.Chain) ([]string, error) {
 	if harnessName == "" {
 		return nil, nil
 	}
-	s, err := settings.Load(d.settingsEnv())
+	env := d.settingsEnv()
+	env.Flavor = func(settings.Env, string) (func(string) (any, string, bool), error) { return flavor.Defaults(chain) }
+	s, err := settings.Load(env)
 	if err != nil {
 		return nil, err
 	}

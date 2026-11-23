@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/secondshift-labs/gadfly/internal/settings"
@@ -77,6 +78,31 @@ func ReadRecord(env settings.Env, name string) (rec Record, found bool, err erro
 	}
 	file.Name = name
 	return file.Record, true, nil
+}
+
+// Records returns the record of each extension that has one, by the files of the state folder, in the order
+// of their names. It does not read the registry, so it answers also where the registry cannot be read. A
+// record that cannot be read is left out.
+func Records(env settings.Env) []Record {
+	dir := filepath.Dir(RecordPath(env, "x"))
+	if !filepath.IsAbs(dir) {
+		return nil
+	}
+	listed, err := os.ReadDir(dir)
+	if err != nil {
+		return nil
+	}
+	var out []Record
+	for _, entry := range listed {
+		name, isRecord := strings.CutSuffix(entry.Name(), ".json")
+		if !isRecord || !namePattern.MatchString(name) {
+			continue
+		}
+		if rec, found, err := ReadRecord(env, name); err == nil && found {
+			out = append(out, rec)
+		}
+	}
+	return out
 }
 
 func writeRecord(env settings.Env, rec Record) error {

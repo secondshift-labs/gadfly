@@ -43,6 +43,9 @@ Exits 0 when done, 1 for a refusal or a plugin that was not installed, and 3 for
 			case plugins:
 				return updatePlugins(cmd.Context(), env)
 			case finish:
+				// The update that started this binary is the first command, and says a registry of
+				// extensions that cannot be read. This one would say it a second time.
+				saidRegistry(cmd)
 				return updateFinish(cmd.Context(), deps, env)
 			}
 			result, err := update.Install(cmd.Context(), env)
@@ -157,7 +160,9 @@ func updateFinish(ctx context.Context, deps Deps, env update.Env) error {
 	// An update always asks each extension for its flavor. One that does not answer is said in a line, and
 	// stops nothing: the folder of its last answer is kept.
 	if lines, _, err := deps.syncExtensions(ctx); err != nil {
-		deps.warn("the extensions were not asked for their flavors: %s", err)
+		if !deps.isRegistryFault(err) {
+			deps.warn("the extensions were not asked for their flavors: %s", err)
+		}
 	} else if len(lines) > 0 {
 		_, _ = fmt.Fprintln(deps.Stdout, strings.Join(lines, "\n"))
 	}

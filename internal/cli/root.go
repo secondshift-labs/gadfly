@@ -5,6 +5,7 @@ package cli
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"time"
@@ -13,6 +14,7 @@ import (
 	"golang.org/x/term"
 
 	shipped "github.com/secondshift-labs/gadfly"
+	"github.com/secondshift-labs/gadfly/internal/extension"
 	"github.com/secondshift-labs/gadfly/internal/flavor"
 	"github.com/secondshift-labs/gadfly/internal/proc"
 	"github.com/secondshift-labs/gadfly/internal/settings"
@@ -120,6 +122,11 @@ func Execute(deps Deps, args []string) int {
 	// for it.
 	if msg := root.Annotations[registryFault]; msg != "" && !saysRegistryFault(cmd, err, msg) {
 		deps.warn("%s", msg)
+		if fix := root.Annotations[registryFix]; fix != "" {
+			warned, flushWarned := painted(deps.Stderr, deps.styleFor(deps.StderrIsTerminal), paintLabel)
+			_, _ = fmt.Fprintf(warned, "fix: %s\n", fix)
+			flushWarned()
+		}
 	}
 	status := report(stderr, err)
 	// The error's lines go out whole before the notice, which is written to the same stream.
@@ -129,11 +136,22 @@ func Execute(deps Deps, args []string) int {
 }
 
 // registryFault is the annotation of the first command that holds why the registry of extensions could not
-// be read. saysRegistry marks a command that reports such a registry in its own output.
+// be read, and registryFix what mends it. saysRegistry marks a command that has reported such a registry in
+// its own output. A command sets it as it runs, at the step that does the reporting, so that a command which
+// stopped before that step still gets the warning.
 const (
 	registryFault = "gadfly/registry-fault"
+	registryFix   = "gadfly/registry-fix"
 	saysRegistry  = "gadfly/says-registry"
 )
+
+// saidRegistry marks a command as one that has reported a registry which cannot be read.
+func saidRegistry(cmd *cobra.Command) {
+	if cmd.Annotations == nil {
+		cmd.Annotations = map[string]string{}
+	}
+	cmd.Annotations[saysRegistry] = "true"
+}
 
 // saysRegistryFault reports whether the command that ran has said that the registry cannot be read: its own
 // error is that one, or the command reports the registry itself.
@@ -207,6 +225,10 @@ gadfly skills get gadfly-cli prints a guide that describes each command at lengt
 	shortcuts, err := deps.shortcuts(builtins)
 	if err != nil {
 		root.Annotations = map[string]string{registryFault: err.Error()}
+		var bad *extension.Fault
+		if errors.As(err, &bad) {
+			root.Annotations[registryFix] = bad.Fix
+		}
 	}
 	if len(shortcuts) > 0 {
 		root.AddGroup(&cobra.Group{ID: extensions, Title: "Extensions:"})

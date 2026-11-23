@@ -43,9 +43,17 @@ func (d Deps) extensionCaller() (extension.Caller, error) {
 	if err != nil {
 		return extension.Caller{}, err
 	}
-	caller := extension.NewCaller(d.Run, env, d.version())
+	// The version that a call is told is the plugin's: its major version is the one that a flavor has to
+	// support, and it is three numbers also for a build from a clone.
+	caller := extension.NewCaller(d.Run, env, d.pluginVersion())
 	if caller.Limits, err = extension.LimitsFrom(s); err != nil {
 		return extension.Caller{}, err
+	}
+	// A folder that no review could use is no answer: the chain is read from it as a review reads it.
+	major := flavor.Major(d.pluginVersion())
+	caller.Usable = func(folder string) error {
+		_, err := flavor.Load(folder, major, env)
+		return err
 	}
 	return caller, nil
 }
@@ -63,9 +71,21 @@ func extensionError(err error) error {
 	}
 	var failed *extension.Failed
 	if errors.As(err, &failed) {
-		return fault(failed.Error(), "")
+		return fault(failed.Error(), failed.Fix())
 	}
 	return settingsError(err)
+}
+
+// isRegistryFault reports whether an error is the fault of the registry itself. Execute says that fault
+// once, after the command ran, so a step that met it on the way does not say it again.
+func (d Deps) isRegistryFault(err error) bool {
+	var met *extension.Fault
+	if !errors.As(err, &met) {
+		return false
+	}
+	_, listErr := extension.List(d.extensionEnv())
+	var registry *extension.Fault
+	return errors.As(listErr, &registry) && registry.Msg == met.Msg
 }
 
 func (d Deps) clock() time.Time {
@@ -92,6 +112,10 @@ func (d Deps) syncOne(ctx context.Context, caller extension.Caller, e extension.
 	line = e.Name + ": its flavor was not refreshed: " + err.Error()
 	if rec.Folder != "" {
 		line += "; the folder of " + rec.SyncedAt + " is kept, " + rec.Folder
+	}
+	var call *extension.Failed
+	if errors.As(err, &call) && call.Fix() != "" {
+		line += "; fix: " + call.Fix()
 	}
 	return line, rec, true
 }
@@ -121,10 +145,15 @@ func (d Deps) syncExtensions(ctx context.Context) (lines []string, failed int, e
 }
 
 // syncWhen runs the sync of every extension at the daily precheck or before a sweep, when the setting
-// extensions.syncOn names that time, and reports whether it did. A sync that fails stops nothing here and
-// prints nothing: the record keeps the failure, which `gadfly doctor` and a review's Coverage show.
+// extensions.syncOn names that time, and reports whether an extension was there to ask. A sync that fails
+// stops nothing here and prints nothing: the record keeps the failure, which `gadfly doctor` and a review's
+// Coverage show.
 func (d Deps) syncWhen(ctx context.Context, when string) (asked bool) {
-	s, err := settings.Load(d.extensionEnv())
+	env := d.extensionEnv()
+	if entries, err := extension.List(env); err != nil || len(entries) == 0 {
+		return false
+	}
+	s, err := settings.Load(env)
 	if err != nil {
 		return false
 	}

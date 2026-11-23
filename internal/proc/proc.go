@@ -60,7 +60,8 @@ type Runner interface {
 	// and not an error. The error wraps ErrNotFound for a missing program and ErrTimeout for a child that was
 	// stopped at its limit, and ErrOutput for one that was stopped because it printed more than MaxOutput.
 	Capture(ctx context.Context, c Cmd) (Result, error)
-	// Pass runs the child with this process's input and output and returns its status.
+	// Pass runs the child with this process's input and output and returns its status. A child that a signal
+	// ended gives 128 and the signal's number.
 	Pass(ctx context.Context, c Cmd) (int, error)
 	// Detach starts the child in its own session, with its output added to the log file, and returns at once.
 	Detach(c Cmd, logPath string) error
@@ -163,7 +164,17 @@ func (o OS) Pass(ctx context.Context, c Cmd) (int, error) {
 	cmd.Dir = c.Dir
 	cmd.Env = append(os.Environ(), c.Env...)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
-	status, err := exitStatus(cmd.Run())
+	err = cmd.Run()
+	// A child that a signal ended gives the status that a shell gives for it: 128 and the signal's number,
+	// so 130 for an interrupt. The person who pressed Ctrl-C ended the command. That is no failure of this
+	// process to run it, and it has no message of its own.
+	var exit *exec.ExitError
+	if errors.As(err, &exit) {
+		if ended, known := exit.Sys().(syscall.WaitStatus); known && ended.Signaled() {
+			return 128 + int(ended.Signal()), nil
+		}
+	}
+	status, err := exitStatus(err)
 	if err != nil {
 		return 0, fmt.Errorf("%s: %w", c.Name, err)
 	}
