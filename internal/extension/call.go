@@ -76,6 +76,9 @@ type Failed struct {
 	Name   string
 	Call   string
 	Reason string
+	// Short says that the caller's own time ended the call, before the call's limit: another caller, with
+	// its whole limit, could have had an answer.
+	Short bool
 	// Gone says that the program is no longer at the path that the registry holds, as after a tool moved
 	// with a new version of its runtime. No call can answer until the extension is registered again. Args
 	// then holds the arguments that it was registered with, for the command that registers it again.
@@ -156,10 +159,16 @@ type Caller struct {
 	// command that a person ran to ask the extension is not: it asks, once the other sync has ended.
 	Shared bool
 
-	// grace and alive are a test's: how long a sync waits for another one beyond the limits of its two
-	// calls, and whether a process is running. With no value they are five seconds and the real answer.
-	grace time.Duration
-	alive func(pid int) bool
+	// Waiting, when it is not nil, is called once with the extension's name when a sync finds the
+	// extension's lock held and begins to wait. The command line prints a line then.
+	Waiting func(name string)
+
+	// grace, silence and alive are a test's: how long a sync waits for another one beyond the limits of
+	// its two calls, how long a lock has to stay untouched before it counts as left behind, and whether a
+	// process is running. With no value they are five seconds, ten seconds and the real answer.
+	grace   time.Duration
+	silence time.Duration
+	alive   func(pid int) bool
 }
 
 // NewCaller returns the caller of a machine, with the built-in time limits. A command that has read the
@@ -196,7 +205,7 @@ func (c Caller) answer(ctx context.Context, e Entry, limit time.Duration, into a
 	case errors.Is(err, proc.ErrOutput):
 		return failed("it printed more than a call may, which is 1 MB")
 	case errors.Is(err, proc.ErrTimeout):
-		return failed("it ran past the " + span(had) + " that it had")
+		return &Failed{Name: e.Name, Call: call, Reason: "it ran past the " + span(had) + " that it had", Short: had < limit}
 	case err != nil:
 		return failed(err.Error())
 	case res.Status != 0:

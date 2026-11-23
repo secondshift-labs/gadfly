@@ -41,6 +41,9 @@ type Record struct {
 	// once a call answers again.
 	TriedAt   string `json:"triedAt,omitempty"`
 	LastError string `json:"lastError,omitempty"`
+	// TriedBy is the version of the gadfly that failed, where every caller of that version would have
+	// failed alike. It has no text where the caller's own time ended the call.
+	TriedBy string `json:"triedBy,omitempty"`
 }
 
 // recordFile is a record as its file holds it, with the version of the file's own form.
@@ -157,9 +160,10 @@ var ErrNoFlavor = errors.New("the extension provides no flavor")
 // record until it has written it, so the answers of two calls are recorded in the order of the calls, and
 // each call is told the folder that the call before it left on record. A sync that finds the lock held
 // waits for it, and then asks the extension itself. A caller that is Shared takes what the other sync
-// recorded meanwhile in place of a call of its own: an answer that its own Usable takes, or a failure,
-// which comes back as a *Failed. A lock that is still held after the time that a sync may take gives a
-// *Busy: nothing is asked or written, and the record that comes back holds the failure in hand.
+// recorded meanwhile in place of a call of its own: an answer that its own Usable takes, or a failure that
+// a gadfly of its own version got with its whole time, which comes back as a *Failed. A lock that is still
+// held after the time that a sync may take gives a *Busy: nothing is asked or written, and the record that
+// comes back holds the failure in hand.
 func (c Caller) Sync(ctx context.Context, env settings.Env, e Entry, now time.Time) (Record, error) {
 	before, _, err := ReadRecord(env, e.Name)
 	if err != nil {
@@ -170,12 +174,18 @@ func (c Caller) Sync(ctx context.Context, env settings.Env, e Entry, now time.Ti
 	}
 	release, waited, err := c.alone(ctx, env, e.Name)
 	if err != nil {
+		// The wait took its time, and other commands can have recorded an answer meanwhile. The record
+		// that goes back is the one of now: the extension may have removed the folder of the one before.
+		rec := before
+		if latest, _, readErr := ReadRecord(env, e.Name); readErr == nil {
+			rec = latest
+		}
 		var busy *Busy
 		if errors.As(err, &busy) {
 			// The caller hears the failure and shows it. It is not written: this sync holds no lock.
-			before.TriedAt, before.LastError = stamp(now), busy.Error()
+			rec.TriedAt, rec.LastError, rec.TriedBy = stamp(now), busy.Error(), ""
 		}
-		return before, err
+		return rec, err
 	}
 	defer release()
 	rec, _, err := ReadRecord(env, e.Name)
@@ -190,9 +200,11 @@ func (c Caller) Sync(ctx context.Context, env settings.Env, e Entry, now time.Ti
 			if c.Usable == nil || c.Usable(e.Name, rec.Folder) == nil {
 				return rec, nil
 			}
-		case rec.TriedAt != before.TriedAt && rec.LastError != "":
-			// The other sync failed a moment ago. A call of this one's own would wait for the same
-			// failure once more.
+		case rec.TriedAt != before.TriedAt && rec.LastError != "" && rec.TriedBy != "" && rec.TriedBy == c.Version:
+			// The other sync failed a moment ago, and this one would fail alike: it is a gadfly of the
+			// same version, and it had its whole time. A call of this one's own would wait for the same
+			// failure once more. A failure of another version can be its judge's alone, and one that a
+			// caller's short time cut off says nothing of a call with its whole limit.
 			return rec, &Failed{Name: e.Name, Call: "flavor", Reason: rec.LastError}
 		}
 	}
@@ -208,9 +220,12 @@ func (c Caller) Sync(ctx context.Context, env settings.Env, e Entry, now time.Ti
 	var bad *Fault
 	switch {
 	case errors.As(err, &failed):
-		rec.TriedAt, rec.LastError = stamp(now), failed.Reason
+		rec.TriedAt, rec.LastError, rec.TriedBy = stamp(now), failed.Reason, c.Version
+		if failed.Short {
+			rec.TriedBy = ""
+		}
 	case errors.As(err, &bad):
-		rec.TriedAt, rec.LastError = stamp(now), bad.Msg
+		rec.TriedAt, rec.LastError, rec.TriedBy = stamp(now), bad.Msg, c.Version
 	case err != nil:
 		return rec, err
 	}
@@ -220,7 +235,7 @@ func (c Caller) Sync(ctx context.Context, env settings.Env, e Entry, now time.Ti
 		// this call read at its start: the extension may have removed that folder once a later call named
 		// another one.
 		if latest, _, readErr := ReadRecord(env, e.Name); readErr == nil {
-			latest.TriedAt, latest.LastError = rec.TriedAt, rec.LastError
+			latest.TriedAt, latest.LastError, latest.TriedBy = rec.TriedAt, rec.LastError, rec.TriedBy
 			rec = latest
 		}
 		// A record that cannot be written here is passed over: the failure of the call is what the caller
@@ -245,9 +260,11 @@ func lockPath(env settings.Env, name string) string {
 // holds the lock, for as long as that process's two calls may take and a little more, and waited says that
 // it did.
 //
-// A lock that was left behind is taken over. That is one whose process is gone, and one that is older than
-// a sync may take: a sync's calls are stopped at their limits, so no sync holds its lock for longer. The age
-// counts because a command that was killed leaves its lock, and another program can get its process id.
+// A lock that was left behind is taken over. That is one whose process is gone, and one that nobody touches:
+// a sync that holds the lock touches its file every second, and a sync that waits takes a lock over once it
+// has watched the file stay as it is for ten seconds. That counts because a command that was killed leaves
+// its lock, and another program can get its process id. The ten seconds are the waiting sync's own, by a
+// clock that stands still while the machine sleeps, so a holder that slept with it is not taken for gone.
 //
 // Where the lock cannot be made at all, it goes on without one. That is a state folder that cannot be
 // written, as in Codex's sandbox at a review, and nothing is recorded there either.
@@ -261,23 +278,54 @@ func (c Caller) alone(ctx context.Context, env settings.Env, name string) (relea
 	if grace == 0 {
 		grace = 5 * time.Second
 	}
-	limit := c.Limits.Describe + c.Limits.Flavor + grace
-	deadline := time.Now().Add(limit)
+	silence := c.silence
+	if silence == 0 {
+		silence = 10 * time.Second
+	}
+	deadline := time.Now().Add(c.Limits.Describe + c.Limits.Flavor + grace)
 	running := c.alive
 	if running == nil {
 		running = lock.Running
 	}
+	// seen is the time of the lock's file at the last look, and since when this sync first saw it so.
+	var seen, since time.Time
 	holds := func(pid int) bool {
 		if !running(pid) {
 			return false
 		}
 		info, err := os.Stat(path)
-		return err != nil || time.Since(info.ModTime()) < limit
+		if err != nil {
+			return true
+		}
+		if !info.ModTime().Equal(seen) {
+			seen, since = info.ModTime(), time.Now()
+			return true
+		}
+		return time.Since(since) < silence
 	}
 	for {
 		held, err := lock.Take(path, lock.Options{Alive: holds})
 		if err == nil {
-			return func() { _ = held.Release() }, waited, nil
+			// While the lock is held, its file is touched, so that a sync which waits sees a holder at work.
+			stop, stopped := make(chan struct{}), make(chan struct{})
+			go func() {
+				defer close(stopped)
+				beat := time.NewTicker(silence / 10)
+				defer beat.Stop()
+				for {
+					select {
+					case <-stop:
+						return
+					case now := <-beat.C:
+						_ = os.Chtimes(path, now, now)
+					}
+				}
+			}()
+			return func() {
+				close(stop)
+				<-stopped
+				_ = held.Release()
+			}, waited, nil
 		}
 		// A live holder, and a lock that another process is writing or taking over at this moment.
 		var live *lock.Held
@@ -287,6 +335,9 @@ func (c Caller) alone(ctx context.Context, env settings.Env, name string) (relea
 		}
 		if !time.Now().Before(deadline) {
 			return nil, waited, &Busy{Name: name, Path: path, Err: err}
+		}
+		if !waited && c.Waiting != nil {
+			c.Waiting(name)
 		}
 		waited = true
 		select {
