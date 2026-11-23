@@ -801,6 +801,12 @@ func TestTheFlavorRow(t *testing.T) {
 	if out, gaps, err = doctor(t, e, Local, rows); err != nil || gaps != 0 || strings.Count(out, "must be below") != 1 || !strings.Contains(out, "`gadfly settings set bot.precheckSeconds <value>` gives this machine") {
 		t.Errorf("two settings in the wrong order, for a review: gaps %d, err %v\n%s", gaps, err, out)
 	}
+	// The batch skill reads sweep.checkSeconds, and that read fails on the flavor's value, though the
+	// error names the bot's setting as the one to mend. So it is a gap for the batch skill too: its
+	// commands stop on it.
+	if out, _, err = doctor(t, e, Batch, rows); err != nil || !strings.Contains(out, "gap   flavor    the flavor in effect can be used\n"+order) {
+		t.Errorf("two settings in the wrong order, for the batch skill: err %v\n%s", err, out)
+	}
 	// With no flavor chosen the row says so.
 	if out, gaps, err = doctor(t, env(), Local, rows); err != nil || gaps != 0 || !strings.Contains(out, "ok    flavor    the flavor in effect can be used (default)\n") {
 		t.Errorf("no flavor: gaps %d, err %v\n%s", gaps, err, out)

@@ -541,6 +541,21 @@ func TestAMachineThatHasSeenAnAttestationRefusesAReleaseWithout(t *testing.T) {
 			t.Errorf("refusal = %+v", r)
 		}
 	})
+	t.Run("a flavor's word that this gadfly does not know counts as required, and the refusal names it", func(t *testing.T) {
+		// Nobody set the mode by its name: a flavor gave a word of a later gadfly, or one with a typing
+		// mistake. The refusal has to say so, or the person looks for a setting that nobody made.
+		m := publish(t, "")
+		m.noAttestation()
+		m.env.Settings.Flavor = func(settings.Env, string) (func(string) (any, string, bool), error) {
+			return func(key string) (any, string, bool) { return "mandatory", "acme", key == "update.attestation" }, nil
+		}
+		m.vars["GADFLY_FLAVOR"] = m.release
+		_, err := Install(context.Background(), m.env)
+		want := `v3.5.0 has no attestation, and the setting update.attestation is required, which stands for "mandatory" of the flavor acme, a word that this gadfly does not know`
+		if r := refusal(t, err); r.Msg != want || r.Fix != "mend that word in the flavor's defaults.json, or run `gadfly settings set update.attestation when-present` on this machine" {
+			t.Errorf("refusal = %+v, want the message %q", r, want)
+		}
+	})
 	t.Run("the pin goes back past the first attestation", func(t *testing.T) {
 		m := seen(t, "3.5.0", `{"update": {"version": "3.4.0", "attestation": "required"}}`, "3.4.0")
 		m.noAttestation()
@@ -845,6 +860,23 @@ func TestPlugins(t *testing.T) {
 		m.gh.Add("claude", claudeOld...)
 		if failed, err := Plugins(context.Background(), m.env); err != nil || failed != 0 || m.out.String() != "no harness to install the plugin into\n" {
 			t.Errorf("failed %d, err %v, output %q", failed, err, m.out)
+		}
+	})
+	t.Run("a flavor that names only harnesses of a later gadfly installs into none, and the line says why", func(t *testing.T) {
+		m := newMachine(t, "3.5.0")
+		m.gh.Add("claude", claudeOld...)
+		m.env.Settings.Flavor = func(settings.Env, string) (func(string) (any, string, bool), error) {
+			return func(key string) (any, string, bool) {
+				return []any{"cluade", "a-later-harness"}, "acme", key == "update.harnesses"
+			}, nil
+		}
+		m.vars["GADFLY_FLAVOR"] = m.release
+		want := "no harness to install the plugin into: the flavor acme gives update.harnesses \"cluade\", \"a-later-harness\", which this gadfly does not know\n"
+		if failed, err := Plugins(context.Background(), m.env); err != nil || failed != 0 || m.out.String() != want {
+			t.Errorf("failed %d, err %v, output %q, want %q", failed, err, m.out, want)
+		}
+		if calls := m.gh.Calls("claude"); len(calls) != 0 {
+			t.Errorf("claude was called, and the flavor named no harness that this gadfly knows: %q", calls)
 		}
 	})
 	t.Run("the sweep's lock is held while a harness is changed", func(t *testing.T) {

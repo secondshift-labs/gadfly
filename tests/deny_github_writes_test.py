@@ -188,7 +188,16 @@ class DeniedInsideAnAgent(unittest.TestCase):
                         "gh api repos/acme/widget/issues >&2 -f title=x",
                         "echo it's; gh api repos/acme/widget/issues --jq '.a | .b' -f title=x",
                         # A quote that never closes, and a text in quotes that runs over lines after it.
-                        "echo it's\ngh api repos/acme/widget/issues --jq '\n.id' -f title=x"):
+                        "echo it's\ngh api repos/acme/widget/issues --jq '\n.id' -f title=x",
+                        # A comment ends at its line's end, also where the line ends in a backslash.
+                        "cd /tmp && \\\n# post the summary \\\ngh api repos/acme/widget/issues/7/comments -f body=hi",
+                        "# post the summary \\\ngh api repos/acme/widget/issues/7/comments -f body=hi",
+                        # The | of a redirect ends no command.
+                        "gh api repos/acme/widget/issues >| /tmp/out -f title=x",
+                        # After a quote that never closed the whole command is one part. The GET of the
+                        # first call excuses no field of the second.
+                        "gh api repos/acme/widget/pulls/7 -X GET -f per_page=100 > /tmp/pr.json\n"
+                        "gh api repos/acme/widget/issues/7/comments -F body=@- <<'EOF'\nThe PR's change looks good.\nEOF"):
             self.denied(command, "sends a POST")
 
     def test_a_mutation_in_a_variable_of_another_part_is_seen(self):
@@ -254,6 +263,9 @@ class Allowed(unittest.TestCase):
                         "gh api repos/acme/widget/pulls/7/files 2>&1 | grep -F src/",
                         "gh api repos/acme/widget/pulls/7/files 2>/dev/null &>/tmp/out; rm -f /tmp/out",
                         "gh api repos/acme/widget/pulls/7 --jq '.title' # -f is no field in a comment",
+                        "gh api repos/acme/widget/pulls/7/files >| /tmp/files.json; rm -f /tmp/files.json",
+                        # A line that ends in a backslash goes on in the next one, with its GET.
+                        "gh api search/issues \\\n  -f q='is:pr' \\\n  -X GET | grep -F acme",
                         # A separator in quotes ends no call: the GET behind it is the call's own.
                         "gh api search/issues -f q='a; b' -X GET",
                         'gh api search/issues -f q="is:pr & is:open | sort" --method GET'):

@@ -27,6 +27,11 @@ const builtInFrom = "the built-in value"
 type Value struct {
 	V      any
 	Source string
+	// Unknown holds, for a value of a flavor, what the flavor's own value held that this release does not
+	// know, in words with a comma between them. Those words were taken out, or stand in V as the key's
+	// strictest value. A command that stops or does less because of V names them, so that the person
+	// learns which word to mend. It is text, so that two values can still be compared.
+	Unknown string
 }
 
 // Invalid reports a value that fails its key's check. From says where the value came from, in words.
@@ -199,6 +204,19 @@ func (s *Settings) fromFlavor(key Key) (v any, flavor string, ok bool, err error
 	return v, flavor, true, nil
 }
 
+// unknownOf returns what the flavor's value for a key holds that this release does not know, in words with
+// a comma between them.
+func (s *Settings) unknownOf(key Key) string {
+	if key.NoFlavor || s.flavorErr != nil || s.FlavorDefaults == nil {
+		return ""
+	}
+	raw, _, ok := s.FlavorDefaults(key.Path)
+	if !ok {
+		return ""
+	}
+	return strings.Join(Unknown(key.Path, raw), ", ")
+}
+
 func newWorld(env Env) world {
 	return world{home: env.Home, isDir: func(path string) bool {
 		info, err := os.Stat(path)
@@ -258,7 +276,7 @@ func (s *Settings) lookup(key Key) (value Value, from string, err error) {
 		return Value{}, "", err
 	}
 	if ok {
-		return Value{V: v, Source: "flavor " + flavor}, "the flavor " + flavor, nil
+		return Value{V: v, Source: "flavor " + flavor, Unknown: s.unknownOf(key)}, "the flavor " + flavor, nil
 	}
 	return Value{V: key.Default, Source: FromBuiltIn}, builtInFrom, nil
 }

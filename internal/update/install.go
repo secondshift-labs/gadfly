@@ -210,10 +210,11 @@ func Install(ctx context.Context, e Env) (Result, error) {
 	if err != nil {
 		return result, err
 	}
-	mode, err := s.Text("update.attestation")
+	asked, err := s.Resolve("update.attestation")
 	if err != nil {
 		return result, err
 	}
+	mode, _ := asked.V.(string)
 	held, err := e.takeLock(ctx, s, "gadfly update")
 	if err != nil {
 		return result, err
@@ -259,7 +260,7 @@ func Install(ctx context.Context, e Env) (Result, error) {
 	if err := sameSigner(ctx, e, fresh, target); err != nil {
 		return result, err
 	}
-	if err := attestation(ctx, e, e.gh(), &st, mode, due.Pinned, due.Tag, archive, digest); err != nil {
+	if err := attestation(ctx, e, e.gh(), &st, mode, unknownWord(asked), due.Pinned, due.Tag, archive, digest); err != nil {
 		return result, err
 	}
 

@@ -486,10 +486,13 @@ func TestAFlavorsDefaultIsJudgedByWhatIsTheSameOnEveryMachine(t *testing.T) {
 	flavored := load(t, env)
 	flavored.FlavorDefaults = given
 	for path, want := range map[string]Value{
-		"update.attestation": {V: "required", Source: "flavor acme"},
-		"update.harnesses":   {V: []string{"claude"}, Source: "flavor acme"},
-		"extensions.syncOn":  {V: []string{}, Source: "flavor acme"},
-		"lensModels":         {V: map[string]map[string]string{"claude": {"default": "the-flavors-model", "second-opinion": "the-flavors-second"}}, Source: "flavor acme"},
+		// Each value holds the words that were taken out, for a command that stops or does less because
+		// of it and has to say which word to mend.
+		"update.attestation": {V: "required", Source: "flavor acme", Unknown: `"a-later-word"`},
+		"update.harnesses":   {V: []string{"claude"}, Source: "flavor acme", Unknown: `"a-later-harness"`},
+		"extensions.syncOn":  {V: []string{}, Source: "flavor acme", Unknown: `"a-later-time"`},
+		"lensModels": {V: map[string]map[string]string{"claude": {"default": "the-flavors-model", "second-opinion": "the-flavors-second"}}, Source: "flavor acme",
+			Unknown: "the harness a-later-harness, the tier claude.a-later-tier"},
 	} {
 		if got, err := flavored.Resolve(path); err != nil || !reflect.DeepEqual(got, want) {
 			t.Errorf("%s = %+v, %v, want %+v", path, got, err, want)

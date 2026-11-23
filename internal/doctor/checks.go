@@ -443,12 +443,13 @@ func probeFlavor(ctx context.Context, env Env) (Result, error) {
 	// A default that fails its check on this machine stops the commands that read that setting. It is a gap
 	// for the target that reads it, and a note for every other: a machine that only reviews has no gap for
 	// the folder of the bot's project.
-	for _, invalid := range refusedDefaults(env.Settings) {
+	for _, refused := range refusedDefaults(env.Settings) {
+		invalid := refused.invalid
 		own := "gadfly settings set " + invalid.Key + " <value>"
 		if invalid.Key == "lensModels" {
 			own = "gadfly settings set lensModels.<harness>.<tier> <model>"
 		}
-		if readBy(invalid.Key, env.Target) {
+		if slices.ContainsFunc(refused.reads, func(key string) bool { return readBy(key, env.Target) }) {
 			return Result{Outcome: Gap, Error: invalid.Error(), Fix: own + ", which gives this machine a value of its own, or mend the flavor's defaults.json"}, nil
 		}
 		notes = append(notes, invalid.Error()+", and `"+own+"` gives this machine a value of its own")
@@ -466,11 +467,22 @@ func probeFlavor(ctx context.Context, env Env) (Result, error) {
 	return Result{Outcome: OK, Detail: report.Chain.String()}, nil
 }
 
+// refusedDefault is a setting to mend, with each setting whose read fails until it is mended.
+type refusedDefault struct {
+	invalid *settings.Invalid
+	reads   []string
+}
+
 // refusedDefaults returns each value that the flavor's defaults give and that fails its check on this
 // machine, once for each setting to mend: a folder that the machine lacks, and a pair of settings that the
-// flavor's value puts in the wrong order. A value of the machine's own goes before the flavor's, and then nothing is returned for that
-// key. A value that is not valid without the flavor either is the settings row's to report.
-func refusedDefaults(env settings.Env) []*settings.Invalid {
+// flavor's value puts in the wrong order. A value of the machine's own goes before the flavor's, and then
+// nothing is returned for that key. A value that is not valid without the flavor either is the settings
+// row's to report.
+//
+// Each holds every setting whose read fails. The error of a pair in the wrong order names the setting to
+// mend, which can be another than the one that a command reads: a flavor's bot.precheckSeconds stops the
+// batch's read of sweep.checkSeconds. So a target is judged by the reads, and not by the name in the error.
+func refusedDefaults(env settings.Env) []refusedDefault {
 	with, err := settings.Load(env)
 	if err != nil {
 		return nil
@@ -481,12 +493,12 @@ func refusedDefaults(env settings.Env) []*settings.Invalid {
 	if err != nil {
 		return nil
 	}
-	var out []*settings.Invalid
-	said := map[string]bool{}
+	var out []refusedDefault
+	at := map[string]int{}
 	for _, key := range settings.Keys {
 		_, err := with.Resolve(key.Path)
 		var invalid *settings.Invalid
-		if !errors.As(err, &invalid) || said[invalid.Key] {
+		if !errors.As(err, &invalid) {
 			continue
 		}
 		if _, plainErr := without.Resolve(key.Path); plainErr != nil {
@@ -494,8 +506,13 @@ func refusedDefaults(env settings.Env) []*settings.Invalid {
 		}
 		// Each key of a pair in the wrong order gives an error that names the key to mend, and one key
 		// can be in more than one pair. One value of the machine's own mends them all, so it is said once.
-		said[invalid.Key] = true
-		out = append(out, invalid)
+		i, said := at[invalid.Key]
+		if !said {
+			i = len(out)
+			at[invalid.Key] = i
+			out = append(out, refusedDefault{invalid: invalid})
+		}
+		out[i].reads = append(out[i].reads, key.Path)
 	}
 	return out
 }
