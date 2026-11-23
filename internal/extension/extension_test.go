@@ -966,9 +966,10 @@ func TestOneSyncOfAnExtensionRunsAtATime(t *testing.T) {
 		standin.Answer{When: when("flavor"), Stderr: "the network is down\n", Status: 1, Run: taken},
 	)
 	rec, err = caller().Sync(ctx, env, acme, at.Add(12*time.Hour))
-	var lost *NotRecorded
-	if !errors.As(err, &lost) || !errors.Is(err, errLostLock) || rec.Folder != second {
-		t.Errorf("an answer of a sync that lost its lock: %+v, %v", rec, err)
+	// What comes back is the record on file, which is the other command's.
+	var lost *Overtaken
+	if !errors.As(err, &lost) || rec != later {
+		t.Errorf("an answer of a sync that lost its lock: %+v, %v, want the record on file %+v", rec, err, later)
 	}
 	if got, _, _ := ReadRecord(env, "acme"); got != later {
 		t.Errorf("the record was written over by a sync that had lost its lock: %+v, want %+v", got, later)

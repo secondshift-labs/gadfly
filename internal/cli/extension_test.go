@@ -1209,6 +1209,8 @@ func TestAReviewsRefreshShowsEachSyncThatFailed(t *testing.T) {
 		"a record that could not be written": &extension.NotRecorded{Name: "acme", Err: errors.New("why it failed")},
 		// Other commands held the extension's lock for as long as the refresh could wait.
 		"a lock that stayed held": &extension.Busy{Name: "acme", Path: "/state/extensions/acme.lock", Err: errors.New("why it failed")},
+		// Another command took the sync's lock over, and the record is that command's.
+		"a lock that was taken over": &extension.Overtaken{Name: "acme"},
 	} {
 		if got, say := refreshed(last, rec, err); got != rec || !say {
 			t.Errorf("%s: the refresh gave %+v, %v, want the record of the sync and a word in Coverage", name, got, say)
@@ -1404,5 +1406,35 @@ func TestReviewsThatStartTogetherAskAnExtensionOnce(t *testing.T) {
 	}
 	if got := calledWith(d, "flavor") - before; got != 1 {
 		t.Errorf("the extension was asked for its flavor %d times by two reviews, want once", got)
+	}
+}
+
+func TestASyncWhoseLockWasTakenOverSaysWhichRecordStands(t *testing.T) {
+	// The call puts another process's lock in the place of the sync's own, as a command does that takes
+	// the lock over from a sync which was stopped for ten seconds.
+	deps, d := extensionMachine(t, "", nil)
+	old := flavorFolder(t, "acme", map[string]string{"lenses/ledger.md": "A lens.\n"})
+	newer := flavorFolder(t, "acme", map[string]string{"lenses/ledger.md": "A later lens.\n"})
+	lockFile := strings.TrimSuffix(extension.RecordPath(deps.extensionEnv(), "acme"), ".json") + ".lock"
+	d.Add("acme-cli",
+		standin.Answer{When: acmeWhen("describe"), Stdout: acmeDescribed},
+		standin.Answer{When: acmeWhen("flavor"), Stdout: `{"path": "` + old + `"}`},
+		standin.Answer{When: acmeWhen("flavor"), Stdout: `{"path": "` + newer + `"}`,
+			Run: `printf '{"pid": 1, "started_at": "2026-11-22T10:00:00.000Z"}\n' > '` + lockFile + `'`},
+	)
+	if _, _, status := gadfly(t, deps, "extension", "add", "acme", "--", "acme-cli", "gadfly-extension"); status != 0 {
+		t.Fatal("add failed")
+	}
+	out, errOut, status := gadfly(t, deps, "extension", "sync")
+	want := "acme: its flavor was not refreshed: another gadfly command took this sync's lock over, and its record stands; the folder of "
+	if status != 1 || !strings.HasPrefix(out, want) || !strings.HasSuffix(out, " is kept, "+old+"\n") || strings.Contains(out, newer) {
+		t.Errorf("status %d, stderr %q\n%s", status, errOut, out)
+	}
+	// The record is the one that was on file, and the folder that was not recorded is not named.
+	if list, _, _ := gadfly(t, deps, "extension", "list"); !strings.Contains(list, "flavor: "+old) {
+		t.Errorf("the record after it:\n%s", list)
+	}
+	if err := os.Remove(lockFile); err != nil {
+		t.Fatal(err)
 	}
 }
