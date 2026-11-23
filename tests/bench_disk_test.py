@@ -84,10 +84,11 @@ class TestSlots(BenchCopy):
         slots = disk.slots(self.bench, ["case-a", "case-b"], arms={"cand": 1}, dry_arms=["base-dryrun", "cand"])
         self.assertEqual(slots, {("base-dryrun", "case-a", 1), ("cand", "case-a", 1), ("cand", "case-b", 1)})
 
-    def test_a_sandbox_still_on_disk_is_replaced_in_place(self):
+    def test_a_sandbox_left_by_an_unfinished_run_counts_as_a_new_clone(self):
+        # The left sandbox can be a partial clone, and the rerun deletes it and clones it whole.
         self.run_dir("cand", "case-a", 1, sandbox=True)
         slots = disk.slots(self.bench, ["case-a"], arms={"cand": 2}, dry_arms=[])
-        self.assertEqual(slots, {("cand", "case-a", 2)})
+        self.assertEqual(slots, {("cand", "case-a", 1), ("cand", "case-a", 2)})
 
 
 class TestCheck(BenchCopy):
