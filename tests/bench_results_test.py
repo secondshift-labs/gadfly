@@ -244,5 +244,17 @@ class TestReadme(ResultsCase):
         self.assertIn("cost", p.stderr)
 
 
+class TestCommittedReadme(unittest.TestCase):
+    def test_the_readme_block_matches_the_ledger(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            copy = Path(tmp) / "README.md"
+            copy.write_text((REPO / "README.md").read_text())
+            p = subprocess.run([sys.executable, str(RESULTS), "readme", "--readme", str(copy)],
+                               capture_output=True, text=True, timeout=60)
+            self.assertEqual(p.returncode, 0, p.stderr)
+            self.assertEqual(copy.read_text(), (REPO / "README.md").read_text(),
+                             "README.md is out of date with bench/results.jsonl; run bench/results.py readme")
+
+
 if __name__ == "__main__":
     unittest.main()
