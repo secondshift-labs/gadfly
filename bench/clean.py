@@ -11,10 +11,9 @@ Without --apply it prints what it would remove and the bytes that frees. It remo
 
 A sandbox goes only when its run-N.json is beside it. The run records, the run store and the
 crb-run results stay. It refuses to run while a gate runs: each gate holds the state folder's
-bench.lock shared, and this script holds it exclusive until it exits.
+bench.lock shared, through bench/lock.py, and this script holds it exclusive until it exits.
 """
 import argparse
-import fcntl
 import json
 import os
 import re
@@ -22,6 +21,9 @@ import shutil
 import subprocess
 import sys
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import lock as bench_lock  # noqa: E402
 
 GB = 10**9
 DOCKER_TIMEOUT = 20
@@ -52,19 +54,6 @@ def processes() -> list[tuple[int, str]]:
 
 def is_gate(command: str) -> bool:
     return GATE.match(command.strip()) is not None
-
-
-def take_lock():
-    """The state folder's bench.lock, held exclusive, or None while a gate holds it."""
-    state = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local" / "state") / "gadfly-bench"
-    state.mkdir(parents=True, exist_ok=True)
-    lock = open(state / "bench.lock", "a")
-    try:
-        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except BlockingIOError:
-        lock.close()
-        return None
-    return lock
 
 
 def running_gates() -> list[tuple[int, str]]:
@@ -184,7 +173,7 @@ def main(argv: list[str]) -> int:
     ap.add_argument("--gadfly-dir", type=Path, default=here.parent)
     args = ap.parse_args(argv)
 
-    lock = take_lock()
+    lock = bench_lock.exclusive()
     if lock is None:
         print("clean.py: a gate holds the bench lock, so nothing was removed. Run it again after the gate ends.",
               file=sys.stderr)
