@@ -42,7 +42,7 @@ For `describe`, `flavor` and `checks` the program prints one JSON object on stdo
 | Standard input | none: it reads as empty | gadfly's own, so the terminal |
 | Standard output | read as the answer, up to 1 MB | gadfly's own |
 | Standard error | not shown when the call answers. When the program exits with a status other than 0, the last line that has text is the reason that gadfly records and prints | gadfly's own |
-| Environment | gadfly's own, and two variables more: `GADFLY_EXTENSION_API`, which is `1`, and `GADFLY_VERSION`, the version of the gadfly plugin that the calling binary was built with, as three numbers such as `4.2.0` | the same |
+| Environment | gadfly's own, and two variables more: `GADFLY_EXTENSION_API`, which is `1`, and `GADFLY_VERSION`, the version of the gadfly plugin that the calling binary was built with, as three numbers such as `4.2.0`. The `flavor` call gets one more, `GADFLY_FLAVOR_IN_USE`, which the section on that call describes | the same |
 
 A program that needs a file of its own MUST name it by a full path, because the working folder is not the program's.
 
@@ -92,12 +92,12 @@ A failed call never stops a review, a sweep or an update. `gadfly extension sync
 
 `path` is the absolute path of a folder that is there, and that holds the extension's flavor. The extension brings the folder up to date before it answers: it is the one program that knows where its flavor comes from and when it changed. The folder has the layout that [Flavors](flavors.md) gives, with `gadfly-flavor.md` at its top.
 
-gadfly reads the folder as a review would, and then records the path, the time and the extension's version. A folder that no review could use is a call that failed: one with no `gadfly-flavor.md`, or one whose `supports` is another major version than `GADFLY_VERSION`. A review reads the record and starts no program. When a later call fails, gadfly keeps the path of the last answer and records the failure, which `gadfly doctor` and a review's Coverage section show.
+gadfly reads the folder as a review would, and then records the path, the time and the extension's version. A folder that no review could use is a call that failed: one with no `gadfly-flavor.md`, one whose `supports` is another major version than `GADFLY_VERSION`, one whose `defaults.json` has a fault, or one with an override that has no record. A parent that another extension supplies is not judged with it: that extension's own answer is. A review reads the record and starts no program. When a later call fails, gadfly keeps the path of the last answer and records the failure, which `gadfly doctor` and a review's Coverage section show.
 
 gadfly keeps the path, and copies nothing. A review reads whatever the folder holds when the review starts. So an update of the folder MUST never leave it half written, also when gadfly kills the program at its time limit. Build each update in a new folder, and then do one of two things:
 
-- Answer the new folder's path, and keep the folder of the answer before until a later call has answered. Where gadfly could not record the new answer, as in a review in Codex, it still reads the old path.
-- Answer the path of a link to the folder, and put a new link in the old link's place with one rename. A folder that holds files cannot be replaced by a rename, and a link can.
+- **Answer the new folder's path, and keep the folder that gadfly reads.** The `flavor` call gets the variable `GADFLY_FLAVOR_IN_USE`: the path that gadfly has on record now, or no text before the first answer. gadfly reads that folder until it records another answer. It can refuse an answer, or fail to record one, as in a review in Codex, and the extension is not told. So never remove a folder because a newer one was answered. Remove a folder once a call names another one in that variable.
+- **Answer the path of a link to the folder, and swap the link.** Make a new link beside the old one, and put it in the old one's place with one rename: `mv -h` on macOS, `mv -T` with GNU tools, or the rename call of your language. A plain `mv` puts the new link inside the folder that the old link names, and `ln -sfn` removes the old link before it makes the new one. A folder that holds files cannot be replaced by a rename, and a link can. With a link, an answer that gadfly refuses still changes what a review reads, because the path stays the same.
 
 gadfly reads the folder and never writes to it. `gadfly flavor keep` refuses a file there: an override's record is kept in the extension's own source.
 

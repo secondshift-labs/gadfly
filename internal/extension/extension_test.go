@@ -352,8 +352,14 @@ func TestDescribeReadsWhatAnExtensionIsAndEachWayThatItDoesNotAnswer(t *testing.
 	// The program is gone.
 	standin.Only(t)
 	if failed := failedOf(t, func() error { _, err := caller().Describe(context.Background(), registered); return err }()); !strings.Contains(failed.Reason, "its program /opt/acme/bin/acme-cli is not there") ||
-		!failed.Gone || failed.Fix() != "register it where it is now, with `gadfly extension add acme -- <program> [arguments]`" {
+		!failed.Gone || failed.Fix() != "register it where it is now, with `gadfly extension add acme -- <the program's path> gadfly-extension`" {
 		t.Errorf("a missing program: %+v, with the fix %q", failed, failed.Fix())
+	}
+	// The fix holds the arguments that the extension was registered with, each as one word: without them
+	// the program would not answer, and nothing would be registered.
+	spaced := Entry{Name: "acme", Program: "/opt/acme/bin/acme-cli", Args: []string{"--profile", "our team", "gadfly-extension"}}
+	if failed := failedOf(t, func() error { _, err := caller().Describe(context.Background(), spaced); return err }()); failed.Fix() != "register it where it is now, with `gadfly extension add acme -- <the program's path> --profile 'our team' gadfly-extension`" {
+		t.Errorf("a missing program with arguments: the fix %q", failed.Fix())
 	}
 	// Any other failure has no fix that gadfly can name.
 	_, d = machine(t)
@@ -541,11 +547,14 @@ func TestSyncRecordsTheFolderAndKeepsItWhenALaterCallFails(t *testing.T) {
 	if err := os.MkdirAll(folder, 0o755); err != nil {
 		t.Fatal(err)
 	}
+	// Each flavor call leaves what it was told of the folder in use.
+	inUse := filepath.Join(env.Home, "in-use")
+	told := `echo "${GADFLY_FLAVOR_IN_USE+set}:${GADFLY_FLAVOR_IN_USE-}" > '` + inUse + `'`
 	d.Add("acme-cli",
 		standin.Answer{When: when("describe"), Stdout: described},
 		// The first sync answers, the second fails, the third answers again.
-		standin.Answer{When: when("flavor"), Stdout: `{"path": "` + folder + `"}`},
-		standin.Answer{When: when("flavor"), Stderr: "the network is down\n", Status: 1},
+		standin.Answer{When: when("flavor"), Stdout: `{"path": "` + folder + `"}`, Run: told},
+		standin.Answer{When: when("flavor"), Stderr: "the network is down\n", Status: 1, Run: told},
 		standin.Answer{When: when("flavor"), Stdout: `{"path": "` + folder + `"}`},
 	)
 	at := time.Date(2026, 11, 22, 10, 0, 0, 0, time.UTC)
@@ -556,6 +565,10 @@ func TestSyncRecordsTheFolderAndKeepsItWhenALaterCallFails(t *testing.T) {
 	want := Record{Name: "acme", Folder: folder, SyncedAt: "2026-11-22T10:00:00Z", ExtensionVersion: "1.4.0"}
 	if err != nil || rec != want {
 		t.Errorf("the first sync: %+v, %v, want %+v", rec, err, want)
+	}
+	// The call was told that gadfly has no folder on record yet: the variable is set, with no text.
+	if got := read(t, inUse); got != "set:\n" {
+		t.Errorf("the first flavor call was told %q, want the variable set and empty", got)
 	}
 	if got, found, err := ReadRecord(env, "acme"); err != nil || !found || got != want {
 		t.Errorf("the record: %+v, %v, %v", got, found, err)
@@ -568,6 +581,11 @@ func TestSyncRecordsTheFolderAndKeepsItWhenALaterCallFails(t *testing.T) {
 	}
 	// A call that fails keeps the folder and the time of the last good one, and records the failure.
 	rec, err = caller().Sync(context.Background(), env, acme, at.Add(time.Hour))
+	// The second call was told the folder of the first answer, which is the one that gadfly reads: the
+	// extension has to leave that folder as it is, whatever it builds beside it.
+	if got := read(t, inUse); got != "set:"+folder+"\n" {
+		t.Errorf("the second flavor call was told %q, want the folder on record", got)
+	}
 	want.TriedAt, want.LastError = "2026-11-22T11:00:00Z", "`acme-cli gadfly-extension flavor` exited with status 1: the network is down"
 	if failed := failedOf(t, err); failed.Call != "flavor" || rec != want {
 		t.Errorf("the failed sync: %+v, %+v, want %+v", failed, rec, want)

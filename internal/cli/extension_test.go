@@ -357,7 +357,7 @@ func TestExtensionSyncAsksEachOneAndExitsOneWhenOneDoesNotAnswer(t *testing.T) {
 		t.Fatal(err)
 	}
 	out, _, status := gadfly(t, deps, "extension", "sync")
-	if status != 1 || !strings.Contains(out, "acme: its flavor is "+folder+"\n") || !strings.Contains(out, "gone: its flavor was not refreshed: the extension gone did not answer describe: its program "+gone+" is not there, or is no program that you can run; fix: register it where it is now, with `gadfly extension add gone -- <program> [arguments]`\n") {
+	if status != 1 || !strings.Contains(out, "acme: its flavor is "+folder+"\n") || !strings.Contains(out, "gone: its flavor was not refreshed: the extension gone did not answer describe: its program "+gone+" is not there, or is no program that you can run; fix: register it where it is now, with `gadfly extension add gone -- <the program's path>`\n") {
 		t.Errorf("sync with one that does not answer: status %d\n%s", status, out)
 	}
 	// With no extension that supplies a flavor, it says so.
@@ -426,7 +426,7 @@ func TestDoctorShowsEachExtensionAndItsChecks(t *testing.T) {
 		"ok    ext:acme            the extension acme answers (1.4.0)\n",
 		"ok    acme:vpn            the VPN is up\n",
 		"gap   acme:token          the token is fresh\nerror: it ran out\nfix: acme-cli login\n",
-		"gap   ext:gone            the extension gone answers\nerror: the extension gone did not answer describe: its program " + gone + " is not there, or is no program that you can run\nfix: register it where it is now, with `gadfly extension add gone -- <program> [arguments]`, or remove it with `gadfly extension remove gone`\n",
+		"gap   ext:gone            the extension gone answers\nerror: the extension gone did not answer describe: its program " + gone + " is not there, or is no program that you can run\nfix: register it where it is now, with `gadfly extension add gone -- <the program's path>`, or remove it with `gadfly extension remove gone`\n",
 		"ok    ext:queue           the extension queue answers (3)\n",
 		"note  ext:queue:shortcut  gadfly queue runs the extension (gadfly has a command of that name, so use `gadfly extension run queue <command>`)\n",
 	} {
@@ -967,5 +967,109 @@ func TestAPrecheckWithNoExtensionResolvesNoFlavor(t *testing.T) {
 	}
 	if listed, err := os.ReadDir(flavor.ResolvedDir(deps.Home)); err == nil && len(listed) > 0 {
 		t.Errorf("the precheck wrote %d resolved folders with no extension registered", len(listed))
+	}
+}
+
+func TestTheJudgeOfAFolderLeavesAParentFromAnotherExtensionToThatExtension(t *testing.T) {
+	// acme's flavor sits on the flavor of another extension, base. A major release of gadfly came, and the
+	// record of base still names its folder for the release before. acme is asked first, as the registry
+	// lists it first. Its new folder is no worse for that: base's own sync judges base's folder.
+	deps, d := extensionMachine(t, "", map[string]string{"GADFLY_FLAVOR": "extension:acme"})
+	stale := flavorFolder(t, "base", map[string]string{"gadfly-flavor.md": "---\nname: base\nsupports: 2\n---\n"})
+	fresh := flavorFolder(t, "base", map[string]string{"lenses/base.md": "The base's lens.\n"})
+	acme := flavorFolder(t, "acme", map[string]string{
+		"gadfly-flavor.md": "---\nname: acme\nsupports: " + majorOfPlugin() + "\nparent: extension:base\n---\n",
+		"lenses/ledger.md": "A lens.\n",
+	})
+	acmeAnswers(d, acme)
+	d.Add("base-cli",
+		standin.Answer{When: []string{"describe"}, Stdout: `{"name": "base", "version": "1", "api": 1, "provides": ["flavor"]}`},
+		standin.Answer{When: []string{"flavor"}, Stdout: `{"path": "` + fresh + `"}`})
+	for _, e := range []extension.Entry{{Name: "acme", Program: program(d, "acme-cli"), Args: []string{"gadfly-extension"}}, {Name: "base", Program: program(d, "base-cli")}} {
+		if err := extension.Add(deps.extensionEnv(), e, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// The record of base, as the release before left it.
+	records := filepath.Dir(extension.RecordPath(deps.extensionEnv(), "base"))
+	if err := os.MkdirAll(records, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(extension.RecordPath(deps.extensionEnv(), "base"), []byte(`{"version": 1, "path": "`+stale+`", "syncedAt": "2026-11-01T10:00:00Z"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	out, errOut, status := gadfly(t, deps, "extension", "sync")
+	if want := "acme: its flavor is " + acme + "\nbase: its flavor is " + fresh + "\n"; status != 0 || errOut != "" || out != want {
+		t.Errorf("one sync: status %d, stderr %q\n%s\nwant\n%s", status, errOut, out, want)
+	}
+	if out, errOut, status := gadfly(t, deps, "flavor"); status != 0 || !strings.HasPrefix(out, "flavor: acme on base on default\n") {
+		t.Errorf("gadfly flavor after one sync: status %d, stderr %q\n%s", status, errOut, out)
+	}
+}
+
+func TestTheJudgeOfAFolderReadsItsDefaultsAndItsOverridesAsAReviewDoes(t *testing.T) {
+	for name, files := range map[string]map[string]string{
+		"a defaults file that sets what a flavor cannot": {"defaults.json": `{"flavor": "/somewhere"}`},
+		"a defaults file with a value that is none":      {"defaults.json": `{"batch": {"max": 0}}`},
+		"an override with no record":                     {"overrides/core/lenses/security.md": "---\nname: security\n---\n\nOurs.\n"},
+	} {
+		deps, d := extensionMachine(t, "", map[string]string{"GADFLY_FLAVOR": "extension:acme"})
+		good := flavorFolder(t, "acme", map[string]string{"lenses/ledger.md": "A lens.\n"})
+		bad := flavorFolder(t, "acme", files)
+		d.Add("acme-cli",
+			standin.Answer{When: acmeWhen("describe"), Stdout: acmeDescribed},
+			standin.Answer{When: acmeWhen("flavor"), Stdout: `{"path": "` + good + `"}`},
+			standin.Answer{When: acmeWhen("flavor"), Stdout: `{"path": "` + bad + `"}`},
+		)
+		if _, _, status := gadfly(t, deps, "extension", "add", "acme", "--", "acme-cli", "gadfly-extension"); status != 0 {
+			t.Fatalf("%s: add failed", name)
+		}
+		// The sync refuses the folder, and a review goes on with the one before.
+		out, _, status := gadfly(t, deps, "extension", "sync")
+		if status != 1 || !strings.Contains(out, "the folder that it gave cannot be used as a flavor: "+bad) || !strings.Contains(out, "is kept, "+good+"\n") {
+			t.Errorf("%s: the sync: status %d\n%s", name, status, out)
+		}
+		if _, errOut, status := gadfly(t, deps, "method", "resolve", "--root", repoRoot(t)); status != 0 {
+			t.Errorf("%s: the review after it: status %d, stderr %q", name, status, errOut)
+		}
+		// The same fault in the folder on record, as after an update of the folder in its place, stops a
+		// review, and its fix names the sync: the extension is the one that can mend its flavor.
+		for path, text := range files {
+			file := filepath.Join(good, filepath.FromSlash(path))
+			if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(file, []byte(text), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if _, errOut, status := gadfly(t, deps, "method", "resolve", "--root", repoRoot(t)); status != 3 || !strings.HasPrefix(errOut, "error: "+good) ||
+			!strings.HasSuffix(errOut, "fix: run `gadfly extension sync`, which asks the extension acme for its flavor again\n") {
+			t.Errorf("%s: the review with the fault on record: status %d, stderr %q", name, status, errOut)
+		}
+	}
+}
+
+func TestTheFixOfASyncIsOnlyForAFlavorThatTheExtensionSupplies(t *testing.T) {
+	// acme's flavor names a parent. What is wrong with that parent is not acme's to mend by a sync, whether
+	// the parent is an extension that is not registered or a plain folder.
+	deps, d := extensionMachine(t, "", map[string]string{"GADFLY_FLAVOR": "extension:acme"})
+	plain := flavorFolder(t, "org", map[string]string{"gadfly-flavor.md": "---\nname: org\nsupports: 2\n---\n"})
+	acme := flavorFolder(t, "acme", map[string]string{"lenses/ledger.md": "A lens.\n"})
+	acmeAnswers(d, acme)
+	if _, _, status := gadfly(t, deps, "extension", "add", "acme", "--", "acme-cli", "gadfly-extension"); status != 0 {
+		t.Fatal("add failed")
+	}
+	top := filepath.Join(acme, "gadfly-flavor.md")
+	for parent, want := range map[string]string{
+		"extension:nobody": "no extension of that name is registered",
+		plain:              "supports gadfly 2",
+	} {
+		if err := os.WriteFile(top, []byte("---\nname: acme\nsupports: "+majorOfPlugin()+"\nparent: "+parent+"\n---\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if _, errOut, status := gadfly(t, deps, "flavor"); status != 3 || !strings.Contains(errOut, want) || strings.Contains(errOut, "fix:") {
+			t.Errorf("the parent %s: status %d, stderr %q, want the fault and no fix of a sync", parent, status, errOut)
+		}
 	}
 }

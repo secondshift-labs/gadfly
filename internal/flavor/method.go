@@ -72,6 +72,29 @@ func pluginVersionAt(root string) (string, error) {
 	return manifest.Version, nil
 }
 
+// Usable reports why a folder is no flavor that a review could use, or nil. A sync asks it about the folder
+// that an extension answered, before that folder takes the place of the last one. It reads the folder as a
+// resolve does: the chain from the folder down, each flavor's defaults, and the tree with its overrides.
+// core holds the default flavor's files.
+//
+// A parent that another extension supplies is left out, with everything below it, because that extension's
+// own sync judges it. After a major release of gadfly its record still names the folder of the release
+// before, and a child that was judged with it would be refused at every sync until the parent happened to
+// be asked first. The overrides are then not judged either: the file that one replaces can be the parent's.
+func Usable(folder, pluginVersion string, env settings.Env, core fs.FS) error {
+	chain, whole, err := load(folder, Major(pluginVersion), env, walk{own: true})
+	if err != nil {
+		return err
+	}
+	if _, err := Defaults(chain); err != nil {
+		return err
+	}
+	if whole {
+		_, err = Build(core, chain)
+	}
+	return err
+}
+
 // Resolve finds the flavor in effect and, with a flavor on top of the default one, writes the resolved
 // folder. With the default flavor alone it writes nothing, and the review material is the plugin's own.
 //
@@ -96,20 +119,20 @@ func Resolve(req Request) (*Result, error) {
 		source = os.DirFS(req.Root)
 		out.CoreDir = filepath.Join(req.Root, "core")
 	}
-	if out.Chain, err = load(chosen, Major(out.PluginVersion), req.Settings, req.Refresh); err != nil {
+	if out.Chain, _, err = load(chosen, Major(out.PluginVersion), req.Settings, walk{refresh: req.Refresh}); err != nil {
 		return nil, err
 	}
 	// A defaults file with a fault stops a review like any other fault of a flavor, also where the review
 	// reads no setting that the file could give.
 	if _, err = Defaults(out.Chain); err != nil {
-		return nil, err
+		return nil, out.Chain.supplied(err)
 	}
 	if len(out.Chain) == 0 {
 		out.Coverage = Coverage(out.Chain, nil, req.Version, out.PluginVersion)
 		return out, nil
 	}
 	if out.Tree, err = Build(source, out.Chain); err != nil {
-		return nil, err
+		return nil, out.Chain.supplied(err)
 	}
 	if out.Dir, err = out.Tree.Write(req.Settings.Home, req.Now); err != nil {
 		// The folder's name came from the files at Root, so the command that writes it ahead of time has

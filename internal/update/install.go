@@ -309,6 +309,11 @@ func Install(ctx context.Context, e Env) (Result, error) {
 	if err != nil {
 		return result, err
 	}
+	// A status above 128 is the one of a binary that a signal ended, such as an interrupt from the keyboard.
+	// That binary printed no line about it, so this one says what was left undone.
+	if status > 128 {
+		return result, fmt.Errorf("the new binary was stopped by a signal (status %d) before it finished the steps that follow: run `gadfly update` again, which does them", status)
+	}
 	if status != 0 {
 		return result, &Exit{Status: status}
 	}
