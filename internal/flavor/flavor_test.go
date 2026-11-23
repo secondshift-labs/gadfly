@@ -657,6 +657,30 @@ func TestAFlavorThroughALinkIsTheFolderOfItsOwnPath(t *testing.T) {
 	}
 }
 
+func TestAReleaseWithAnotherManifestNamesAnotherFolder(t *testing.T) {
+	// A folder is whole only with the manifest that this gadfly writes. Were the folder's name the same
+	// under two forms of the manifest, a sweep on the old binary and a review on the new one would each
+	// set the other's folder aside, at every resolve, and a review could find a file missing.
+	w := newWorld(t)
+	dir := w.flavor("acme", "")
+	w.write(filepath.Join(dir, "lenses", "design-system.md"), "Acme's own lens.\n")
+	w.vars["GADFLY_FLAVOR"] = dir
+	now := w.mustResolve()
+	manifestVersion++
+	t.Cleanup(func() { manifestVersion-- })
+	later := w.mustResolve()
+	if now.Dir == later.Dir {
+		t.Fatalf("both forms of the manifest give the folder %s", now.Dir)
+	}
+	// Each folder stays whole for the release that wrote it.
+	if m, err := ReadManifest(later.Dir); err != nil || m.Version != manifestVersion {
+		t.Errorf("the later folder's manifest = %+v, %v", m, err)
+	}
+	if m, err := ReadManifest(now.Dir); err != nil || m.Version != manifestVersion-1 {
+		t.Errorf("the present folder's manifest = %+v, %v", m, err)
+	}
+}
+
 func TestAFileThatTheFrontmatterReaderCannotReadIsAFaultAndIsNotKept(t *testing.T) {
 	for name, form := range map[string]func(string) string{
 		"Windows line endings": func(text string) string { return strings.ReplaceAll(text, "\n", "\r\n") },

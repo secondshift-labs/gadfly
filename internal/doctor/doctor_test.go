@@ -757,6 +757,27 @@ func TestTheFlavorRow(t *testing.T) {
 	if err != nil || gaps != 0 || !strings.Contains(out, "note  flavor    the flavor in effect can be used (acme on default; 1 override is behind, and `gadfly flavor check` shows each)\n") {
 		t.Errorf("an override that is behind: gaps %d, err %v\n%s", gaps, err, out)
 	}
+	// What a shared flavor gives that this machine or this gadfly does not take is a note of this row, and
+	// no gap of the settings row: `gadfly settings unset` removes nothing that a flavor gives. A folder
+	// that the machine lacks stops only the commands that read that setting, and a word that only a newer
+	// gadfly knows is passed over.
+	e, _ = flavorMachine(t, map[string]string{"gadfly-flavor.md": top,
+		"defaults.json": `{"bot": {"projectFolder": "/a/folder/that/is/not/there"}, "update": {"attestation": "a-later-word"}, "lensModels": {"a-later-harness": {"default": "m"}, "claude": {"default": "acme-model"}}}`})
+	out, gaps, err = doctor(t, e, Local, rows)
+	wantNote := "note  flavor    the flavor in effect can be used (acme on default; " +
+		"the flavor acme gives lensModels the harness a-later-harness, which this gadfly does not know and passes over; " +
+		"the flavor acme gives update.attestation \"a-later-word\", which this gadfly does not know and passes over; " +
+		"the setting bot.projectFolder from the flavor acme is not valid: \"/a/folder/that/is/not/there\" is not a folder, and `gadfly settings set bot.projectFolder <value>` gives this machine a value of its own)\n"
+	if err != nil || gaps != 0 || !strings.HasPrefix(out, "ok    settings  ") || !strings.Contains(out, wantNote) {
+		t.Errorf("defaults that this machine does not take: gaps %d, err %v\n%s\nwant the line\n%s", gaps, err, out, wantNote)
+	}
+	// A value of the machine's own goes before the flavor's, and then nothing is noted for that key.
+	if _, _, err := settings.Set(e.Settings, "bot.projectFolder", []string{e.Settings.Home}); err != nil {
+		t.Fatal(err)
+	}
+	if out, gaps, err = doctor(t, e, Local, rows); err != nil || gaps != 0 || strings.Contains(out, "bot.projectFolder") || !strings.Contains(out, "note  flavor    ") {
+		t.Errorf("with the machine's own folder: gaps %d, err %v\n%s", gaps, err, out)
+	}
 	// With no flavor chosen the row says so.
 	if out, gaps, err = doctor(t, env(), Local, rows); err != nil || gaps != 0 || !strings.Contains(out, "ok    flavor    the flavor in effect can be used (default)\n") {
 		t.Errorf("no flavor: gaps %d, err %v\n%s", gaps, err, out)

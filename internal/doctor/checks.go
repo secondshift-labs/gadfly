@@ -435,20 +435,63 @@ func probeFlavor(ctx context.Context, env Env) (Result, error) {
 		return Result{Outcome: Gap, Error: bad.Error(), Fix: fix}, nil
 	case err != nil:
 		return Result{}, &Fault{Msg: err.Error()}
-	case report.Behind > 0:
+	}
+	notes := defaultNotes(env.Settings)
+	if report.Behind > 0 {
 		behind := "1 override is"
 		if report.Behind > 1 {
 			behind = strconv.Itoa(report.Behind) + " overrides are"
 		}
-		return Result{Outcome: Note, Detail: report.Chain.String() + "; " + behind + " behind, and `gadfly flavor check` shows each"}, nil
+		notes = append([]string{behind + " behind, and `gadfly flavor check` shows each"}, notes...)
+	}
+	if len(notes) > 0 {
+		return Result{Outcome: Note, Detail: report.Chain.String() + "; " + strings.Join(notes, "; ")}, nil
 	}
 	return Result{Outcome: OK, Detail: report.Chain.String()}, nil
 }
 
-// The settings row judges the file and the variables. A flavor that cannot be read is the flavor row's to
-// report, so it is taken here as no flavor.
+// defaultNotes returns what the flavor's defaults give that this gadfly or this machine does not take. Each
+// is a note and no gap, because a flavor is shared: a word that only a newer gadfly knows is passed over,
+// and a folder that this machine lacks stops only the commands that read that setting, which say so
+// themselves. A value of the machine's own goes before the flavor's, and then nothing is noted.
+func defaultNotes(env settings.Env) []string {
+	with, err := settings.Load(env)
+	if err != nil {
+		return nil
+	}
+	plain := env
+	plain.Flavor = nil
+	without, err := settings.Load(plain)
+	if err != nil {
+		return nil
+	}
+	notes := with.PassedOver()
+	for _, key := range settings.Keys {
+		_, err := with.Resolve(key.Path)
+		var invalid *settings.Invalid
+		if !errors.As(err, &invalid) {
+			continue
+		}
+		// A value that is not valid without the flavor either is the settings row's to report.
+		if _, plainErr := without.Resolve(key.Path); plainErr != nil {
+			continue
+		}
+		own := "gadfly settings set " + key.Path + " <value>"
+		if key.Kind == settings.Models {
+			own = "gadfly settings set " + key.Path + ".<harness>.<tier> <model>"
+		}
+		notes = append(notes, invalid.Error()+", and `"+own+"` gives this machine a value of its own")
+	}
+	return notes
+}
+
+// The settings row judges the file and the variables. What a flavor gives is the flavor row's to report, so
+// the settings are read here with no flavor: a flavor's folder that this machine lacks is no gap of the
+// machine's own settings, and `gadfly settings set` and `unset` could not mend it.
 func probeSettings(_ context.Context, env Env) (Result, error) {
-	s, err := settings.Load(env.Settings.Lenient(nil))
+	plain := env.Settings
+	plain.Flavor = nil
+	s, err := settings.Load(plain)
 	if err != nil {
 		return Result{Outcome: Gap, Error: err.Error(),
 			Fix: "mend " + settings.FilePath(env.Settings) + ", or move it away and run `gadfly settings init`"}, nil

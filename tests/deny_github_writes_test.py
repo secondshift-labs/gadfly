@@ -136,9 +136,50 @@ class DeniedInsideAnAgent(unittest.TestCase):
             self.denied(command, "sends a POST")
 
     def test_a_write_beside_a_graphql_query_is_seen(self):
+        # Each call of a line is judged on its own, so a query beside a write excuses nothing.
         for command in ("gh api graphql -f query='query { viewer { login } }' && gh api repos/acme/widget/issues/7/comments -f body=hi",
-                        "gh api repos/acme/widget/issues -f title=x; gh api graphql -f query='query { viewer { login } }'"):
-            self.denied(command, "as two commands")
+                        "gh api repos/acme/widget/issues -f title=x; gh api graphql -f query='query { viewer { login } }'",
+                        "gh api graphql -f query='query { viewer { login } }' | gh api repos/acme/widget/issues --input -"):
+            self.denied(command, "sends a POST")
+
+    def test_the_get_of_one_call_excuses_no_field_of_another(self):
+        for command in ("gh api -X GET search/issues -f q=x && gh api repos/acme/widget/issues/7/comments -f body=hi",
+                        "gh api repos/acme/widget/issues -f title=x; gh api -X GET search/issues -f q=x"):
+            self.denied(command, "sends a POST")
+
+    def test_the_word_graphql_inside_a_flags_value_makes_no_graphql_call(self):
+        # A header, a field before the endpoint and a filter can each hold the word. A flag that takes a
+        # value takes it, so the word after -q is the filter, and the endpoint comes after it.
+        for command in ("gh api -H 'X-Trace: graphql' repos/acme/widget/issues/7/comments -f body=hi",
+                        'gh api -H "Accept: graphql" repos/acme/widget/issues -f title=x',
+                        "gh api -f 'body=see graphql here' repos/acme/widget/issues/7/comments",
+                        "gh api --jq='a graphql b' repos/acme/widget/issues -f title=x",
+                        "gh api -q graphql repos/acme/widget/issues -f title=x",
+                        "gh api --jq graphql repos/acme/widget/issues -f title=x",
+                        "gh api -H 'X: it's graphql' repos/acme/widget/issues -f title=x",
+                        "gh api --some-later-flag graphql repos/acme/widget/issues -f title=x"):
+            self.denied(command, "sends a POST")
+
+    def test_a_short_flag_behind_another_in_one_word_is_seen(self):
+        # gh reads -if as -i and -f.
+        for command, word in (("gh api repos/acme/widget/issues/7/comments -if body=hi", "sends a POST"),
+                              ("gh api repos/acme/widget/issues/7/comments -ifbody=hi", "sends a POST"),
+                              ("gh api repos/acme/widget/issues/7/comments -iF body=@notes.md", "sends a POST"),
+                              ("gh api repos/acme/widget/issues -iXPOST", "method"),
+                              ("gh api repos/acme/widget/issues -iX DELETE", "method"),
+                              ("gh api graphql -iF query=@m.graphql", "from a file"),
+                              ("gh api -i graphql -f query='mutation { x }'", "mutation")):
+            self.denied(command, word)
+
+    def test_a_field_behind_a_text_in_quotes_that_runs_over_lines_is_seen(self):
+        # The text in quotes is one word of the call, so the field after it is the call's own.
+        for command in ("gh api repos/acme/widget/issues/7/comments --jq '\n.id' -f body=hi",
+                        'gh api repos/acme/widget/issues --jq "\n.number\n" -F title=x',
+                        "gh api repos/acme/widget/issues/7/comments -H 'X-Note: a\nb; c' -f body=hi"):
+            self.denied(command, "sends a POST")
+
+    def test_a_mutation_in_a_variable_of_another_part_is_seen(self):
+        self.denied("""Q='mutation { addComment(input: {}) { clientMutationId } }'; gh api graphql -f query="$Q" """, "mutation")
 
     def test_a_command_over_two_lines_is_read_as_one(self):
         for command in ("gh pr \\\n  merge 7", "gh api \\\n  repos/acme/widget/issues \\\n  -f title=x", "git -C /work/widget \\\n push"):
@@ -181,11 +222,33 @@ class Allowed(unittest.TestCase):
             self.allowed(command)
 
     def test_a_flag_of_another_program_is_no_body_field(self):
-        # A read whose output goes to a tool with a flag that starts like -f or -F.
+        # A read whose output goes to a tool with a flag that starts like -f or -F, with its value at once
+        # or as the next word, and a tool that runs after the read on the same line.
         for command in ("gh api repos/acme/widget/pulls/7/files --jq '.[].filename' | cut -f1",
                         "gh api repos/acme/widget/pulls/7/files --jq '.[].filename' | awk -F/ '{print $1}'",
                         "gh api repos/acme/widget/pulls/7/files | grep -Fx foo",
-                        "gh api repos/acme/widget/pulls/7/comments --paginate | sort -fu"):
+                        "gh api repos/acme/widget/pulls/7/comments --paginate | sort -fu",
+                        "gh api repos/acme/widget/pulls/7/files --jq '.[].filename' | grep -F src/",
+                        "gh api repos/acme/widget/pulls/7/files --jq '.[].filename' | cut -f 1",
+                        "gh api repos/acme/widget/pulls/7/files --jq '.[].filename' | sort -f",
+                        "gh api repos/acme/widget/pulls/7/files --jq '.[].filename' | awk -F '/' '{print $1}'",
+                        "gh api repos/acme/widget/pulls/7/files > /tmp/f.json; jq -r '.[].filename' /tmp/f.json; rm -f /tmp/f.json",
+                        "gh api repos/acme/widget/pulls/7/files 2>&1 | head -5 && rm -f /tmp/x"):
+            self.allowed(command)
+
+    def test_two_reads_on_one_line_are_each_judged_on_their_own(self):
+        for command in ("gh api graphql -f query='query { viewer { login } }' && gh api repos/acme/widget/pulls/7/files",
+                        "gh api repos/acme/widget/pulls/7 --jq .head.sha; gh api graphql -f query='query { viewer { login } }'",
+                        "gh api -X GET search/issues -f q=x; gh api repos/acme/widget/pulls/7",
+                        "gh api graphql -F owner=acme -F name=widget -f query='query($owner: String!, $name: String!) { repository(owner: $owner, name: $name) { id } }' --jq '.data | keys' | head"):
+            self.allowed(command)
+
+    def test_a_query_in_quotes_over_several_lines_is_one_text(self):
+        for command in ("gh api graphql -f query='\nquery {\n  viewer { login }\n}\n'",
+                        "gh api graphql -F first=5 -f query='\n  query($first: Int!) {\n    viewer { repositories(first: $first) { nodes { name } } }\n  }' --jq '.data'",
+                        'gh api graphql -f query="\nquery {\n  viewer { login }\n}"',
+                        # A separator inside quotes ends no command.
+                        "gh api graphql -f query='query { viewer { login } } # a; b | c & d'"):
             self.allowed(command)
 
     def test_a_graphql_query_behind_flags_or_over_two_lines(self):
@@ -194,7 +257,14 @@ class Allowed(unittest.TestCase):
                         "gh -R acme/widget api --hostname github.com graphql -F first=5 -f query='query { viewer { login } }'",
                         "gh api graphql \\\n  -f query='query { viewer { login } }' \\\n  -F first=5",
                         "gh api \\\n  graphql -f query='query { viewer { login } }'",
-                        "gh api graphql -f query='query { viewer { login } }'; gh api graphql -f query='query { rateLimit { cost } }'"):
+                        "gh api graphql -f query='query { viewer { login } }'; gh api graphql -f query='query { rateLimit { cost } }'",
+                        # Each flag of gh api that takes a value, in front of the endpoint.
+                        "gh api -q '.data.viewer' graphql -f query='query { viewer { login } }'",
+                        "gh api --jq .data graphql -f query='query { viewer { login } }'",
+                        "gh api -t '{{.data}}' graphql -f query='query { viewer { login } }'",
+                        "gh api -p corsair --cache 1h graphql -f query='query { viewer { login } }'",
+                        "gh api -iH 'X-Trace: a' --hostname=github.com graphql -f query='query { viewer { login } }'",
+                        'gh api "graphql" -F first=5 -f query=\'query { viewer { login } }\''):
             self.allowed(command)
 
     def test_the_main_session_is_left_alone(self):

@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -524,5 +525,52 @@ func TestAnUpdateDoesNotStopOnAFlavorThatCannotBeRead(t *testing.T) {
 	out, errOut, status = gadfly(t, deps, "update", "--finish")
 	if status != 0 || !strings.Contains(errOut, "warning: the bot's automations were not looked at, because the flavor cannot be read: ") || len(d.Calls("orca")) != 0 {
 		t.Errorf("the bot's step: status %d, stdout %q, stderr %q, and orca was asked %q", status, out, errOut, d.Calls("orca"))
+	}
+}
+
+func TestFlavorCheckWritesTheFileAsOneWordOfTheKeepCommand(t *testing.T) {
+	// A flavor under a folder such as Application Support has a space in its path, and the command that
+	// the check prints has to hold the file as one word, or it cannot be pasted.
+	standin.Only(t)
+	dir := flavorFolder(t, "Application Support", map[string]string{
+		"gadfly-flavor.md":                  "---\nname: acme\nsupports: " + majorOfPlugin() + "\n---\n",
+		"overrides/core/lenses/security.md": override(t, "core/lenses/security.md", "0000", "Ours.\n"),
+	})
+	file := filepath.Join(dir, "overrides", "core", "lenses", "security.md")
+	out, _, status := gadfly(t, flavorDeps(t, dir), "flavor", "check")
+	if want := "  compare " + file + " with it. Then run `gadfly flavor keep '" + file + "'` in the flavor's source.\n"; status != 1 || !strings.HasSuffix(out, want) {
+		t.Errorf("status %d\n%s\nwant it to end with\n%s", status, out, want)
+	}
+}
+
+func TestAFlavorWithAWordOfALaterGadflyStopsNoReview(t *testing.T) {
+	// The flavor was written for a release that has one more lens harness and one more word for a setting.
+	// A machine on this release still reviews with it: the words that it does not know are passed over.
+	standin.Only(t)
+	dir := flavorFolder(t, "acme", map[string]string{
+		"lenses/ledger.md": "A lens.\n",
+		"defaults.json":    `{"lensModels": {"claude": {"default": "the-flavors-model"}, "a-later-harness": {"default": "m"}}, "update": {"attestation": "a-later-word"}}`,
+	})
+	deps := flavorDeps(t, dir)
+	out, errOut, status := gadfly(t, deps, "method", "resolve", "--root", repoRoot(t), "--harness", "claude")
+	if status != 0 || errOut != "" || !strings.Contains(out, "\nmodel.default: the-flavors-model\n") {
+		t.Fatalf("the review: status %d, stderr %q\n%s", status, errOut, out)
+	}
+	// The machine's own model goes before the flavor's.
+	if _, errOut, status := gadfly(t, deps, "settings", "set", "lensModels.claude.default", "my-own-model"); status != 0 {
+		t.Fatalf("settings set: status %d, stderr %q", status, errOut)
+	}
+	if out, _, status := gadfly(t, deps, "method", "resolve", "--root", repoRoot(t), "--harness", "claude"); status != 0 || !strings.Contains(out, "\nmodel.default: my-own-model\n") {
+		t.Errorf("with the machine's own model: status %d\n%s", status, out)
+	}
+	// The setting whose word is not known has its built-in value, and every setting can be listed.
+	if out, errOut, status := gadfly(t, deps, "settings"); status != 0 || errOut != "" || !regexp.MustCompile(`update\.attestation +when-present +built-in`).MatchString(out) {
+		t.Errorf("gadfly settings: status %d, stderr %q\n%s", status, errOut, out)
+	}
+	// A model with no text is no model on any machine, and is the flavor's fault.
+	bad := flavorFolder(t, "acme", map[string]string{"defaults.json": `{"lensModels": {"pi": {"default": ""}}}`})
+	if _, errOut, status := gadfly(t, flavorDeps(t, bad), "method", "resolve", "--root", repoRoot(t), "--harness", "claude"); status != 3 ||
+		!strings.Contains(errOut, filepath.Join(bad, "defaults.json")+": gives lensModels a value that is not valid: the model for pi.default is empty") {
+		t.Errorf("a model with no text: status %d, stderr %q", status, errOut)
 	}
 }
