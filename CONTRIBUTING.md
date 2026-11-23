@@ -25,7 +25,7 @@ mise exec -- lefthook install
 - `tests/` holds the tests that `mise run check` runs.
 - `docs/` holds the user guides that the README links to, plus `releasing.md`. `assets/` holds the logo and the Slack emoji.
 
-**The method** is `skills/`, `core/`, `agents/`, `harnesses/`, `package.json`, `.claude-plugin/plugin.json`, and `.codex-plugin/plugin.json`, except `skills/gadfly-review-batch/`, which the bench never runs. A change to the method changes what a review does.
+**The method** is `skills/`, `core/`, `agents/`, `harnesses/`, `package.json`, `.claude-plugin/plugin.json`, and `.codex-plugin/plugin.json`, except `skills/gadfly-review-batch/`, which the bench never runs, and the `EGM.md` contract files, which no skill, agent or harness reads. A change to the method changes what a review does.
 
 ## Making a change
 
