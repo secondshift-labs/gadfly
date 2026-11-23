@@ -42,7 +42,7 @@ Per `<root>/core/references/stack-and-checklists.md`, which lists the `checklist
 2. In branch mode, read commit messages for intent.
 3. Note whether changed source files have matching test changes — as context for the reviewer, not as reassurance. Tests written in the same change as the code they cover are not independent evidence that the code works.
 4. Scan `git status` for untracked files that should be committed or gitignored.
-5. List the `recon` slot per `<root>/core/references/slots.md` and follow its Recon rules. MUST NOT skip them. Read each kept file, then fill `## Recon facts`.
+5. List the `recon` slot per `<root>/core/references/slots.md` and MUST follow its Recon rules: Read each kept file, then fill `## Recon facts`.
 
 ## Step 4 — Triage with `--stat`
 
@@ -54,9 +54,9 @@ Route the change per `<root>/core/references/routing.md`.
 
 **Grounding.** List the `grounding` slot per `<root>/core/references/slots.md`, and follow each kept file's instructions before the spawn and at the merge. With no overlay set, the core has no grounding files, and this step does nothing.
 
-**What counts as reportable.** Every reviewer prompt MUST state that only `issue (blocking)`, `issue`, `issue (non-blocking)` and `suggestion` findings are wanted, and that `note` and `nitpick` findings MUST NOT be reported at all. This is a constraint on what the review looks for, not a filter on what it returns — measured across 50 human-reviewed pull requests, a `note` corresponds to something the reviewer wrote 8.0% of the time and a `nitpick` 11.4%, against 38.6% for a blocking issue. Stating it up front raised precision 22% at no measurable cost to recall; withholding the same findings at presentation time did not.
+**What counts as reportable.** Every reviewer prompt MUST state that only `issue (blocking)`, `issue`, `issue (non-blocking)` and `suggestion` findings are wanted, and that `note` and `nitpick` findings MUST NOT be reported at all. This is a constraint on what the review looks for, not a filter on what it returns — measured across 50 human-reviewed pull requests, a `note` corresponds to something the reviewer wrote 8.0% of the time and a `nitpick` 11.4%, against 38.6% for a blocking issue. Stating it up front raised precision 22% at no measurable cost to recall; withholding those findings afterward did not.
 
-**Single reviewer (default).** Spawn one `@agent-gadfly:reviewer`, on the model the runtime file maps to Step 4's line count, in the foreground, and MUST NOT present anything before its report returns. Give it the diff for meaningful files, the stack + loaded checklist content, project conventions, commit messages (attribution stripped) for intent, the `## Recon facts`, which MUST precede the spawn, and what the grounding files supply.
+**Single reviewer (default).** Spawn one `@agent-gadfly:reviewer`, on the model the runtime file maps to Step 4's line count, in the foreground, and MUST NOT present anything before its report returns. Give it the diff for meaningful files, the stack + loaded checklist content, project conventions, commit messages (attribution stripped) for intent, Step 3's out-of-repo contract notes and `## Recon facts`, which MUST precede the spawn, and what the grounding files supply.
 
 **Parallel multi-role review.** When the user asks (parallel agents, multiple roles, agent team, N agents, in-depth) or the diff is large/cross-cutting, follow `<root>/core/references/parallel-review.md` for lens selection, spawning and the merge — one carve-out: its verification-panel handoff belongs to `gadfly-review-pr`, and this skill MUST NOT run it, since a human reads this output directly. The merge applies the grounding files' merge-time instructions. If you auto-escalate because the diff is large, say so.
 
