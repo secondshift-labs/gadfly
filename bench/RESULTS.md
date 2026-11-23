@@ -8,6 +8,7 @@ Cost is Claude Code's list-price estimate per run, not a bill, and it is not par
 
 | Date | Label | Verdict | ΔF1 | Baseline SD | Candidate F1 | Baseline F1 | Δcost per run | Judge | Cases | Baseline | Candidate | Prompt | Model | Commit | Image |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| 2026-11-23 | gadfly-bench-20261123-101429 | PASS | -0.0007 | 0.0160 | 0.4563 | 0.4570 | -5.78 | claude-opus-4-5-20251101-cli | cases-pilot.txt (10) | gadfly-baseline-0e2fd3801e41-20261121 | gadfly-candidate-52ed1d730989 | single | harness-default | 52ed1d730989 | sha256:6583ef9c77a4 |
 | 2026-11-23 | gadfly-bench-20261123-080621 | PASS | -0.0062 | 0.0198 | 0.4446 | 0.4508 | -6.93 | claude-opus-4-5-20251101-cli | cases-pilot.txt (10) | gadfly-baseline-0e2fd3801e41-20261121 | gadfly-candidate-0058ba10f8b7 | single | harness-default | 0058ba10f8b7 | sha256:6583ef9c77a4 |
 | 2026-11-23 | gadfly-bench-20261123-050817 | FAIL | -0.0271 | 0.0079 | 0.4408 | 0.4679 | -7.09 | claude-opus-4-5-20251101-cli | cases-pilot.txt (10) | gadfly-baseline-0e2fd3801e41-20261121 | gadfly-candidate-2277468a593f | single | harness-default | 2277468a593f | sha256:6583ef9c77a4 |
 | 2026-11-23 | gadfly-bench-20261123-011351 | FAIL | -0.0291 | 0.0194 | 0.4359 | 0.4650 | -1.50 | claude-opus-4-5-20251101-cli | cases-pilot.txt (10) | gadfly-baseline-0e2fd3801e41-20261121 | gadfly-candidate-eaedbf855df4 | single | harness-default | eaedbf855df4 | sha256:6583ef9c77a4 |
