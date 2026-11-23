@@ -594,6 +594,16 @@ if __name__ == "__main__":
                               "registry_keys": sorted(registry), "entry_keys": sorted(entry),
                               "image": os.environ.get("BENCH_IMAGE"),
                               "plugin_root": os.environ.get("BENCH_PLUGIN_ROOT")}) + "\\n")
+    if os.environ.get("STUB_LOCK_PROBE"):
+        # A fresh open file takes its own lock, so it conflicts with the gate's shared one.
+        import fcntl
+        with open(os.environ["STUB_LOCK_FILE"], "a") as lock:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                state = "free"
+            except BlockingIOError:
+                state = "held"
+        open(os.environ["STUB_LOCK_PROBE"], "a").write(state + "\\n")
     if os.environ.get("STUB_HANG") and opt("--runs") in ("3", "6"):
         # Stand in for a sweep that reaches the weekly limit. The launcher records the signal that stops it.
         store = Path(os.environ["GADFLY_BENCH_RUNS"])
@@ -794,6 +804,35 @@ class TestArmSelection(unittest.TestCase):
         self.assertEqual(self.result.returncode, 2, self.result.stderr)
         self.assertIn("mise run bench:prepare", self.result.stderr)
         self.assertIn("the CRB clone", self.result.stderr)
+        self.assertEqual(arms, [])
+
+    def scratch_state(self):
+        state = Path(tempfile.mkdtemp())
+        self.addCleanup(__import__("shutil").rmtree, state)
+        (state / "gadfly-bench").mkdir()
+        return state, state / "gadfly-bench" / "bench.lock"
+
+    def test_a_gate_holds_the_lock_through_its_runs(self):
+        state, lock = self.scratch_state()
+        probe = state / "probe.txt"
+        self._run(XDG_STATE_HOME=str(state), STUB_LOCK_PROBE=str(probe), STUB_LOCK_FILE=str(lock))
+        self.assertEqual(set(probe.read_text().split()), {"held"})
+
+    def test_a_gate_runs_beside_another_gate(self):
+        import fcntl
+        state, lock = self.scratch_state()
+        with open(lock, "a") as f:
+            fcntl.flock(f, fcntl.LOCK_SH)
+            self._run(XDG_STATE_HOME=str(state))
+
+    def test_a_gate_refuses_while_the_cleanup_holds_the_lock(self):
+        import fcntl
+        state, lock = self.scratch_state()
+        with open(lock, "a") as f:
+            fcntl.flock(f, fcntl.LOCK_EX)
+            arms, _ = self._run(expect_ok=False, XDG_STATE_HOME=str(state))
+        self.assertEqual(self.result.returncode, 2, self.result.stderr)
+        self.assertIn("bench:clean", self.result.stderr)
         self.assertEqual(arms, [])
 
     def test_a_full_disk_stops_before_the_dry_run(self):
