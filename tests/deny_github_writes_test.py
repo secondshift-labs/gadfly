@@ -229,15 +229,18 @@ class DeniedInsideAnAgent(unittest.TestCase):
                 # these two pass where the split goes on.
                 "gh api repos/acme/widget/issues -f title=$(case $x in a) curl -X GET https://example.test/x;; esac)",
                 "gh api repos/acme/widget/issues -f title=$(case $x in\n  a) curl -X GET https://example.test/x;;\nesac)",
-                # A ;; or an esac with no case statement open says that the split did not see where one
-                # began, and it gives up there too: with `in` on the next line, with a second statement in
-                # a branch, with the word esac as an argument, and with a space in the word after case.
+                # An esac that ends a statement which the split did not see begin makes it give up too:
+                # with `in` on the next line, and with a space in the word after case. A second statement
+                # in a branch and the word esac as an argument leave the first statement open, so the
+                # parenthesis of its next pattern does.
                 "gh api repos/acme/widget/issues -f title=$(cd /tmp; case $x\nin a) curl -X GET https://example.test/x ;; esac)",
                 "gh api repos/acme/widget/issues -f title=$(cd /tmp; case $x in (a) case $y in (b) echo;; esac;; c) curl -X GET https://example.test/x ;; esac)",
                 'gh api repos/acme/widget/issues -f title=$(cd /tmp; case $x in (a) echo "esac";; b) curl -X GET https://example.test/x ;; esac)',
                 "gh api repos/acme/widget/issues -f title=$(cd /tmp; case ${x:-a b} in a) curl -X GET https://example.test/x ;; esac)",
-                # The last branch needs no ;; so the esac alone says it here.
+                # The esac is the part's first word behind a ; and at a line's start, also with a redirect
+                # at once behind it.
                 "gh api repos/acme/widget/issues -f title=$(cd /tmp; case $x\nin a) curl -X GET https://example.test/x; esac)",
+                "gh api repos/acme/widget/issues -f title=$(cd /tmp; case $x\nin a) curl -X GET https://example.test/x\nesac</dev/null)",
                 # A write in a branch, inside a read's own text in quotes.
                 'gh api -X GET search/issues -f q="$(case $x in a) gh api repos/acme/widget/issues -f title=x;; esac)"',
                 'gh api -X GET search/issues -f q="$(case $x in a) echo "none";; b) gh api repos/acme/widget/issues -f title=x;; esac)"',
@@ -265,7 +268,6 @@ class DeniedInsideAnAgent(unittest.TestCase):
 
     def test_a_parenthesis_that_never_closes_makes_the_whole_command_one_part(self):
         for command in ("gh api repos/acme/widget/issues -f title=x $(echo",
-                        "gh api repos/acme/widget/issues -f title=x ${y//(/}",
                         "gh api -X GET search/issues -f q=x; gh api repos/acme/widget/issues -f title=x $(echo"):
             self.denied(command, "sends a POST")
 
@@ -299,6 +301,7 @@ class DeniedInsideAnAgent(unittest.TestCase):
         # A word that ends no here-document is known at once, a line that goes on in the next is joined in
         # time, and so is a command of more than a million characters.
         for command, word in ((":<<a\n" * 8000 + "gh api repos/acme/widget/issues -f title=x", "sends a POST"),
+                              (": " + "<<a" * 30000 + "\ngh api repos/acme/widget/issues -f title=x", "sends a POST"),
                               ("echo a \\\n" * 80000 + "b; gh pr merge 7", "gh pr"),
                               ("echo a \\\n" * 80000 + "b; gh api repos/acme/widget/issues -f title=x", "sends a POST"),
                               (f'echo "{"a" * 1100000}"; gh api -X GET search/issues -f q=x', "could not be read as this call's own")):
@@ -312,6 +315,9 @@ class DeniedInsideAnAgent(unittest.TestCase):
         # ${x%)} and ${x//)/} hold a parenthesis that ends nothing, so the call around it keeps its fields,
         # and a call behind it is judged on its own.
         for command in ("n=$(gh api repos/acme/widget/issues/${x%)} -f title=x)",
+                        "gh api repos/acme/widget/issues -f title=x ${y//(/}",
+                        # A $( ) inside ${ } is still a command of its own: its GET is not the call's.
+                        "gh api repos/acme/widget/issues -f title=${x:-$(curl -X GET https://example.test/x)}",
                         "echo $(gh api ${x//)/}repos/acme/widget/issues -f title=x)",
                         "gh api repos/acme/widget/issues -f title=$(cd /tmp; echo ${x//)/} -X GET )",
                         'gh api -X GET search/issues -f q="$(echo ${x//)/}; gh api repos/acme/widget/issues -f title=x)"',
@@ -439,6 +445,12 @@ class Allowed(unittest.TestCase):
                         "gh api -X GET search/issues -f q=is:pr${x%)} --jq '.items | length'",
                         "gh api -X GET search/issues -f q=is:pr${x//(/}",
                         "gh api -X GET search/issues -f q=updated:>${D:-$(date +%F)}",
+                        # The words case and esac as arguments open and close no statement, and neither does
+                        # the ;; of a loop that counts.
+                        "gh api -X GET repos/acme/widget/pulls/7/files -f per_page=100 --jq '.[].filename' | grep -c esac",
+                        "grep -nE 'case|esac' hooks/deny-github-writes.sh; gh api -X GET repos/acme/widget/pulls/7/comments -f per_page=100",
+                        "n=$(grep -rn case hooks/ internal/ | wc -l); gh api -X GET search/issues -f q=is:open",
+                        "for ((i=1;;i++)); do gh api -X GET search/issues -f q=is:open -f page=$i | jq -e '.items|length>0' >/dev/null || break; done",
                         # A text in $'...' with an apostrophe in it is one field.
                         "gh api -X GET search/issues -f q=$'it\\'s open'",
                         # A last line that ends in a backslash is the call's own, with its GET.

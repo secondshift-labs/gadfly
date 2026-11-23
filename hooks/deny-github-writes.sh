@@ -116,9 +116,8 @@ fi
 #
 # Where a quote or a parenthesis is still open at the command's end, the split cannot be trusted. The
 # whole command is then one part with an empty second line, as it is where awk cannot run. So it is where a
-# parenthesis closes a command inside a case statement, which can be the end of a pattern, and where a ;; or
-# an esac stands with no case statement open, which says that the split did not see where one began. A
-# parenthesis inside ${ } closes nothing.
+# parenthesis closes a command inside a case statement, which can be the end of a pattern, and where an esac
+# ends a statement that the split did not see begin. A parenthesis inside ${ } closes nothing.
 #
 # A long command is not split either, because a hook that runs past its time limit guards nothing. The
 # split's time grows with the square of the text that it reads character by character, so it gives up after
@@ -133,12 +132,18 @@ function closeq() {
   if (nest[d] && seg[d] ~ /(^|[^A-Za-z0-9])gh[ \t]/) blind[d] = 1
   raw[d] = raw[d] (q[d] == "A" ? SQ : q[d]); bare[d] = bare[d] (wide[d] ? "_" : seg[d]); q[d] = ""
 }
-# cased counts the case statements that are open at a level, from the words of the part that ends. An esac
-# with no statement open means that the split did not see where one began, so it gives up.
+# cased counts the case statements that are open at a level, from the words of the part that ends. Each
+# `case <word> in` of the part opens one. An esac closes one where it is the first word of the part, which is
+# where the shell reads it as the end of a statement: as an argument, as in `grep esac`, it is a word like
+# any other. An esac with no statement open means that the split did not see where one began, so it gives
+# up.
 function cased(    t) {
   t = bare[d]
-  cases[d] += gsub(/(^|[ \t;&|(])case[ \t]+[^ \t]+[ \t]+in/, "&", t)
-  if (bare[d] ~ /(^|[ \t;&|(])esac([ \t;&|)]|$)/) {
+  while (match(t, /(^|[ \t;&|(])case[ \t]+[^ \t]+[ \t]+in([ \t]|$)/)) {
+    cases[d]++
+    t = substr(t, RSTART + RLENGTH - 1)
+  }
+  if (bare[d] ~ /^[ \t]*esac([ \t;&|)<>]|$)/) {
     if (cases[d] == 0) exit 3
     cases[d]--
   }
@@ -211,10 +216,9 @@ END {
       else if (c == "}" && br[d] > 0) { br[d]--; add(c) }
       else if (c == "(" && (br[d] == 0 || p == "$")) push()
       else if (c == ")" && d > 0 && br[d] == 0) pop()
-      else if (c == "<" && nx == "<") { heredoc(substr(s, i + 2)); add("<<"); i++ }
+      else if (c == "<" && nx == "<") { heredoc(substr(s, i + 2, 200)); add("<<"); i++ }
       else if (c == "&" && (p == ">" || p == "<" || nx == ">")) add(c)
       else if (c == "|" && p == ">") add(c)
-      else if (c == ";" && p == ";" && cases[d] == 0) exit 3
       else if (c == ";" || c == "&" || c == "|") emit()
       else { if (c == "`") blind[d] = 1; add(c) }
       p = c
