@@ -100,7 +100,10 @@ class DeniedInsideAnAgent(unittest.TestCase):
 
     def test_a_path_or_a_lookup_in_front_of_the_program_is_folded_away(self):
         for command in ("/opt/homebrew/bin/gh pr merge 7", "$(which gh) pr comment 7", "$(command -v git) push",
-                        "cd /x && /usr/local/bin/loupe publish acme/widget#7@1"):
+                        "cd /x && /usr/local/bin/loupe publish acme/widget#7@1",
+                        # The path ends at the backslash that joins the next line.
+                        "/opt/homebrew/bin/gh\\\npr merge 7", "/usr/bin/git\\\n push origin HEAD",
+                        "/opt/homebrew/bin/gh\\\n api repos/acme/widget/issues -f title=x"):
             decision, _, _, _ = run_hook(command)
             self.assertEqual(decision, "deny", command)
 
@@ -194,11 +197,58 @@ class DeniedInsideAnAgent(unittest.TestCase):
                         "# post the summary \\\ngh api repos/acme/widget/issues/7/comments -f body=hi",
                         # The | of a redirect ends no command.
                         "gh api repos/acme/widget/issues >| /tmp/out -f title=x",
-                        # After a quote that never closed the whole command is one part. The GET of the
-                        # first call excuses no field of the second.
+                        # The lines of a here-document are no command, so the apostrophe in one opens no
+                        # quote. The GET of the first call excuses no field of the second.
                         "gh api repos/acme/widget/pulls/7 -X GET -f per_page=100 > /tmp/pr.json\n"
                         "gh api repos/acme/widget/issues/7/comments -F body=@- <<'EOF'\nThe PR's change looks good.\nEOF"):
             self.denied(command, "sends a POST")
+
+    def test_a_get_that_is_not_the_calls_own_excuses_no_field(self):
+        # The GET of another program on another line, and the words in a here-document's lines: neither is
+        # in the call's part.
+        for command in (
+                "curl -sS -X GET https://example.test/pulls/7 -o /tmp/pr.json\n"
+                "gh api repos/acme/widget/issues/7/comments -F body=@- <<'EOF'\nThe PR's change looks good.\nEOF",
+                "gh api repos/acme/widget/issues/7/comments -F body=@- <<'EOF'\nThe PR's change looks good. Use -X GET for reads.\nEOF",
+                "gh api repos/acme/widget/issues/7/comments -F body=@- <<-EOF\n\tUse -X GET for reads.\n\tEOF"):
+            self.denied(command, "Use a plain GET")
+        # A GET in the call's part that is no word of the call. The reason then says what to do.
+        for command in (
+                # The words inside a field's own text.
+                'gh api repos/acme/widget/issues -f title="use -X GET for reads"',
+                "gh api repos/acme/widget/issues -f title='the flag --method GET is the way'",
+                # After a quote that never closed the whole command is one part, and no GET excuses in it.
+                "curl -sS -X GET https://example.test/pulls/7; echo it's; gh api repos/acme/widget/issues -f title=x",
+                "gh api -X GET search/issues -f q=x; echo it's; gh api repos/acme/widget/issues -f title=x",
+                # A command in backticks is not read, so a GET beside it excuses nothing.
+                'gh api -X GET search/issues -f q="`gh api repos/acme/widget/issues -f title=x`"',
+                # A call in a text for another shell is no call that the split read.
+                'bash -c "gh api -X GET search/issues -f q=x; gh api repos/acme/widget/issues -f title=x"'):
+            self.denied(command, "could not be read as this call's own")
+
+    def test_a_call_inside_another_command_is_judged_on_its_own(self):
+        # The GET of the call around it excuses no field of a call in $( ), in <( ) or in parentheses.
+        for command in ("gh api -X GET search/issues -f q=$(gh api repos/acme/widget/issues -f title=x --jq .number)",
+                        'gh api -X GET search/issues -f q="is:pr $(gh api repos/acme/widget/issues -f title=x --jq .number)"',
+                        'gh api -X GET search/issues -f q="${Q:-$(gh api repos/acme/widget/issues -f title=x)}"',
+                        "diff <(gh api repos/acme/widget/issues -f title=x) /dev/null",
+                        "(cd /work/widget && gh api repos/acme/widget/issues -f title=x)",
+                        # The GET of the call inside excuses no field of the call around it.
+                        "gh api repos/acme/widget/issues -f title=$(gh api -X GET search/issues -f q=x --jq .total_count)"):
+            self.denied(command, "sends a POST")
+
+    def test_the_lines_of_a_here_document_are_judged_as_one_text(self):
+        # A shell can be the program that reads them, so they are judged, and a field on another line than
+        # its call is still the call's.
+        for command in ("bash <<'EOF'\ngh api repos/acme/widget/issues \\\n  -f title=x\nEOF",
+                        "sh <<EOF\necho it's\ngh api repos/acme/widget/issues/7/comments -f body=hi\nEOF\necho done",
+                        "cat <<'ONE'; bash <<'TWO'\nfirst\nONE\ngh api repos/acme/widget/issues -f title=x\nTWO"):
+            self.denied(command, "sends a POST")
+        self.denied("bash <<'EOF'\ngh api -X DELETE repos/acme/widget/issues/comments/9\nEOF", "method")
+        # The << of a number is no here-document: the line after it is a command.
+        self.denied("echo $((1<<2))\ngh api repos/acme/widget/issues -f title=x", "sends a POST")
+        self.denied("echo $((1<<2))\ncurl -X GET https://example.test/x; echo it's; gh api repos/acme/widget/issues -f title=x",
+                    "could not be read as this call's own")
 
     def test_a_mutation_in_a_variable_of_another_part_is_seen(self):
         self.denied("""Q='mutation { addComment(input: {}) { clientMutationId } }'; gh api graphql -f query="$Q" """, "mutation")
@@ -265,10 +315,36 @@ class Allowed(unittest.TestCase):
                         "gh api repos/acme/widget/pulls/7 --jq '.title' # -f is no field in a comment",
                         "gh api repos/acme/widget/pulls/7/files >| /tmp/files.json; rm -f /tmp/files.json",
                         # A line that ends in a backslash goes on in the next one, with its GET.
-                        "gh api search/issues \\\n  -f q='is:pr' \\\n  -X GET | grep -F acme",
+                        "gh api search/issues -f q='is:pr' \\\n  -X GET | grep -F acme",
                         # A separator in quotes ends no call: the GET behind it is the call's own.
                         "gh api search/issues -f q='a; b' -X GET",
                         'gh api search/issues -f q="is:pr & is:open | sort" --method GET'):
+            self.allowed(command)
+
+    def test_a_read_that_holds_another_read(self):
+        # Each is a call of its own, with its own GET.
+        for command in ("gh api repos/acme/widget/commits/$(gh api repos/acme/widget/pulls/7 --jq .head.sha)/check-runs -X GET -f per_page=100",
+                        'gh api -X GET search/issues -f q="author:$(gh api user --jq .login) is:pr is:open"',
+                        "diff <(gh api -X GET search/issues -f q=a) <(gh api -X GET search/issues -f q=b)",
+                        '(cd /work/widget && gh api -X GET search/issues -f q="is:pr")',
+                        'grep -c widget <<< "$(gh api -X GET search/issues -f q=is:pr)"',
+                        "sha=$(gh api repos/acme/widget/pulls/7 --jq .head.sha); gh api repos/acme/widget/commits/$sha/check-runs -X GET -f per_page=100",
+                        # The words gh api inside a field's text are no second call.
+                        'gh api search/issues -X GET -f q="how to use gh api in scripts"',
+                        # A GET in quotes is still the call's own word.
+                        'gh api search/issues --method "GET" -f q="is:pr is:open"'):
+            self.allowed(command)
+
+    def test_a_read_beside_a_here_document(self):
+        # The lines of a here-document open no quote and no parenthesis, so the reads beside it are still
+        # cut apart, each with its own GET.
+        for command in ("gh api repos/acme/widget/pulls/7 -X GET -f per_page=100 > /tmp/pr.json\n"
+                        "gh api repos/acme/widget/pulls/7/files -X GET -f per_page=100 > /tmp/files.json\n"
+                        "cat > /tmp/notes.md <<'EOF'\nIt's a note (so far.\nEOF",
+                        'NOTE="$(cat <<\'EOF\'\nIt\'s "done" (really\nEOF\n)"; gh api -X GET search/issues -f q=x',
+                        "cat <<-EOF > /tmp/notes.md\n\tIt's a note.\n\tEOF\ngh api -X GET search/issues -f q=x",
+                        # A here-document with no line that ends it is read as commands, as before.
+                        "gh api -X GET search/issues -f q=x <<EOF"):
             self.allowed(command)
 
     def test_two_reads_on_one_line_are_each_judged_on_their_own(self):

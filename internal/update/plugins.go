@@ -2,6 +2,7 @@ package update
 
 import (
 	"context"
+	"strings"
 
 	"github.com/secondshift-labs/gadfly/internal/harness"
 	"github.com/secondshift-labs/gadfly/internal/settings"
@@ -29,17 +30,19 @@ func Plugins(ctx context.Context, e Env) (failed int, err error) {
 	names, _ := given.V.([]string)
 	chosen := names != nil
 	if !chosen {
-		for _, h := range harness.All {
-			if _, err := e.Run.LookPath(h.Name); err == nil {
-				names = append(names, h.Name)
-			}
-		}
+		names = e.onPath()
 	}
 	if len(names) == 0 {
 		if given.Unknown != "" {
 			// The flavor named harnesses, and this gadfly knows none of them. That is no list of every
-			// harness, so nothing is installed, and the line says why.
+			// harness, so nothing is installed. The lines say why, and what installs the plugin all the
+			// same: running this command again would only print them again.
 			e.say("no harness to install the plugin into: the %s gives update.harnesses %s, which this gadfly does not know", given.Source, given.Unknown)
+			here := "<harness>"
+			if found := e.onPath(); len(found) > 0 {
+				here = strings.Join(found, " ")
+			}
+			e.say("to install it, mend those words in the flavor's defaults.json, or run `gadfly settings set update.harnesses %s` on this machine", here)
 			return 0, nil
 		}
 		e.say("no harness to install the plugin into")
@@ -76,4 +79,15 @@ func Plugins(ctx context.Context, e Env) (failed int, err error) {
 		e.say("restart running sessions to load the plugin")
 	}
 	return failed, nil
+}
+
+// onPath lists the harnesses that this machine has on PATH.
+func (e Env) onPath() []string {
+	var names []string
+	for _, h := range harness.All {
+		if _, err := e.Run.LookPath(h.Name); err == nil {
+			names = append(names, h.Name)
+		}
+	}
+	return names
 }
