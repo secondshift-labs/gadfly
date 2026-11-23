@@ -152,7 +152,7 @@ Helpers that the functions above call:
 
 - Every run loads the config and every lens before it reads the facts, `--facts` runs included. One bad lens file therefore fails every mode. `[route.py:main]`
 - `load_config` checks only that each pattern compiles. A missing key raises `KeyError`. `[route.py:load_config]`
-- Nothing checks `thresholds.otherwise` or a signal's `minDepth` against `DEPTHS`. A name outside `DEPTHS` raises an uncaught `ValueError` at the first floor comparison. `[route.py:route]`, `[route.py:at_least]`
+- Nothing checks `thresholds.otherwise` or a signal's `minDepth` against `DEPTHS`. A name outside `DEPTHS` raises an uncaught `ValueError` at the first floor comparison. With no floor to apply, the bad name prints as the depth and the run exits 0. `[route.py:route]`, `[route.py:at_least]`
 - `main` picks the source by truthiness, in the order `--facts`, `--numstat`, `--base`, `--staged`. An empty value for `--facts`, `--numstat`, or `--base` therefore falls through to `--working-tree` mode. `[route.py:main]`
 - `Tree.read` returns `None` when `git show` fails, so a missing manifest and a git error look the same. `[route.py:Tree]`
 - Four more inputs raise `RouteError`: a `package.json` that is not valid JSON, a workspace glob with a bad character class, a `--numstat` line without three tab-separated fields, and a mode that `facts_from_git` does not know. `[route.py:workspace_patterns]`, `[route.py:GlobMatcher]`, `[route.py:parse_tsv]`, `[route.py:facts_from_git]`
@@ -168,7 +168,7 @@ Helpers that the functions above call:
 
 ## Side Effects
 
-- **Processes.** The script runs `git` through `subprocess.run`: `rev-parse`, `show`, `ls-files`, `ls-tree`, `merge-base`, `diff`, and, in `--working-tree` mode only, `add -A`. `--facts` mode runs no git command. A git command that fails raises `RouteError` with git's error text. `[route.py:git_out]`, `[route.py:Tree]`, `[route.py:facts_from_git]`, `[route.py:facts_from_numstat]`, `[route.py:working_tree_numstat]`
+- **Processes.** The script runs `git` through `subprocess.run`: `rev-parse`, `show`, `ls-files`, `ls-tree`, `merge-base`, `diff`, and, in `--working-tree` mode only, `add -A`. `--facts` mode runs no git command. A failed `git` call through `git_out` raises `RouteError` with git's error text. `[route.py:git_out]`, `[route.py:Tree]`, `[route.py:facts_from_git]`, `[route.py:facts_from_numstat]`, `[route.py:working_tree_numstat]`
 - **Temporary files.** `--working-tree` creates a `route-` temporary folder that holds a copy of the git index and an empty object folder. The folder is removed when the diff is done. `[route.py:working_tree_numstat]`
 - **Child environment.** The `git add -A` and the staged diff run with `GIT_INDEX_FILE`, `GIT_OBJECT_DIRECTORY`, and `GIT_ALTERNATE_OBJECT_DIRECTORIES` set, and with `core.hooksPath` set to the null device. The plain diff that follows runs with hooks off and the two object variables, and without `GIT_INDEX_FILE`. The script does not change its own environment. A clean filter, such as Git LFS, still runs. `[route.py:working_tree_numstat]`
 - **Environment read.** `GADFLY_OVERLAY` and `GIT_ALTERNATE_OBJECT_DIRECTORIES`. `[route.py:default_lens_dirs]`, `[route.py:working_tree_numstat]`

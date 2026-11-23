@@ -4,7 +4,7 @@
 
 `scripts/` holds the tooling that guards the gadfly package and its release. Nothing here runs during a review. The `mise` tasks, the git hooks, and the tests in `tests/` run these files.
 
-- `check_package.py` is the package check. It applies eight rules to the package's Markdown, frontmatter, versions, and skill files. It is the first command of `mise run check`. `[mise.toml:tasks.check]`
+- `check_package.py` is the package check. It applies nine rules to the package's Markdown, frontmatter, versions, and skill files, and to the bench's results ledger. It is the first command of `mise run check`. `[mise.toml:tasks.check]`
 - `check_commit_msg.py` is the commit-msg hook. It refuses a commit subject that is not a Conventional Commit. `[lefthook.yml:commit-msg]`
 - `release_gate.py` is the release gate. It refuses a pending release whose method has no recorded regression pass in `bench/passes.txt`.
 - `release.sh` is the release command behind `mise run release`. It runs the gate and the package check on the release pull request's branch, then pushes that branch's head to `main` on `origin`. `[mise.toml:tasks.release]`
@@ -19,11 +19,11 @@
 Command line:
 
 - `python3 scripts/check_package.py [--root <dir>]`. `--root` names the package root to check. Without it, the root is the parent of the script's own folder. `[check_package.py:--root]`
-- Exit 0: it prints `check-package: OK (<n> scan directories, 8 rules)`. `[check_package.py:main]`
+- Exit 0: it prints `check-package: OK (<n> scan directories, 9 rules)`. `[check_package.py:main]`
 - Exit 1: it prints one `<file>:<line>: [<rule>] <message>` line per failure, sorted, then a blank line and a `check-package: <N> failure(s) — <rule>:<n>, ...` summary with the rules sorted. A run that ends in an uncaught exception also exits 1, with a traceback. `[check_package.py:main]`
 - Exit 2: argparse refuses the arguments, such as an unknown flag, and prints a usage error. `[check_package.py:--root]`
 - The report goes to stdout. A usage error and a traceback go to stderr. `[check_package.py:main]`
-- The rule tags are `paths`, `frontmatter`, `slot-link`, `adapters`, `deny`, `cap`, `version`, and `skill-rules`.
+- The rule tags are `paths`, `frontmatter`, `slot-link`, `adapters`, `deny`, `cap`, `version`, `skill-rules`, and `results`.
 
 Checks. Each one appends `(root-relative path, line, rule, message)` tuples to the `failures` list it is given and returns nothing.
 
@@ -35,6 +35,7 @@ Checks. Each one appends `(root-relative path, line, rule, message)` tuples to t
 - `check_cap(root, failures)`, rule `cap`: each word-capped region in a `*.md` file under `CAP_ROOTS` must be well formed and within its cap. It measures with `cap_regions(text)`.
 - `check_version(root, failures)`, rule `version`: the versioned files must exist, hold semver versions, and agree. It calls `check_release_config(root, versioned, failures)`, which checks that `release-please-config.json` bumps each of them.
 - `check_skill_rules(root, deny_patterns, failures)`, rule `skill-rules`: each `SKILL.md` must pass the description, fork, final-newline, and emoji rules.
+- `check_results(root, failures)`, rule `results`: when `bench/results.jsonl` exists, no line of it or of `bench/RESULTS.md` may match a deny pattern, which it reports under the rule `deny`. It then runs `bench/results.py check` from the root it checks, and a non-zero exit is a failure. `RESULT_FILES` names the two files.
 
 Helpers. The tests load this module by file path, so its module-level names are its Python surface.
 
@@ -84,7 +85,7 @@ Constants:
 - It prints one `release-gate: <message>`, to stdout on exit 0 and to stderr otherwise. For wrong arguments the output is argparse's usage error instead. `[release_gate.py:main]`
 - Exit 0: no release is pending, or a recorded pass covers the release. Exit 1: the gate refuses. Exit 2: the manifest cannot be read or has no `.` version, a required git command fails, or the arguments are wrong. `[release_gate.py:gate]` `[release_gate.py:main]`
 - `MANIFEST` is `.release-please-manifest.json`. `PASSES` is `bench/passes.txt`.
-- `METHOD_PATHS` is `skills`, `core`, `agents`, `harnesses`, `package.json`, `.claude-plugin/plugin.json`, `.codex-plugin/plugin.json`, and the exclusion `:(exclude)skills/gadfly-review-batch`.
+- `METHOD_PATHS` is `skills`, `core`, `agents`, `harnesses`, `package.json`, `.claude-plugin/plugin.json`, `.codex-plugin/plugin.json`, and the exclusions `:(exclude)skills/gadfly-review-batch` and `:(exclude,glob)**/EGM.md`.
 - `VERSIONED_JSON` is `package.json`, `.claude-plugin/plugin.json`, `.codex-plugin/plugin.json`. `SKILL_MD` matches `skills/<name>/SKILL.md`.
 - `SKILL_VERSION_LINE` and `JSON_VERSION_LINE` match the diff lines that count as version lines. `RECORD` matches one line of `bench/passes.txt`.
 - `gate(repo, ref)` returns `(code, message)`.
@@ -120,8 +121,8 @@ Constants:
 
 ### Package check as a whole
 
-- `main` runs all eight checks on every run, in this order: `check_paths`, `check_frontmatter`, `check_slot_link`, `check_adapters`, `check_deny`, `check_cap`, `check_version`, `check_skill_rules`. No check stops another. `main` sorts the failures before it prints them. `[check_package.py:main]`
-- The `8` in the OK line is a literal. The code does not count the rules. `[check_package.py:main]`
+- `main` runs all nine checks on every run, in this order: `check_paths`, `check_frontmatter`, `check_slot_link`, `check_adapters`, `check_deny`, `check_cap`, `check_version`, `check_skill_rules`, `check_results`. No check stops another. `main` sorts the failures before it prints them. `[check_package.py:main]`
+- The `9` in the OK line is a literal. The code does not count the rules. `[check_package.py:main]`
 - Exit code 1 means rule failures or a crash, and `release.sh` reports either one as a failed package check. `main` has no exception handler, so some inputs end the run with a traceback and status 1 instead of a failure line: a Markdown file that is not UTF-8, a malformed `ROUTING_CONFIG`, an invalid pattern in `deny-strings.txt`, a list-valued `model-tier`, and an `agent-adapters` value that is not a string. `[check_package.py:main]` `[check_package.py:risk_signal_names]` `[check_package.py:load_deny_patterns]` `[check_package.py:check_frontmatter]` `[check_package.py:check_adapters]`
 - No rule reads Markdown outside `SCAN_DIRS`, `CAP_ROOTS`, and `WIDE_SCAN_DIRS`. Files under `scripts/`, under `docs/`, and at the package root are not checked for paths, slot links, deny patterns, or caps. `[check_package.py:SCAN_DIRS]` `[check_package.py:CAP_ROOTS]` `[check_package.py:WIDE_SCAN_DIRS]`
 - A missing folder is skipped without a failure. The version rule is the exception: a missing versioned file, manifest, or release-please config is a failure, so a `--root` that does not exist exits 1. `[check_package.py:check_version]` `[check_package.py:check_release_config]`
@@ -200,7 +201,7 @@ Constants:
   6. Exit 1 with the reason for each record, or `no PASS records`.
 - A record line is `<40-character lowercase sha> <YYYY-MM-DD> <run label> PASS [notes]`. The run label holds no whitespace. Blank lines and lines that start with `#` are skipped. `[release_gate.py:RECORD]` `[release_gate.py:parse_records]`
 - A record covers the release when its commit exists in the clone, is the release commit or an ancestor of it, and `non_version_changes` finds nothing between the two. `[release_gate.py:gate]`
-- The method is `METHOD_PATHS`. `AGENTS.md` describes the same set in prose, so a change to one MUST change the other. `[release_gate.py:METHOD_PATHS]`
+- The method is `METHOD_PATHS`. `CONTRIBUTING.md` and `docs/releasing.md` describe the same set in prose, so a change to one MUST change the others. `[release_gate.py:METHOD_PATHS]`
 - Only two kinds of diff line are exempt: a `version: <value>` line, with or without the release-please marker, in `skills/<name>/SKILL.md`, and a `"version": "<value>"` line in a `VERSIONED_JSON` file. `[release_gate.py:is_version_line]`
 - A diff header line other than `index`, `---`, or `+++` counts as a method change. That covers a new, deleted, renamed, mode-changed, or binary file. `[release_gate.py:non_version_changes]`
 - Every git call runs as `git -C <repo>`. The script does not change folder. `[release_gate.py:git]`
@@ -209,7 +210,8 @@ Constants:
 
 - `release.sh` runs under `set -euo pipefail`. `[release.sh:set]`
 - It does not change folder. Its git commands act on the repository of the caller's working folder. The remote name `origin` and the branch name in `BRANCH` are fixed. `[release.sh:git fetch]` `[release.sh:BRANCH]`
-- It finds `release_gate.py` and `check_package.py` through `$(dirname "$0")`. It runs the local copies and reads the release's files as data, so no code from the release branch runs. `[release.sh:release_gate.py]` `[release.sh:check_package.py]`
+- It finds `release_gate.py` and `check_package.py` through `$(dirname "$0")`. It runs the local copies and reads the release's files as data. `[release.sh:release_gate.py]` `[release.sh:check_package.py]`
+- One piece of release code does run: the package check runs the release's own `bench/results.py check` on its ledger, under `--dry-run` too. `[check_package.py:check_results]`
 - The package check does load the release's own `scripts/deny-strings.txt`, because `--root` points at the extracted tree. `[release.sh:check_package.py]` `[check_package.py:load_deny_patterns]`
 - It pushes only after all of these hold: the fetch worked, `origin/main` is an ancestor of the release branch's head, the tag `v<version>` does not exist, the gate exits 0, and the package check exits 0 on the extracted tree. `[release.sh:die]`
 - The push is not forced. `[release.sh:git push]`
@@ -225,7 +227,7 @@ Constants:
 
 ## Side Effects
 
-- `check_package.py` only reads. It reads the files under `skills/`, `core/`, `agents/`, `harnesses/`, `bench/`, and `tests/`, plus `scripts/deny-strings.txt`, `core/scripts/routing.json`, `package.json`, `.claude-plugin/plugin.json`, `.codex-plugin/plugin.json`, `.release-please-manifest.json`, and `release-please-config.json`, all under its root. Its report goes to stdout, and a usage error or a traceback goes to stderr. It writes no file, runs no subprocess, makes no network call, and reads no environment variable. `[check_package.py:main]`
+- `check_package.py` writes nothing. It reads the files under `skills/`, `core/`, `agents/`, `harnesses/`, `bench/`, and `tests/`, plus `scripts/deny-strings.txt`, `core/scripts/routing.json`, `package.json`, `.claude-plugin/plugin.json`, `.codex-plugin/plugin.json`, `.release-please-manifest.json`, and `release-please-config.json`, all under its root. Its report goes to stdout, and a usage error or a traceback goes to stderr. It writes no file, makes no network call, and reads no environment variable. Its one subprocess is `bench/results.py check` under the same Python, which reads the ledger, `bench/RESULTS.md`, and `bench/cases.txt` and writes nothing. `[check_package.py:main]` `[check_package.py:check_results]`
 - `check_commit_msg.py` reads the one file it is given and writes to stderr only. `[check_commit_msg.py:main]`
 - `release_gate.py` runs git subprocesses that only read: `show`, `rev-parse`, `cat-file -e`, `merge-base --is-ancestor`, and `diff`. It writes no file and changes no ref. It prints one message to stdout or stderr. `[release_gate.py:git]` `[release_gate.py:gate]` `[release_gate.py:non_version_changes]`
 - `release.sh` contacts the network on every run, `--dry-run` included: `git fetch --quiet --tags origin main "$BRANCH"` brings `main`, the release branch, and the tags from `origin` into the local clone. `[release.sh:git fetch]`

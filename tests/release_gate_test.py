@@ -132,6 +132,18 @@ class TestGate(unittest.TestCase):
         code, msg = r.gate()
         self.assertEqual(code, 0, msg)
 
+    def test_contract_file_change_reuses_the_pass(self):
+        r, benched = released_repo()
+        r.record(benched)
+        r.commit("chore(bench): record regression pass")
+        r.write("core/EGM.md", "# core\n")
+        r.write("core/scripts/EGM.md", "# scripts\n")
+        r.write("harnesses/codex/EGM.md", "# codex\n")
+        r.commit("docs: add egm contract files")
+        release(r)
+        code, msg = r.gate()
+        self.assertEqual(code, 0, msg)
+
     def test_new_method_file_refuses(self):
         r, benched = released_repo()
         r.record(benched)

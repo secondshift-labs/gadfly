@@ -29,6 +29,8 @@ METHOD_PATHS = [
     ".codex-plugin/plugin.json",
     # The bench and its manual checks never run the batch skill, so a pass says nothing about it.
     ":(exclude)skills/gadfly-review-batch",
+    # No skill, agent or harness reads an EGM.md contract file, so a pass says nothing about one.
+    ":(exclude,glob)**/EGM.md",
 ]
 # Only the lines that release-please bumps are exempt, and only in the files it bumps them in.
 SKILL_VERSION_LINE = re.compile(r"^[+-]version: \S+( # x-release-please-version)?$")

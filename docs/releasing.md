@@ -27,7 +27,7 @@ Pick the type for what a user of gadfly would notice. A change to what a review 
 `scripts/release_gate.py` judges the release branch's head, which becomes the release commit. A release is pending when the version in its `.release-please-manifest.json` has no `v<version>` tag. The gate passes when `bench/passes.txt` at that commit holds a PASS line for a commit that meets two conditions:
 
 - It is an ancestor of the release commit.
-- The method is the same at both commits, apart from the version lines that release-please bumps: `version:` in each SKILL.md, and `"version"` in `package.json` and both plugin manifests. The method is `skills/`, `core/`, `agents/`, `harnesses/`, `package.json`, `.claude-plugin/plugin.json`, and `.codex-plugin/plugin.json`, except `skills/gadfly-review-batch/`, which the bench never runs.
+- The method is the same at both commits, apart from the version lines that release-please bumps: `version:` in each SKILL.md, and `"version"` in `package.json` and both plugin manifests. The method is `skills/`, `core/`, `agents/`, `harnesses/`, `package.json`, `.claude-plugin/plugin.json`, and `.codex-plugin/plugin.json`, except `skills/gadfly-review-batch/`, which the bench never runs, and the `EGM.md` contract files, which no skill, agent or harness reads.
 
 So a release that changes only docs, the bench, scripts, or tests reuses the last pass. A release that changes the method needs a new bench run. The line is the evidence, so you MUST NOT add one for a run that did not pass.
 
