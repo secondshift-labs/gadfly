@@ -1119,8 +1119,7 @@ func TestTheJudgeOfAFolderNeedsNoFileBelowIt(t *testing.T) {
 	}
 	top := "---\nname: acme\nsupports: " + majorOfPlugin() + "\nparent: extension:base\n---\n"
 	// An override of the parent's lens, with a full record: the judge cannot see the parent's file, and
-	// takes the folder. So does it take an override of a file that only a later gadfly's plugin holds: the
-	// binary's own copy of the default flavor is not what a review reads.
+	// takes the folder.
 	recorded := flavorFolder(t, "acme", map[string]string{
 		"gadfly-flavor.md":                 top,
 		"overrides/core/lenses/base.md":    "---\nname: base\nreplaces: core/lenses/base.md\nreplaces-sha256: 0000\nreplaces-version: \"\"\n---\n\nOurs.\n",
@@ -1142,6 +1141,32 @@ func TestTheJudgeOfAFolderNeedsNoFileBelowIt(t *testing.T) {
 	out, _, status := gadfly(t, deps, "extension", "sync")
 	if status != 1 || !strings.Contains(out, "records no `replaces`") || !strings.Contains(out, "is kept, "+recorded) {
 		t.Errorf("an override with no record under a parent from an extension: status %d\n%s", status, out)
+	}
+}
+
+func TestTheJudgeOfAFolderReadsItAgainstTheBinarysDefaultFiles(t *testing.T) {
+	// A flavor with no parent, so nothing cuts the chain short. The judge has the default files of this
+	// binary, and a review has the plugin's, which can be those of a later minor release.
+	deps, d := extensionMachine(t, "", map[string]string{"GADFLY_FLAVOR": "extension:acme"})
+	// An override of a file that this binary does not hold, with a full record: a later plugin can hold
+	// it, so the judge takes the folder, and leaves the question to the review.
+	later := flavorFolder(t, "acme", map[string]string{
+		"overrides/core/lenses/a-later.md": "---\nname: a-later\nreplaces: core/lenses/a-later.md\nreplaces-sha256: 0000\nreplaces-version: 9.9.9\n---\n\nOurs.\n",
+	})
+	// A file that is added under the name of a default file: every review of this release refuses that,
+	// so the judge does, and the folder of the last answer stays.
+	clash := flavorFolder(t, "acme", map[string]string{"lenses/security.md": "Ours, with no record.\n"})
+	d.Add("acme-cli",
+		standin.Answer{When: acmeWhen("describe"), Stdout: acmeDescribed},
+		standin.Answer{When: acmeWhen("flavor"), Stdout: `{"path": "` + later + `"}`},
+		standin.Answer{When: acmeWhen("flavor"), Stdout: `{"path": "` + clash + `"}`},
+	)
+	if out, errOut, status := gadfly(t, deps, "extension", "add", "acme", "--", "acme-cli", "gadfly-extension"); status != 0 || !strings.Contains(out, "its flavor is "+later) {
+		t.Fatalf("an override of a file that only a later plugin could hold: status %d, stderr %q\n%s", status, errOut, out)
+	}
+	out, _, status := gadfly(t, deps, "extension", "sync")
+	if status != 1 || !strings.Contains(out, "has the name of a file of the default flavor, core/lenses/security.md") || !strings.Contains(out, "is kept, "+later) {
+		t.Errorf("a file that is added under a default file's name: status %d\n%s", status, out)
 	}
 }
 

@@ -74,20 +74,22 @@ func pluginVersionAt(root string) (string, error) {
 
 // Usable reports why a folder is no flavor that a review could use, or nil. A sync asks it about the folder
 // that the extension of a name answered, before that folder takes the place of the last one. It reads the
-// chain from the folder down, each flavor's defaults, and each flavor's overrides and added files.
+// chain from the folder down, each flavor's defaults, and each flavor's overrides and added files. core
+// holds the default flavor's files of this binary.
 //
-// It judges what holds for every review, and leaves out what depends on files that it does not have:
+// It refuses what a review of this release refuses, with two things left out, which depend on files that it
+// does not have:
 //
 //   - A parent that another extension supplies has to be registered and to have given a folder. That folder
 //     is not read, because that extension's own sync judges it. After a major release of gadfly its record
 //     still names the folder of the release before, and a child that was judged with it would be refused at
-//     every sync until the parent happened to be asked first.
-//   - Whether the file that an override replaces is there is not judged. It can be the parent's, and the
-//     default flavor's files are the plugin's at a review, which can be at another minor release than this
-//     binary's own copy. A verdict from the binary's copy would refuse a folder that the review takes.
+//     every sync until the parent happened to be asked first. So a clash with a file of such a parent is
+//     not seen here.
+//   - Whether the file that an override replaces is there is not judged. It can be the parent's, or one
+//     that only the plugin of a later minor release holds, and a review can run with that plugin.
 //
 // A fault that is left out stops a review all the same, and that review's error names the sync.
-func Usable(name, folder, pluginVersion string, env settings.Env) error {
+func Usable(name, folder, pluginVersion string, env settings.Env, core fs.FS) error {
 	chain, _, err := load(folder, Major(pluginVersion), env, walk{own: true, self: name})
 	if err != nil {
 		return err
@@ -95,7 +97,7 @@ func Usable(name, folder, pluginVersion string, env settings.Env) error {
 	if _, err := Defaults(chain); err != nil {
 		return err
 	}
-	return judge(chain)
+	return judge(core, chain)
 }
 
 // Resolve finds the flavor in effect and, with a flavor on top of the default one, writes the resolved

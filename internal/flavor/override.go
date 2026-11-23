@@ -112,31 +112,9 @@ func build(source fs.FS, chain Chain, unrecorded bool) (*Tree, error) {
 // buildWith is build. It also returns, for each record, the file that the override replaced.
 func buildWith(source fs.FS, chain Chain, unrecorded bool) (*Tree, [][]byte, error) {
 	var replaced [][]byte
-	files := map[string]Entry{}
-	for _, folder := range folders {
-		err := fs.WalkDir(source, folder, func(p string, d fs.DirEntry, err error) error {
-			if err != nil {
-				return err
-			}
-			if skipped(d.Name()) && p != folder {
-				if d.IsDir() {
-					return fs.SkipDir
-				}
-				return nil
-			}
-			if d.IsDir() {
-				return nil
-			}
-			b, err := fs.ReadFile(source, p)
-			if err != nil {
-				return err
-			}
-			files[p] = Entry{Path: p, Slot: strings.TrimPrefix(folder, "core/"), From: DefaultName, Sum: sum(b), Bytes: b}
-			return nil
-		})
-		if err != nil {
-			return nil, nil, fault(folder, "the default flavor's files cannot be read: "+err.Error())
-		}
+	files, err := shippedFiles(source)
+	if err != nil {
+		return nil, nil, err
 	}
 	tree := &Tree{Chain: chain}
 	// From the flavor that sits on the default one up to the chosen one.
@@ -172,13 +150,52 @@ func buildWith(source fs.FS, chain Chain, unrecorded bool) (*Tree, [][]byte, err
 	return tree, replaced, nil
 }
 
-// judge reads the overrides and the added files of a chain for the faults that need no file below the chain:
-// an override outside the folders that one can replace, one with no record, one whose record names another
-// file than its place, and an added file with the name of another flavor's of the chain. Whether the file
-// that an override replaces is there is not judged. That depends on the default flavor's files, which are
-// the plugin's at a review and the binary's at a terminal, and on a parent that another extension supplies.
-func judge(chain Chain) error {
+// shippedFiles reads the default flavor's files from a source, each by its path.
+func shippedFiles(source fs.FS) (map[string]Entry, error) {
 	files := map[string]Entry{}
+	for _, folder := range folders {
+		err := fs.WalkDir(source, folder, func(p string, d fs.DirEntry, err error) error {
+			if err != nil {
+				return err
+			}
+			if skipped(d.Name()) && p != folder {
+				if d.IsDir() {
+					return fs.SkipDir
+				}
+				return nil
+			}
+			if d.IsDir() {
+				return nil
+			}
+			b, err := fs.ReadFile(source, p)
+			if err != nil {
+				return err
+			}
+			files[p] = Entry{Path: p, Slot: strings.TrimPrefix(folder, "core/"), From: DefaultName, Sum: sum(b), Bytes: b}
+			return nil
+		})
+		if err != nil {
+			return nil, fault(folder, "the default flavor's files cannot be read: "+err.Error())
+		}
+	}
+	return files, nil
+}
+
+// judge reads the overrides and the added files of a chain for the faults of a folder that an extension
+// answered: an override outside the folders that one can replace, one with no record, one whose record names
+// another file than its place, and an added file with the name of a file below it. core holds the default
+// flavor's files of this binary, so a file that is added under the name of one of them is refused here, as
+// every review of this release refuses it.
+//
+// Whether the file that an override replaces is there is not judged. It can be a file of a parent that
+// another extension supplies, or one that only the plugin of a later minor release holds, which is the
+// plugin that a review can run with. An added file with the name of a file of such a parent is not judged
+// either.
+func judge(core fs.FS, chain Chain) error {
+	files, err := shippedFiles(core)
+	if err != nil {
+		return err
+	}
 	for i := len(chain) - 1; i >= 0; i-- {
 		if _, _, err := applyOverrides(files, chain[i], false, true); err != nil {
 			return err
