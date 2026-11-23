@@ -24,5 +24,7 @@ A slot file MUST NOT be linked or named by path from any other file. Prose MAY u
 Each recon axis is a fact that the brief hands the reviewer, so that it does not have to think to look. Each one has decided a real finding that the diff alone could not.
 
 - Every axis is **best-effort**: an axis MUST NOT block the review.
+- Recon itself is **not optional**. Read every recon file that the listing keeps in full, and work its check, before writing a brief. Reading the frontmatter to match is not reading the file.
+- Every reviewer brief MUST carry a `## Recon facts` section with one line per kept axis: the axis name, then the fact found or `checked, none`. An axis that could not run names its reason there, such as a denied command. A listing that kept no axis, or could not run, says so in the section. MUST NOT spawn a reviewer whose brief lacks this section.
 - An axis whose trigger fired and which found nothing MUST be recorded in Coverage as looked-for-and-absent, because a silence there is indistinguishable from never having looked.
 - A new axis is a new file in the `recon` slot. The skills are capped, and their context steps are not where growth goes.
