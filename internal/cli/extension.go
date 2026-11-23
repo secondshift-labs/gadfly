@@ -214,13 +214,15 @@ func (d Deps) reviewRefresh(ctx context.Context) flavor.Refresh {
 // refreshed is what a review's refresh makes of a sync: the record that the review goes on with, and whether
 // Coverage has something to say of the refresh. A sync that failed says so with the record that it gave,
 // which holds the failure: a call that did not answer, an extension of another API version, a record that
-// could not be written, and a lock that other commands held for as long as the sync could wait.
+// could not be written, and a lock that other commands held for as long as the sync could wait. A sync
+// whose lock another command took over gives the record that the other command left.
 func refreshed(last, rec extension.Record, err error) (extension.Record, bool) {
 	var failed *extension.Failed
 	var bad *extension.Fault
 	var notRecorded *extension.NotRecorded
 	var busy *extension.Busy
-	if err != nil && !errors.As(err, &failed) && !errors.As(err, &bad) && !errors.As(err, &notRecorded) && !errors.As(err, &busy) {
+	var overtaken *extension.Overtaken
+	if err != nil && !errors.As(err, &failed) && !errors.As(err, &bad) && !errors.As(err, &notRecorded) && !errors.As(err, &busy) && !errors.As(err, &overtaken) {
 		// It provides no flavor, or the record cannot be read: the chain's own check says which.
 		return last, false
 	}

@@ -161,7 +161,8 @@ var ErrNoFlavor = errors.New("the extension provides no flavor")
 // failure of the other sync it asks: that failure can be the other command's alone, by its gadfly version,
 // its short time or its environment. A lock that is still held after the time that a sync may take gives
 // a *Busy: nothing is asked or written, and the record that comes back holds the failure in hand. A sync
-// whose lock another command took over writes nothing either, and gives a *NotRecorded.
+// whose lock another command took over writes nothing either. Its answer gives an *Overtaken with the record
+// that is on file, and its failure comes back as the failure that it is.
 func (c Caller) Sync(ctx context.Context, env settings.Env, e Entry, now time.Time) (Record, error) {
 	before, _, err := ReadRecord(env, e.Name)
 	if err != nil {
@@ -235,8 +236,12 @@ func (c Caller) Sync(ctx context.Context, env settings.Env, e Entry, now time.Ti
 	rec = Record{Name: e.Name, Folder: folder, SyncedAt: stamp(now), ExtensionVersion: d.Version}
 	if !mine() {
 		// A sync that was stopped for long enough loses its lock, and the command that took it over can
-		// have recorded a later answer. This one's answer does not go over it.
-		return rec, &NotRecorded{Name: e.Name, Err: errLostLock}
+		// have recorded a later answer. This one's answer does not go over it, and the record that goes
+		// back is the one on file, which the next command reads too.
+		if latest, _, readErr := ReadRecord(env, e.Name); readErr == nil {
+			rec = latest
+		}
+		return rec, &Overtaken{Name: e.Name}
 	}
 	if err := writeRecord(env, rec); err != nil {
 		return rec, &NotRecorded{Name: e.Name, Err: err}
@@ -244,8 +249,16 @@ func (c Caller) Sync(ctx context.Context, env settings.Env, e Entry, now time.Ti
 	return rec, nil
 }
 
-// errLostLock is why a sync that lost its lock writes no record.
-var errLostLock = errors.New("another gadfly command took this sync's lock over")
+// Overtaken is a sync that answered after another command had taken its lock over, as after a stop of ten
+// seconds. It wrote nothing, so that its answer did not go over the other command's, and the record that
+// came back with it is the one on file.
+type Overtaken struct {
+	Name string
+}
+
+func (o *Overtaken) Error() string {
+	return "another gadfly command took this sync's lock over, and its record stands"
+}
 
 // lockPath is the file that a sync of an extension holds while it asks and records: extensions/<name>.lock
 // in the state folder, beside the record.
