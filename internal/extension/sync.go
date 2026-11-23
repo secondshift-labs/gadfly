@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/secondshift-labs/gadfly/internal/lock"
 	"github.com/secondshift-labs/gadfly/internal/settings"
 )
 
@@ -151,13 +152,32 @@ var ErrNoFlavor = errors.New("the extension provides no flavor")
 // Codex's sandbox refuses at a review: the error is then a *NotRecorded, and a review goes on with the
 // record in hand. A caller whose own time is over is told so, and nothing is recorded: the extension was
 // not asked.
+//
+// One sync of an extension runs at a time. A sync holds the extension's lock from before it reads the
+// record until it has written it, so the answers of two calls are recorded in the order of the calls, and
+// each call is told the folder that the call before it left on record. A sync that finds the lock held
+// waits for it. Where the other sync recorded an answer meanwhile, that answer is this sync's too, and the
+// extension is not asked again. A lock that is held for longer than a sync may take gives a *Busy, and
+// nothing is asked or recorded.
 func (c Caller) Sync(ctx context.Context, env settings.Env, e Entry, now time.Time) (Record, error) {
-	rec, _, err := ReadRecord(env, e.Name)
+	before, _, err := ReadRecord(env, e.Name)
 	if err != nil {
 		return Record{}, err
 	}
 	if err := ctx.Err(); err != nil {
-		return rec, err
+		return before, err
+	}
+	release, waited, err := c.alone(ctx, env, e.Name)
+	if err != nil {
+		return before, err
+	}
+	defer release()
+	rec, _, err := ReadRecord(env, e.Name)
+	if err != nil {
+		return Record{}, err
+	}
+	if waited && (rec.SyncedAt != before.SyncedAt || rec.Folder != before.Folder) {
+		return rec, nil
 	}
 	d, err := c.Describe(ctx, e)
 	if err == nil && !d.Gives(ProvidesFlavor) {
@@ -178,9 +198,10 @@ func (c Caller) Sync(ctx context.Context, env settings.Env, e Entry, now time.Ti
 		return rec, err
 	}
 	if err != nil {
-		// The call took its time, and another sync can have recorded an answer meanwhile. The failure goes
-		// onto the record as it is now, and never puts back the folder that this call read at its start:
-		// the extension may have removed that folder once a later call named another one.
+		// The call took its time, and a sync that could take no lock can have recorded an answer
+		// meanwhile. The failure goes onto the record as it is now, and never puts back the folder that
+		// this call read at its start: the extension may have removed that folder once a later call named
+		// another one.
 		if latest, _, readErr := ReadRecord(env, e.Name); readErr == nil {
 			latest.TriedAt, latest.LastError = rec.TriedAt, rec.LastError
 			rec = latest
@@ -196,6 +217,69 @@ func (c Caller) Sync(ctx context.Context, env settings.Env, e Entry, now time.Ti
 	}
 	return rec, nil
 }
+
+// lockPath is the file that a sync of an extension holds while it asks and records: extensions/<name>.lock
+// in the state folder, beside the record.
+func lockPath(env settings.Env, name string) string {
+	return strings.TrimSuffix(RecordPath(env, name), ".json") + ".lock"
+}
+
+// alone takes the lock of an extension's sync, and returns what releases it. It waits while another process
+// holds the lock, for as long as that process's two calls may take and a little more, and waited says that
+// it did. A lock that a process left when it died is taken over.
+//
+// Where the lock cannot be made at all, it goes on without one. That is a state folder that cannot be
+// written, as in Codex's sandbox at a review, and nothing is recorded there either.
+func (c Caller) alone(ctx context.Context, env settings.Env, name string) (release func(), waited bool, err error) {
+	none := func() {}
+	path := lockPath(env, name)
+	if !filepath.IsAbs(path) {
+		return none, false, nil
+	}
+	grace := c.grace
+	if grace == 0 {
+		grace = 5 * time.Second
+	}
+	deadline := time.Now().Add(c.Limits.Describe + c.Limits.Flavor + grace)
+	for {
+		held, err := lock.Take(path, lock.Options{Alive: c.alive})
+		if err == nil {
+			return func() { _ = held.Release() }, waited, nil
+		}
+		// A live holder, and a lock that another process is writing or taking over at this moment.
+		var live *lock.Held
+		var busy *lock.Busy
+		if !errors.As(err, &live) && !errors.As(err, &busy) {
+			return none, waited, nil
+		}
+		if !time.Now().Before(deadline) {
+			return nil, waited, &Busy{Name: name, Path: path, Err: err}
+		}
+		waited = true
+		select {
+		case <-ctx.Done():
+			return nil, waited, ctx.Err()
+		case <-time.After(100 * time.Millisecond):
+		}
+	}
+}
+
+// Busy is a sync that did not start: another gadfly command held the extension's lock for longer than a
+// sync may take. The extension was not asked, and nothing is recorded. Path is the lock's file.
+type Busy struct {
+	Name string
+	Path string
+	Err  error
+}
+
+func (b *Busy) Error() string {
+	return "another gadfly command is still asking the extension " + b.Name + " for its flavor: " + b.Err.Error()
+}
+
+func (b *Busy) Unwrap() error { return b.Err }
+
+// Fix is what a person can do where no command is running, and the lock was left behind.
+func (b *Busy) Fix() string { return "if no gadfly command is running, delete " + b.Path }
 
 // NotRecorded is a sync that answered, and whose record could not be written. The next command reads the
 // record that was there before.

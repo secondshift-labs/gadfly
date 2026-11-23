@@ -4,11 +4,14 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"reflect"
 	"regexp"
+	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -636,6 +639,7 @@ func TestSyncRecordsTheFolderAndKeepsItWhenALaterCallFails(t *testing.T) {
 
 	// A call that fails after another sync recorded an answer writes its failure onto that record. It never
 	// puts back the folder that it read at its start: the extension may have removed that folder by now.
+	// The other sync is one that could take no lock, as in a sandbox, and the stand-in writes its record.
 	newer := filepath.Join(env.Home, "newer-flavor")
 	if err := os.MkdirAll(newer, 0o755); err != nil {
 		t.Fatal(err)
@@ -696,6 +700,142 @@ func TestSyncRecordsTheFolderAndKeepsItWhenALaterCallFails(t *testing.T) {
 	fresh := Record{SyncedAt: "2026-11-22T10:00:00Z"}
 	if fresh.OlderThan(24*time.Hour, at.Add(23*time.Hour)) || !fresh.OlderThan(24*time.Hour, at.Add(25*time.Hour)) || !(Record{}).OlderThan(time.Hour, at) {
 		t.Error("OlderThan judged a record wrongly")
+	}
+}
+
+func TestOneSyncOfAnExtensionRunsAtATime(t *testing.T) {
+	env, d := machine(t)
+	first, second := filepath.Join(env.Home, "first"), filepath.Join(env.Home, "second")
+	for _, dir := range []string{first, second} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	lockFile := filepath.Join(filepath.Dir(RecordPath(env, "acme")), "acme.lock")
+	seen := filepath.Join(env.Home, "seen")
+	d.Add("acme-cli",
+		standin.Answer{When: when("describe"), Stdout: described},
+		// The call leaves a file where the lock is there while it runs.
+		standin.Answer{When: when("flavor"), Stdout: `{"path": "` + first + `"}`, Run: `test -f '` + lockFile + `' && touch '` + seen + `'`},
+		standin.Answer{When: when("flavor"), Stdout: `{"path": "` + second + `"}`},
+		standin.Answer{When: when("flavor"), Stdout: `{"path": "` + first + `"}`},
+	)
+	at := time.Date(2026, 11, 22, 10, 0, 0, 0, time.UTC)
+	ctx := context.Background()
+	rec, err := caller().Sync(ctx, env, acme, at)
+	if err != nil || rec.Folder != first {
+		t.Fatalf("the first sync: %+v, %v", rec, err)
+	}
+	if _, err := os.Stat(seen); err != nil {
+		t.Errorf("the lock was not there while the extension was asked: %v", err)
+	}
+	if _, err := os.Stat(lockFile); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("the lock is still there after the sync: %v", err)
+	}
+
+	// hold is the lock of another gadfly command that is running: this test's own process.
+	hold := func() {
+		t.Helper()
+		text := `{"pid": ` + strconv.Itoa(os.Getpid()) + `, "started_at": "2026-11-22T10:00:00.000Z"}` + "\n"
+		if err := os.WriteFile(lockFile, []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// waiting gives a caller, and a channel that closes once its sync has found the lock held: the lock
+	// asks whether the holder is running.
+	waiting := func() (Caller, chan struct{}) {
+		found := make(chan struct{})
+		var once sync.Once
+		c := caller()
+		c.alive = func(int) bool {
+			once.Do(func() { close(found) })
+			return true
+		}
+		return c, found
+	}
+	// then runs what the other command does once this sync waits for it.
+	then := func(found chan struct{}, do func() error) chan error {
+		done := make(chan error, 1)
+		go func() {
+			<-found
+			done <- do()
+		}()
+		return done
+	}
+
+	// The other sync records an answer and lets go of the lock. This sync waited for it, takes that answer,
+	// and asks the extension nothing: the two answers can then never be recorded out of order.
+	hold()
+	theirs := Record{Name: "acme", Folder: second, SyncedAt: "2026-11-22T10:30:00Z", ExtensionVersion: "1.5.0"}
+	asked := len(d.Calls("acme-cli"))
+	c, found := waiting()
+	done := then(found, func() error {
+		if err := writeRecord(env, theirs); err != nil {
+			return err
+		}
+		return os.Remove(lockFile)
+	})
+	rec, err = c.Sync(ctx, env, acme, at.Add(time.Hour))
+	if e := <-done; e != nil {
+		t.Fatal(e)
+	}
+	if err != nil || rec != theirs || len(d.Calls("acme-cli")) != asked {
+		t.Errorf("a sync that waited for another one's answer: %+v, %v, and %d calls, want %+v and none", rec, err, len(d.Calls("acme-cli"))-asked, theirs)
+	}
+
+	// The other sync recorded nothing, as one that failed with no record to write on. This sync asks.
+	hold()
+	c, found = waiting()
+	done = then(found, func() error { return os.Remove(lockFile) })
+	rec, err = c.Sync(ctx, env, acme, at.Add(2*time.Hour))
+	if e := <-done; e != nil {
+		t.Fatal(e)
+	}
+	if err != nil || rec.Folder != second || rec.SyncedAt != "2026-11-22T12:00:00Z" || len(d.Calls("acme-cli")) != asked+2 {
+		t.Errorf("a sync that waited for one with no answer: %+v, %v, and %d calls, want its own answer from two", rec, err, len(d.Calls("acme-cli"))-asked)
+	}
+
+	// A lock that a command left when it died is taken over.
+	hold()
+	gone := caller()
+	gone.alive = func(int) bool { return false }
+	rec, err = gone.Sync(ctx, env, acme, at.Add(3*time.Hour))
+	if err != nil || rec.Folder != first || rec.SyncedAt != "2026-11-22T13:00:00Z" {
+		t.Errorf("a sync behind a dead command's lock: %+v, %v", rec, err)
+	}
+	if _, err := os.Stat(lockFile); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("the lock is still there after that sync: %v", err)
+	}
+
+	// A lock that is held for longer than a sync may take: nothing is asked, and nothing is recorded.
+	hold()
+	quick := caller()
+	quick.Limits = Limits{Describe: 50 * time.Millisecond, Checks: 50 * time.Millisecond, Flavor: 50 * time.Millisecond}
+	quick.grace = 50 * time.Millisecond
+	asked = len(d.Calls("acme-cli"))
+	kept, _, _ := ReadRecord(env, "acme")
+	rec, err = quick.Sync(ctx, env, acme, at.Add(4*time.Hour))
+	var busy *Busy
+	if !errors.As(err, &busy) || busy.Path != lockFile || rec != kept || len(d.Calls("acme-cli")) != asked {
+		t.Fatalf("a sync behind a lock that is not let go: %+v, %v, and %d calls", rec, err, len(d.Calls("acme-cli"))-asked)
+	}
+	if got, want := busy.Fix(), "if no gadfly command is running, delete "+lockFile; got != want {
+		t.Errorf("the fix = %q, want %q", got, want)
+	}
+	if !strings.HasPrefix(err.Error(), "another gadfly command is still asking the extension acme for its flavor: ") {
+		t.Errorf("the error = %q", err)
+	}
+	if got, _, _ := ReadRecord(env, "acme"); got != kept {
+		t.Errorf("the record changed behind a lock that was not let go: %+v", got)
+	}
+	// A caller whose own time is over while it waits is told so.
+	over, cancel := context.WithTimeout(ctx, 150*time.Millisecond)
+	defer cancel()
+	if rec, err := caller().Sync(over, env, acme, at.Add(5*time.Hour)); !errors.Is(err, context.DeadlineExceeded) || rec != kept || len(d.Calls("acme-cli")) != asked {
+		t.Errorf("a caller whose time is over while it waits: %+v, %v", rec, err)
+	}
+	if err := os.Remove(lockFile); err != nil {
+		t.Fatal(err)
 	}
 }
 

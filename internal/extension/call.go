@@ -149,6 +149,11 @@ type Caller struct {
 	// why no review could use it as a flavor, or nil. The flavor code supplies it, because that code reads
 	// this package.
 	Usable func(name, folder string) error
+
+	// grace and alive are a test's: how long a sync waits for another one beyond the limits of its two
+	// calls, and whether a process is running. With no value they are five seconds and the real answer.
+	grace time.Duration
+	alive func(pid int) bool
 }
 
 // NewCaller returns the caller of a machine, with the built-in time limits. A command that has read the

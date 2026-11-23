@@ -12,6 +12,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	shipped "github.com/secondshift-labs/gadfly"
 	"github.com/secondshift-labs/gadfly/internal/extension"
 	"github.com/secondshift-labs/gadfly/internal/flavor"
 	"github.com/secondshift-labs/gadfly/internal/settings"
@@ -49,8 +50,10 @@ func (d Deps) extensionCaller() (extension.Caller, error) {
 	if caller.Limits, err = extension.LimitsFrom(s); err != nil {
 		return extension.Caller{}, err
 	}
-	// A folder that no review could use is no answer: it is read as a resolve reads a flavor.
-	caller.Usable = func(name, folder string) error { return flavor.Usable(name, folder, d.pluginVersion(), env) }
+	// A folder that no review could use is no answer: it is judged against this binary's default files.
+	caller.Usable = func(name, folder string) error {
+		return flavor.Usable(name, folder, d.pluginVersion(), env, shipped.Core)
+	}
 	return caller, nil
 }
 
@@ -109,9 +112,11 @@ func (d Deps) syncOne(ctx context.Context, caller extension.Caller, e extension.
 	if rec.Folder != "" {
 		line += "; the folder of " + rec.SyncedAt + " is kept, " + rec.Folder
 	}
-	var call *extension.Failed
-	if errors.As(err, &call) && call.Fix() != "" {
-		line += "; fix: " + call.Fix()
+	// A call that failed and a sync that found the extension's lock held each say what mends them, where
+	// gadfly can say.
+	var mendable interface{ Fix() string }
+	if errors.As(err, &mendable) && mendable.Fix() != "" {
+		line += "; fix: " + mendable.Fix()
 	}
 	return line, rec, true
 }
@@ -192,7 +197,9 @@ func (d Deps) reviewRefresh(ctx context.Context) flavor.Refresh {
 		var bad *extension.Fault
 		var notRecorded *extension.NotRecorded
 		if err != nil && !errors.As(err, &failed) && !errors.As(err, &bad) && !errors.As(err, &notRecorded) {
-			// It provides no flavor, or the record cannot be read: the chain's own check says which.
+			// It provides no flavor, or the record cannot be read: the chain's own check says which. Or
+			// another command held the extension's lock for too long, and the review goes on with the
+			// record as it is.
 			return last, false
 		}
 		return rec, true
