@@ -1,6 +1,6 @@
 # Regression passes that the release gate reads. docs/releasing.md describes the gate.
 # One line per pass: <40-char commit sha> <YYYY-MM-DD> <run label> PASS [notes]
-# A line records a D5 = A pass from bench/README.md: pass_rule.py printed PASS for that commit,
+# A line records a D5 = A pass from docs/bench/reference.md: pass_rule.py printed PASS for that commit,
 # and both manual checks passed. Add a line only after you saw both.
 d53295ef1d4dbc350b19cc637422ac0e9d437c73 2026-11-06 gadfly-bench-20261106-184149 PASS F1 0.3482 >= 0.3352, 0 lost findings, manual checks confirmed by the engineer
 88bcb7762b2384fd968a033dfce904d650cdd7e7 2026-11-18 gadfly-bench-20261117-215501 PASS F1 0.3609 >= 0.3223, 0 lost findings, subscription judge (claude-opus-4-5-20251101-batched-cli), manual checks confirmed by the engineer; run on 2d6ab2a4ae60, this commit is 2d6ab2a rebased over f779054 (harnesses/codex only, not benched), engineer approved
