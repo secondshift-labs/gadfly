@@ -58,6 +58,9 @@
 #   BENCH_QUOTA_STOP      a fraction in (0, 1]. Stop the runs when a fresh weekly
 #                         utilization reading reaches it, list the missing runs,
 #                         print the command that resumes them, and exit 3.
+#   BENCH_MIN_FREE_GB     the free GB a full run needs on the workspace's volume, in
+#                         place of the estimate: a sandbox per run it will clone, plus
+#                         a 2 GB margin. 0 skips the check. A dry run makes no check.
 
 set -euo pipefail
 
@@ -105,6 +108,10 @@ fi
 if [[ -n "${BENCH_QUOTA_STOP:-}" ]] && { ! [[ "${BENCH_QUOTA_STOP}" =~ ^(0?\.[0-9]+|1(\.0+)?)$ ]] \
         || [[ "${BENCH_QUOTA_STOP}" =~ ^0?\.0+$ ]]; }; then
     echo "run.sh: BENCH_QUOTA_STOP must be a fraction above 0 and at most 1, such as 0.85, got '${BENCH_QUOTA_STOP}'" >&2
+    exit 2
+fi
+if [[ -n "${BENCH_MIN_FREE_GB:-}" ]] && ! [[ "${BENCH_MIN_FREE_GB}" =~ ^[0-9]+(\.[0-9]+)?$ ]]; then
+    echo "run.sh: BENCH_MIN_FREE_GB must be a number of GB, such as 40, or 0 to skip the free-space check, got '${BENCH_MIN_FREE_GB}'" >&2
     exit 2
 fi
 MODEL_SLUG=""
@@ -229,6 +236,8 @@ Run the gadfly regression check on the CRB bench.
 Reads cases from bench/cases.txt (16 cases), or from the file BENCH_CASES names.
 With BENCH_RERUN set, runs the candidate's runs 4 to 6 of a lost finding's case.
 With BENCH_QUOTA_STOP set, stops at that weekly utilization and exits 3.
+Before a full run, exits 2 when the workspace's volume has less free space than the
+run's sandboxes need. BENCH_MIN_FREE_GB sets that threshold, and 0 skips the check.
 With BENCH_ARMS=baseline, builds or extends one baseline subject, and prints the
 commands that export, judge and score it instead of running them.
 Writes run outputs to the bench variance workspace.
@@ -774,6 +783,21 @@ fi
 # ---------------------------------------------------------------------------
 # Full run: dry run first, then all cases
 # ---------------------------------------------------------------------------
+# A disk that fills mid-sweep kills the reviews in flight, so the space is checked before the dry run spends quota.
+DISK_ARGS=(--bench-dir "${BENCH_DIR}" --cases-file "${CASES_FILE}")
+[[ "${BENCH_ARMS}" != "candidate" ]] && DISK_ARGS+=(--arm "${BASELINE_ID}=3")
+[[ "${BENCH_ARMS}" != "baseline" ]] && DISK_ARGS+=(--arm "${CANDIDATE_ID}=${CAND_RUNS}")
+if [[ -z "${BENCH_RERUN:-}" ]]; then
+    [[ "${BENCH_ARMS}" != "candidate" ]] && DISK_ARGS+=(--dry-arm "${BASELINE_ID}-dryrun")
+    [[ "${BENCH_ARMS}" != "baseline" ]] && DISK_ARGS+=(--dry-arm "${CANDIDATE_ID}")
+fi
+[[ -n "${BENCH_MIN_FREE_GB:-}" ]] && DISK_ARGS+=(--min-free-gb "${BENCH_MIN_FREE_GB}")
+if ! disk_report="$(python3 "${SCRIPT_DIR}/disk.py" check "${DISK_ARGS[@]}")"; then
+    echo "run.sh: ${disk_report:-the free-space check failed}" >&2
+    exit 2
+fi
+echo "${disk_report}" >&2
+
 if [[ -n "${BENCH_RERUN:-}" ]]; then
     # The first run of this commit already passed its dry run, and a dry run would redo run 1.
     echo "Rerun of ${BENCH_RERUN}: no dry run." >&2
