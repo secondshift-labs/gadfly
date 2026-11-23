@@ -172,10 +172,12 @@ const (
 	extensions   = "extensions"
 )
 
+// The help lists commands and flags in the order that the code adds them, which is the order to read them
+// in, and not by the alphabet. cobra keeps that choice in one variable for the whole process, so it is set
+// once, and not by each command line that is built.
+func init() { cobra.EnableCommandSorting = false }
+
 func newRoot(deps Deps) *cobra.Command {
-	// The help lists commands and flags in the order that the code adds them, which is the order to read
-	// them in, and not by the alphabet.
-	cobra.EnableCommandSorting = false
 	root := &cobra.Command{
 		Use:   "gadfly",
 		Short: "The command-line program of the gadfly review skills",

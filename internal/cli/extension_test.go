@@ -1,17 +1,20 @@
 package cli
 
 import (
+	"bytes"
 	"errors"
 	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	shipped "github.com/secondshift-labs/gadfly"
 	"github.com/secondshift-labs/gadfly/internal/extension"
 	"github.com/secondshift-labs/gadfly/internal/flavor"
+	"github.com/secondshift-labs/gadfly/internal/proc"
 	"github.com/secondshift-labs/gadfly/internal/testutil/standin"
 )
 
@@ -1221,79 +1224,184 @@ func TestAReviewsRefreshShowsEachSyncThatFailed(t *testing.T) {
 	}
 }
 
-func TestAddAsksTheProgramThatItRegistersBehindAnotherCommandsSync(t *testing.T) {
-	// A sync of the program that was registered before is in its call while `add` registers another program
-	// under the same name. `add` waits for that sync, and then asks the new program: the answer that the
-	// other sync recorded is the old program's.
+// noticed is a command's stderr. It says once that a line with a text went through it.
+type noticed struct {
+	mu   sync.Mutex
+	text string
+	all  bytes.Buffer
+	once sync.Once
+	seen chan struct{}
+}
+
+func (n *noticed) Write(p []byte) (int, error) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	n.all.Write(p)
+	if strings.Contains(n.all.String(), n.text) {
+		n.once.Do(func() { close(n.seen) })
+	}
+	return len(p), nil
+}
+
+// ran is what a command gave.
+type ran struct {
+	out, errOut string
+	status      int
+}
+
+// waitsNotice is the line that a command prints when it finds another command's sync at work.
+const waitsNotice = "acme: waiting for another gadfly command that is asking this extension for its flavor\n"
+
+// start runs a command beside the test. waits closes once the command has said that it waits for another
+// command's sync, and done gives what the command gave.
+func start(deps Deps, args ...string) (waits chan struct{}, done chan ran) {
+	stderr := &noticed{text: waitsNotice, seen: make(chan struct{})}
+	var out bytes.Buffer
+	deps.Stdin, deps.Stdout, deps.Stderr = strings.NewReader(""), &out, stderr
+	deps.Run = proc.OS{}
+	deps.IsTerminal = func() bool { return false }
+	done = make(chan ran, 1)
+	go func() {
+		status := Execute(deps, args)
+		stderr.mu.Lock()
+		defer stderr.mu.Unlock()
+		done <- ran{out.String(), stderr.all.String(), status}
+	}()
+	return stderr.seen, done
+}
+
+// inItsCall is a stand-in's text that leaves a file when its call has begun, and stays in the call until
+// another file is there. The tools are named by their paths: the stand-ins' folder is the whole of PATH.
+func inItsCall(t *testing.T) (run, begun, goOn string) {
+	t.Helper()
+	dir := t.TempDir()
+	begun, goOn = filepath.Join(dir, "begun"), filepath.Join(dir, "go-on")
+	return `: > '` + begun + `'; while [ ! -f '` + goOn + `' ]; do /bin/sleep 0.05; done`, begun, goOn
+}
+
+// soon waits for something that another command does.
+func soon(t *testing.T, what string, done func() bool) {
+	t.Helper()
+	for end := time.Now().Add(30 * time.Second); !done(); time.Sleep(20 * time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatalf("%s did not happen", what)
+		}
+	}
+}
+
+// behindASync starts a command while another one's sync is in its call, lets that call go once the command
+// has said that it waits, and returns what both gave.
+func behindASync(t *testing.T, deps Deps, begun, goOn string, first, second []string) (one, two ran) {
+	t.Helper()
+	_, firstDone := start(deps, first...)
+	soon(t, "the first command's call", func() bool { _, err := os.Stat(begun); return err == nil })
+	waits, secondDone := start(deps, second...)
+	select {
+	case <-waits:
+	case two = <-secondDone:
+		t.Fatalf("the second command did not wait: status %d, stderr %q\n%s", two.status, two.errOut, two.out)
+	case <-time.After(30 * time.Second):
+		t.Fatal("the second command never said that it waits")
+	}
+	if err := os.WriteFile(goOn, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return <-firstDone, <-secondDone
+}
+
+func TestACommandThatAPersonRanAsksTheExtensionBehindAnotherCommandsSync(t *testing.T) {
+	// `add` registers another program under the name while a sync of the old program is in its call, and
+	// `sync` is run while another sync is. Each waits for the other command, says so, and then asks the
+	// extension itself: the answer that the other sync recorded can be another program's, and the person
+	// asked for one of now.
 	deps, d := extensionMachine(t, "", nil)
 	old := flavorFolder(t, "acme", map[string]string{"lenses/ledger.md": "A lens.\n"})
-	// The old program's second answer is another folder, so the record changes while `add` waits: the
-	// machine's clock stands still, and the time alone would not show it.
+	// Each later answer is another folder, so the record changes while a command waits: the machine's
+	// clock stands still, and the time alone would not show it.
 	again := flavorFolder(t, "acme", map[string]string{"lenses/ledger.md": "The old program's next lens.\n"})
-	newer := flavorFolder(t, "acme", map[string]string{"lenses/ledger.md": "Another lens.\n"})
-	signals := t.TempDir()
-	inCall, goOn := filepath.Join(signals, "in-call"), filepath.Join(signals, "go-on")
+	newer := flavorFolder(t, "acme", map[string]string{"lenses/ledger.md": "The new program's lens.\n"})
+	last := flavorFolder(t, "acme", map[string]string{"lenses/ledger.md": "The new program's next lens.\n"})
+	oldCall, oldBegun, oldGoOn := inItsCall(t)
+	newCall, newBegun, newGoOn := inItsCall(t)
 	d.Add("acme-cli",
 		standin.Answer{When: acmeWhen("describe"), Stdout: acmeDescribed},
 		standin.Answer{When: acmeWhen("flavor"), Stdout: `{"path": "` + old + `"}`},
-		// Its second call stays in the call until the test lets it go.
-		standin.Answer{When: acmeWhen("flavor"), Stdout: `{"path": "` + again + `"}`,
-			// The tools are named by their paths: the stand-ins' folder is the whole of PATH here.
-			Run: `: > '` + inCall + `'; while [ ! -f '` + goOn + `' ]; do /bin/sleep 0.05; done`},
+		standin.Answer{When: acmeWhen("flavor"), Stdout: `{"path": "` + again + `"}`, Run: oldCall},
 	)
 	d.Add("new-cli",
 		standin.Answer{When: acmeWhen("describe"), Stdout: `{"name": "acme", "version": "2.0.0", "api": 1, "provides": ["flavor"]}`},
 		standin.Answer{When: acmeWhen("flavor"), Stdout: `{"path": "` + newer + `"}`},
+		standin.Answer{When: acmeWhen("flavor"), Stdout: `{"path": "` + newer + `"}`, Run: newCall},
+		standin.Answer{When: acmeWhen("flavor"), Stdout: `{"path": "` + last + `"}`},
 	)
+	asked := func(program string) (n int) {
+		for _, call := range d.Calls(program) {
+			if strings.Join(call, " ") == "gadfly-extension flavor" {
+				n++
+			}
+		}
+		return n
+	}
 	if _, _, status := gadfly(t, deps, "extension", "add", "acme", "--", "acme-cli", "gadfly-extension"); status != 0 {
 		t.Fatal("the first add failed")
 	}
-	// until waits for something that another process does.
-	until := func(what string, done func() bool) {
-		t.Helper()
-		for end := time.Now().Add(20 * time.Second); !done(); time.Sleep(20 * time.Millisecond) {
-			if time.Now().After(end) {
-				t.Fatalf("%s did not happen", what)
-			}
-		}
-	}
-	synced := make(chan int, 1)
-	go func() {
-		_, _, status := gadfly(t, deps, "extension", "sync")
-		synced <- status
-	}()
-	until("the old program's call", func() bool { _, err := os.Stat(inCall); return err == nil })
 
-	type result struct {
-		out, errOut string
-		status      int
+	synced, added := behindASync(t, deps, oldBegun, oldGoOn,
+		[]string{"extension", "sync"}, []string{"extension", "add", "acme", "--", "new-cli", "gadfly-extension"})
+	if synced.status != 0 {
+		t.Errorf("the sync of the old program: status %d, stderr %q", synced.status, synced.errOut)
 	}
-	added := make(chan result, 1)
-	go func() {
-		out, errOut, status := gadfly(t, deps, "extension", "add", "acme", "--", "new-cli", "gadfly-extension")
-		added <- result{out, errOut, status}
-	}()
-	// Once the new program has described itself, `add` goes on to its sync, which finds the lock held.
-	until("the new program's describe", func() bool { return len(d.Calls("new-cli")) > 0 })
-	time.Sleep(300 * time.Millisecond)
-	if err := os.WriteFile(goOn, nil, 0o644); err != nil {
-		t.Fatal(err)
+	if added.status != 0 || added.errOut != waitsNotice || !strings.Contains(added.out, "version 2.0.0") || !strings.Contains(added.out, "its flavor is "+newer) {
+		t.Errorf("add behind another command's sync: status %d, stderr %q\n%s", added.status, added.errOut, added.out)
 	}
-	if status := <-synced; status != 0 {
-		t.Errorf("the sync of the old program: status %d", status)
-	}
-	got := <-added
-	if got.status != 0 || !strings.Contains(got.out, "version 2.0.0") || !strings.Contains(got.out, "its flavor is "+newer) {
-		t.Errorf("add behind another command's sync: status %d, stderr %q\n%s", got.status, got.errOut, got.out)
-	}
-	asked := false
-	for _, call := range d.Calls("new-cli") {
-		asked = asked || strings.Join(call, " ") == "gadfly-extension flavor"
-	}
-	if !asked {
-		t.Errorf("the new program was not asked for its flavor: %q", d.Calls("new-cli"))
+	if asked("new-cli") != 1 {
+		t.Errorf("the new program was asked for its flavor %d times, want once: %q", asked("new-cli"), d.Calls("new-cli"))
 	}
 	if out, _, _ := gadfly(t, deps, "extension", "list"); !strings.Contains(out, "flavor: "+newer) {
 		t.Errorf("the record after both:\n%s", out)
+	}
+
+	// Two syncs that a person ran: the second one asks too, once the first has ended.
+	one, two := behindASync(t, deps, newBegun, newGoOn, []string{"extension", "sync"}, []string{"extension", "sync"})
+	if one.status != 0 || two.status != 0 || two.errOut != waitsNotice || !strings.Contains(two.out, "acme: its flavor is "+last) {
+		t.Errorf("a sync behind another sync: statuses %d and %d, stderr %q\n%s", one.status, two.status, two.errOut, two.out)
+	}
+	if asked("new-cli") != 3 {
+		t.Errorf("the program was asked for its flavor %d times in all, want three: by add and by each sync", asked("new-cli"))
+	}
+}
+
+func TestReviewsThatStartTogetherAskAnExtensionOnce(t *testing.T) {
+	// With review in the setting, a review whose flavor's answer is old asks the extension. A second review
+	// that starts while the first is in that call waits for it, and takes the answer that it recorded.
+	deps, d := extensionMachine(t, `{"extensions": {"syncOn": ["review"], "reviewMaxAgeHours": 2}}`, map[string]string{"GADFLY_FLAVOR": "extension:acme"})
+	old := flavorFolder(t, "acme", map[string]string{"lenses/ledger.md": "A lens.\n"})
+	newer := flavorFolder(t, "acme", map[string]string{"lenses/ledger.md": "A later lens.\n"})
+	call, begun, goOn := inItsCall(t)
+	d.Add("acme-cli",
+		standin.Answer{When: acmeWhen("describe"), Stdout: acmeDescribed},
+		standin.Answer{When: acmeWhen("flavor"), Stdout: `{"path": "` + old + `"}`},
+		standin.Answer{When: acmeWhen("flavor"), Stdout: `{"path": "` + newer + `"}`, Run: call},
+	)
+	if _, _, status := gadfly(t, deps, "extension", "add", "acme", "--", "acme-cli", "gadfly-extension"); status != 0 {
+		t.Fatal("add failed")
+	}
+	before := calledWith(d, "flavor")
+	// Three hours later the answer is older than the limit.
+	begin := deps.Now()
+	deps.Now = func() time.Time { return begin.Add(3 * time.Hour) }
+	resolve := []string{"method", "resolve", "--root", repoRoot(t)}
+	one, two := behindASync(t, deps, begun, goOn, resolve, resolve)
+	synced := "coverage: extension: acme, synced " + begin.Add(3*time.Hour).UTC().Format(time.RFC3339) + "\n"
+	for i, got := range []ran{one, two} {
+		if got.status != 0 || !strings.Contains(got.out, synced) {
+			t.Errorf("review %d: status %d, stderr %q\n%s", i+1, got.status, got.errOut, got.out)
+		}
+	}
+	if one.errOut != "" || two.errOut != waitsNotice {
+		t.Errorf("the reviews' stderr: %q and %q, want nothing and the line that the second one waits", one.errOut, two.errOut)
+	}
+	if got := calledWith(d, "flavor") - before; got != 1 {
+		t.Errorf("the extension was asked for its flavor %d times by two reviews, want once", got)
 	}
 }

@@ -50,6 +50,10 @@ func (d Deps) extensionCaller() (extension.Caller, error) {
 	if caller.Limits, err = extension.LimitsFrom(s); err != nil {
 		return extension.Caller{}, err
 	}
+	// A person or an agent who waits for another command's sync is told what for.
+	caller.Waiting = func(name string) {
+		_, _ = fmt.Fprintf(d.Stderr, "%s: waiting for another gadfly command that is asking this extension for its flavor\n", name)
+	}
 	// A folder that no review could use is no answer: it is judged against this binary's default files.
 	caller.Usable = func(name, folder string) error {
 		return flavor.Usable(name, folder, d.pluginVersion(), env, shipped.Core)
@@ -137,6 +141,10 @@ func (d Deps) syncExtensions(ctx context.Context, shared bool) (lines []string, 
 		return nil, 0, err
 	}
 	caller.Shared = shared
+	if shared {
+		// A sync at a time of extensions.syncOn prints nothing.
+		caller.Waiting = nil
+	}
 	for _, e := range entries {
 		line, _, bad := d.syncOne(ctx, caller, e)
 		if line != "" {
