@@ -225,20 +225,31 @@ class DeniedInsideAnAgent(unittest.TestCase):
                 'gh api -X GET search/issues -f q="`gh api repos/acme/widget/issues -f title=x`"',
                 "gh api -X GET search/issues -f q=`gh api repos/acme/widget/issues -f title=x`",
                 # Inside a case statement a parenthesis can end a pattern, so the split gives up, and the
-                # whole command is one part: with a text in quotes before the call, over lines, and with
-                # the GET of another program in a branch.
+                # whole command is one part. The GET of another program in a branch then excuses nothing:
+                # these two pass where the split goes on.
+                "gh api repos/acme/widget/issues -f title=$(case $x in a) curl -X GET https://example.test/x;; esac)",
+                "gh api repos/acme/widget/issues -f title=$(case $x in\n  a) curl -X GET https://example.test/x;;\nesac)",
+                # A ;; or an esac with no case statement open says that the split did not see where one
+                # began, and it gives up there too: with `in` on the next line, with a second statement in
+                # a branch, with the word esac as an argument, and with a space in the word after case.
+                "gh api repos/acme/widget/issues -f title=$(cd /tmp; case $x\nin a) curl -X GET https://example.test/x ;; esac)",
+                "gh api repos/acme/widget/issues -f title=$(cd /tmp; case $x in (a) case $y in (b) echo;; esac;; c) curl -X GET https://example.test/x ;; esac)",
+                'gh api repos/acme/widget/issues -f title=$(cd /tmp; case $x in (a) echo "esac";; b) curl -X GET https://example.test/x ;; esac)',
+                "gh api repos/acme/widget/issues -f title=$(cd /tmp; case ${x:-a b} in a) curl -X GET https://example.test/x ;; esac)",
+                # The last branch needs no ;; so the esac alone says it here.
+                "gh api repos/acme/widget/issues -f title=$(cd /tmp; case $x\nin a) curl -X GET https://example.test/x; esac)",
+                # A write in a branch, inside a read's own text in quotes.
                 'gh api -X GET search/issues -f q="$(case $x in a) gh api repos/acme/widget/issues -f title=x;; esac)"',
                 'gh api -X GET search/issues -f q="$(case $x in a) echo "none";; b) gh api repos/acme/widget/issues -f title=x;; esac)"',
                 'gh api -X GET search/issues -f q="$(case $x in\n  a) gh api repos/acme/widget/issues -f title=x;;\nesac)"',
-                "gh api repos/acme/widget/issues -f title=$(case $x in a) curl -X GET https://example.test/x;; esac)",
-                "gh api repos/acme/widget/issues -f title=$(case $x in\n  a) curl -X GET https://example.test/x;;\nesac)",
                 # A space behind a backslash ends no word: the GET is part of the field's value.
                 "gh api repos/acme/widget/issues -f title=hi\\ -XGET",
-                # A parenthesis that the split takes for a command's end leaves the rest of the command in
-                # a text in quotes. Such a text with gh in it, here or later in the part, makes the part one
-                # that was not read.
-                'gh api -X GET search/issues -f q="$(echo ${x//)/}; gh api repos/acme/widget/issues -f title=x)"',
-                'gh api -X GET search/issues -f q="$(echo ${x//)/} "none"; gh api repos/acme/widget/issues -f title=x)"',
+                # A parenthesis that the split took for a command's end would leave the rest of the command
+                # in a text in quotes. So once a text in double quotes of a part has held a command, a text
+                # in quotes with the word gh in it, there or later in the part, makes the part one that was
+                # not read.
+                'gh api -X GET search/issues -f q="$(date +%F) gh api repos/acme/widget/issues -f title=x"',
+                'gh api -X GET search/issues -f q="$(date +%F)" -f note="see gh api repos/acme/widget/issues -f title=x"',
                 # A call in a text for another shell is no call that the split read.
                 'bash -c "gh api -X GET search/issues -f q=x; gh api repos/acme/widget/issues -f title=x"'):
             self.denied(command, "could not be read as this call's own")
@@ -285,8 +296,28 @@ class DeniedInsideAnAgent(unittest.TestCase):
             decision, _, stderr, status = run_hook(command)
             self.assertEqual((decision, status, stderr), ("allow", 0, ""), command[:80])
             self.assertLess(time.monotonic() - began, 8, "the hook has 10 seconds")
+        # A word that ends no here-document is known at once, a line that goes on in the next is joined in
+        # time, and so is a command of more than a million characters.
+        for command, word in ((":<<a\n" * 8000 + "gh api repos/acme/widget/issues -f title=x", "sends a POST"),
+                              ("echo a \\\n" * 80000 + "b; gh pr merge 7", "gh pr"),
+                              ("echo a \\\n" * 80000 + "b; gh api repos/acme/widget/issues -f title=x", "sends a POST"),
+                              (f'echo "{"a" * 1100000}"; gh api -X GET search/issues -f q=x', "could not be read as this call's own")):
+            began = time.monotonic()
+            self.denied(command, word)
+            self.assertLess(time.monotonic() - began, 8, "the hook has 10 seconds")
         # A write in the lines of a long here-document that a shell reads is still seen.
         self.denied("bash <<'EOF'\n" + "echo hello\n" * 12000 + "gh api repos/acme/widget/issues -f title=x\nEOF", "sends a POST")
+
+    def test_a_parenthesis_inside_braces_closes_no_command(self):
+        # ${x%)} and ${x//)/} hold a parenthesis that ends nothing, so the call around it keeps its fields,
+        # and a call behind it is judged on its own.
+        for command in ("n=$(gh api repos/acme/widget/issues/${x%)} -f title=x)",
+                        "echo $(gh api ${x//)/}repos/acme/widget/issues -f title=x)",
+                        "gh api repos/acme/widget/issues -f title=$(cd /tmp; echo ${x//)/} -X GET )",
+                        'gh api -X GET search/issues -f q="$(echo ${x//)/}; gh api repos/acme/widget/issues -f title=x)"',
+                        'gh api -X GET search/issues -f q="$(echo ${x//)/} "none"; gh api repos/acme/widget/issues -f title=x)"',
+                        ):
+            self.denied(command, "sends a POST")
 
     def test_a_call_inside_another_command_is_judged_on_its_own(self):
         # The GET of the call around it excuses no field of a call in $( ), in <( ) or in parentheses.
@@ -402,6 +433,12 @@ class Allowed(unittest.TestCase):
                         # outside every other command is too.
                         'gh api -X GET search/issues -f q="$(case $x in (a) echo is:open;; (*) echo is:closed;; esac)"',
                         "case $x in a) gh api -X GET search/issues -f q=is:open;; esac",
+                        # So is one statement inside another, where each pattern opens with a parenthesis.
+                        'gh api -X GET search/issues -f q="$(case $x in (a) case $y in (b) echo is:open;; esac;; (c) echo is:closed;; esac)"',
+                        # A parenthesis inside ${ } closes nothing, and a $( ) inside it is still a command.
+                        "gh api -X GET search/issues -f q=is:pr${x%)} --jq '.items | length'",
+                        "gh api -X GET search/issues -f q=is:pr${x//(/}",
+                        "gh api -X GET search/issues -f q=updated:>${D:-$(date +%F)}",
                         # A text in $'...' with an apostrophe in it is one field.
                         "gh api -X GET search/issues -f q=$'it\\'s open'",
                         # A last line that ends in a backslash is the call's own, with its GET.
