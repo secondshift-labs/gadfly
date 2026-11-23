@@ -1320,7 +1320,8 @@ func TestACommandThatAPersonRanAsksTheExtensionBehindAnotherCommandsSync(t *test
 	// clock stands still, and the time alone would not show it.
 	again := flavorFolder(t, "acme", map[string]string{"lenses/ledger.md": "The old program's next lens.\n"})
 	newer := flavorFolder(t, "acme", map[string]string{"lenses/ledger.md": "The new program's lens.\n"})
-	last := flavorFolder(t, "acme", map[string]string{"lenses/ledger.md": "The new program's next lens.\n"})
+	between := flavorFolder(t, "acme", map[string]string{"lenses/ledger.md": "The new program's next lens.\n"})
+	last := flavorFolder(t, "acme", map[string]string{"lenses/ledger.md": "The new program's last lens.\n"})
 	oldCall, oldBegun, oldGoOn := inItsCall(t)
 	newCall, newBegun, newGoOn := inItsCall(t)
 	d.Add("acme-cli",
@@ -1331,7 +1332,7 @@ func TestACommandThatAPersonRanAsksTheExtensionBehindAnotherCommandsSync(t *test
 	d.Add("new-cli",
 		standin.Answer{When: acmeWhen("describe"), Stdout: `{"name": "acme", "version": "2.0.0", "api": 1, "provides": ["flavor"]}`},
 		standin.Answer{When: acmeWhen("flavor"), Stdout: `{"path": "` + newer + `"}`},
-		standin.Answer{When: acmeWhen("flavor"), Stdout: `{"path": "` + newer + `"}`, Run: newCall},
+		standin.Answer{When: acmeWhen("flavor"), Stdout: `{"path": "` + between + `"}`, Run: newCall},
 		standin.Answer{When: acmeWhen("flavor"), Stdout: `{"path": "` + last + `"}`},
 	)
 	asked := func(program string) (n int) {

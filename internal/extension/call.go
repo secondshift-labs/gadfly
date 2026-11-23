@@ -76,9 +76,6 @@ type Failed struct {
 	Name   string
 	Call   string
 	Reason string
-	// Short says that the caller's own time ended the call, before the call's limit: another caller, with
-	// its whole limit, could have had an answer.
-	Short bool
 	// Gone says that the program is no longer at the path that the registry holds, as after a tool moved
 	// with a new version of its runtime. No call can answer until the extension is registered again. Args
 	// then holds the arguments that it was registered with, for the command that registers it again.
@@ -153,9 +150,9 @@ type Caller struct {
 	// this package.
 	Usable func(name, folder string) error
 
-	// Shared says that another sync's result will do for this caller. A sync that waited for another one
-	// then takes what that one recorded and asks the extension nothing: an answer that this caller's Usable
-	// takes, or a failure. A review's refresh and the syncs at the times of extensions.syncOn are shared. A
+	// Shared says that another sync's answer will do for this caller. A sync that waited for another one
+	// then takes the answer that the other one recorded, where this caller's Usable takes it, and asks the
+	// extension nothing. A review's refresh and the syncs at the times of extensions.syncOn are shared. A
 	// command that a person ran to ask the extension is not: it asks, once the other sync has ended.
 	Shared bool
 
@@ -205,7 +202,7 @@ func (c Caller) answer(ctx context.Context, e Entry, limit time.Duration, into a
 	case errors.Is(err, proc.ErrOutput):
 		return failed("it printed more than a call may, which is 1 MB")
 	case errors.Is(err, proc.ErrTimeout):
-		return &Failed{Name: e.Name, Call: call, Reason: "it ran past the " + span(had) + " that it had", Short: had < limit}
+		return failed("it ran past the " + span(had) + " that it had")
 	case err != nil:
 		return failed(err.Error())
 	case res.Status != 0:
