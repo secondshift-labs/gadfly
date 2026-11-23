@@ -195,6 +195,29 @@ func Wait(ctx context.Context, path string, limit, every time.Duration, o Option
 	}
 }
 
+// Clear removes a lock's file that cannot be read as a holder, as one that a process left empty when it died
+// as it made it. It goes through the takeover's folder and reads the file again inside it, as a takeover
+// does: two processes that both found the file would each remove it, and the second would remove the lock
+// that the first has made since. A file that holds a lock by then, or that is gone, is left as it is.
+func Clear(path string) error {
+	takeover := path + ".takeover"
+	if err := os.Mkdir(takeover, 0o755); err != nil {
+		if errors.Is(err, fs.ErrExist) {
+			// Another process is at it.
+			return nil
+		}
+		return fmt.Errorf("cannot clear the lock at %s: %w", path, err)
+	}
+	defer func() { _ = os.RemoveAll(takeover) }()
+	if _, err := read(path); err == nil || errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("cannot clear the lock at %s: %w", path, err)
+	}
+	return nil
+}
+
 // Mine reports whether the lock's file still holds this process's id. A lock that was taken over from under
 // a process is no longer that process's, and neither is one whose file is gone.
 func (l *Lock) Mine() bool {
