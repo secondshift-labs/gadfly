@@ -83,9 +83,16 @@ fi
 # line's end that stand outside quotes. So a flag of another program on the same line, such as -f of rm or
 # -F of grep, is no field of the call, a GET of one call excuses no field of another, and a GraphQL query
 # beside a call of another endpoint is judged on its own. A text in quotes that runs over lines is one text,
-# and its line breaks become spaces. Where awk cannot run, each line of the command is one part.
+# and its line breaks become spaces.
+#
+# The split reads the command as a shell does in three more ways, because a part that it cut off a call would
+# not be judged with the call. A comment runs to its line's end, so an apostrophe in one opens no quote. The
+# `&` of a redirect, as in 2>&1 and &>, ends no command. And where a quote is still open at the command's end,
+# as after an apostrophe in a here-document, the split cannot be trusted: the whole command is then one part,
+# as it is where awk cannot run. That judges more than it has to, and never less.
 parts=$(printf '%s\n' "$cmd" | LC_ALL=C awk '{
   n = length($0)
+  p = ""
   for (i = 1; i <= n; i++) {
     c = substr($0, i, 1)
     if (q == "\047") { if (c == "\047") q = ""; printf "%s", c }
@@ -95,11 +102,15 @@ parts=$(printf '%s\n' "$cmd" | LC_ALL=C awk '{
     }
     else if (c == "\047" || c == "\"") { q = c; printf "%s", c }
     else if (c == "\\") { printf "%s", substr($0, i, 2); i++ }
+    else if (c == "#" && (p == "" || p == " " || p == "\t" || p == ";" || p == "&" || p == "|" || p == "(")) break
+    else if (c == "&" && (p == ">" || p == "<" || substr($0, i + 1, 1) == ">")) printf "%s", c
     else if (c == ";" || c == "&" || c == "|") printf "\n"
     else printf "%s", c
+    p = c
   }
   if (q != "") printf " "; else printf "\n"
-}' 2>/dev/null) || parts=$cmd
+}
+END { if (q != "") exit 3 }' 2>/dev/null) || parts=$(printf '%s' "$cmd" | tr '\n' ' ')
 
 # A call of the GraphQL endpoint is one whose first word after `api` and its flags is graphql. Whether a call
 # is one decides which rule judges it, and a wrong yes would let a write of another endpoint pass. So this

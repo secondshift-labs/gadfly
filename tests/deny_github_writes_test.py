@@ -178,6 +178,19 @@ class DeniedInsideAnAgent(unittest.TestCase):
                         "gh api repos/acme/widget/issues/7/comments -H 'X-Note: a\nb; c' -f body=hi"):
             self.denied(command, "sends a POST")
 
+    def test_a_field_is_judged_with_its_call_where_the_line_holds_more_than_commands(self):
+        # A comment with an apostrophe, a here-document with one, and the & of a redirect: none of them
+        # cuts the field off the call.
+        for command in ("# Post the reviewer's summary\ngh api repos/acme/widget/issues/7/comments --jq '.html_url | ascii_downcase' -f body=hi",
+                        "cat > /tmp/body.md <<'EOF'\nThe PR's change looks good.\nEOF\ngh api repos/acme/widget/issues/7/comments --jq '.id | tostring' -F body=@/tmp/body.md",
+                        "gh api repos/acme/widget/issues 2>&1 -f title=x",
+                        "gh api repos/acme/widget/issues &>/dev/null -f title=x",
+                        "gh api repos/acme/widget/issues >&2 -f title=x",
+                        "echo it's; gh api repos/acme/widget/issues --jq '.a | .b' -f title=x",
+                        # A quote that never closes, and a text in quotes that runs over lines after it.
+                        "echo it's\ngh api repos/acme/widget/issues --jq '\n.id' -f title=x"):
+            self.denied(command, "sends a POST")
+
     def test_a_mutation_in_a_variable_of_another_part_is_seen(self):
         self.denied("""Q='mutation { addComment(input: {}) { clientMutationId } }'; gh api graphql -f query="$Q" """, "mutation")
 
@@ -234,6 +247,16 @@ class Allowed(unittest.TestCase):
                         "gh api repos/acme/widget/pulls/7/files --jq '.[].filename' | awk -F '/' '{print $1}'",
                         "gh api repos/acme/widget/pulls/7/files > /tmp/f.json; jq -r '.[].filename' /tmp/f.json; rm -f /tmp/f.json",
                         "gh api repos/acme/widget/pulls/7/files 2>&1 | head -5 && rm -f /tmp/x"):
+            self.allowed(command)
+
+    def test_a_read_beside_a_comment_or_a_redirect(self):
+        for command in ("# the PR's files, by folder\ngh api repos/acme/widget/pulls/7/files --jq '.[].filename' | grep -F src/",
+                        "gh api repos/acme/widget/pulls/7/files 2>&1 | grep -F src/",
+                        "gh api repos/acme/widget/pulls/7/files 2>/dev/null &>/tmp/out; rm -f /tmp/out",
+                        "gh api repos/acme/widget/pulls/7 --jq '.title' # -f is no field in a comment",
+                        # A separator in quotes ends no call: the GET behind it is the call's own.
+                        "gh api search/issues -f q='a; b' -X GET",
+                        'gh api search/issues -f q="is:pr & is:open | sort" --method GET'):
             self.allowed(command)
 
     def test_two_reads_on_one_line_are_each_judged_on_their_own(self):

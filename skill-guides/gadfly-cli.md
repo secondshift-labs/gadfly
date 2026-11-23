@@ -193,11 +193,11 @@ A flavor is a folder of a team's or an organization's review material and defaul
 | Command | What it does |
 |---|---|
 | `flavor` | Prints the chain in effect, such as `flavor: team on org on default`, and each flavor's folder. |
-| `check` | Prints `current` or `behind` for each override. One is behind when the file that it replaces changed since the override recorded its hash. It shows how that file changed since the recorded version, which it fetches with `gh`, or else the override against the file as it is now. |
+| `check` | Prints `current` or `behind` for each override. One is behind when the file that it replaces changed since the override recorded its hash. It shows how that file changed since the recorded version, which it fetches with `gh`, or else the override against the file as it is now. It also names each word of `defaults.json` that this gadfly does not know. |
 | `keep <file>` | Writes the hash and version of the file that an override replaces now into the override's record. Run it in the flavor's source, after you compared the two. |
 | `resolve [--root <folder>]` | Writes the folder that a review of the flavor reads, under `~/.local/state/gadfly/resolved`. `settings set flavor`, `update` and a sweep write it too. Codex's sandbox refuses the write during a review: the review's error then gives this command with `--root`, the plugin's folder, to run in a terminal. |
 
-It exits `0` when done, `1` when `check` found an override that is behind, and `3` for a fault in a flavor, with the file's name. `gadfly doctor` has a row `flavor`: a fault is its gap, and an override that is behind is a note.
+It exits `0` when done, `1` when `check` found an override that is behind or such a word, and `3` for a fault in a flavor, with the file's name. `gadfly doctor` has a row `flavor`: a fault is its gap, and an override that is behind is a note.
 
 ## `gadfly method resolve`
 

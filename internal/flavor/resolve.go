@@ -24,11 +24,8 @@ func ResolvedDir(home string) string {
 // manifestName is the file of a resolved folder that says where each of its files came from.
 const manifestName = "manifest.json"
 
-// manifestVersion is the version of the manifest's own form. It is in the hash that names a resolved folder:
-// a folder is whole only with the manifest that this gadfly writes, so two releases that write another
-// form for the same files have to name two folders, or each would set the other's aside at every resolve.
-// It is a variable so that a test can stand in for a later release.
-var manifestVersion = 1
+// manifestVersion is the version of the manifest's own form.
+const manifestVersion = 1
 
 // Manifest is manifest.json of a resolved folder. A skill reads the files of a slot from it, where it lists
 // a folder for the default flavor alone.

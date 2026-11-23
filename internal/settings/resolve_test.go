@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -467,7 +468,10 @@ func TestAFlavorsDefaultIsJudgedByWhatIsTheSameOnEveryMachine(t *testing.T) {
 		}
 	}
 	// A word that this release does not know is passed over at the read, so that a flavor which was written
-	// for a newer gadfly stops no review and no update here. What is left of the value is used.
+	// for a newer gadfly stops no review and no update here. What is left of the value is the flavor's
+	// value, also when nothing is left: a flavor that names only a time which this gadfly lacks asks for none
+	// of the times that it has. The one text key with named values takes its strictest value for a word
+	// that it does not know, so that a flavor never gets a weaker one than it meant.
 	env := machine(t, "", nil)
 	defaults := map[string]any{
 		"update.attestation": "a-later-word",
@@ -482,23 +486,34 @@ func TestAFlavorsDefaultIsJudgedByWhatIsTheSameOnEveryMachine(t *testing.T) {
 	flavored := load(t, env)
 	flavored.FlavorDefaults = given
 	for path, want := range map[string]Value{
-		"update.attestation": {V: "when-present", Source: FromBuiltIn},
+		"update.attestation": {V: "required", Source: "flavor acme"},
 		"update.harnesses":   {V: []string{"claude"}, Source: "flavor acme"},
-		"extensions.syncOn":  {V: []string{"precheck"}, Source: FromBuiltIn},
+		"extensions.syncOn":  {V: []string{}, Source: "flavor acme"},
 		"lensModels":         {V: map[string]map[string]string{"claude": {"default": "the-flavors-model", "second-opinion": "the-flavors-second"}}, Source: "flavor acme"},
 	} {
 		if got, err := flavored.Resolve(path); err != nil || !reflect.DeepEqual(got, want) {
 			t.Errorf("%s = %+v, %v, want %+v", path, got, err, want)
 		}
 	}
-	wantPassed := []string{
-		`the flavor acme gives lensModels the harness a-later-harness, the tier claude.a-later-tier, which this gadfly does not know and passes over`,
-		`the flavor acme gives update.harnesses "a-later-harness", which this gadfly does not know and passes over`,
-		`the flavor acme gives update.attestation "a-later-word", which this gadfly does not know and passes over`,
-		`the flavor acme gives extensions.syncOn "a-later-time", which this gadfly does not know and passes over`,
+	// Unknown gives each such word, for the commands that say it: it can be a typing mistake as well.
+	for path, want := range map[string][]string{
+		"lensModels":         {"the harness a-later-harness", "the tier claude.a-later-tier"},
+		"update.harnesses":   {`"a-later-harness"`},
+		"update.attestation": {`"a-later-word"`},
+		"extensions.syncOn":  {`"a-later-time"`},
+		"batch.max":          nil,
+		"someday.key":        nil,
+	} {
+		if got := Unknown(path, defaults[path]); !reflect.DeepEqual(got, want) {
+			t.Errorf("Unknown(%s) = %q, want %q", path, got, want)
+		}
 	}
-	if got := flavored.PassedOver(); !reflect.DeepEqual(got, wantPassed) {
-		t.Errorf("PassedOver =\n%q\nwant\n%q", got, wantPassed)
+	// Each text key with named values has a strictest one among them, or a flavor's unknown word would
+	// leave such a key with no value that its check takes.
+	for _, key := range Keys {
+		if key.Kind == Text && len(key.Choices) > 0 && !slices.Contains(key.Choices, key.strictest) {
+			t.Errorf("%s has named values and no strictest one among them: %q", key.Path, key.strictest)
+		}
 	}
 	// The machine's own model goes before the flavor's, one by one, whatever else the flavor's models hold.
 	if _, _, err := Set(env, "lensModels.claude.default", []string{"my-own-model"}); err != nil {

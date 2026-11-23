@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 
 	"github.com/secondshift-labs/gadfly/internal/settings"
 )
@@ -62,6 +63,32 @@ func Defaults(chain Chain) (func(key string) (raw any, flavor string, ok bool), 
 		}
 		return nil, "", false
 	}, nil
+}
+
+// Unknown returns one line for each default of a chain that holds something which this gadfly does not know:
+// a word that is none of a setting's named values, and a harness or a tier of the lens models that this
+// gadfly lacks. Each line names the file. Such a word is no fault, because the flavor can be written for a
+// newer gadfly, and it can as well be a typing mistake, so `gadfly flavor check` and `gadfly doctor` say it.
+// A file that cannot be read gives no line here: Defaults reports it.
+func Unknown(chain Chain) []string {
+	var lines []string
+	for _, layer := range chain {
+		file := filepath.Join(layer.Dir, defaultsName)
+		b, err := os.ReadFile(file)
+		if err != nil {
+			continue
+		}
+		values, err := settings.ParseDefaults(file, b)
+		if err != nil {
+			continue
+		}
+		for _, path := range sortedKeys(values) {
+			if words := settings.Unknown(path, values[path]); len(words) > 0 {
+				lines = append(lines, file+" gives "+path+" "+strings.Join(words, ", ")+", which this gadfly does not know")
+			}
+		}
+	}
+	return lines
 }
 
 // SettingsDefaults is what the settings ask for a chosen flavor: the lookup of its chain's defaults. major
