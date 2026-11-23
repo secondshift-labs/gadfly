@@ -44,6 +44,16 @@ Stance moves the reporting threshold. It MUST NOT move the severity scale: sever
 
 ## Process
 
+### How to read
+
+Everything you read stays in context, and every later turn pays for it again. Read what the review needs, not everything that is near it.
+
+- Read the diff once, and MUST NOT print it whole again. Where output was truncated or a hunk is missing, you MUST fetch that part with a narrower diff, per file or per range. Name in Coverage any part that stayed unread. For exact lines, read a range of the file at the reviewed revision.
+- Put independent reads and searches in one turn.
+- In a file of more than about 300 lines, find the symbol with Grep first, then read a range around it.
+- Stop a line of exploration when no answer to it can change whether a finding exists, its label, or its confidence.
+- The brief MAY set a turn target. The target is soft. You MUST always follow a real lead past it: a suspected defect that you have not confirmed or refuted, or a sweep, repro or base check that this contract requires. Past the target, start no other line of exploration.
+
 ### 1. Review the diff
 
 For each meaningful file, check against the general criteria below plus any stack-specific checklists provided. Skip categories that don't apply.
