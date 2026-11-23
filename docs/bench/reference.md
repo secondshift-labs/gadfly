@@ -272,6 +272,14 @@ git add bench/results.jsonl bench/RESULTS.md
 
 `results.py record` refuses a label that is already recorded, a case that `bench/cases.txt` does not list, and a null without its reason. It never rewrites a past row. `bench/RESULTS.md` is generated, and `mise run check` fails when it is out of date. Recording a run is separate from recording a pass: only `bench/passes.txt` gates a release.
 
+**The README figures.** The `## Benchmark` section of `README.md` is generated from one ledger row. After a release's gate is recorded, point the section at that row:
+
+```bash
+python3 bench/results.py readme --commit <candidate sha> --release vX.Y.Z
+```
+
+`--label <label>` picks a row by label instead. `--commit` takes the newest row whose `gadfly_commit` starts with the given sha. The command rewrites the block between the `<!-- bench-results label=... release=... -->` and `<!-- /bench-results -->` markers. The marker keeps the label and the release, so `python3 bench/results.py readme` with no options regenerates the same block. The figures come from the candidate arm's per-case counts in the row. For each run, F1 is the mean of the per-case F1, precision and recall pool the counts over the cases, and cost per review is the run's cost over the case count. The section shows the mean and the SD of those per-run values. The command refuses a row with an unscored run or an unknown cost. `mise run check` fails when the committed block differs from the generated one.
+
 ## End-to-end test
 
 `tests/bench_e2e_docker_test.py` runs `bench/run.sh --judge` on two cases, with both arms, in containers of an image built on `bench/image` that replaces `claude` with a stub. The stub returns fixed findings and costs, and it answers the judge's prompts. The test then checks the verdict, the F1 figures and the cost in `results-row.json`. It spends no quota and makes no network call. It builds a scratch copy of the gadfly checkout, the bench copy, the CRB clone and the case checkouts, and it writes nothing outside that copy.
