@@ -192,18 +192,29 @@ class TestGateRunning(StateFolder):
                     "bash /Users/x/Application Support/gadfly/bench/run.sh --dry-run",
                     "/Library/Application Support/py/Python.app/Contents/MacOS/Python "
                     "/Users/x/My Bench/evals/harness/run_variance.py --subject s",
-                    "/Users/x/my repo/bench/run.sh"):
+                    "/Users/x/my repo/bench/run.sh",
+                    "./My Bench/evals/harness/run_variance.py --subject s",
+                    "python3 ./My Bench/evals/harness/crb_judge.py --label l"):
             with self.subTest(cmd=cmd):
                 self.ps.return_value = [(7, cmd)]
                 self.assertEqual(self.clean()[0], 2)
 
-    def test_a_command_that_only_names_a_gate_script_is_no_gate(self):
+    def test_a_viewer_that_names_a_gate_script_is_no_gate(self):
         sandbox = self.run_of(GATED, "case-a", 1)
-        self.ps.return_value = [(8, "zsh -c sed -n 30,60p crb_judge.py; grep x bench/run.sh"),
-                                (9, "less /g/bench/run.sh"), (10, "vim run_variance.py")]
+        self.ps.return_value = [(8, "grep -n x bench/run.sh"), (9, "less /g/bench/run.sh"),
+                                (10, "vim run_variance.py"), (11, "/usr/bin/tail -f /x/My Bench/crb_judge.py"),
+                                (12, "sed -n 30,60p crb_judge.py")]
         code, out, err = self.clean("--apply")
         self.assertEqual(code, 0, err)
         self.assertFalse(sandbox.exists())
+
+    def test_any_other_process_that_names_a_gate_script_is_a_gate(self):
+        sandbox = self.run_of(GATED, "case-a", 1)
+        self.ps.return_value = [(8, "zsh -c sed -n 30,60p crb_judge.py; grep x bench/run.sh")]
+        code, _, err = self.clean("--apply")
+        self.assertEqual(code, 2)
+        self.assertTrue(sandbox.is_dir())
+        self.assertIn("PID 8: zsh -c sed -n 30,60p crb_judge.py", err)
 
 
 class TestImages(StateFolder):
