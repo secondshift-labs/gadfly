@@ -294,13 +294,9 @@ fi
 mkdir -p "${STATE_ROOT}"
 exec 9>>"${STATE_ROOT}/bench.lock"
 lock_rc=0
-python3 -c '
-import fcntl, sys
-try:
-    fcntl.flock(9, fcntl.LOCK_SH | fcntl.LOCK_NB)
-except BlockingIOError:
-    sys.exit(3)
-' || lock_rc=$?
+python3 "${SCRIPT_DIR}/lock.py" shared --fd 9 || lock_rc=$?
+# The commands printed for a person to run take the same shared lock.
+LOCKED="python3 ${SCRIPT_DIR}/lock.py shared --state-dir ${STATE_ROOT} --"
 if (( lock_rc == 3 )); then
     echo "run.sh: mise run bench:clean is removing sandboxes. Start the gate again when it ends." >&2
     exit 2
@@ -853,11 +849,11 @@ if [[ "${BENCH_ARMS}" == "baseline" ]]; then
     eval_dir="${BENCH_DIR}/evals/.workspace/crb-run/${RUN_LABEL}/results/${JUDGE_MODEL}-batched-cli"
     echo "=== BASELINE BUILT: ${BASELINE_ID} ===" >&2
     echo "run.sh does not judge a baseline build. To score it against another arm, export both:" >&2
-    echo "  python3 ${SCRIPT_DIR}/export.py --bench-dir ${BENCH_DIR} --gadfly-dir ${GADFLY_DIR} --label ${RUN_LABEL} --baseline-id ${POINTER_ID} --candidate-id ${compare} --cases ${CASES_FILE}" >&2
+    echo "  ${LOCKED} python3 ${SCRIPT_DIR}/export.py --bench-dir ${BENCH_DIR} --gadfly-dir ${GADFLY_DIR} --label ${RUN_LABEL} --baseline-id ${POINTER_ID} --candidate-id ${compare} --cases ${CASES_FILE}" >&2
     echo "Then judge them, which spends weekly quota:" >&2
-    echo "  cd ${BENCH_DIR} && ${BENCH_IMAGE:+BENCH_IMAGE=${BENCH_IMAGE} }CLAUDE_CONFIG_DIR=${JUDGE_CONFIG_DIR} BENCH_LAUNCHER=${BENCH_LAUNCHER} GADFLY_BENCH_RUNS=${GADFLY_BENCH_RUNS} python3 ${HARNESS}/crb_judge.py --label ${RUN_LABEL} --transport cli --model ${JUDGE_MODEL}" >&2
+    echo "  cd ${BENCH_DIR} && ${BENCH_IMAGE:+BENCH_IMAGE=${BENCH_IMAGE} }CLAUDE_CONFIG_DIR=${JUDGE_CONFIG_DIR} BENCH_LAUNCHER=${BENCH_LAUNCHER} GADFLY_BENCH_RUNS=${GADFLY_BENCH_RUNS} ${LOCKED} python3 ${HARNESS}/crb_judge.py --label ${RUN_LABEL} --transport cli --model ${JUDGE_MODEL}" >&2
     echo "Then score them:" >&2
-    echo "  python3 ${SCRIPT_DIR}/pass_rule.py --eval-dir ${eval_dir} --cases ${CASES_FILE} --bench-dir ${BENCH_DIR} --baseline-id ${POINTER_ID} --candidate-id ${compare} --runs-dir ${GADFLY_BENCH_RUNS} --json-out ${BENCH_DIR}/evals/.workspace/crb-run/${RUN_LABEL}/results-row.json${IMAGE_ID:+ --image-id ${IMAGE_ID}}" >&2
+    echo "  ${LOCKED} python3 ${SCRIPT_DIR}/pass_rule.py --eval-dir ${eval_dir} --cases ${CASES_FILE} --bench-dir ${BENCH_DIR} --baseline-id ${POINTER_ID} --candidate-id ${compare} --runs-dir ${GADFLY_BENCH_RUNS} --json-out ${BENCH_DIR}/evals/.workspace/crb-run/${RUN_LABEL}/results-row.json${IMAGE_ID:+ --image-id ${IMAGE_ID}}" >&2
     exit 0
 fi
 
@@ -912,9 +908,10 @@ JUDGE_ENV=(CLAUDE_CONFIG_DIR="${JUDGE_CONFIG_DIR}" BENCH_LAUNCHER="${BENCH_LAUNC
 if [[ -z "${RUN_JUDGE:-}" ]]; then
     echo "=== STOPPED BEFORE THE JUDGE ===" >&2
     echo "The judge runs ${JUDGE_MODEL} on the subscription and spends weekly quota. To judge this label:" >&2
-    echo "  cd ${BENCH_DIR} && $(printf '%q ' "${JUDGE_ENV[@]}" "${JUDGE_CMD[@]}")" >&2
+    echo "  cd ${BENCH_DIR} && $(printf '%q ' "${JUDGE_ENV[@]}" python3 "${SCRIPT_DIR}/lock.py" shared \
+        --state-dir "${STATE_ROOT}" -- "${JUDGE_CMD[@]}")" >&2
     echo "Then score it:" >&2
-    echo "  python3 ${SCRIPT_DIR}/pass_rule.py ${SCORE_ARGS[*]}" >&2
+    echo "  ${LOCKED} python3 ${SCRIPT_DIR}/pass_rule.py ${SCORE_ARGS[*]}" >&2
     echo "Then, on main, record it in the ledger:" >&2
     echo "  ${RECORD_CMD}" >&2
     exit 0
