@@ -152,8 +152,10 @@ func TestTheCheckEndsWithZeroForHousekeepingThatIsDue(t *testing.T) {
 			t.Errorf("status %d, stdout %q, stderr %q, want 0 and nothing", status, out, errOut)
 		}
 		if !checkCalled(s.box, "gh", "pr", "view", "7") || asked != 0 {
-			// This has failed on the Linux of CI alone, some runs out of ten, with only the call for 8 on
-			// record and no cause found. So the failure prints what the stand-in holds and what git lists.
+			// This failed on the Linux of CI alone, some runs out of ten, with only the call for 8 on
+			// record. The two lookups run at one time, both got the number 1 from the stand-in, and the
+			// record of the second took the place of the first. The stand-in now names a record by its
+			// process too. Should it fail again, this prints what the stand-in holds and what git lists.
 			t.Errorf("gh was asked %q, and the queue %d times\nthe stand-in gh holds:\n%sgit lists the worktrees:\n%s\norca was called:\n%s",
 				s.Stand.Calls("gh"), asked, standinState(s.Stand.Path(), "gh"), git(t, s.repo, "worktree", "list"), s.orcaLog())
 		}
