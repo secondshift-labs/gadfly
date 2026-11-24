@@ -8,6 +8,12 @@ import tempfile
 import unittest
 from pathlib import Path
 
+# The image runs as uid 1000. On Linux a bind mount keeps the host's owner, so bench/launch.py and bench/login.sh
+# refuse a host user with any other uid, and a test that drives them through a container can only pass as that
+# user. A GitHub runner is uid 1001. Docker Desktop on macOS maps the owner, so there every user passes.
+OTHER_LINUX_USER = sys.platform.startswith("linux") and os.getuid() != 1000
+NEEDS_THE_IMAGE_USER = unittest.skipIf(OTHER_LINUX_USER, "on Linux the bench runs only as uid 1000, the image's user")
+
 REPO = Path(__file__).resolve().parents[1]
 BENCH = REPO / "bench"
 
@@ -1295,6 +1301,7 @@ class TestArmSelection(unittest.TestCase):
     def fake_docker(self):
         return str(REPO / "tests" / "fake_docker.py")
 
+    @NEEDS_THE_IMAGE_USER
     def test_an_image_runs_every_call_in_containers_and_is_recorded(self):
         _, calls = self._run(BENCH_ARMS="candidate", BENCH_IMAGE="gadfly-bench:test",
                              GADFLY_BENCH_DOCKER=self.fake_docker())
@@ -1302,12 +1309,14 @@ class TestArmSelection(unittest.TestCase):
         self.assertIn("--image-id sha256:feed", self.result.stderr)
         self.assertIn("BENCH_IMAGE=gadfly-bench:test", self.result.stderr)
 
+    @NEEDS_THE_IMAGE_USER
     def test_the_judge_runs_in_the_image_too(self):
         self._run(BENCH_ARMS="candidate", expect_ok=False, args=("--judge",), BENCH_IMAGE="gadfly-bench:test",
                   GADFLY_BENCH_DOCKER=self.fake_docker())
         (call,) = self.judge_calls()
         self.assertEqual(call["image"], "gadfly-bench:test")
 
+    @NEEDS_THE_IMAGE_USER
     def test_a_failed_dry_run_names_the_login_step_for_its_mode(self):
         self._run(expect_ok=False, args=("--dry-run",), BENCH_ARMS="candidate", STUB_SKILL_FAIL="1")
         self.assertEqual(self.result.returncode, 1, self.result.stderr)
