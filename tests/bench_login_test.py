@@ -6,6 +6,13 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+import sys
+
+# The image runs as uid 1000. On Linux a bind mount keeps the host's owner, so bench/launch.py and bench/login.sh
+# refuse a host user with any other uid, and a test that drives them through a container can only pass as that
+# user. A GitHub runner is uid 1001. Docker Desktop on macOS maps the owner, so there every user passes.
+OTHER_LINUX_USER = sys.platform.startswith("linux") and os.getuid() != 1000
+NEEDS_THE_IMAGE_USER = unittest.skipIf(OTHER_LINUX_USER, "on Linux the bench runs only as uid 1000, the image's user")
 
 REPO = Path(__file__).resolve().parents[1]
 
@@ -13,6 +20,7 @@ FAKE_DOCKER = REPO / "tests" / "fake_docker.py"
 MANIFEST = ".release-please-manifest.json"
 
 
+@NEEDS_THE_IMAGE_USER
 class LoginTest(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp())

@@ -3,6 +3,14 @@ import importlib.util
 import json
 import unittest
 from pathlib import Path
+import os
+import sys
+
+# The image runs as uid 1000. On Linux a bind mount keeps the host's owner, so bench/launch.py and bench/login.sh
+# refuse a host user with any other uid, and a test that drives them through a container can only pass as that
+# user. A GitHub runner is uid 1001. Docker Desktop on macOS maps the owner, so there every user passes.
+OTHER_LINUX_USER = sys.platform.startswith("linux") and os.getuid() != 1000
+NEEDS_THE_IMAGE_USER = unittest.skipIf(OTHER_LINUX_USER, "on Linux the bench runs only as uid 1000, the image's user")
 
 REPO = Path(__file__).resolve().parents[1]
 FAKE_DOCKER = str(REPO / "tests" / "fake_docker.py")
@@ -34,6 +42,7 @@ class PluginRegisterTest(unittest.TestCase):
                                       capture_output=True, text=True, check=True).stdout.strip()
         return str(self.tmp / "state" / "gadfly-bench" / "rev-src" / sha)
 
+    @NEEDS_THE_IMAGE_USER
     def test_each_plugin_arm_is_registered_before_the_first_review(self):
         arms, _ = self._run(BENCH_IMAGE="gadfly-bench:test", GADFLY_BENCH_DOCKER=FAKE_DOCKER, BENCH_CANDIDATE_REV="HEAD")
         self.assertTrue(arms)
@@ -47,6 +56,7 @@ class PluginRegisterTest(unittest.TestCase):
         self.assertEqual(adds, expected)
         self.assertNotIn("judge-cfg", [cfg for cfg, _, _ in self.plugin_commands()])
 
+    @NEEDS_THE_IMAGE_USER
     def test_a_record_that_names_another_folder_stops_before_any_review(self):
         arms, _ = self._run(expect_ok=False, BENCH_ARMS="candidate", BENCH_IMAGE="gadfly-bench:test",
                             GADFLY_BENCH_DOCKER=FAKE_DOCKER, FAKE_DOCKER_NO_RECORD="1")
