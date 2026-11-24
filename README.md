@@ -4,7 +4,7 @@
 
 <p align="center">Code review skills for developers who work in Claude Code, Codex, or Pi.</p>
 
-gadfly reviews local changes, pull requests, whole repositories, and batches of pull requests. An AI review that reports every hunch buries its real bugs in noise, and one that posts for you puts that noise in front of your team. gadfly runs read-only reviewer agents, then for a pull request or a repository has a panel of verifier agents on a different model try to refute each bug claim before you see it. It never posts or edits for you. The same method runs in all three harnesses, the agent tools that gadfly plugs into, and a team can add its own rules without a fork.
+gadfly reviews local changes, pull requests, whole repositories, and batches of pull requests. An AI review that reports every hunch buries its real bugs in noise, and one that posts for you puts that noise in front of your team. gadfly runs read-only reviewer agents, then for a pull request or a repository has a panel of verifier agents on a different model try to refute each bug claim before you see it. A review never posts or edits for you. The same method runs in all three harnesses, the agent tools that gadfly plugs into, and a team can add its own rules without a fork.
 
 ## Quick start
 
