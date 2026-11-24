@@ -1,5 +1,38 @@
 # Changelog
 
+## [3.4.0](https://github.com/secondshift-labs/gadfly/compare/v3.3.0...v3.4.0) (2026-11-24)
+
+
+### Features
+
+* **codex:** move review models to gpt-6.2 ([f779054](https://github.com/secondshift-labs/gadfly/commit/f7790542d9a893252852d05f1ac806a6aa4148bb))
+* let a written repo rule outrank a core checklist line ([a18d9c8](https://github.com/secondshift-labs/gadfly/commit/a18d9c8d21c9e6e55c1bbd821dd5dee677a89e49))
+* read the repo's written standards in local and pr reviews ([7338dff](https://github.com/secondshift-labs/gadfly/commit/7338dff673c9ccc80796f51bbcadd4605a83115e))
+
+
+### Bug Fixes
+
+* **batch:** keep checkout hooks and mise config off untrusted prs ([0845858](https://github.com/secondshift-labs/gadfly/commit/0845858f9d9345e16a916e41fabc76e05d81d301))
+* **batch:** move untrusted prs to their head with git hooks off ([7bf0a46](https://github.com/secondshift-labs/gadfly/commit/7bf0a460a245494cf6801e04a6a1d6b7010050b0))
+* **batch:** retire and sweep reviews whose label holds . or _ ([e4c9a4e](https://github.com/secondshift-labs/gadfly/commit/e4c9a4e98ced472627ef373a38d17121c3abe8ac))
+* **batch:** review untrusted prs by reading only ([ef6c0f2](https://github.com/secondshift-labs/gadfly/commit/ef6c0f2573a0ac7b87c14f53b2340c52258900f8))
+* **batch:** untrust mise config again once the pr head is in place ([f4416d9](https://github.com/secondshift-labs/gadfly/commit/f4416d9f36fb8dd575fb334f7bac20e72b2d1fa2))
+* **batch:** untrust mise config before an untrusted pr's tree arrives ([b0b41ba](https://github.com/secondshift-labs/gadfly/commit/b0b41ba458af3d966c317c944408e25bc24fc463))
+* **kotlin:** leave team conventions to an overlay checklist ([fc9c6cd](https://github.com/secondshift-labs/gadfly/commit/fc9c6cd603ab26dcff4966de6dc305a3aceb45c0))
+* point loupe install hints at the curl installer ([d236d34](https://github.com/secondshift-labs/gadfly/commit/d236d34437214193e3d407c7e05ccd80325f56b3))
+* read repo standards at the base so a diff cannot rewrite its rules ([4c2b730](https://github.com/secondshift-labs/gadfly/commit/4c2b730b33a9d856b24dafdecdafb200d0ca9751))
+* **route:** match workspace globs in linear time ([af9a9a1](https://github.com/secondshift-labs/gadfly/commit/af9a9a1c0f33c9d457e0c8fd4a414f9c0ae565f1))
+
+
+### Performance Improvements
+
+* **checklists:** pass checklist paths instead of reading their bodies ([807995c](https://github.com/secondshift-labs/gadfly/commit/807995ce2e5f4f23db96aabc008b43e9b11051b8))
+
+
+### Reverts
+
+* **checklists:** read checklist bodies in the skill again ([42498af](https://github.com/secondshift-labs/gadfly/commit/42498afa7a3054fa2613ecd66e7714d7d7b3874e))
+
 ## [3.3.0](https://github.com/eriksaulnier/gadfly/compare/v3.2.0...v3.3.0) (2026-11-12)
 
 
