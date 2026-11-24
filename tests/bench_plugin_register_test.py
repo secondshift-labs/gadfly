@@ -41,7 +41,9 @@ class PluginRegisterTest(unittest.TestCase):
                 if cmd[:4] == ["claude", "plugin", "marketplace", "add"]]
         expected = [("cand-cfg", self.rev_root(), 0)]
         if _harness.BASE_KIND == "plugin-at-rev":
-            expected.insert(0, ("base-cfg", self.rev_root(), 0))
+            # The benched baseline loads from the commit that its PASS line names, not from HEAD.
+            benched = str(self.tmp / "state" / "gadfly-bench" / "rev-src" / self.benched[:12])
+            expected.insert(0, ("base-cfg", benched, 0))
         self.assertEqual(adds, expected)
         self.assertNotIn("judge-cfg", [cfg for cfg, _, _ in self.plugin_commands()])
 

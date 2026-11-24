@@ -1,5 +1,5 @@
 {
-  "baseline": "gadfly-baseline-0e2fd3801e41-20261121",
+  "baseline": "latest-benched-release",
   "subjects": [
     {
       "id": "gadfly-baseline-68c6c35",
@@ -41,6 +41,19 @@
       "prompt": "/gadfly:gadfly-review-local review my branch against base. Delegate to the reviewer agent as the skill specifies. I am explicitly requesting agent use. Skip the skill retrospective step.",
       "ready_marker": "gadfly-review-local",
       "note": "Baseline: gadfly 3.3.0 at v3.3.0 (0e2fd3801e41), the release before 3.4.0, built in agent containers on 2026-11-21. No stored run shares its ID. A run loads the plugin from a git archive of the rev, which config.py export-rev writes."
+    },
+    {
+      "id": "latest-benched-release",
+      "kind": "plugin-at-rev",
+      "dry_run": {
+        "skill": "gadfly:gadfly-review-local",
+        "overlay_check": 1
+      },
+      "install": "__GADFLY_DIR__/bench/empty-subject",
+      "installed_skill": false,
+      "prompt": "/gadfly:gadfly-review-local review my branch against base. Delegate to the reviewer agent as the skill specifies. I am explicitly requesting agent use. Skip the skill retrospective step.",
+      "ready_marker": "gadfly-review-local",
+      "note": "Template for the pointer latest-benched-release. bench/subjects.py copies it as gadfly-baseline-<sha12> at the commit of the PASS line in bench/passes.txt that covers the newest release, so the baseline moves only to a method that was benchmarked and released. A run loads the plugin from a git archive of that commit, which config.py export-rev writes."
     },
     {
       "id": "gadfly-candidate",

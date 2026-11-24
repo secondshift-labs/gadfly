@@ -26,7 +26,7 @@ Before each run, `bench/config.py` writes each folder's `settings.json` whole, f
 
 ## The baseline
 
-`bench/subjects.json` is the only place that names the baseline. Its top-level `baseline` field points at one entry, and `run.sh`, `export.py` and `pass_rule.py` read it. Changing the baseline is a one-line edit. Each entry has an install `kind`:
+`bench/subjects.json` is the only place that names the baseline. Its top-level `baseline` field, the pointer, names one entry or `latest-benched-release`. `run.sh`, `login.sh`, `export.py` and `pass_rule.py` read it through `bench/subjects.py`. Each entry has an install `kind`:
 
 - `skill-folder`: a skill folder inside the run's working folder. The 68c6c35 baseline is one.
 - `plugin-at-rev`: the gadfly plugin at the entry's `rev`. `config.py export-rev` writes `git archive <rev>` once under `rev-src/<sha12>`, and the settings point at that folder.
@@ -34,7 +34,23 @@ Before each run, `bench/config.py` writes each folder's `settings.json` whole, f
 
 Each entry also names its dry-run check: the skill name that a run MUST call, and whether its output MUST name an overlay.
 
-The pointer names `gadfly-baseline-0e2fd3801e41-20261121`, gadfly 3.3.0 at `v3.3.0`, as a `plugin-at-rev` entry built in containers. `gadfly-candidate-d53295ef1d4d` holds the stored 2026-11-06 runs of gadfly 3.0.0 plus 5 commits, and its manifest names the marketplace `gadfly-bench`. A label judged against another baseline, such as a seed label judged against `gadfly-baseline-68c6c35`, MUST be scored with `pass_rule.py --baseline-id <that id>`.
+**The benched baseline.** The pointer is `latest-benched-release`: the commit of the oldest PASS line that covers the newest benchmarked release. `bench/subjects.py` finds the newest release tag, up to the version in the checkout's `.release-please-manifest.json`, that a PASS line in `bench/passes.txt` covers. It matches them with the release gate's own check in `scripts/release_gate.py`: the line's commit is an ancestor of the release, and the method differs only in its version lines. Of the lines that cover the release, the oldest wins. The pointer resolves to the subject `gadfly-baseline-<sha12>` of that line's commit, a copy of the template entry `latest-benched-release` at that commit. The runs and the ledger rows name that resolved ID, never `latest-benched-release`. `python3 bench/subjects.py` prints it with the pass and the release it comes from, and `run.sh` prints the same line before a gate. On 2026-11-24 it printed:
+
+```
+gadfly-baseline-88bcb7762b23: the PASS line for 88bcb7762b23 (gadfly-bench-20261117-215501, 2026-11-18), which covers v3.4.0
+```
+
+So the baseline moves only to a method that a recorded pass benchmarked and a release shipped:
+
+- A release that changes the method needs a new PASS line before the release gate lets it out. Once it ships, the baseline moves to the commit of that line.
+- A release that leaves the method alone reuses the last pass, so the baseline and its stored runs stay.
+- A later PASS line of the same method, such as a second bench of a release, does not move the baseline either, because the oldest line wins.
+- A release that no pass covers, which only a release that skipped the gate can be, leaves the baseline on the newest release that one covers.
+- A PASS line for a method that no release has shipped yet does not move the baseline.
+
+When the baseline moves, the new ID has no stored runs. So the first gate after that MUST run both arms, the default, or a `BENCH_ARMS=baseline` run MUST build the baseline first. The pointer follows the checkout, so a branch that predates a release still reads the release before it. Rebase onto `origin/main` before a gate. The resolver reads the tags with git, so every bench command that reads the pointer needs the release tags in the clone. The resolver stops with a hint to run `git fetch --tags` when the manifest's tag is missing. It also refuses a shallow clone, which could hide the oldest PASS line's commit and pick a later one. `run.sh --help`, `run.sh --print-candidate-id`, a candidate-only dry run, a rerun and `export.py --rerun` do not read the pointer. To pin another baseline, set the pointer to an entry's ID. The IDs `gadfly-baseline-<sha12>` belong to the resolver, so the bench refuses an entry written out under one: a pin takes another ID, such as the 3.3.0 entry's.
+
+The 3.3.0 baseline, `gadfly-baseline-0e2fd3801e41-20261121`, is gadfly 3.3.0 at `v3.3.0` as a `plugin-at-rev` entry built in containers. It is the baseline of the gates from 2026-11-21 to 2026-11-23. `gadfly-candidate-d53295ef1d4d` holds the stored 2026-11-06 runs of gadfly 3.0.0 plus 5 commits, and its manifest names the marketplace `gadfly-bench`. A label judged against another baseline, such as a seed label judged against `gadfly-baseline-68c6c35`, MUST be scored with `pass_rule.py --baseline-id <that id>`.
 
 ## Bench data
 
@@ -232,7 +248,7 @@ printf '%s\n' <lost cases> > /tmp/rerun-cases.txt
 BENCH_ARMS=candidate BENCH_CASES=/tmp/rerun-cases.txt BENCH_RERUN=<first label> mise run bench --judge
 ```
 
-Run it from the same commit, with the same `BENCH_MODEL` and `BENCH_PROMPT` as the first run. It skips the dry run, which would redo run 1. The case fails only if runs 4 to 6 miss the finding too, which brings the chance of a false fail down to about 3%. The cost is weaker detection of a partial drop: a finding the baseline always makes and the candidate now makes one time in three gets caught 9% of the time, against 30% without the rerun. A finding the skill can no longer make at all is still caught every time.
+Run it from the same commit, with the same `BENCH_MODEL` and `BENCH_PROMPT` as the first run. The rerun scores against the baseline that the first label was judged against, read from that label's `results-row.json`, which names both arms, even when the pointer has moved since. It exits 2 when that row is missing, holds a verdict other than RERUN, or names another candidate. A label that scored stored runs gets no rerun, and `run.sh` refuses one before it spends quota. Run a new gate instead. It skips the dry run, which would redo run 1. The case fails only if runs 4 to 6 miss the finding too, which brings the chance of a false fail down to about 3%. The cost is weaker detection of a partial drop: a finding the baseline always makes and the candidate now makes one time in three gets caught 9% of the time, against 30% without the rerun. A finding the skill can no longer make at all is still caught every time.
 
 ## Cost, versions and the ledger row
 

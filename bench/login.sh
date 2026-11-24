@@ -61,11 +61,18 @@ case "${ROLE}" in
         fi
         ;;
     baseline)
-        pointer="$(python3 - "${SCRIPT_DIR}/subjects.json" "${BENCH_BASELINE_ID:-}" <<'PYEOF'
-import json, sys
-data = json.load(open(sys.argv[1]))
-want = sys.argv[2] or data["baseline"]
-entry = next((s for s in data["subjects"] if s["id"] == want), None)
+        pointer="$(python3 - "${SCRIPT_DIR}" "${GADFLY_DIR}" "${BENCH_BASELINE_ID:-}" <<'PYEOF'
+import sys
+script_dir, gadfly_dir, want = sys.argv[1:]
+sys.path.insert(0, script_dir)
+import subjects  # noqa: E402
+data = subjects.load()
+try:
+    want = want or subjects.pointer(data, gadfly_dir)
+    entry = subjects.entry(data, want, gadfly_dir)
+except subjects.Refused as e:
+    print(f"login.sh: subjects.json: {e}", file=sys.stderr)
+    sys.exit(2)
 if entry is None:
     print(f"login.sh: BENCH_BASELINE_ID {want!r} names no entry in subjects.json", file=sys.stderr)
     sys.exit(2)

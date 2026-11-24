@@ -79,7 +79,7 @@ flowchart LR
     G --> H[ledger row]
 ```
 
-- **Arms.** `bench/subjects.json` names each arm's install. Its `baseline` field is the *baseline pointer*, the one place that names the baseline. Each arm runs 3 reviews of each case. The candidate's ID names its commit, so a new commit never reuses the runs of an earlier one.
+- **Arms.** `bench/subjects.json` names each arm's install. Its `baseline` field is the *baseline pointer*, the one place that names the baseline. It is `latest-benched-release`, the commit of the oldest PASS line in `bench/passes.txt` that covers the newest benchmarked release. So the baseline moves only when a release ships a method that a recorded pass benchmarked. `python3 bench/subjects.py` prints it. Each arm runs 3 reviews of each case. The candidate's ID names its commit, so a new commit never reuses the runs of an earlier one.
 - **Containers.** Each review and judge call runs in its own container of the agent image, with one config folder per role: baseline, candidate and judge. The launcher, `bench/launch.py`, refuses every metered credential that it can see, so the calls run on the subscription.
 - **Judge.** `crb_judge.py` runs Claude Opus 4.5 on the subscription, and `run.sh` pins its model. It runs only when you pass `--judge`, because it spends weekly quota.
 - **Pass rule.** The candidate passes when its mean F1 is at least the baseline's mean F1 minus one baseline SD, and no case loses a finding that all three baseline runs found. A lost finding gets one rerun before it fails the gate.

@@ -46,9 +46,9 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import subjects as registry  # noqa: E402
 import usage  # noqa: E402
 
-SUBJECTS_FILE = Path(__file__).resolve().parent / "subjects.json"
 RUNS = 3
 RERUN_RUNS = (4, 5, 6)
 ARM = "delegated"
@@ -390,7 +390,11 @@ def main() -> int:
     ap.add_argument("--store", action="store_true",
                     help="read the runs from the fetched copy's store/; stored runs have no cost or version")
     args = ap.parse_args()
-    baseline = args.baseline_id or json.loads(SUBJECTS_FILE.read_text())["baseline"]
+    try:
+        # A --baseline-id of latest-benched-release resolves as the pointer does.
+        baseline = registry.pointer({"baseline": args.baseline_id} if args.baseline_id else registry.load())
+    except registry.Refused as e:
+        raise SystemExit(f"pass_rule.py: subjects.json: {e}") from None
     candidate = args.candidate_id
 
     eval_dir = args.eval_dir.expanduser().resolve()
@@ -507,6 +511,15 @@ def main() -> int:
         print("same commit, with the same BENCH_MODEL and BENCH_PROMPT as the first run:")
         print(f"  printf '%s\\n' {names} > /tmp/rerun-cases.txt")
         print(f"  BENCH_ARMS=candidate BENCH_CASES=/tmp/rerun-cases.txt BENCH_RERUN={label} mise run bench --judge")
+        # run.sh takes the rerun's arms from this label's row, so a row written elsewhere or not at all
+        # would leave the command above to refuse.
+        row = args.eval_dir.expanduser().resolve().parents[1] / "results-row.json"
+        if args.store or row.is_relative_to(store_dir):
+            # A rerun scores its first label without --store, so run.sh refuses a label of stored runs.
+            print("This label scored stored runs, and a rerun scores only workspace runs, so run.sh refuses")
+            print("the command above. Run a new gate instead.")
+        elif args.json_out is None or args.json_out.expanduser().resolve() != row:
+            print(f"The rerun reads both arms from {row}, so first score this label again with --json-out {row}.")
         print("=" * 60)
         write_row(*row_args, "RERUN", threshold=threshold, delta_f1=delta_f1, delta_cost=delta_cost,
                   delta_cost_reason="cost-unknown", lost_findings=lost, **arms)
