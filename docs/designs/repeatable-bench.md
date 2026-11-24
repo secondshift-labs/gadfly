@@ -162,7 +162,11 @@ Rejected by author: a ratio rewards a cheap run with low F1. Two signed deltas b
 
 ### Future Improvements
 
-*   **Docker isolation (the next design):** run each review in a container that holds only gadfly and a pinned Claude Code version. This blocks reads of host skills, settings and other worktrees, and it pins the version for both arms, so a re-baseline happens only when the image changes. `bench/config.py` stays, because each container still needs its arm's `settings.json` written whole (stage A of `docs/specs/2026-11-21-automated-bench-plan.md` on `benchmark`). Erik's coworker has a Docker setup for benchmarking that may serve as a model. Gadfly MUST NOT copy work code from it.
+*   **Container isolation:** landed in #28. Each review runs in a container that holds only gadfly and a pinned Claude Code version, and `bench/config.py` writes each arm's `settings.json` whole. Four parts of the container spec in #15 are still open:
+    *   An egress firewall. Reviews use Docker's default network, and only the helper call runs with `--network none` (`bench/launch.py`).
+    *   The bench data commit in each ledger row. The row records `gadfly_commit` and `image_id`. The data commit follows from `bench/source.json` only when `BENCH_DIR` is not overridden.
+    *   Pinned apt packages. `bench/image/Dockerfile` installs git and jq unpinned.
+    *   A fully unattended run. A gate still needs the three config folders logged in by hand first.
 *   **Stage 3:** about five planted simplicity cases in gadfly, as deltas on public CRB cases, each in its own suite. Plant recall is reported as its own column, and Erik reviews each key before its baseline runs.
 *   **Stage 4:** a plain-Claude comparison arm with a negative dry-run check, judged in its own labels. It starts with a one-case smoke run.
 *   **Judge cost:** a per-label working folder for the judge would let its cost join the row. That needs a harness change.
