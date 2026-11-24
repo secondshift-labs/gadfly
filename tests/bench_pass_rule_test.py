@@ -23,7 +23,8 @@ def _load(name):
 
 pass_rule = _load("pass_rule")
 results = _load("results")
-BASE = json.loads((BENCH / "subjects.json").read_text())["baseline"]
+# The tests pass the baseline as an argument, so none runs git here to resolve the pointer.
+BASE = "gadfly-baseline-0123456789ab"
 CAND = "gadfly-candidate-0123456789ab"
 CASES = ("cal-com-10600", "grafana-79265")
 LABEL = "gadfly-bench-20261117-215501"
@@ -389,6 +390,18 @@ class TestStore(PassRuleCase):
     def test_store_needs_the_stored_runs(self):
         shutil.rmtree(self.store_root / "variance")
         self.assertIn("store", self.refusal(evaluations(), "--store"))
+
+    def test_a_stored_label_s_rerun_points_at_a_workspace_label(self):
+        evals = {}
+        for case in CASES:
+            # Every baseline run finds g1 and no candidate run does, at an equal F1, so the rule asks for a rerun.
+            evals[f"https://example.com/pr/{case}#{case}"] = {
+                **{f"{BASE}-run{n}": scored(4, 1, 1, found=("g1",)) for n in (1, 2, 3)},
+                **{f"{CAND}-run{n}": scored(4, 1, 1) for n in (1, 2, 3)}}
+        code, out = self.main(evals, "--store")
+        self.assertEqual(code, 3, out)
+        self.assertIn("This label scored stored runs, and a rerun scores only workspace runs", out)
+        self.assertNotIn("score this label again with --json-out", out)
 
     def test_a_row_is_never_written_into_the_store(self):
         inside = self.store_root / "crb-run" / LABEL / "results-row.json"

@@ -10,6 +10,7 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[1]
 
 FAKE_DOCKER = REPO / "tests" / "fake_docker.py"
+MANIFEST = ".release-please-manifest.json"
 
 
 class LoginTest(unittest.TestCase):
@@ -19,14 +20,29 @@ class LoginTest(unittest.TestCase):
         self.repo = self.tmp / "gadfly"
         shutil.copytree(REPO / "bench", self.repo / "bench", ignore=lambda *_: ["__pycache__"])
         registry = json.loads((self.repo / "bench" / "subjects.json").read_text())
+        # The fixtures test the benched baseline, so they point at it even when the registry pins another.
+        registry["baseline"] = "latest-benched-release"
         for entry in registry["subjects"]:
             if entry.get("kind") == "plugin-at-rev":
                 entry["rev"] = "HEAD"
         (self.repo / "bench" / "subjects.json").write_text(json.dumps(registry))
+        # The pointer reads the manifest, the release tag and bench/passes.txt, matched as the release gate does.
+        shutil.copy(REPO / MANIFEST, self.repo / MANIFEST)
+        (self.repo / "scripts").mkdir()
+        shutil.copy(REPO / "scripts" / "release_gate.py", self.repo / "scripts" / "release_gate.py")
+        self.tag = "v" + json.loads((REPO / MANIFEST).read_text())["."]
         git = ["git", "-C", str(self.repo), "-c", "user.name=t", "-c", "user.email=t@t", "-c", "core.hooksPath=/dev/null"]
+        self.git = git
         subprocess.run(["git", "init", "-q", str(self.repo)], check=True)
         subprocess.run(git + ["add", "-A"], check=True)
         subprocess.run(git + ["commit", "-q", "-m", "x"], check=True)
+        # The first commit was benchmarked, and the release commit after it records that pass.
+        self.benched = subprocess.run(git + ["rev-parse", "HEAD"], capture_output=True, text=True,
+                                      check=True).stdout.strip()
+        with open(self.repo / "bench" / "passes.txt", "a") as f:
+            f.write(f"{self.benched} 2026-01-01 gadfly-bench-20260101-000000 PASS fixture\n")
+        subprocess.run(git + ["commit", "-q", "-am", "release"], check=True)
+        subprocess.run(git + ["-c", "tag.gpgSign=false", "tag", self.tag], check=True)
         self.sha = subprocess.run(git + ["rev-parse", "HEAD"], capture_output=True, text=True, check=True).stdout.strip()
         self.docker = FAKE_DOCKER
         self.log = self.tmp / "docker.jsonl"
@@ -95,13 +111,21 @@ class LoginTest(unittest.TestCase):
         (login,) = self.runs()
         self.assertEqual(len(self.mounts(login)), 1)
 
-    def test_a_baseline_at_a_rev_installs_from_its_export(self):
+    def test_the_benched_baseline_installs_from_its_pass_commit(self):
         p = self.login("baseline")
         self.assertEqual(p.returncode, 0, p.stderr)
-        root = self.tmp / "state" / "gadfly-bench" / "rev-src" / self.sha[:12]
+        root = self.tmp / "state" / "gadfly-bench" / "rev-src" / self.benched[:12]
         _, add, _ = self.runs()
         self.assertEqual(self.command(add)[-1], str(root))
         self.assertTrue((root / "bench" / "login.sh").is_file())
+
+    def test_a_release_baseline_without_its_tag_is_a_named_error(self):
+        subprocess.run(self.git + ["tag", "-d", self.tag], check=True, capture_output=True)
+        p = self.login("baseline")
+        self.assertEqual(p.returncode, 2, p.stderr)
+        self.assertIn(f"has no tag {self.tag}", p.stderr)
+        self.assertIn("git fetch --tags", p.stderr)
+        self.assertEqual(self.runs(), [])
 
     def rev_root(self):
         return self.tmp / "state" / "gadfly-bench" / "rev-src" / self.sha[:12]

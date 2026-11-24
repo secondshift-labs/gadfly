@@ -26,6 +26,9 @@ import unittest
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(REPO / "bench"))
+import subjects as resolver  # noqa: E402
+
 IMAGE_DIR = REPO / "bench" / "image"
 BASE_IMAGE = "gadfly-bench-test:e2e-base"
 TEST_IMAGE = "gadfly-bench-test:e2e"
@@ -216,7 +219,7 @@ class BenchEndToEndTest(unittest.TestCase):
         tmp = cls.tmp
         tmp.chmod(0o755)
         # run.sh refuses a dirty checkout, so the scratch gadfly repo commits this working tree on
-        # top of a clone, which keeps the baseline's v3.3.0 for config.py export-rev.
+        # top of a clone, which keeps the release tag that the baseline loads from for config.py export-rev.
         cls.gadfly = tmp / "gadfly"
         git("clone", "-q", str(REPO), str(cls.gadfly))
         for name in git("ls-files", "-z", cwd=cls.gadfly).split("\0"):
@@ -276,7 +279,8 @@ class BenchEndToEndTest(unittest.TestCase):
     def setUp(self):
         self.assertEqual(self.proc.returncode, 0, self.proc.stderr[-4000:] + self.proc.stdout[-2000:])
         self.assertIsNotNone(self.row, "run.sh wrote no results-row.json")
-        self.baseline = json.loads((REPO / "bench" / "subjects.json").read_text())["baseline"]
+        # Resolved in the scratch clone, which holds the release tags and passes.txt of this checkout.
+        self.baseline = resolver.pointer(resolver.load(self.gadfly / "bench" / "subjects.json"), self.gadfly)
         self.candidate = f"gadfly-candidate-{self.commit[:12]}"
 
     def test_the_dry_run_finds_each_arm_loaded_from_its_own_folder(self):

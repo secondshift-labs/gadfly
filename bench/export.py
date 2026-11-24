@@ -21,7 +21,9 @@ import re
 import sys
 from pathlib import Path
 
-SUBJECTS_FILE = Path(__file__).resolve().parent / "subjects.json"
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import subjects as registry  # noqa: E402
+
 RUNS = 3
 # A lost finding's rerun: the candidate's runs 4 to 6 of that case.
 RERUN_RUNS = (4, 5, 6)
@@ -212,8 +214,17 @@ def main() -> int:
 
     cases = load_cases(args.cases, bench_dir)
     golden = load_golden(cases, bench_dir)
-    baseline = args.baseline_id or json.loads(SUBJECTS_FILE.read_text())["baseline"]
-    subjects = [args.candidate_id] if args.rerun else [baseline, args.candidate_id]
+    # A rerun exports only the candidate's runs 4 to 6, so it never reads the baseline.
+    if args.rerun:
+        subjects = [args.candidate_id]
+    else:
+        try:
+            # The pointer of this checkout, read against its own history, as pass_rule.py reads it.
+            # A --baseline-id of latest-benched-release resolves the same way.
+            baseline = registry.pointer({"baseline": args.baseline_id} if args.baseline_id else registry.load())
+        except registry.Refused as e:
+            raise SystemExit(f"export.py: subjects.json: {e}") from None
+        subjects = [baseline, args.candidate_id]
     run_numbers = RERUN_RUNS if args.rerun else None
     data = build_export(cases, golden, variance_ws, subjects, run_numbers)
 

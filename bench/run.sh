@@ -169,15 +169,18 @@ if [[ -n "${BENCH_RERUN:-}" ]]; then
 fi
 
 SUBJECTS_FILE="${SCRIPT_DIR}/subjects.json"
-# subject_vars PREFIX ID WHAT: set PREFIX_ID, PREFIX_KIND, PREFIX_REV, PREFIX_SKILL and
-# PREFIX_OVERLAY from one subjects.json entry. ID "baseline" reads the pointer. WHAT names the
-# source of ID in an error. A bad entry exits 2 with the field named.
+# subject_vars PREFIX ID WHAT: set PREFIX_ID, PREFIX_KIND, PREFIX_REV, PREFIX_SKILL,
+# PREFIX_OVERLAY and PREFIX_FROM from one subjects.json entry. ID "baseline" reads the pointer,
+# which bench/subjects.py resolves. PREFIX_FROM names the bench pass that a resolved entry comes
+# from, and is empty for an entry written out. WHAT names the source of ID in an error. A bad
+# entry exits 2 with the field named.
 subject_vars() {
     local out
-    out="$(python3 - "${SUBJECTS_FILE}" "$@" <<'PYEOF'
-import json, shlex, sys
-path, prefix, want, what = sys.argv[1:]
-data = json.load(open(path))
+    out="$(python3 - "${SUBJECTS_FILE}" "${SCRIPT_DIR}" "${GADFLY_DIR}" "$@" <<'PYEOF'
+import shlex, sys
+path, script_dir, gadfly_dir, prefix, want, what = sys.argv[1:]
+sys.path.insert(0, script_dir)
+import subjects  # noqa: E402
 
 
 def refuse(message):
@@ -185,11 +188,16 @@ def refuse(message):
     sys.exit(2)
 
 
+data = subjects.load(path)
 if want == "baseline":
     want = data.get("baseline")
     if not isinstance(want, str) or not want:
         refuse("has no baseline pointer")
-entry = next((s for s in data.get("subjects", []) if s.get("id") == want), None)
+try:
+    # The value of the pointer goes to entry, which reads the release history once for the alias.
+    entry = subjects.entry(data, want, gadfly_dir)
+except subjects.Refused as e:
+    refuse(str(e))
 if entry is None:
     refuse(f"{what} {want!r} names no entry")
 kind = entry.get("kind")
@@ -201,18 +209,27 @@ if kind == "plugin-at-rev" and not rev:
 dry = entry.get("dry_run") or {}
 if not dry.get("skill") or dry.get("overlay_check") not in (0, 1):
     refuse(f"{want}: dry_run needs a skill and an overlay_check of 0 or 1")
-for name, value in (("ID", want), ("KIND", kind), ("REV", rev), ("SKILL", dry["skill"]),
-                    ("OVERLAY", dry["overlay_check"])):
+benched = subjects.describe(entry["benched"]) if "benched" in entry else ""
+for name, value in (("ID", entry["id"]), ("KIND", kind), ("REV", rev), ("SKILL", dry["skill"]),
+                    ("OVERLAY", dry["overlay_check"]), ("FROM", benched)):
     print(f"{prefix}_{name}={shlex.quote(str(value))}")
 PYEOF
 )" || exit $?
     eval "${out}"
 }
-subject_vars POINTER baseline baseline
+# The pointer reads the release tags and bench/passes.txt, so it resolves only after --help and
+# --print-candidate-id, which never use it. Here a named baseline is only checked, without git, to
+# name a written entry, the alias or a resolved ID. It resolves with the pointer.
 if [[ -n "${BENCH_BASELINE_ID:-}" ]]; then
-    subject_vars BASELINE "${BENCH_BASELINE_ID}" BENCH_BASELINE_ID
-else
-    subject_vars BASELINE baseline baseline
+    python3 - "${SUBJECTS_FILE}" "${SCRIPT_DIR}" "${BENCH_BASELINE_ID}" <<'PYEOF' || exit $?
+import sys
+path, script_dir, want = sys.argv[1:]
+sys.path.insert(0, script_dir)
+import subjects  # noqa: E402
+if not subjects.may_name(subjects.load(path), want):
+    print(f"run.sh: subjects.json: BENCH_BASELINE_ID {want!r} names no entry", file=sys.stderr)
+    sys.exit(2)
+PYEOF
 fi
 subject_vars CANDIDATE gadfly-candidate "the candidate template"
 
@@ -284,6 +301,23 @@ if [ "${PRINT_ID}" = "1" ]; then
     echo "${CANDIDATE_ID}"
     exit 0
 fi
+# A rerun takes its baseline from its first label, below, and a candidate-only dry run runs no
+# baseline, so neither resolves the pointer. A gate resolves it once, and only a full baseline build
+# of a named subject reads the pointer apart from it, to name the subject to compare.
+BASELINE_ID=""
+BASELINE_FROM=""
+POINTER_ID=""
+if [[ -z "${BENCH_RERUN:-}" ]] && ! [[ "${BENCH_ARMS}" == "candidate" && "${DRY_RUN}" == "1" ]]; then
+    if [[ -n "${BENCH_BASELINE_ID:-}" ]]; then
+        subject_vars BASELINE "${BENCH_BASELINE_ID}" BENCH_BASELINE_ID
+        if [[ "${DRY_RUN}" == "0" ]]; then
+            subject_vars POINTER baseline baseline
+        fi
+    else
+        subject_vars BASELINE baseline baseline
+        POINTER_ID="${BASELINE_ID}"
+    fi
+fi
 
 if [[ ! -d "${BENCH_DIR}" ]]; then
     echo "run.sh: no bench copy at ${BENCH_DIR}. Fetch it with: mise run bench:fetch" >&2
@@ -335,6 +369,40 @@ if [[ -n "${BENCH_RERUN:-}" ]]; then
         echo "run.sh: BENCH_RERUN names no judged label: there is no ${FIRST_RESULTS}/benchmark_data.json" >&2
         exit 2
     fi
+    # A label of stored runs scores only with --store, and the rerun scores without it, so the score
+    # would fail after the rerun spent its quota.
+    if [[ "$(cat "${FIRST_RESULTS}/runs-from.txt" 2>/dev/null)" == "store" ]]; then
+        echo "run.sh: the BENCH_RERUN label ${BENCH_RERUN} scored stored runs, and a rerun scores only workspace runs. Run a new gate instead." >&2
+        exit 2
+    fi
+    # A rerun scores with the first label's baseline runs, so it takes that label's baseline from the
+    # row its pass rule wrote, which names both arms. The pointer may have moved since.
+    BASELINE_ID="$(python3 - "${FIRST_RESULTS%/results}/results-row.json" "${CANDIDATE_ID}" "${BENCH_RERUN}" <<'PYEOF'
+import json, sys
+path, candidate, label = sys.argv[1:]
+try:
+    row = json.load(open(path))
+    baseline, judged = row["arms"]["baseline"]["subject"], row["arms"]["candidate"]["subject"]
+except (OSError, ValueError, KeyError, TypeError) as e:
+    print(f"run.sh: the BENCH_RERUN label {label} has no results-row.json that names both arms ({e}). "
+          "Score it with pass_rule.py --json-out first.", file=sys.stderr)
+    sys.exit(2)
+verdict = row.get("verdict")
+if verdict != "RERUN":
+    print(f"run.sh: the BENCH_RERUN label {label} has the verdict {verdict}, and only a RERUN verdict asks "
+          "for a rerun.", file=sys.stderr)
+    sys.exit(2)
+if judged != candidate:
+    print(f"run.sh: the BENCH_RERUN label {label} judged the candidate {judged}, and this run is {candidate}. "
+          "Run it from the commit of the first label, with its BENCH_MODEL and BENCH_PROMPT.", file=sys.stderr)
+    sys.exit(2)
+print(baseline)
+PYEOF
+)" || exit $?
+    BASELINE_FROM="the baseline that ${BENCH_RERUN} was judged against"
+fi
+if [[ -n "${BASELINE_FROM}" ]]; then
+    echo "run.sh: the baseline is ${BASELINE_ID}, ${BASELINE_FROM}" >&2
 fi
 
 # ---------------------------------------------------------------------------
@@ -460,17 +528,25 @@ cleanup() {
 trap cleanup EXIT
 
 python3 - "${SCRIPT_DIR}/subjects.json" "${GADFLY_DIR}" "${BENCH_DIR}" "${SUBJECTS_TMP}" "${CANDIDATE_ID}" \
-    "${BENCH_PROMPT}" "${BASELINE_ID}" <<'PYEOF'
+    "${BENCH_PROMPT}" "${BASELINE_ID}" "${SCRIPT_DIR}" "${BENCH_ARMS}" <<'PYEOF'
 import json, sys
-src, gadfly_dir, bench_dir, out, candidate_id, prompt_mode, baseline_id = sys.argv[1:]
-data = json.loads(open(src).read())
-# A baseline build's dry run goes to a scratch subject, so it never rewrites a stored run.
-base = next(s for s in data["subjects"] if s.get("id") == baseline_id)
-data["subjects"].append({**base, "id": f"{baseline_id}-dryrun"})
-# The pointer, kinds, revs and dry-run checks are run.sh's, so the harness gets the entries without them.
+src, gadfly_dir, bench_dir, out, candidate_id, prompt_mode, baseline_id, script_dir, arms = sys.argv[1:]
+sys.path.insert(0, script_dir)
+import subjects  # noqa: E402
+data = subjects.load(src)
+# The harness finds a subject by its ID, so the benched baseline goes in under its resolved ID,
+# and the template, which no run uses, stays out.
+# A candidate-only gate, a rerun among them, runs no baseline, so it needs no baseline entry.
+base = subjects.entry(data, baseline_id, gadfly_dir) if arms != "candidate" else None
+data["subjects"] = [s for s in data["subjects"] if s.get("id") not in (subjects.LATEST, baseline_id)]
+if base is not None:
+    data["subjects"].append(base)
+    # A baseline build's dry run goes to a scratch subject, so it never rewrites a stored run.
+    data["subjects"].append({**base, "id": f"{baseline_id}-dryrun"})
+# The pointer, kinds, revs, dry-run checks and pass are run.sh's, so the harness gets the entries without them.
 data.pop("baseline", None)
 for s in data["subjects"]:
-    for key in ("kind", "rev", "dry_run"):
+    for key in ("kind", "rev", "dry_run", "benched"):
         s.pop(key, None)
     if s.get("id") == "gadfly-candidate":
         s["id"] = candidate_id

@@ -21,10 +21,19 @@ def _load(name: str, path: Path):
 
 export = _load("export", BENCH / "export.py")
 pass_rule = _load("pass_rule", BENCH / "pass_rule.py")
+resolver = _load("subjects", BENCH / "subjects.py")
 REGISTRY = json.loads((BENCH / "subjects.json").read_text())
-BASE = REGISTRY["baseline"]
-BASE_SKILL = next(s for s in REGISTRY["subjects"] if s["id"] == BASE)["dry_run"]["skill"]
-BASE_KIND = next(s for s in REGISTRY["subjects"] if s["id"] == BASE)["kind"]
+# The unit tests take the baseline as an argument. The run.sh tests resolve the pointer in their own
+# repository, so no test runs git here to resolve it.
+BASE = "gadfly-baseline-0123456789ab"
+# The run.sh fixtures point at latest-benched-release, whatever the registry pins, so its template is the
+# baseline's entry there.
+POINTER_ENTRY = next(s for s in REGISTRY["subjects"] if s["id"] == resolver.LATEST)
+BASE_SKILL = POINTER_ENTRY["dry_run"]["skill"]
+BASE_KIND = POINTER_ENTRY["kind"]
+RELEASE_TAG = "v" + json.loads((REPO / resolver.MANIFEST).read_text())["."]
+# The baseline that a rerun's first label was judged against, which the pointer has left since.
+RERUN_BASE = "gadfly-baseline-aaaaaaaaaaaa"
 CAND = "gadfly-candidate"
 
 
@@ -334,8 +343,7 @@ class TestPassRule(unittest.TestCase):
                         "--cases", str(tmp / "cases.txt"), "--runs-dir", str(tmp / "runs")]
             if candidate_id:
                 sys.argv += ["--candidate-id", candidate_id]
-            if baseline_id:
-                sys.argv += ["--baseline-id", baseline_id]
+            sys.argv += ["--baseline-id", baseline_id or BASE]
             if rerun is not None:
                 (tmp / "rerun").mkdir()
                 (tmp / "rerun" / "evaluations.json").write_text(json.dumps(rerun))
@@ -379,6 +387,9 @@ class TestPassRule(unittest.TestCase):
         self.assertIn("RERUN", out)
         self.assertIn("BENCH_RERUN=", out)
         self.assertNotIn("\nPASS", out)
+        # The row went nowhere, and the rerun reads its arms from the label's row.
+        self.assertIn("The rerun reads both arms from", out)
+        self.assertIn("results-row.json, so first score this label again with --json-out", out)
 
     def test_rerun_that_finds_it_passes(self):
         code, out = self._main(self._lost_finding_1(),
@@ -646,7 +657,9 @@ class TestArmSelection(unittest.TestCase):
     shell = None
 
     def _run(self, seed_settings=None, expect_ok=True, rerun_label=None, args=(), subjects=None,
-             logged_out=(), prepared=True, agents=None, **env):
+             logged_out=(), prepared=True, agents=None, release_tag=True, first_arms=None,
+             first_verdict="RERUN", first_runs_from=None, **env):
+        self.base_id = None
         tmp = Path(tempfile.mkdtemp())
         self.addCleanup(__import__("shutil").rmtree, tmp)
         self.tmp = tmp
@@ -672,7 +685,13 @@ class TestArmSelection(unittest.TestCase):
         (repo / "bench" / "empty-subject" / ".keep").write_text("")
         # bench/disk.py imports quota.py, so the bytecode cache needs the real ignore rules.
         __import__("shutil").copy(REPO / ".gitignore", repo / ".gitignore")
+        # The pointer reads the manifest, the release tag and bench/passes.txt, matched as the release gate does.
+        __import__("shutil").copy(REPO / resolver.MANIFEST, repo / resolver.MANIFEST)
+        (repo / "scripts").mkdir()
+        __import__("shutil").copy(REPO / "scripts" / "release_gate.py", repo / "scripts" / "release_gate.py")
         registry = json.loads((repo / "bench" / "subjects.json").read_text())
+        # The fixtures test the benched baseline, so they point at it even when the registry pins another.
+        registry["baseline"] = resolver.LATEST
         # The pinned rev is absent from this one-commit copy, so it points at HEAD instead.
         for entry in registry["subjects"]:
             if entry.get("kind") == "plugin-at-rev":
@@ -691,6 +710,15 @@ class TestArmSelection(unittest.TestCase):
         subprocess.run(["git", "init", "-q", str(repo)], check=True)
         subprocess.run(git + ["add", "-A"], check=True)
         subprocess.run(git + ["commit", "-q", "-m", "x"], check=True)
+        self.benched = subprocess.run(git + ["rev-parse", "HEAD"], capture_output=True, text=True,
+                                      check=True).stdout.strip()
+        if release_tag:
+            # The first commit was benchmarked, and the release commit after it records that pass.
+            with open(repo / "bench" / "passes.txt", "a") as f:
+                f.write(f"{self.benched} 2026-01-01 gadfly-bench-20260101-000000 PASS fixture\n")
+            subprocess.run(git + ["commit", "-q", "-am", "release"], check=True)
+            subprocess.run(git + ["-c", "tag.gpgSign=false", "tag", RELEASE_TAG], check=True)
+            self.base_id = resolver.pointer(registry, repo)
         bench = tmp / "bench"
         (bench / "evals" / "harness").mkdir(parents=True)
         (bench / "evals" / "corpus").mkdir()
@@ -711,9 +739,21 @@ class TestArmSelection(unittest.TestCase):
         if rerun_label:
             first = bench / "evals" / ".workspace" / "crb-run" / rerun_label / "results"
             first.mkdir(parents=True)
-            # The first label covered two cases, so the rerun scores those two.
+            # The first label covered two cases, so the rerun scores those two. Its row judged RERUN_BASE
+            # against the candidate at this commit, unless first_arms names other arms, where CANDIDATE
+            # stands for that candidate, or is False for no row.
+            head = subprocess.run(git + ["rev-parse", "--short=12", "HEAD"], capture_output=True, text=True,
+                                  check=True).stdout.strip()
             (first / "benchmark_data.json").write_text(json.dumps(
                 {"https://example.com/pr/1#cal-com-10600": {}, "https://example.com/pr/2#keycloak-33832-pad": {}}))
+            if first_runs_from is not None:
+                (first / "runs-from.txt").write_text(first_runs_from + "\n")
+            if first_arms is not False:
+                base, cand = [f"gadfly-candidate-{head}" if arm == "CANDIDATE" else arm
+                              for arm in (first_arms or (RERUN_BASE, "CANDIDATE"))]
+                (first.parent / "results-row.json").write_text(json.dumps(
+                    {"verdict": first_verdict,
+                     "arms": {"baseline": {"subject": base}, "candidate": {"subject": cand}}}))
         # A run store or launcher exported in the shell would take the stand-in runs.
         clean = {k: v for k, v in os.environ.items() if not k.startswith(("BENCH_", "GADFLY_BENCH_"))}
         clean.update({"BENCH_DIR": str(bench), "BENCH_HOST": "1", "XDG_STATE_HOME": str(tmp / "state"),
@@ -738,7 +778,7 @@ class TestArmSelection(unittest.TestCase):
             self.assertIn("STOPPED BEFORE THE JUDGE", result.stderr)
         log = bench / "calls.jsonl"
         calls = [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
-        base = registry["baseline"]
+        base = self.base_id
         role = lambda subject: "baseline" if subject in (base, f"{base}-dryrun") else "candidate"
         return [(role(c["subject"]), c["runs"]) for c in calls], calls
 
@@ -767,8 +807,9 @@ class TestArmSelection(unittest.TestCase):
     def test_a_baseline_at_a_rev_loads_from_its_export(self):
         def at_rev(registry):
             base = next(s for s in registry["subjects"] if s["id"] == registry["baseline"])
-            base.update(kind="plugin-at-rev", rev="HEAD",
-                        dry_run={"skill": "gadfly:gadfly-review-local", "overlay_check": 1})
+            registry["subjects"].append({**base, "id": "gadfly-baseline-at-head", "kind": "plugin-at-rev", "rev": "HEAD",
+                                         "dry_run": {"skill": "gadfly:gadfly-review-local", "overlay_check": 1}})
+            registry["baseline"] = "gadfly-baseline-at-head"
         self._run(subjects=at_rev)
         sha = subprocess.run(["git", "-C", str(self.tmp / "gadfly"), "rev-parse", "HEAD"],
                              capture_output=True, text=True, check=True).stdout.strip()
@@ -885,8 +926,9 @@ class TestArmSelection(unittest.TestCase):
         sha = subprocess.run(["git", "-C", str(self.tmp / "gadfly"), "rev-parse", "HEAD"],
                              capture_output=True, text=True, check=True).stdout.strip()
         expected_base = ("" if BASE_KIND == "skill-folder"
-                         else str(self.tmp / "state" / "gadfly-bench" / "rev-src" / sha[:12]))
-        roots = {("baseline" if c["subject"].startswith(BASE) else "candidate", c["plugin_root"]) for c in calls}
+                         else str(self.tmp / "state" / "gadfly-bench" / "rev-src" / self.benched[:12]))
+        roots = {("baseline" if c["subject"].startswith(self.base_id) else "candidate", c["plugin_root"])
+                 for c in calls}
         self.assertEqual(roots, {("baseline", expected_base), ("candidate", str(self.tmp / "gadfly"))})
 
     def test_a_folder_with_no_login_stops_the_run(self):
@@ -969,9 +1011,11 @@ class TestArmSelection(unittest.TestCase):
             registry["baseline"] = "gadfly-baseline-missing"
 
         def no_rev(registry):
+            # The release template gets its rev from the manifest, so an entry written out loses it.
             base = next(s for s in registry["subjects"] if s["id"] == registry["baseline"])
-            base["kind"] = "plugin-at-rev"
-            base.pop("rev", None)
+            registry["subjects"].append({k: v for k, v in base.items() if k != "rev"}
+                                        | {"id": "gadfly-baseline-norev", "kind": "plugin-at-rev"})
+            registry["baseline"] = "gadfly-baseline-norev"
 
         def bad_kind(registry):
             next(s for s in registry["subjects"] if s["id"] == registry["baseline"])["kind"] = "zip"
@@ -997,17 +1041,56 @@ class TestArmSelection(unittest.TestCase):
         for call in calls:
             self.assertTrue(call["config"].endswith("base-cfg"), call)
         self.assertIn("BASELINE BUILT", err)
-        self.assertIn(f"--baseline-id {BASE} --candidate-id gadfly-baseline-new", err)
+        self.assertIn(f"--baseline-id {self.base_id} --candidate-id gadfly-baseline-new", err)
         self.assertIn("crb_judge.py", err)
         self.assertIn("pass_rule.py", err)
         self.assertFalse((self.tmp / "export.json").exists())
         self.assertFalse((self.tmp / "cand-cfg" / "settings.json").exists())
         self.assertEqual(self.skill_checks(), [BASE_SKILL])
 
+    def test_the_benched_baseline_loads_from_its_pass_commit(self):
+        _, calls = self._run()
+        self.assertEqual(self.base_id, f"gadfly-baseline-{self.benched[:12]}")
+        root = str(self.tmp / "state" / "gadfly-bench" / "rev-src" / self.benched[:12])
+        self.assertEqual({(c["subject"], c["plugin_root"]) for c in calls if c["subject"].startswith(self.base_id)},
+                         {(f"{self.base_id}-dryrun", root), (self.base_id, root)})
+        self.assertIn(f"run.sh: the baseline is {self.base_id}, the PASS line for {self.benched[:12]} "
+                      f"(gadfly-bench-20260101-000000, 2026-01-01), which covers {RELEASE_TAG}", self.result.stderr)
+
+    def test_a_candidate_only_gate_scores_against_the_benched_baseline(self):
+        arms, _ = self._run(BENCH_ARMS="candidate")
+        self.assertEqual({arm for arm, _ in arms}, {"candidate"})
+        export_args = json.loads((self.tmp / "export.json").read_text())
+        self.assertEqual(export_args[export_args.index("--baseline-id") + 1], self.base_id)
+
+    def test_a_missing_release_tag_stops_the_run_with_the_fetch_hint(self):
+        for arms in ("both", "candidate"):
+            with self.subTest(arms=arms):
+                self._run(expect_ok=False, release_tag=False, BENCH_ARMS=arms)
+                self.assertEqual(self.result.returncode, 2, self.result.stderr)
+                self.assertIn(f"has no tag {RELEASE_TAG}", self.result.stderr)
+                self.assertIn("git fetch --tags", self.result.stderr)
+                self.assertFalse((self.bench / "calls.jsonl").exists())
+
+    def test_a_dry_run_that_resolves_no_baseline_needs_no_release_tag(self):
+        # A candidate-only dry run runs no baseline, and a written-out baseline names its own rev.
+        for env in ({"BENCH_ARMS": "candidate"},
+                    {"BENCH_ARMS": "baseline", "BENCH_BASELINE_ID": "gadfly-baseline-0e2fd3801e41-20261121"}):
+            with self.subTest(env=env):
+                self._run(args=("--dry-run",), expect_ok=False, release_tag=False, **env)
+                self.assertEqual(self.result.returncode, 0, self.result.stderr)
+                self.assertIn("DRY RUN PASSED", self.result.stderr)
+                self.assertNotIn("has no tag", self.result.stderr)
+
+    def test_bench_baseline_id_latest_benched_release_builds_the_resolved_subject(self):
+        _, calls = self._run(expect_ok=False, BENCH_ARMS="baseline", BENCH_BASELINE_ID="latest-benched-release")
+        self.assertEqual(self.result.returncode, 0, self.result.stderr)
+        self.assertEqual({c["subject"] for c in calls}, {f"{self.base_id}-dryrun", self.base_id})
+
     def test_a_build_of_the_pointer_asks_for_the_arm_to_compare(self):
         self._run(expect_ok=False, BENCH_ARMS="baseline")
         self.assertEqual(self.result.returncode, 0, self.result.stderr)
-        self.assertIn(f"--baseline-id {BASE} --candidate-id <the subject to compare>", self.result.stderr)
+        self.assertIn(f"--baseline-id {self.base_id} --candidate-id <the subject to compare>", self.result.stderr)
 
     def test_candidate_only_skips_the_baseline(self):
         arms, calls = self._run(BENCH_ARMS="candidate", BENCH_MODEL="anthropic/claude-sonnet-5-5",
@@ -1104,6 +1187,81 @@ class TestArmSelection(unittest.TestCase):
         first_cases = next(self.bench.glob("evals/.workspace/crb-run/gadfly-bench-*/results/first-cases.txt"))
         self.assertIn(str(first_cases), self.result.stderr)
         self.assertEqual(first_cases.read_text().split(), ["cal-com-10600", "keycloak-33832-pad"])
+        # The pointer resolves to another baseline now, and the rerun still scores against the first label's.
+        self.assertNotEqual(self.base_id, RERUN_BASE)
+        self.assertIn(f"run.sh: the baseline is {RERUN_BASE}, the baseline that {label} was judged against",
+                      self.result.stderr)
+        self.assertIn(f"--baseline-id {RERUN_BASE} --candidate-id", self.result.stderr)
+        self.assertNotIn(f"--baseline-id {self.base_id}", self.result.stderr)
+
+    def test_a_rerun_of_another_candidate_s_label_is_refused(self):
+        subset = Path(tempfile.mkdtemp()) / "cases.txt"
+        self.addCleanup(__import__("shutil").rmtree, subset.parent)
+        subset.write_text("keycloak-33832-pad\n")
+        label = "gadfly-bench-20260101-000000"
+        other = "gadfly-candidate-bbbbbbbbbbbb"
+        # A gate of another commit, and one whose baseline had this candidate's ID, which a rerun must not
+        # turn around.
+        for first_arms in ((RERUN_BASE, other), ("CANDIDATE", other)):
+            with self.subTest(first_arms=first_arms):
+                arms, _ = self._run(expect_ok=False, BENCH_ARMS="candidate", BENCH_CASES=str(subset),
+                                    BENCH_RERUN=label, rerun_label=label, first_arms=first_arms)
+                self.assertEqual(self.result.returncode, 2, self.result.stderr)
+                self.assertIn(f"judged the candidate {other}", self.result.stderr)
+                self.assertEqual(arms, [])
+
+    def test_a_rerun_needs_a_first_label_that_asked_for_one(self):
+        subset = Path(tempfile.mkdtemp()) / "cases.txt"
+        self.addCleanup(__import__("shutil").rmtree, subset.parent)
+        subset.write_text("keycloak-33832-pad\n")
+        label = "gadfly-bench-20260101-000000"
+        arms, _ = self._run(expect_ok=False, BENCH_ARMS="candidate", BENCH_CASES=str(subset), BENCH_RERUN=label,
+                            rerun_label=label, first_verdict="INCOMPLETE")
+        self.assertEqual(self.result.returncode, 2, self.result.stderr)
+        self.assertIn("has the verdict INCOMPLETE, and only a RERUN verdict asks for a rerun", self.result.stderr)
+        self.assertEqual(arms, [])
+
+    def test_a_rerun_of_a_label_of_stored_runs_is_refused(self):
+        subset = Path(tempfile.mkdtemp()) / "cases.txt"
+        self.addCleanup(__import__("shutil").rmtree, subset.parent)
+        subset.write_text("keycloak-33832-pad\n")
+        label = "gadfly-bench-20260101-000000"
+        arms, _ = self._run(expect_ok=False, BENCH_ARMS="candidate", BENCH_CASES=str(subset), BENCH_RERUN=label,
+                            rerun_label=label, first_runs_from="store")
+        self.assertEqual(self.result.returncode, 2, self.result.stderr)
+        self.assertIn("scored stored runs, and a rerun scores only workspace runs", self.result.stderr)
+        self.assertEqual(arms, [])
+
+    def test_a_rerun_needs_the_first_label_s_row(self):
+        subset = Path(tempfile.mkdtemp()) / "cases.txt"
+        self.addCleanup(__import__("shutil").rmtree, subset.parent)
+        subset.write_text("keycloak-33832-pad\n")
+        label = "gadfly-bench-20260101-000000"
+        arms, _ = self._run(expect_ok=False, BENCH_ARMS="candidate", BENCH_CASES=str(subset), BENCH_RERUN=label,
+                            rerun_label=label, first_arms=False)
+        self.assertEqual(self.result.returncode, 2, self.result.stderr)
+        self.assertIn("has no results-row.json that names both arms", self.result.stderr)
+        self.assertEqual(arms, [])
+
+    def test_a_rerun_needs_no_release_tag(self):
+        subset = Path(tempfile.mkdtemp()) / "cases.txt"
+        self.addCleanup(__import__("shutil").rmtree, subset.parent)
+        subset.write_text("keycloak-33832-pad\n")
+        label = "gadfly-bench-20260101-000000"
+        arms, _ = self._run(BENCH_ARMS="candidate", BENCH_CASES=str(subset), BENCH_RERUN=label,
+                            rerun_label=label, release_tag=False)
+        self.assertEqual(arms, [("candidate", "6")])
+        self.assertIn(f"--baseline-id {RERUN_BASE} --candidate-id", self.result.stderr)
+
+    def test_help_and_the_candidate_id_need_no_release_tag(self):
+        for env in ({}, {"BENCH_ARMS": "baseline", "BENCH_BASELINE_ID": "latest-benched-release"}):
+            with self.subTest(env=env):
+                self._run(expect_ok=False, release_tag=False, args=("--help",), **env)
+                self.assertEqual(self.result.returncode, 0, self.result.stderr)
+                self._run(expect_ok=False, release_tag=False, args=("--print-candidate-id",),
+                          **(env or {"BENCH_ARMS": "candidate"}))
+                self.assertEqual(self.result.returncode, 0, self.result.stderr)
+                self.assertRegex(self.result.stdout.strip(), r"^gadfly-candidate-[0-9a-f]{12}$")
 
     def test_a_quota_stop_in_a_rerun_resumes_the_rerun(self):
         subset = Path(tempfile.mkdtemp()) / "cases.txt"

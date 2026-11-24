@@ -29,7 +29,7 @@ The setup spends no quota. It takes about 3 minutes, 3.2 GB of disk and three br
 11. On `PASS` with both manual checks passed, add the line that [Recording a pass](reference.md#recording-a-pass) describes to `bench/passes.txt`. Commit it.
 12. On `main`, record the run in the ledger: `python3 bench/results.py record <label folder>`. Commit `bench/results.jsonl` and `bench/RESULTS.md` together (see [Recording a run](reference.md#recording-a-run)).
 
-Steps 8 and 9 run both arms, because a fresh workspace holds no runs of the baseline. A later gate on the same machine MAY set `BENCH_ARMS=candidate` to reuse them (see [Case subsets and the quota stop](reference.md#case-subsets-and-the-quota-stop)). Each invocation of steps 8 and 9 repeats the dry run. Each invocation also checks the free disk first, and exits 2 when the disk is too full.
+Steps 8 and 9 run both arms, because a fresh workspace holds no runs of the baseline. The same holds for the first gate after a release that moves the baseline, a release with a new benchmarked method (see [The benched baseline](reference.md#the-baseline)). A later gate on the same machine MAY set `BENCH_ARMS=candidate` to reuse them (see [Case subsets and the quota stop](reference.md#case-subsets-and-the-quota-stop)). Each invocation of steps 8 and 9 repeats the dry run. Each invocation also checks the free disk first, and exits 2 when the disk is too full.
 
 ## After the gate
 
