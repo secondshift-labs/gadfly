@@ -96,6 +96,27 @@ def non_version_changes(repo, base, release):
     return bad
 
 
+def covering_pass(repo, release, records):
+    """Return (record, reasons): the newest record whose commit covers the release commit, or None,
+    and why each newer record does not. The bench's baseline reads the same match."""
+    reasons = []
+    for sha, date, label in reversed(records):
+        if git(repo, "cat-file", "-e", f"{sha}^{{commit}}", check=False).returncode != 0:
+            reasons.append(f"{sha[:12]} ({label}): not a commit in this clone")
+            continue
+        if git(repo, "merge-base", "--is-ancestor", sha, release, check=False).returncode != 0:
+            reasons.append(f"{sha[:12]} ({label}): not an ancestor of the release commit {release[:12]}")
+            continue
+        bad = non_version_changes(repo, sha, release)
+        if bad:
+            shown = "\n    ".join(bad[:10])
+            more = f"\n    ... and {len(bad) - 10} more" if len(bad) > 10 else ""
+            reasons.append(f"{sha[:12]} ({label}): the method changed since that run:\n    {shown}{more}")
+            continue
+        return (sha, date, label), reasons
+    return None, reasons
+
+
 def gate(repo, ref):
     """Return (code, message)."""
     try:
@@ -118,20 +139,9 @@ def gate(repo, ref):
     if errors:
         return 1, "\n".join(errors)
 
-    reasons = []
-    for sha, date, label in reversed(records):
-        if git(repo, "cat-file", "-e", f"{sha}^{{commit}}", check=False).returncode != 0:
-            reasons.append(f"{sha[:12]} ({label}): not a commit in this clone")
-            continue
-        if git(repo, "merge-base", "--is-ancestor", sha, release, check=False).returncode != 0:
-            reasons.append(f"{sha[:12]} ({label}): not an ancestor of the release commit {release[:12]}")
-            continue
-        bad = non_version_changes(repo, sha, release)
-        if bad:
-            shown = "\n    ".join(bad[:10])
-            more = f"\n    ... and {len(bad) - 10} more" if len(bad) > 10 else ""
-            reasons.append(f"{sha[:12]} ({label}): the method changed since that run:\n    {shown}{more}")
-            continue
+    found, reasons = covering_pass(repo, release, records)
+    if found:
+        sha, date, label = found
         return 0, f"{tag} at {release[:12]} is covered by the regression pass on {sha[:12]} ({label}, {date})"
 
     detail = "\n  ".join(reasons) if reasons else "no PASS records"
