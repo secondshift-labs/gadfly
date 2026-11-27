@@ -116,3 +116,23 @@ func TestOnlyLeavesOtherProgramsMissing(t *testing.T) {
 		t.Errorf("the kept git does not run: %q, status %d", out, status)
 	}
 }
+
+func TestTwoCallsThatGotOneNumberAreBothKept(t *testing.T) {
+	// On the Linux of CI, two calls at one time have got one number, and the record of the second took the
+	// place of the first. Here the counter is taken away between two calls, so the second gets the first
+	// one's number again. Each record is named by its process too, so both are there.
+	d := New(t)
+	d.Add("gh", Answer{Stdout: "ok\n"})
+	run(t, "gh", "pr", "view", "7")
+	if err := os.Remove(filepath.Join(d.Path(), ".standin", "gh", "n")); err != nil {
+		t.Fatal(err)
+	}
+	run(t, "gh", "pr", "view", "8")
+	got := map[string]bool{}
+	for _, call := range d.Calls("gh") {
+		got[call[len(call)-1]] = true
+	}
+	if len(got) != 2 || !got["7"] || !got["8"] {
+		t.Errorf("the calls = %q, want both", d.Calls("gh"))
+	}
+}

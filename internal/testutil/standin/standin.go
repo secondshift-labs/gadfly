@@ -104,7 +104,8 @@ func (d *Dir) Add(name string, answers ...Answer) {
 	}
 }
 
-// Calls returns the arguments of each call to a program, in the order that the calls were made.
+// Calls returns the arguments of each call to a program, in the order that the calls were made. Two calls at
+// one time can get one number, and are then both returned, in no order that means anything.
 func (d *Dir) Calls(name string) [][]string {
 	d.t.Helper()
 	dir := filepath.Join(d.path, ".standin", name, "calls")
@@ -115,16 +116,29 @@ func (d *Dir) Calls(name string) [][]string {
 		}
 		d.t.Fatal(err)
 	}
-	var numbers []int
+	// A record is named by its call's number and its process's id: <number>.<pid>.
+	type record struct {
+		number, pid int
+		name        string
+	}
+	var records []record
 	for _, e := range entries {
-		if n, err := strconv.Atoi(e.Name()); err == nil {
-			numbers = append(numbers, n)
+		number, pid, isRecord := strings.Cut(e.Name(), ".")
+		n, nErr := strconv.Atoi(number)
+		p, pErr := strconv.Atoi(pid)
+		if isRecord && nErr == nil && pErr == nil {
+			records = append(records, record{n, p, e.Name()})
 		}
 	}
-	sort.Ints(numbers)
-	calls := make([][]string, 0, len(numbers))
-	for _, n := range numbers {
-		b, err := os.ReadFile(filepath.Join(dir, strconv.Itoa(n)))
+	sort.Slice(records, func(a, b int) bool {
+		if records[a].number != records[b].number {
+			return records[a].number < records[b].number
+		}
+		return records[a].pid < records[b].pid
+	})
+	calls := make([][]string, 0, len(records))
+	for _, r := range records {
+		b, err := os.ReadFile(filepath.Join(dir, r.name))
 		if err != nil {
 			d.t.Fatal(err)
 		}
@@ -173,7 +187,9 @@ n=0
 [ -f "$d/n" ] && read -r n < "$d/n"
 n=$((n + 1))
 echo "$n" > "$d/n"
-for a in "$@"; do printf '%%s\0' "$a"; done > "$d/calls/$n"
+# The record's name holds this process's id beside the number, so that two calls which got one number
+# are two records. That has happened on the Linux of CI, with two calls at one time.
+for a in "$@"; do printf '%%s\0' "$a"; done > "$d/calls/$n.$$"
 
 key=
 for a in "$@"; do key="$key$a$sep"; done
