@@ -251,4 +251,4 @@ A run of `all` makes six calls to GitHub: one for your login, three searches, an
 - `1` when it could not: no organizations, no `gh` or no login, or a call to GitHub that failed. It then prints one line on stderr that starts with `pr-queue:`, and nothing on stdout.
 - `2` for wrong arguments.
 
-It is the Go version of the script that the `gadfly-pr-queue` skill called before, and it prints the same bytes as that script for the same pull requests.
+It is the Go version of the script that the `gadfly-pr-queue` skill called before, with the same rules and the same keys in its JSON.

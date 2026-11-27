@@ -6,8 +6,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
-
-	"github.com/secondshift-labs/gadfly/internal/jscompat"
+	"unicode/utf8"
 )
 
 // The report: a classified queue as the markdown that the queue skill prints as it is. It is a port of the
@@ -16,7 +15,8 @@ import (
 // It is markdown only, with no fence and no HTML: the terminal turns a markdown link into a link, prints
 // fenced text as it is so that its links go dead, and drops HTML.
 
-// maxWidth is the longest that a line of an entry's details may be, in UTF-16 units as the script counts.
+// maxWidth is the longest that a line of an entry's details may be, in characters. The script counted UTF-16
+// units, so that a character outside the first plane, such as an emoji, counted as two.
 const maxWidth = 80
 
 var sections = []struct{ bucket, heading string }{
@@ -44,14 +44,14 @@ func shortRepo(repo *string) string {
 // conventional matches the prefix of a Conventional Commit. A capital is left alone on purpose, so that a
 // ticket key survives: `KEEL-406:` is what a reader scans for, and `feat(coder):` is the widest thing on the
 // line and says nothing.
-var conventional = regexp.MustCompile(`^(build|chore|ci|docs|feat|fix|perf|refactor|revert|style|test)(\([^)]*\))?!?:` + jscompat.SpaceClass + `*`)
+var conventional = regexp.MustCompile(`^(build|chore|ci|docs|feat|fix|perf|refactor|revert|style|test)(\([^)]*\))?!?:\s*`)
 
 func cleanTitle(title *string) string {
 	raw := ""
 	if title != nil {
-		raw = jscompat.TrimSpace(*title)
+		raw = strings.TrimSpace(*title)
 	}
-	stripped := jscompat.TrimSpace(conventional.ReplaceAllString(raw, ""))
+	stripped := strings.TrimSpace(conventional.ReplaceAllString(raw, ""))
 	if stripped == "" {
 		stripped = raw
 	}
@@ -171,7 +171,7 @@ func metaLine(r Review) string {
 	last := ""
 	for _, step := range [][2]bool{{true, true}, {false, true}, {true, false}, {false, false}} {
 		last = build(step[0], step[1])
-		if jscompat.Len16(last) <= maxWidth {
+		if utf8.RuneCountInString(last) <= maxWidth {
 			return last
 		}
 	}
@@ -306,7 +306,7 @@ func mineMetaLine(m Own) string {
 	line := ""
 	for keep := len(parts); keep >= 1; keep-- {
 		line = "  " + strings.Join(parts[:keep], " · ")
-		if jscompat.Len16(line) <= maxWidth {
+		if utf8.RuneCountInString(line) <= maxWidth {
 			return line
 		}
 	}
