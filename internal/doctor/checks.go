@@ -151,6 +151,10 @@ func probeLogin(ctx context.Context, env Env) (Result, error) {
 		return Result{}, &Fault{Msg: err.Error(), Fix: "update the GitHub CLI, then run `gh auth status`"}
 	}
 	if !auth.LoggedIn {
+		// gh can be logged in to one host and use another, so a host other than github.com is named.
+		if auth.Host != "" && auth.Host != "github.com" {
+			return Result{Outcome: Gap, Error: "gh has no working login on " + auth.Host, Fix: "gh auth login --hostname " + auth.Host}, nil
+		}
 		return Result{Outcome: Gap, Error: "gh has no working login", Fix: "gh auth login"}, nil
 	}
 	// A token that reports no scopes, such as a fine-grained one, cannot be judged here.

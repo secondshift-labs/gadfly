@@ -36,11 +36,14 @@ type Dir struct {
 	n    map[string]int
 }
 
-// New makes the folder and puts it first on PATH for the length of the test.
+// New makes the folder and puts it first on PATH for the length of the test. It also empties GH_HOST, as Only
+// does: the variable names the host that gh uses, so one that is set on the machine that runs the tests would
+// change what gadfly reads from a stand-in gh.
 func New(t *testing.T) *Dir {
 	t.Helper()
 	d := &Dir{t: t, path: t.TempDir(), n: map[string]int{}}
 	t.Setenv("PATH", d.path+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("GH_HOST", "")
 	return d
 }
 
@@ -63,6 +66,7 @@ func Only(t *testing.T, keep ...string) *Dir {
 		}
 	}
 	t.Setenv("PATH", d.path)
+	t.Setenv("GH_HOST", "")
 	return d
 }
 

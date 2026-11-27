@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"os"
 	"strings"
 
 	"github.com/secondshift-labs/gadfly/internal/proc"
@@ -17,10 +18,11 @@ type Client struct {
 
 // Auth is the answer of AuthStatus.
 type Auth struct {
-	// LoggedIn is false when gh holds no working login. That is an answer, and not an error.
+	// LoggedIn is false when gh holds no working login on Host. That is an answer, and not an error.
 	LoggedIn bool
-	Host     string
-	Login    string
+	// Host is the host that gh uses for a call that names none. It is set also when LoggedIn is false.
+	Host  string
+	Login string
 	// Scopes lists the token's scopes. It is empty for a token that reports none, such as a fine-grained one.
 	Scopes []string
 }
@@ -43,8 +45,10 @@ func (a Auth) HasScope(scope string) bool {
 	return false
 }
 
-// AuthStatus reads the active login and its scopes from `gh auth status --json hosts`. It prefers github.com
-// when gh knows more than one host.
+// AuthStatus reads the login that gh uses, and its scopes, from `gh auth status --json hosts`. gh can hold a
+// login on more than one host, and the answer is the login on the host that gh itself takes for a call that
+// names none, which defaultHost gives. A login on another host is not the answer, because no call of gadfly
+// goes there.
 func (c Client) AuthStatus(ctx context.Context) (Auth, error) {
 	res, err := c.Run.Capture(ctx, proc.Cmd{Name: "gh", Args: []string{"auth", "status", "--json", "hosts"}})
 	if err != nil {
@@ -65,27 +69,43 @@ func (c Client) AuthStatus(ctx context.Context) (Auth, error) {
 	if err := json.Unmarshal(res.Stdout, &answer); err != nil {
 		return Auth{}, fmt.Errorf("gh auth status --json hosts printed no JSON: %w", err)
 	}
-	var found *Auth
-	for host, accounts := range answer.Hosts {
+	names := make([]string, 0, len(answer.Hosts))
+	for name := range answer.Hosts {
+		names = append(names, name)
+	}
+	host := defaultHost(os.Getenv("GH_HOST"), names)
+	for name, accounts := range answer.Hosts {
+		// gh takes a host's name in any case.
+		if !strings.EqualFold(name, host) {
+			continue
+		}
 		for _, a := range accounts {
 			if !a.Active || a.State != "success" {
 				continue
 			}
-			auth := Auth{LoggedIn: true, Host: host, Login: a.Login}
+			auth := Auth{LoggedIn: true, Host: name, Login: a.Login}
 			for _, s := range strings.Split(a.Scopes, ",") {
 				if s = strings.TrimSpace(s); s != "" {
 					auth.Scopes = append(auth.Scopes, s)
 				}
 			}
-			if found == nil || host == "github.com" {
-				found = &auth
-			}
+			return auth, nil
 		}
 	}
-	if found == nil {
-		return Auth{}, nil
+	return Auth{Host: host}, nil
+}
+
+// defaultHost returns the host that gh takes for a call that names none, by gh's own rule: the variable
+// GH_HOST when it is set, the only host when gh knows exactly one, and github.com otherwise. The variable is
+// read from this process, because gh is started with this process's environment and reads it from there.
+func defaultHost(fromEnv string, known []string) string {
+	if fromEnv != "" {
+		return fromEnv
 	}
-	return *found, nil
+	if len(known) == 1 {
+		return known[0]
+	}
+	return "github.com"
 }
 
 // Viewer returns the login that GitHub gives for the token.
