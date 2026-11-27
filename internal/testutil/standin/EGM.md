@@ -6,7 +6,7 @@ This package is a test helper. It gives a test small programs that stand in for 
 
 ## Interface
 
-- `New(t)` makes the folder and puts it first on `PATH` for the length of the test. Every other program stays reachable. [standin.go:New]
+- `New(t)` makes the folder and puts it first on `PATH` for the length of the test. Every other program stays reachable. `New` and `Only` also empty `GH_HOST` for the test, so that a value on the machine that runs the tests does not change which host's login gadfly reads from a stand-in `gh`. A test that needs the variable sets it after the call. [standin.go:New]
 - `Only(t, keep...)` makes the folder the whole of `PATH`, so that a program with no stand-in is missing. Each name in `keep` stays reachable through a link to the real program. [standin.go:Only]
 - `Add(name, answers...)` writes the stand-in for a program, or gives an existing one more answers. [standin.go:Add]
 - `Answer` is what a stand-in does for one call: `When` (the arguments that the call must start with), `Stdout`, `Stderr`, `Status`, and `Run`, which is `sh` text that the stand-in runs with the call's arguments. [standin.go:Answer]

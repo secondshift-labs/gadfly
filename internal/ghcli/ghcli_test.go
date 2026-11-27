@@ -34,6 +34,51 @@ func TestAuthStatusReadsTheLoginAndTheScopes(t *testing.T) {
 	}
 }
 
+// gh can hold a login on more than one host. The answer is the login on the host that gh itself uses, which
+// is not always github.com and is never a matter of the order in which gh lists the hosts.
+func TestAuthStatusReadsTheHostThatGhUses(t *testing.T) {
+	account := func(host, login string) string {
+		return `"` + host + `":[{"state":"success","active":true,"host":"` + host + `","login":"` + login + `","scopes":"repo"}]`
+	}
+	for name, c := range map[string]struct {
+		hosts, ghHost string
+		want          Auth
+	}{
+		"the only host, which is not github.com": {
+			hosts: account("ghe.example.test", "solo"),
+			want:  Auth{LoggedIn: true, Host: "ghe.example.test", Login: "solo", Scopes: []string{"repo"}}},
+		"two hosts and neither is github.com": {
+			hosts: account("ghe.example.test", "one") + "," + account("git.example.test", "two"),
+			want:  Auth{Host: "github.com"}},
+		"GH_HOST names one of two hosts": {
+			hosts: account("github.com", "octo") + "," + account("ghe.example.test", "other"), ghHost: "ghe.example.test",
+			want: Auth{LoggedIn: true, Host: "ghe.example.test", Login: "other", Scopes: []string{"repo"}}},
+		"GH_HOST in another case": {
+			hosts: account("github.com", "octo") + "," + account("ghe.example.test", "other"), ghHost: "GHE.example.test",
+			want: Auth{LoggedIn: true, Host: "ghe.example.test", Login: "other", Scopes: []string{"repo"}}},
+		"GH_HOST names a host with no login": {
+			hosts: account("github.com", "octo"), ghHost: "ghe.example.test",
+			want: Auth{Host: "ghe.example.test"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			d := standin.New(t)
+			d.Add("gh", standin.Answer{Stdout: `{"hosts":{` + c.hosts + `}}`})
+			// The stand-ins empty the variable, so it is set after them.
+			t.Setenv("GH_HOST", c.ghHost)
+			// The answer must not depend on the order of a map, so each case is asked many times.
+			for range 20 {
+				auth, err := client().AuthStatus(context.Background())
+				if err != nil {
+					t.Fatal(err)
+				}
+				if !reflect.DeepEqual(auth, c.want) {
+					t.Fatalf("auth = %+v, want %+v", auth, c.want)
+				}
+			}
+		})
+	}
+}
+
 func TestNotLoggedInIsAnAnswer(t *testing.T) {
 	for name, stdout := range map[string]string{
 		"no host":       `{"hosts":{}}`,

@@ -181,6 +181,12 @@ func TestTheLoginRow(t *testing.T) {
 	}{
 		"not logged in": {standin.Answer{Stdout: `{"hosts":{}}`},
 			"error: gh has no working login\nfix: gh auth login\n"},
+		"logged in to two hosts, and to none that gh uses": {standin.Answer{Stdout: `{"hosts":{` +
+			`"ghe.example.test":[{"state":"success","active":true,"login":"one","scopes":"repo, read:org"}],` +
+			`"git.example.test":[{"state":"success","active":true,"login":"two","scopes":"repo, read:org"}]}}`},
+			"error: gh has no working login\nfix: gh auth login\n"},
+		"the only host has a bad token": {standin.Answer{Stdout: `{"hosts":{"ghe.example.test":[{"state":"error","active":true,"login":"octo","scopes":""}]}}`},
+			"error: gh has no working login on ghe.example.test\nfix: gh auth login --hostname ghe.example.test\n"},
 		"lacks a scope": {standin.Answer{Stdout: `{"hosts":{"github.com":[{"state":"success","active":true,"login":"octo","scopes":"gist, repo"}]}}`},
 			"error: the gh login octo lacks the scope read:org\nfix: gh auth refresh -s repo,read:org\n"},
 		"lacks both": {standin.Answer{Stdout: `{"hosts":{"github.com":[{"state":"success","active":true,"login":"octo","scopes":"gist"}]}}`},
