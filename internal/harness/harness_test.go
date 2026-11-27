@@ -96,16 +96,62 @@ func TestInstallIntoClaudeCode(t *testing.T) {
 	if err != nil || !got.Installed {
 		t.Fatalf("outcome %+v, err %v", got, err)
 	}
-	// The commands have the forms of the guide: the marketplace pinned with #, then the plugin from it.
+	// The commands have the forms of the guide: the marketplace pinned with #, then the plugin from it. The
+	// remove and the add name the user's scope, so that a project's settings are never changed.
 	want := [][]string{
 		{"plugin", "marketplace", "list", "--json"},
 		{"plugin", "list", "--json"},
-		{"plugin", "marketplace", "remove", "gadfly"},
-		{"plugin", "marketplace", "add", "secondshift-labs/gadfly#v3.2.0"},
+		{"plugin", "marketplace", "remove", "gadfly", "--scope", "user"},
+		{"plugin", "marketplace", "add", "secondshift-labs/gadfly#v3.2.0", "--scope", "user"},
 		{"plugin", "install", "gadfly@gadfly"},
 	}
 	if calls := d.Calls("claude"); !reflect.DeepEqual(calls, want) {
 		t.Errorf("calls = %q, want %q", calls, want)
+	}
+}
+
+// Where only a project's settings declare the marketplace, Claude Code's remove at the user's scope fails,
+// and nothing of the user's is in the way of the add. The install goes on.
+func TestInstallIntoClaudeCodeWhereOnlyAProjectDeclaresTheMarketplace(t *testing.T) {
+	old := []standin.Answer{
+		{When: []string{"plugin", "marketplace", "list"}, Stdout: `[{"name":"gadfly","source":"github","repo":"secondshift-labs/gadfly"}]`},
+		{When: []string{"plugin", "list"}, Stdout: `[{"id":"gadfly@gadfly","version":"3.1.0","scope":"project"}]`},
+		{When: []string{"plugin", "marketplace", "remove"}, Stderr: "Marketplace 'gadfly' is not declared in user settings.\n", Status: 1},
+	}
+	d := standin.Only(t)
+	d.Add("claude", append(old, standin.Answer{When: []string{"plugin"}})...)
+	got, err := install(t, "claude", "3.2.0")
+	if err != nil || !got.Installed {
+		t.Fatalf("outcome %+v, err %v", got, err)
+	}
+	calls := d.Calls("claude")
+	if last := calls[len(calls)-1]; strings.Join(last, " ") != "plugin install gadfly@gadfly" {
+		t.Errorf("the last call = %q, want the plugin's install", last)
+	}
+
+	// When the add fails after that, the error names both commands.
+	d = standin.Only(t)
+	d.Add("claude", append(old, standin.Answer{When: []string{"plugin", "marketplace", "add"}, Stderr: "could not clone\n", Status: 1})...)
+	_, err = install(t, "claude", "3.2.0")
+	want := "`claude plugin marketplace add secondshift-labs/gadfly#v3.2.0 --scope user` exited with status 1: could not clone, " +
+		"after `claude plugin marketplace remove gadfly --scope user` exited with status 1: Marketplace 'gadfly' is not declared in user settings."
+	if err == nil || err.Error() != want {
+		t.Fatalf("err = %v, want %s", err, want)
+	}
+}
+
+// Codex has no scopes, and a remove of its that fails stops the install.
+func TestARemoveThatFailsStopsAnInstallIntoCodex(t *testing.T) {
+	d := standin.Only(t)
+	d.Add("codex",
+		standin.Answer{When: []string{"plugin", "marketplace", "list"}, Stdout: `{"marketplaces":[{"name":"gadfly","marketplaceSource":{"sourceType":"git","source":"https://github.com/secondshift-labs/gadfly.git"}}]}`},
+		standin.Answer{When: []string{"plugin", "list"}, Stdout: `{"marketplaces":[]}`},
+		standin.Answer{When: []string{"plugin", "marketplace", "remove"}, Stderr: "no such marketplace\n", Status: 1},
+		standin.Answer{When: []string{"plugin"}},
+	)
+	_, err := install(t, "codex", "3.2.0")
+	if err == nil || err.Error() != "`codex plugin marketplace remove gadfly` exited with status 1: no such marketplace" {
+		t.Fatalf("err = %v", err)
 	}
 }
 
@@ -121,7 +167,7 @@ func TestInstallIntoAHarnessThatHasNoMarketplaceYet(t *testing.T) {
 	}
 	// Nothing to remove first.
 	for _, call := range d.Calls("claude") {
-		if strings.Join(call, " ") == "plugin marketplace remove gadfly" {
+		if strings.HasPrefix(strings.Join(call, " "), "plugin marketplace remove") {
 			t.Error("a marketplace that is not there was removed")
 		}
 	}
@@ -227,7 +273,7 @@ func TestALeftoverOlderMarketplaceDoesNotStopAnInstall(t *testing.T) {
 	want := [][]string{
 		{"plugin", "marketplace", "list", "--json"},
 		{"plugin", "list", "--json"},
-		{"plugin", "marketplace", "add", "secondshift-labs/gadfly#v3.2.0"},
+		{"plugin", "marketplace", "add", "secondshift-labs/gadfly#v3.2.0", "--scope", "user"},
 		{"plugin", "install", "gadfly@gadfly"},
 	}
 	if calls := d.Calls("claude"); !reflect.DeepEqual(calls, want) {
@@ -352,7 +398,7 @@ func TestAnInstallThatFailsNamesItsCommand(t *testing.T) {
 		standin.Answer{When: []string{"plugin", "marketplace", "add"}, Stderr: "could not clone\n", Status: 1},
 	)
 	_, err := install(t, "claude", "3.2.0")
-	if err == nil || err.Error() != "`claude plugin marketplace add secondshift-labs/gadfly#v3.2.0` exited with status 1: could not clone" {
+	if err == nil || err.Error() != "`claude plugin marketplace add secondshift-labs/gadfly#v3.2.0 --scope user` exited with status 1: could not clone" {
 		t.Fatalf("err = %v", err)
 	}
 	// The plugin's own install does not run after a marketplace that failed.
