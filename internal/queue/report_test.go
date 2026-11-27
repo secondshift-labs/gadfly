@@ -5,8 +5,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
-
-	"github.com/secondshift-labs/gadfly/internal/jscompat"
+	"unicode/utf8"
 )
 
 // These are the cases of the queue script's report.test.js, with the same entries and the same expected
@@ -376,7 +375,7 @@ func TestEveryMetadataLineFits80ColumnsWorstCaseIncluded(t *testing.T) {
 			if !strings.HasPrefix(l, "  ") || strings.Contains(l, "NOTE-PENDING") {
 				continue
 			}
-			if n := jscompat.Len16(l); n > maxWidth {
+			if n := utf8.RuneCountInString(l); n > maxWidth {
 				t.Errorf("%d columns: %s", n, l)
 			}
 			checked++
@@ -540,7 +539,7 @@ func TestASilentReviewerDoesNotMaskConflictsRedCIOrAStandingBlock(t *testing.T) 
 	})
 	meta := lines(renderMine([]Own{blocked}))[3]
 	if !strings.HasPrefix(meta, "  `changes requested`") || !strings.Contains(meta, "osric: 6d, no review") ||
-		!strings.Contains(meta, "2 new reviews") || jscompat.Len16(meta) > maxWidth {
+		!strings.Contains(meta, "2 new reviews") || utf8.RuneCountInString(meta) > maxWidth {
 		t.Errorf("the line = %q", meta)
 	}
 }

@@ -1,13 +1,13 @@
 package queue
 
 import (
+	"bytes"
+	"encoding/json"
 	"errors"
 	"math"
 	"slices"
 	"strings"
 	"time"
-
-	"github.com/secondshift-labs/gadfly/internal/jscompat"
 )
 
 // The classification of a queue. It is a port of the queue script's classify.js: the same rules, in the same
@@ -279,47 +279,47 @@ func (c *commit) author() *string {
 
 // Stamp is a review's state and its time.
 type Stamp struct {
-	State string
-	At    string
+	State string `json:"state"`
+	At    string `json:"at"`
 }
 
 // Size is how much a pull request changes.
 type Size struct {
-	Additions int
-	Deletions int
+	Additions int `json:"additions"`
+	Deletions int `json:"deletions"`
 	// Files is nil when GitHub gave no count.
-	Files *int
+	Files *int `json:"files"`
 }
 
 // Commit is one commit that landed after the viewer's last decision.
 type Commit struct {
-	SHA     string
-	Date    string
-	Author  *string
-	Subject string
-	IsMerge bool
+	SHA     string  `json:"sha"`
+	Date    string  `json:"date"`
+	Author  *string `json:"author"`
+	Subject string  `json:"subject"`
+	IsMerge bool    `json:"is_merge"`
 }
 
 // Review is one pull request that waits on the viewer's review.
 type Review struct {
 	// Repo is owner/name. It is nil for a pull request that names no repository.
-	Repo   *string
-	Number int
-	Title  *string
-	URL    string
-	Author *string
+	Repo   *string `json:"repo"`
+	Number int     `json:"number"`
+	Title  *string `json:"title"`
+	URL    string  `json:"url"`
+	Author *string `json:"author"`
 	// Bucket is one of the five buckets, and Assignment is direct, team or none.
-	Bucket         string
-	Assignment     string
-	MyLastReview   *Stamp
-	MyLastDecision *Stamp
+	Bucket         string `json:"bucket"`
+	Assignment     string `json:"assignment"`
+	MyLastReview   *Stamp `json:"my_last_review"`
+	MyLastDecision *Stamp `json:"my_last_decision"`
 	// HeadCommittedAt is the time of the newest commit, or nil with no commit.
-	HeadCommittedAt    *string
-	Size               Size
-	CommitsSinceReview []Commit
-	NonMergeCount      int
+	HeadCommittedAt    *string  `json:"head_committed_at"`
+	Size               Size     `json:"size"`
+	CommitsSinceReview []Commit `json:"commits_since_review"`
+	NonMergeCount      int      `json:"non_merge_count"`
 	// NeedsModelPass says that the diff since the viewer's review is worth a read.
-	NeedsModelPass bool
+	NeedsModelPass bool `json:"needs_model_pass"`
 }
 
 func repoOf(pr *pullRequest) *string {
@@ -413,32 +413,32 @@ func classifyReview(pr *pullRequest, viewer string) Review {
 // Waiting is a reviewer who was asked and has not answered.
 type Waiting struct {
 	// Reviewer is a login, or team/<slug> for a team.
-	Reviewer    string
-	RequestedAt string
-	Days        int
+	Reviewer    string `json:"reviewer"`
+	RequestedAt string `json:"requested_at"`
+	Days        int    `json:"days"`
 }
 
 // Signals are what a pull request of the viewer's own needs.
 type Signals struct {
-	ReadyToMerge             bool
-	CIFailing                bool
-	HasConflicts             bool
-	ReviewsSinceLastPush     int
-	UnresolvedThreads        int
-	ChangesRequestedStanding bool
-	UnresponsiveReviewers    []Waiting
+	ReadyToMerge             bool      `json:"ready_to_merge"`
+	CIFailing                bool      `json:"ci_failing"`
+	HasConflicts             bool      `json:"has_conflicts"`
+	ReviewsSinceLastPush     int       `json:"reviews_since_last_push"`
+	UnresolvedThreads        int       `json:"unresolved_threads"`
+	ChangesRequestedStanding bool      `json:"changes_requested_standing"`
+	UnresponsiveReviewers    []Waiting `json:"unresponsive_reviewers"`
 }
 
 // Own is one open pull request of the viewer's own.
 type Own struct {
-	Repo    *string
-	Number  int
-	URL     string
-	Title   *string
-	IsDraft bool
+	Repo    *string `json:"repo"`
+	Number  int     `json:"number"`
+	URL     string  `json:"url"`
+	Title   *string `json:"title"`
+	IsDraft bool    `json:"is_draft"`
 	// StaleDays is the whole days since the last update. It is nil when that time cannot be read.
-	StaleDays *int
-	Signals   Signals
+	StaleDays *int    `json:"stale_days"`
+	Signals   Signals `json:"signals"`
 }
 
 // reviewerKey names a reviewer who can be chased. Teams are chased like people. A Bot and the other kinds
@@ -615,12 +615,15 @@ const noHead = 946684800000
 // Queue is a classified queue. Reviews is nil for a queue that was asked for the viewer's own pull requests
 // only, and Mine is nil for one that was asked for the reviews only. A section that was asked for and is
 // empty is an empty list.
+//
+// The fields of Queue and of the types that it holds are in the order of the script's keys, and each tag is the
+// script's key. JSON writes them in that order, and other tools read the keys by name.
 type Queue struct {
-	GeneratedAt string
-	Viewer      string
-	Orgs        []string
-	Reviews     []Review
-	Mine        []Own
+	GeneratedAt string   `json:"generated_at"`
+	Viewer      string   `json:"viewer"`
+	Orgs        []string `json:"orgs"`
+	Reviews     []Review `json:"reviews,omitzero"`
+	Mine        []Own    `json:"mine,omitzero"`
 }
 
 // envelope is the raw material of a classification: who asks, where, when, and the pull requests that the
@@ -693,112 +696,42 @@ func sign(d float64) int {
 	return 0
 }
 
-// JSON writes the queue as the script prints it: the keys in the script's order, with an indent of two, and
-// a newline at the end.
+// JSON writes the queue with the script's keys in the script's order, an indent of two, and a newline at the
+// end. Go's own encoder writes it. A section that was not asked for is left out, and a list that holds nothing
+// is written as an empty list and never as null.
 func (q *Queue) JSON() []byte {
-	out := jscompat.Object{
-		{Key: "generated_at", Value: q.GeneratedAt},
-		{Key: "viewer", Value: q.Viewer},
-		{Key: "orgs", Value: q.Orgs},
-	}
+	out := *q
+	out.Orgs = orEmpty(q.Orgs)
 	if q.Reviews != nil {
-		list := make([]jscompat.Object, len(q.Reviews))
+		out.Reviews = make([]Review, len(q.Reviews))
 		for i, r := range q.Reviews {
-			list[i] = r.object()
+			r.CommitsSinceReview = orEmpty(r.CommitsSinceReview)
+			out.Reviews[i] = r
 		}
-		out = append(out, jscompat.Member{Key: "reviews", Value: list})
 	}
 	if q.Mine != nil {
-		list := make([]jscompat.Object, len(q.Mine))
+		out.Mine = make([]Own, len(q.Mine))
 		for i, m := range q.Mine {
-			list[i] = m.object()
-		}
-		out = append(out, jscompat.Member{Key: "mine", Value: list})
-	}
-	return append(jscompat.Marshal(out), '\n')
-}
-
-// text is a text that can be null.
-func text(s *string) any {
-	if s == nil {
-		return nil
-	}
-	return *s
-}
-
-func (s *Stamp) object() any {
-	if s == nil {
-		return nil
-	}
-	return jscompat.Object{{Key: "state", Value: s.State}, {Key: "at", Value: s.At}}
-}
-
-func (r Review) object() jscompat.Object {
-	commits := make([]jscompat.Object, len(r.CommitsSinceReview))
-	for i, c := range r.CommitsSinceReview {
-		commits[i] = jscompat.Object{
-			{Key: "sha", Value: c.SHA},
-			{Key: "date", Value: c.Date},
-			{Key: "author", Value: text(c.Author)},
-			{Key: "subject", Value: c.Subject},
-			{Key: "is_merge", Value: c.IsMerge},
+			m.Signals.UnresponsiveReviewers = orEmpty(m.Signals.UnresponsiveReviewers)
+			out.Mine[i] = m
 		}
 	}
-	var files any
-	if r.Size.Files != nil {
-		files = *r.Size.Files
+	var b bytes.Buffer
+	enc := json.NewEncoder(&b)
+	// A title can hold <, > and &, and a reader of the JSON expects them as they are.
+	enc.SetEscapeHTML(false)
+	enc.SetIndent("", "  ")
+	if err := enc.Encode(out); err != nil {
+		// Every field is a text, a number, a truth value or a list of those, which the encoder always writes.
+		panic("queue: the queue cannot be written as JSON: " + err.Error())
 	}
-	return jscompat.Object{
-		{Key: "repo", Value: text(r.Repo)},
-		{Key: "number", Value: r.Number},
-		{Key: "title", Value: text(r.Title)},
-		{Key: "url", Value: r.URL},
-		{Key: "author", Value: text(r.Author)},
-		{Key: "bucket", Value: r.Bucket},
-		{Key: "assignment", Value: r.Assignment},
-		{Key: "my_last_review", Value: r.MyLastReview.object()},
-		{Key: "my_last_decision", Value: r.MyLastDecision.object()},
-		{Key: "head_committed_at", Value: text(r.HeadCommittedAt)},
-		{Key: "size", Value: jscompat.Object{
-			{Key: "additions", Value: r.Size.Additions},
-			{Key: "deletions", Value: r.Size.Deletions},
-			{Key: "files", Value: files},
-		}},
-		{Key: "commits_since_review", Value: commits},
-		{Key: "non_merge_count", Value: r.NonMergeCount},
-		{Key: "needs_model_pass", Value: r.NeedsModelPass},
-	}
+	return b.Bytes()
 }
 
-func (m Own) object() jscompat.Object {
-	waiting := make([]jscompat.Object, len(m.Signals.UnresponsiveReviewers))
-	for i, w := range m.Signals.UnresponsiveReviewers {
-		waiting[i] = jscompat.Object{
-			{Key: "reviewer", Value: w.Reviewer},
-			{Key: "requested_at", Value: w.RequestedAt},
-			{Key: "days", Value: w.Days},
-		}
+// orEmpty returns a list that is written as [] when it holds nothing.
+func orEmpty[T any](list []T) []T {
+	if list == nil {
+		return []T{}
 	}
-	var stale any
-	if m.StaleDays != nil {
-		stale = *m.StaleDays
-	}
-	s := m.Signals
-	return jscompat.Object{
-		{Key: "repo", Value: text(m.Repo)},
-		{Key: "number", Value: m.Number},
-		{Key: "url", Value: m.URL},
-		{Key: "title", Value: text(m.Title)},
-		{Key: "is_draft", Value: m.IsDraft},
-		{Key: "stale_days", Value: stale},
-		{Key: "signals", Value: jscompat.Object{
-			{Key: "ready_to_merge", Value: s.ReadyToMerge},
-			{Key: "ci_failing", Value: s.CIFailing},
-			{Key: "has_conflicts", Value: s.HasConflicts},
-			{Key: "reviews_since_last_push", Value: s.ReviewsSinceLastPush},
-			{Key: "unresolved_threads", Value: s.UnresolvedThreads},
-			{Key: "changes_requested_standing", Value: s.ChangesRequestedStanding},
-			{Key: "unresponsive_reviewers", Value: waiting},
-		}},
-	}
+	return list
 }

@@ -12,7 +12,8 @@ import (
 	"github.com/secondshift-labs/gadfly/internal/settings"
 )
 
-// The queue is a port of the queue skill's script. What it prints is the script's, byte for byte. Its
+// The queue is a port of the queue skill's script. What it prints for the recorded queue is what the script
+// printed. Its
 // command line is gadfly's own: the script had one verb for each section as JSON and another for the report,
 // and here the section is a word and the form is a flag.
 
