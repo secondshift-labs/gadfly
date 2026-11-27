@@ -168,7 +168,7 @@ A release has no attestation while the repository is private. Once a machine has
 
 A running binary that no Developer ID signed asks nothing of the new binary's signer, and `update` says so. Every release for macOS is signed, so this is a binary that was signed again by hand.
 
-For the plugin, `update` acts on each harness on `PATH`, or on the ones that `update.harnesses` names. It holds the sweep's lock while it does, because it removes a harness's marketplace before it adds it again. It leaves alone a plugin that somebody set up by hand: one from a local folder, from another repository, or from the older marketplace `gadfly-bench`. Restart running sessions to load a plugin that it installed.
+For the plugin, `update` acts on each harness on `PATH`, or on the ones that `update.harnesses` names. It holds the sweep's lock while it does, because it removes a harness's marketplace before it adds it again. In Claude Code it changes the marketplace in your own settings only: a project's settings that declare the marketplace stay as they are. It leaves alone a plugin that somebody set up by hand: one from a local folder, from another repository, or from the older marketplace `gadfly-bench`. Restart running sessions to load a plugin that it installed.
 
 | Flag | Effect |
 |---|---|

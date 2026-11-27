@@ -261,9 +261,12 @@ func installClaude(ctx context.Context, run proc.Runner, h Harness, want string)
 		}
 		have = true
 	}
-	return installFrom(ctx, run, h, want, have, claudePlugin,
-		[]string{"plugin", "marketplace", "remove", Marketplace},
-		[]string{"plugin", "marketplace", "add", Repo + "#v" + want},
+	// Claude Code keeps a marketplace in the settings of the user, of a project or of one checkout. With no
+	// scope its remove takes the marketplace out of all three, and a project's settings are a file of that
+	// project's repository. So the remove and the add name the user's scope, and no other is changed.
+	return installFrom(ctx, run, h, want, have, true, claudePlugin,
+		[]string{"plugin", "marketplace", "remove", Marketplace, "--scope", "user"},
+		[]string{"plugin", "marketplace", "add", Repo + "#v" + want, "--scope", "user"},
 		[]string{"plugin", "install", PluginID})
 }
 
@@ -299,7 +302,7 @@ func installCodex(ctx context.Context, run proc.Runner, h Harness, want string) 
 		}
 		have = true
 	}
-	return installFrom(ctx, run, h, want, have, codexPlugin,
+	return installFrom(ctx, run, h, want, have, false, codexPlugin,
 		[]string{"plugin", "marketplace", "remove", Marketplace},
 		[]string{"plugin", "marketplace", "add", Repo, "--ref", "v" + want},
 		[]string{"plugin", "add", PluginID})
@@ -308,7 +311,12 @@ func installCodex(ctx context.Context, run proc.Runner, h Harness, want string) 
 // installFrom is the part that Claude Code and Codex share: read the version, and then remove the
 // marketplace, add it at the tag and install the plugin from it. have says that the marketplace is there, and
 // plugin reads one plugin from the harness's list.
-func installFrom(ctx context.Context, run proc.Runner, h Harness, want string, have bool,
+//
+// scoped says that the remove names one scope. Such a remove fails when the marketplace is declared in
+// another scope only, as where a project's settings declare it and the user's do not. Nothing of that scope
+// is in the way of the add then, so the install goes on, and the remove's failure is reported only when the
+// add fails after it.
+func installFrom(ctx context.Context, run proc.Runner, h Harness, want string, have, scoped bool,
 	plugin func(stdout []byte, id string) (version string, found bool, err error), remove, add, install []string) (Outcome, error) {
 	out, err := h.call(ctx, run, proc.DefaultLimit, h.list...)
 	if err != nil {
@@ -325,15 +333,23 @@ func installFrom(ctx context.Context, run proc.Runner, h Harness, want string, h
 	if _, old, _ := plugin(out, oldPluginID); old {
 		return Outcome{LeftAlone: "the plugin comes from the older marketplace " + oldMarketplace + "; remove that one, and run this again"}, nil
 	}
+	var notRemoved error
 	if have {
 		if _, err := h.call(ctx, run, installLimit, remove...); err != nil {
-			return Outcome{}, err
+			if !scoped {
+				return Outcome{}, err
+			}
+			notRemoved = err
 		}
 	}
-	for _, args := range [][]string{add, install} {
-		if _, err := h.call(ctx, run, installLimit, args...); err != nil {
-			return Outcome{}, err
+	if _, err := h.call(ctx, run, installLimit, add...); err != nil {
+		if notRemoved != nil {
+			return Outcome{}, fmt.Errorf("%w, after %w", err, notRemoved)
 		}
+		return Outcome{}, err
+	}
+	if _, err := h.call(ctx, run, installLimit, install...); err != nil {
+		return Outcome{}, err
 	}
 	return Outcome{Installed: true}, nil
 }

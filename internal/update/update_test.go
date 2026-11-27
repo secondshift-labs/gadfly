@@ -851,9 +851,10 @@ func TestPlugins(t *testing.T) {
 		m := newMachine(t, "3.5.0")
 		m.settings(`{"update": {"lockWaitSeconds": 0}}`)
 		path := filepath.Join(settings.BatchStateDir(m.env.Settings), lock.Name)
-		// The harness sees the lock while its command runs.
+		// The harness sees the lock while its command runs. The add is the one that is asked, because an
+		// install into Claude Code goes on after a remove that failed.
 		m.gh.Add("claude", claudeOld[0], claudeOld[1],
-			standin.Answer{When: []string{"plugin", "marketplace", "remove"}, Run: `[ -f '` + path + `' ] || { echo 'no lock is held' >&2; exit 1; }`},
+			standin.Answer{When: []string{"plugin", "marketplace", "add"}, Run: `[ -f '` + path + `' ] || { echo 'no lock is held' >&2; exit 1; }`},
 			standin.Answer{When: []string{"plugin"}},
 		)
 		if failed, err := Plugins(context.Background(), m.env); err != nil || failed != 0 {
