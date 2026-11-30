@@ -34,6 +34,16 @@ test('an unread draft aborts: nothing auto-launches, even a never-reviewed PR', 
   assert.deepStrictEqual(r.skipped, []);
 });
 
+test('a draft on a PR the owner already cleared does not abort', () => {
+  const reviews = [review('wa', 1, 'never_reviewed'), review('uk', 2, 'clear')];
+  const cleared = entry('uk', 2, { openRun: { ref: `${O}/uk#2@1` }, skipReason: 'draft ready for review — run loupe review x' });
+  const plan = { launch: [entry('wa', 1)], skipped: [cleared] };
+  const r = classifySweep(reviews, plan, 4);
+  assert.deepStrictEqual(r.unread, []);
+  assert.deepStrictEqual(r.auto.map((x) => x.number), [1]);
+  assert.deepStrictEqual(r.skipped, [cleared]);
+});
+
 test('a live agent with no finished draft does not abort', () => {
   const reviews = [review('wa', 1, 'never_reviewed'), review('uk', 2, 'team_only')];
   const plan = { launch: [entry('wa', 1)], skipped: [entry('uk', 2, { skipReason: 'live agent x (working) in /w' })] };
