@@ -21,12 +21,17 @@ const autoLaunches = (r) =>
 // reviews while one sits unread only grows the pile. `openRun` rides on every
 // skipped entry, so a live `done` agent does not hide the draft behind it.
 function classifySweep(reviews, plan, max) {
-  const unread = plan.skipped.filter((e) => e.openRun);
+  // A `clear` PR is exempt: the owner already reviewed this head on GitHub, loupe
+  // has no discard, and pr-queue keeps it until it merges, so its draft would
+  // block every sweep.
+  const cleared = new Set(reviews.filter((r) => r.bucket === 'clear').map((r) => keyOf(refOf(r))));
+  const isUnread = (e) => e.openRun && !cleared.has(keyOf(e.ref));
+  const unread = plan.skipped.filter(isUnread);
   const launchable = new Set(plan.launch.map((e) => keyOf(e.ref)));
   // Queue order, not plan order: the plan sorts by stack depth, and the queue
   // already ranks what most needs a read.
   const open = reviews.filter((r) => launchable.has(keyOf(refOf(r))));
-  if (unread.length) return { unread, auto: [], rest: open, skipped: plan.skipped.filter((e) => !e.openRun) };
+  if (unread.length) return { unread, auto: [], rest: open, skipped: plan.skipped.filter((e) => !isUnread(e)) };
   const auto = open.filter(autoLaunches).slice(0, max);
   const picked = new Set(auto.map((r) => keyOf(refOf(r))));
   return { unread, auto, rest: open.filter((r) => !picked.has(keyOf(refOf(r)))), skipped: plan.skipped };
