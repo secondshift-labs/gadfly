@@ -175,6 +175,9 @@ var Keys = []Key{
 	{Path: "extensions.describeSeconds", Kind: Whole, Default: 5, check: atLeast(1)},
 	{Path: "extensions.checksSeconds", Kind: Whole, Default: 30, check: atLeast(1)},
 	{Path: "extensions.flavorSeconds", Kind: Whole, Default: 120, check: atLeast(1)},
+
+	// Last, so that the listing's first lines stay as the guide of gadfly-cli shows them.
+	{Path: "riskRulesDir", Kind: Text, Default: "docs/policy", check: repoFolder},
 }
 
 // help says in one sentence what each key is for. `gadfly settings edit` shows it.
@@ -183,6 +186,7 @@ var help = map[string]string{
 	"cloneRoots":                   "The folders that hold local clones of the repositories under review.",
 	"orgs":                         "The organizations whose pull requests the queue searches.",
 	"lensModels":                   "The model that a lens tier runs on, for each harness.",
+	"riskRulesDir":                 "The folder, from a reviewed repository's root, that holds its risk rules.",
 	"queue.exclude":                "Search qualifiers for pull requests that the queue leaves out, each with no dash before it.",
 	"batch.max":                    "How many reviews a batch runs at once.",
 	"batch.reviewCommand":          "The command that each review agent is started with.",
@@ -435,6 +439,21 @@ func each(check func(world, any) error) func(world, any) error {
 func folder(w world, v any) error {
 	if path := ExpandHome(v.(string), w.home); !w.isDir(path) {
 		return fmt.Errorf("%q is not a folder", v)
+	}
+	return nil
+}
+
+// repoFolder takes a folder of the reviewed repository, from its root. A review reads the repository's risk
+// rules from there, so the value cannot name a place outside the repository.
+func repoFolder(_ world, v any) error {
+	text := v.(string)
+	if text == "" || strings.HasPrefix(text, "~") || strings.Contains(text, `\`) {
+		return fmt.Errorf("%q is not a folder from the repository's root, such as docs/policy", v)
+	}
+	for _, part := range strings.Split(text, "/") {
+		if part == "" || part == "." || part == ".." {
+			return fmt.Errorf("%q is not a folder from the repository's root, such as docs/policy", v)
+		}
 	}
 	return nil
 }
