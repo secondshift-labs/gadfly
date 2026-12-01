@@ -38,6 +38,16 @@ mise exec -- lefthook install
 
 CI runs `mise run check` on a pull request, the same check that the pre-commit hook runs on your machine. Say in the pull request what else you ran and what you could not verify.
 
+### Draft specs
+
+A spec that is drafted but not scheduled belongs in an issue titled `Draft spec: <topic>` with the `spec` label, not in `docs/designs/`. The **Draft spec** issue template sets both. A design in `docs/designs/` says the work is under way, so an idea that nobody has scheduled stays out of the repository.
+
+When the work is picked up:
+
+1. Assign the issue to yourself.
+2. Write the design with your tool, starting from the issue body. With EGM, give the body to `/egm:egm-brainstorm`.
+3. Put `Closes #<issue>` in the pull request body, so the merge closes the issue.
+
 ## Commit messages
 
 A rebase merge puts each of your commits on `main`, and release-please reads their subjects to pick the version and write the changelog. So every commit subject MUST be a Conventional Commit: `type(scope): summary`, with a lowercase imperative summary of at most 72 characters and no trailing period.
