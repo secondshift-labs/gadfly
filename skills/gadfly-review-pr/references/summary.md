@@ -10,6 +10,8 @@ Written to the scratch `…-summary.json` as `{"summary": "…"}` with the file 
 - **One sentence of consequential verification limits**, taken from Coverage: tests not run, a browser path not exercised, an external dependency not verified. Only limits that change how the findings read.
 - **Only when needed, one human-decision sentence** naming an unanswered product question whose answer changes the recommendation. A defect the run can diagnose is a finding, not this sentence.
 
+**On a team review, `summary.json` also carries `"lenses"`**: the tag of each lens whose report reached the merge, recovered ones included, in the order the lenses were spawned. Apply the same tag rules as `finding-fields.md` first: each tag matches `^[a-z0-9][a-z0-9-]{0,39}$`, and the list holds at most 8. Name each dropped tag in Coverage. A lens that never reported MUST NOT be listed, because Coverage names it. Omit the field on a solo review. Send it only when `loupe summary --help | grep -q '"lenses"'` matches. Otherwise leave it out, and say in Coverage that this loupe predates the field: an older loupe refuses the whole summary over one unknown key.
+
 The summary MUST NOT exceed 5 sentences and follows `<core>/references/review-prose.md`. It MUST NOT restate or count findings, list files, give a verdict, name a publish action, or add a footer. Loupe renders the counts, findings and footer, and a copy here disagrees with them the moment a finding is excluded. A verdict or action named here can contradict the action the human publishes with. Keep it about the change, never the process: no "this is a draft", no mention of loupe, gadfly or how the review was produced. Only `<details>`/`<summary>` HTML is accepted, and no HTML comments.
 
 ## The verdict
