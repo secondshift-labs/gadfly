@@ -60,7 +60,7 @@ The first reviews your uncommitted changes, or everything on the branch since it
 
 loupe is a local tool that holds review comments as a draft until you publish them. Orca is a workspace manager that runs agents in their own git worktrees.
 
-For local changes or a pull request, ask for "an in-depth review with multiple agents" to get a team of lens reviewers instead of one. A lens is a reviewer's single focus, such as security, performance, or tests. A large or cross-cutting change gets a team without the request.
+For local changes or a pull request, ask for "an in-depth review with multiple agents" to get a team of lens reviewers instead of one. A lens is a reviewer's single focus, such as security, performance, or tests. A large or cross-cutting change gets a team without the request, and so does a change whose paths select a lens, such as an auth path for security.
 
 A report has four sections: Findings, Needs human judgment, Coverage, and Withdrawn. A repository review leaves out Withdrawn. [How it works](docs/how-it-works.md#the-report) says what each one holds.
 

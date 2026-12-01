@@ -6,13 +6,15 @@ Every skill shares one method of five stages. Not every skill runs every stage.
 |---|---|---|
 | Target | Finds the diff and the intent behind it, and loads the checklists for the languages in play. | every skill |
 | Route | Flags risky areas, such as auth or payments, and gathers context that the diff cannot show. | local, PR |
-| Review | Read-only reviewer agents. A local or PR review uses one reviewer, or a team with one lens each for a large or cross-cutting change or on request. A repository review uses one reviewer per directory chunk. | every skill |
+| Review | Read-only reviewer agents. A local or PR review uses one reviewer, or a team with one lens each when routing selects a lens beyond Correctness, for a large or cross-cutting change, or on request. A repository review uses one reviewer per directory chunk. | every skill |
 | Verify | Three blind verifiers on a different model vote on each checkable issue. | PR, repository |
 | Report | Merges duplicates and says what went unchecked. The local and PR skills also withdraw comments with no runtime effect. | every skill |
 
 ## Lenses
 
 A lens is one focus area. In a team review, Correctness always runs. Each other lens is a candidate when the change touches its area, and the review picks from the candidates up to the team size. That size is the count you ask for, or three to five lenses.
+
+Routing selects some lenses from the changed paths alone: Security for an auth, permission, payment, secret or public-contract path, Architecture for a public-contract or deployment path, Tests for a test file, and Accessibility for a UI file. A pull request review and a pre-push review run each selected lens as its own reviewer. A pre-commit review only reports them. The setting `routing.dispatchOn` changes which reviews do this, and an empty list turns it off.
 
 | Lens | Candidate when |
 |---|---|
