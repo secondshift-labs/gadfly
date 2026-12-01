@@ -110,6 +110,7 @@ A person has gadfly flavor for the same question.`,
 With the default flavor alone that is the plugin's own core folder, and no folder is written.
 With a flavor on top it is a folder under ~/.local/state/gadfly/resolved.
 This command writes that folder when it is not there.
+routing.dispatchOn: names the reviews that run each lens that routing selects.
 Each coverage: line is one that the review copies into its Coverage section.
 Exits 0 when done, 1 when the plugin and gadfly are two major versions, and 3 for a fault in a flavor.`,
 		Example: "gadfly method resolve --root ~/.claude/plugins/cache/gadfly/gadfly/4.0.0 --harness claude",
@@ -158,9 +159,9 @@ Exits 0 when done, 1 when the plugin and gadfly are two major versions, and 3 fo
 
 // methodSettings returns the lines of the settings that a review reads. There is one line for each lens tier
 // whose model the settings or a flavor set for a harness, in the order of the tiers. With no harness, and for
-// a harness that takes no model from the settings, there is none. Then riskRulesDir follows where something
-// sets it, and risk.verdict where it is off. Their built-in values are the review script's own defaults, so
-// those lines are left out.
+// a harness that takes no model from the settings, there is none. Then routing.dispatchOn follows, always.
+// Then riskRulesDir follows where something sets it, and risk.verdict where it is off. Their built-in values
+// are the review script's own defaults, so those lines are left out.
 //
 // chain is the chain that the resolve built, and the flavor's defaults are read from it. The settings would
 // read the chain again on their own, from the records on the machine. Where a review just refreshed an
@@ -182,6 +183,15 @@ func (d Deps) methodSettings(harnessName string, chain flavor.Chain) ([]string, 
 		if model := models[harnessName][tier]; harnessName != "" && model != "" {
 			lines = append(lines, "model."+tier+": "+model)
 		}
+	}
+	reviews, _, err := s.List("routing.dispatchOn")
+	if err != nil {
+		return nil, err
+	}
+	if len(reviews) == 0 {
+		lines = append(lines, "routing.dispatchOn: none")
+	} else {
+		lines = append(lines, "routing.dispatchOn: "+strings.Join(reviews, ", "))
 	}
 	rules, err := s.Resolve("riskRulesDir")
 	if err != nil {

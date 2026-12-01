@@ -97,7 +97,7 @@ func TestMethodResolveWithTheDefaultFlavorAlonePrintsThePluginsFolderAndWritesNo
 		}(),
 	} {
 		out, errOut, status := gadfly(t, deps, "method", "resolve", "--root", root, "--harness", "claude")
-		want := "flavor: default\ncore: " + filepath.Join(root, "core") + "\ncoverage: flavor: default\ncoverage: gadfly: " + version + "\n"
+		want := "flavor: default\ncore: " + filepath.Join(root, "core") + "\nrouting.dispatchOn: pr, pre-push\ncoverage: flavor: default\ncoverage: gadfly: " + version + "\n"
 		if status != 0 || errOut != "" || out != want {
 			t.Errorf("%s: status %d, stderr %q\n%s\nwant\n%s", name, status, errOut, out, want)
 		}
@@ -152,7 +152,7 @@ func TestMethodResolveWithAFlavorWritesTheFolderThatTheReviewReads(t *testing.T)
 	chosen := flavorFolder(t, "acme", map[string]string{
 		"lenses/supply-chain.md":            "---\nname: supply-chain\nwhen: a dependency changes\nrequired: false\nmodel-tier: default\n---\n\nThe team's own lens.\n",
 		"overrides/core/lenses/security.md": override(t, "core/lenses/security.md", sumOf(t, "core/lenses/security.md"), "The team's security lens.\n"),
-		"defaults.json":                     `{"lensModels": {"claude": {"second-opinion": "claude-acme-1"}}, "orgs": ["acme"]}`,
+		"defaults.json":                     `{"lensModels": {"claude": {"second-opinion": "claude-acme-1"}}, "orgs": ["acme"], "routing": {"dispatchOn": []}}`,
 	})
 	deps := flavorDeps(t, chosen)
 	out, errOut, status := gadfly(t, deps, "method", "resolve", "--root", root, "--harness", "claude")
@@ -161,9 +161,9 @@ func TestMethodResolveWithAFlavorWritesTheFolderThatTheReviewReads(t *testing.T)
 	}
 	lines := strings.Split(strings.TrimSuffix(out, "\n"), "\n")
 	resolved := filepath.Join(deps.Home, ".local", "state", "gadfly", "resolved")
-	if len(lines) != 6 || lines[0] != "flavor: acme on default" || !strings.HasPrefix(lines[1], "core: "+resolved+string(filepath.Separator)) || !strings.HasSuffix(lines[1], "/core") ||
-		lines[2] != "model.second-opinion: claude-acme-1" || lines[3] != "coverage: flavor: acme on default" ||
-		lines[4] != "coverage: override: core/lenses/security.md by acme (current)" || lines[5] != "coverage: gadfly: "+version {
+	if len(lines) != 7 || lines[0] != "flavor: acme on default" || !strings.HasPrefix(lines[1], "core: "+resolved+string(filepath.Separator)) || !strings.HasSuffix(lines[1], "/core") ||
+		lines[2] != "model.second-opinion: claude-acme-1" || lines[3] != "routing.dispatchOn: none" || lines[4] != "coverage: flavor: acme on default" ||
+		lines[5] != "coverage: override: core/lenses/security.md by acme (current)" || lines[6] != "coverage: gadfly: "+version {
 		t.Fatalf("the lines:\n%s", out)
 	}
 	core := strings.TrimPrefix(lines[1], "core: ")
