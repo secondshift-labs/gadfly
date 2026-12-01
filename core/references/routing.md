@@ -30,7 +30,18 @@ The script reads only the YAML that a rule file needs: mappings, lists, one-line
 1. Run the script on the same change the review reads. Each call names the lens folder with `--lenses <core>/lenses`, so that the script reads the lenses in effect, with a flavor's among them:
    - Local, pre-commit: `python3 <root>/core/scripts/route.py --lenses <core>/lenses --working-tree --line`, or `--staged` when the review covers staged changes only. When the review is scoped to a file, append `-- <path>`.
    - Local, pre-push: `python3 <root>/core/scripts/route.py --lenses <core>/lenses --base <base> --line`, with the base that Step 1 resolved.
-   - Pull request: pipe the file list from the PR's stat step into `python3 <root>/core/scripts/route.py --lenses <core>/lenses --numstat - --rev "$CUR" --base-rev "$BASE" --line`, run from the local clone. `$CUR` is the PR head that the PR skill already fetched, and `$BASE` is the PR's base commit, fetched too. `--rev` makes the workspace manifests come from the PR head, not from the clone's checkout. `--base-rev` is where the risk rules and the diff's base come from.
+   - Pull request: bind the PR's base commit and fetch it, then pipe the file list from the PR's stat step into the script, run from the local clone:
+
+     ```bash
+     BASE=$(gh pr view "$PR_REF" --json baseRefOid --jq .baseRefOid)
+     git fetch origin "$BASE"
+     python3 <root>/core/scripts/route.py --lenses <core>/lenses --numstat - --rev "$CUR" --base-rev "$BASE" \
+       --risk-out "<scratchpad>/gadfly-review-pr-<pr>-<headsha7>-risk.json" --line
+     ```
+
+     `$CUR` is the PR head that the PR skill already fetched. `--rev` makes the workspace manifests come from the PR head, not from the clone's checkout. `--base-rev` is where the risk rules and the diff's base come from. A failed fetch MUST NOT stop the review: the script then reports `risk=unknown`. `--risk-out` writes the `risk` object that the PR skill sends to loupe.
+
+   Where the resolve command printed a `riskRulesDir:` line, add `--risk-rules <that folder>` to the command.
 2. Copy the printed line into Coverage whole, in a code span. MUST NOT shorten or reword it: the bench reads it as written. It names the depth, each lens with the kind of reason that selected it, the signals, the meaningful lines, the systems, wide reach, the risk verdict with the ids of the rules that fired, and where the repo rules came from. The JSON output, without `--line`, holds the paths behind each reason and the names of the systems. A script error MUST NOT block the review: record `routing: failed`, with the error, in Coverage.
 3. Read the change for the facts that no path shows: a behavior change, a shared contract, more than one system in practice, a hot path, a user interface, wide reach, or a retrieved ticket. Each lens's `when` names what it reads.
 4. When `risk rules=` names a folder and a commit, read the rubric and the rules at that commit: `git show <commit>:<folder>/risk.md` and `git show <commit>:<folder>/risk-rules.yml`, whose `judgement_lines` step 5 needs. MUST NOT read them from the change. A missing rubric is normal.
