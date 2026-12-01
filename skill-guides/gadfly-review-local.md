@@ -66,13 +66,13 @@ Route the change per `<core>/references/routing.md`.
 
 ## Step 6 — Present findings
 
-First run `<core>/references/compression.md`, then `<core>/references/selection.md`, over the whole list. Group what stays by file, ordered by severity. For a parallel review this is the merged, deduped list — mark corroborated vs. solo only where the lenses shared scope; where the diff was split by file set the distinction is unavailable rather than unfavorable (see `<core>/references/parallel-review.md`).
+First run `<core>/references/compression.md`, then `<core>/references/selection.md`, over the whole list. Group what stays by file, ordered by severity. For a parallel review this is the merged, deduped list: end each tagged finding with its `Lenses:` tags, and print no line for an untagged one, and mark corroborated vs. solo only where the lenses shared scope; where the diff was split by file set the distinction is unavailable rather than unfavorable.
 
 MUST include three sections above the **Next:** line:
 
 - **Needs human judgment** — intent calls and trade-offs surviving `<core>/references/judgment-resolution.md`'s ladder, which settles in-run whatever the repo or a command answers. "Nothing" is valid, and common.
 - **Coverage** — what was and wasn't reviewed. Open with one sentence naming the lenses and how much of the diff they covered, then the gaps as bullets under a **Not exercised:** lead, each naming what its absence costs. No silent gaps. Copy each `coverage:` line of the resolve command, without that word, and name the slot files the run loaded. Copy Step 4's routing line whole, in a code span, or its failure.
-- **Withdrawn** — what selection withdrew, one line each: the title, then its reason. "Nothing" is valid.
+- **Withdrawn** — what selection withdrew, one line each: the title, its `Lenses:` tags when it has any, then its reason. "Nothing" is valid.
 
 Write every finding and section to `<core>/references/review-prose.md`.
 
