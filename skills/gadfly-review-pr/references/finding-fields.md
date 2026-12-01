@@ -41,6 +41,12 @@ All three follow `<core>/references/review-prose.md`. A title MUST NOT exceed 12
 
 **Omission is the default on `verified` and `confidence`, and it means the ordinary case** — not reproduced, and confident. On `confidence` the absence covers both a `confirmed` tag and a reviewer that gave none, and is read as confident either way. Each line exists to mark the exception, so a column that is 85–90% one value is a line spent per finding to say what a reader already assumes. A later pass MUST NOT "fix" the absence back into a stated `plausible` or `high`.
 
+## Lenses
+
+On a team review, each finding carries `"lenses"`: the tags from its reviewers' `Lens:` lines, kept through the merge per `<core>/references/parallel-review.md` and `<core>/references/compression.md`. Omit the field on a solo review, and on a finding that no lens raised, such as one you raised yourself. MUST NOT list a lens that did not run. Before the write, apply loupe's rules: a tag MUST match `^[a-z0-9][a-z0-9-]{0,39}$` and a finding takes at most 8 tags. Lowercase a name such as `API_DX` and replace `_` with `-` only when the result then matches. Otherwise drop the tag. When two lenses end up with one tag, name both lenses in Coverage, because loupe keeps the tag once. Name every dropped tag in Coverage, because loupe refuses the whole batch over one bad tag.
+
+Send the field only to a loupe that takes it. Before you write the findings file, run `loupe add --help | grep -q '"lenses"'`. When it does not match, leave `lenses` out of every finding, and say in Coverage that this loupe predates the field. An older loupe refuses the whole batch over one unknown key, and the run would then stop at Step 10 after the review is paid for.
+
 ## Paths and Markdown
 
 **Paths** are repository-relative, and a location follows `loupe add --help`. A refused location names valid lines nearby: choose the semantically right one, or make the finding general — MUST NOT take the nearest number blindly.
