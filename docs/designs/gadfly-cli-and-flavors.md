@@ -810,6 +810,7 @@ Each key's default is the value that the design or the script has today.
 | `extensions.describeSeconds` | whole number | at least 1 | none | 5 |
 | `extensions.checksSeconds` | whole number | at least 1 | none | 30 |
 | `extensions.flavorSeconds` | whole number | at least 1 | none | 120 |
+| `routing.dispatchOn` | list of text | each is `pr`, `pre-push` or `pre-commit` | none | `pr`, `pre-push` |
 
 A flavor's `defaults.json` can set any key except `flavor` and `update.version`. Stage 2 creates the whole table. A value of the `lensModels` object is set one at a time, as `lensModels.<harness>.<tier>`. `set` and `unset` accept that path, though it is not a row of the table. `set` with a key and no value writes an empty list for a list key. A variable that is set and empty keeps the meaning that the script gives it. For three it is a value, and it wins over the file: the flavor's variable (the flavor is off), `REVIEW_BATCH_LOUPE_CMDS` (an empty list, so no review command counts as writing loupe runs) and `GADFLY_CLONE_ROOT` (no folder comes from the variable, and the older variable is not read). For every other variable it counts as not set, and the next source gives the value.
 

@@ -78,7 +78,9 @@ var (
 	LensHarnesses = []string{"claude", "pi"}
 	LensTiers     = []string{"default", "second-opinion"}
 	syncOn        = []string{"precheck", "sweep", "review"}
-	attestations  = []string{"when-present", "required"}
+	// DispatchOn names the reviews that the setting routing.dispatchOn can name.
+	DispatchOn   = []string{"pr", "pre-push", "pre-commit"}
+	attestations = []string{"when-present", "required"}
 )
 
 var (
@@ -176,6 +178,8 @@ var Keys = []Key{
 	{Path: "extensions.checksSeconds", Kind: Whole, Default: 30, check: atLeast(1)},
 	{Path: "extensions.flavorSeconds", Kind: Whole, Default: 120, check: atLeast(1)},
 
+	{Path: "routing.dispatchOn", Kind: List, Default: []string{"pr", "pre-push"}, Choices: DispatchOn, check: each(oneOf(DispatchOn...))},
+
 	// Last, so that the listing's first lines stay as the guide of gadfly-cli shows them.
 	{Path: "riskRulesDir", Kind: Text, Default: "docs/policy", check: repoFolder},
 }
@@ -229,6 +233,7 @@ var help = map[string]string{
 	"extensions.describeSeconds":   "How long an extension's describe call may take.",
 	"extensions.checksSeconds":     "How long an extension's checks call may take.",
 	"extensions.flavorSeconds":     "How long an extension's flavor call may take.",
+	"routing.dispatchOn":           "The reviews that run each lens that routing selects. The others only report it.",
 }
 
 func init() {

@@ -201,7 +201,7 @@ coverage: override: core/lenses/security.md by acme (current)
 coverage: gadfly: 4.1.0
 ```
 
-`core:` names the folder that the review reads its material from. With the default flavor alone it is `<root>/core`, and nothing is written. With a flavor on top it is a folder of the files in effect, with a `manifest.json` beside it that lists each slot's files. A `model.<tier>` line appears only for a tier whose model is set for that harness. A `riskRulesDir:` line appears only where the settings or a flavor set that key, and the review passes it to the routing script. The review copies each `coverage:` line.
+`core:` names the folder that the review reads its material from. With the default flavor alone it is `<root>/core`, and nothing is written. With a flavor on top it is a folder of the files in effect, with a `manifest.json` beside it that lists each slot's files. A `model.<tier>` line appears only for a tier set for that harness. A `riskRulesDir:` line, only where something sets that key, goes to the routing script. `routing.dispatchOn:` names the reviews that run each routed lens, or `none`. The review copies each `coverage:` line.
 
 It exits `0` when done, `1` when the plugin and gadfly are two major versions, and `3` for a fault in a flavor or a folder that cannot be written.
 
