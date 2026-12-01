@@ -283,11 +283,13 @@ class TestCollectRouting(unittest.TestCase):
             cand = ws / "gadfly-candidate" / "test-case" / "delegated"
             (cand / "run-1.md").write_text(f"Coverage\n- Routing: `{line}`\n")
             (cand / "run-2.md").write_text("Coverage\n- routing: failed (no such ref)\n")
+            dispatched = line.replace("(report only)", "(dispatch)")
+            (cand / "run-3.md").write_text(f"Coverage\n- Routing: `{dispatched}`\n")
             routing = export.collect_routing([CASE], ws, [BASE, CAND])
             runs = routing[KEY]
             self.assertEqual(runs["gadfly-candidate-run1"], line)
             self.assertEqual(runs["gadfly-candidate-run2"], "routing: failed (no such ref)")
-            self.assertIsNone(runs["gadfly-candidate-run3"])
+            self.assertEqual(runs["gadfly-candidate-run3"], dispatched)
             self.assertIsNone(runs[f"{BASE}-run1"])
 
 

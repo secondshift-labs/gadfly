@@ -19,6 +19,9 @@ Usage:
                                         and the risk rules from the --base-rev commit
   route.py --facts <file.json> [--line] labeled facts, for tests
 
+Every form also takes --dispatch: the review runs each selected lens as its own reviewer, and the
+line says so.
+
 The output is JSON. With --line it is the one line that Coverage records. The JSON's `risk`
 holds the risk verdict that risk.py decides. Its repo rules come from the base, never from the
 change: the --base ref, HEAD for --staged and --working-tree, or --base-rev for --numstat.
@@ -825,7 +828,8 @@ def format_line(result):
     systems = f"{n} system{'s' if n != 1 else ''}"
     wide = result["wideReach"]
     wide = "unknown" if wide == "unknown" else ("yes" if wide else "no")
-    return (f"routing (report only): depth={result['depth']}; lenses={lenses}; "
+    mode = "dispatch" if result.get("dispatch") else "report only"
+    return (f"routing ({mode}): depth={result['depth']}; lenses={lenses}; "
             f"signals={', '.join(result['signals']) or 'none'}; "
             f"{result['meaningfulLines']} meaningful lines in {systems}; wide reach={wide}"
             + (f"; {risk_part(result['risk'])}" if "risk" in result else ""))
@@ -849,6 +853,8 @@ def main(argv=None):
     ap.add_argument("--risk-rules", metavar="DIR",
                     help="the folder of the repo's risk rules, from the repository root (default docs/policy)")
     ap.add_argument("--line", action="store_true", help="print the Coverage line, not JSON")
+    ap.add_argument("--dispatch", action="store_true",
+                    help="the review runs each selected lens as its own reviewer")
     ap.add_argument("--lenses", action="append", metavar="DIR",
                     help="a lens folder; repeatable (default: core lenses plus the overlay's)")
     ap.add_argument("pathspec", nargs="*",
@@ -885,6 +891,7 @@ def main(argv=None):
         result["risk"] = assess_risk(source, result, cfg, rules_dir)
         if args.risk_out:
             Path(args.risk_out).write_text(json.dumps(risk.loupe_risk(result["risk"])) + "\n", encoding="utf-8")
+        result["dispatch"] = args.dispatch
     except (RouteError, OSError, json.JSONDecodeError, KeyError) as e:
         print(f"route.py: {e}", file=sys.stderr)
         return 2
