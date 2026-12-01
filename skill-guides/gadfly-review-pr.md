@@ -204,7 +204,7 @@ gh api "repos/$PR_REPO/pulls/$PR_NUM/files" --paginate \
 
 (Binary files show as `0 0`, itself useful triage signal.) Lock files: acknowledge, don't review the contents (flag a lock change with no package change). Generated: skip. Large moves/renames: note. Huge diff (>2000 meaningful lines): SHOULD NOT stop to ask which areas to focus on — review all of it. Show the stat, auto-escalate to the parallel team (Step 7), announce rather than request approval, and note the scale in Coverage.
 
-Route the change per `<core>/references/routing.md`: pipe the same file list into its script with `--lenses <core>/lenses --numstat - --rev "$CUR" --line`, and keep its line for Coverage.
+Route the change per `<core>/references/routing.md`'s pull-request command on the same file list. Keep its line for Coverage and its risk file for Step 10.
 
 ## Step 7 — Delegate to reviewer agent(s)
 
@@ -303,7 +303,7 @@ Reviewer and verifier worktrees survive the run, nothing else collects them, and
 
 Present all of it in **one** chat message, in this order:
 
-1. **The verdict** from summary.md's lookup, the draft's counts by label and blocking, the run ref and the PR link.
+1. **The verdict** from summary.md's lookup beside the risk tier, the draft's counts by label and blocking, the run ref and the PR link.
 2. **Needs your judgment** — open with `Judgment: R raised · S settled in-run · Y yours`, where `S` counts tier-1 settles and the user's answers alike, then list only the `Y` entries still open, one line each: the open question, then the tier-1 check it tried. An answered entry has folded in and is not listed, so an attended run the user answers in full leaves the block empty. MUST NOT hand off while any listed entry lacks its check.
 3. **Blocking** — `file:line · title · finding id`, one line each. These become inline threads when published.
 4. **Withdrawn** — `id · label · title`, one line each. Each adds ` · <reason>`, one of the no-effect kinds that `<core>/references/selection.md` lists, verbatim. Then once: `loupe edit <id> --run <ref> --include` restores one before publish.
@@ -345,7 +345,7 @@ loupe feedback --run "$RUN" --json
 
 Act only on awaiting notes, `open` with an empty `replies`: an open note you already answered waits on the human. For each one, investigate against the captured head (`git show "$HEAD_FULL:<path>"`); revise the finding if the note calls for it — write the edit object with the file tool and run `loupe edit <finding-id> --run "$RUN" --from <edit-file> --json`, or pass `--exclude` instead of `--from` to withdraw it; then answer it — write `{"body": "…"}` with the file tool and run `loupe reply <note-id> --run "$RUN" --from <reply-file> --json`. Each MUST return `"ok": true`; a refusal follows Step 10's repair rule.
 
-A reply MUST NOT claim to resolve its note, and this skill MUST NOT accept, exclude in review, resolve or dismiss anything: those are the human's decisions. `loupe edit --help` says what an edit or withdrawal does to the human's decision. When an edit or withdrawal changed the included count or the summary's claims, rerun `summary` with the new `--expect-findings`.
+A reply MUST NOT claim to resolve its note, and this skill MUST NOT accept, exclude in review, resolve or dismiss anything: those are the human's decisions. `loupe edit --help` says what an edit or withdrawal does to the human's decision. When an edit or withdrawal changed the included count or the summary's claims, rerun `summary` with the new `--expect-findings`, keeping the stored `risk` per summary.md.
 
 If the PR head moved past the captured one, loupe MUST NOT remap findings. Run the compare in [references/head-reconcile.md](references/head-reconcile.md) ("If the head moved"). When it reports `ahead`, answer as usual: `publish` still sends the review at the captured commit, refusing only `approve`, and lists the new commits and the findings on files they changed. Say at the handoff that an inline comment on a line those commits changed shows beside the new code without GitHub marking it outdated, so the human can exclude it, publish with `--inline none`, or ask for a fresh review, then hand off again (Step 10.9). Otherwise `publish` refuses `head-moved`: say so, offer a fresh review — a new capture starts the next round — instead of answering, and stop. Open no review pane and arm no wait: the notes stay unanswered, and a restarted `loupe wait` returns at once while any is.
 
