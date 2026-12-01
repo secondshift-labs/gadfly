@@ -204,7 +204,7 @@ gh api "repos/$PR_REPO/pulls/$PR_NUM/files" --paginate \
 
 (Binary files show as `0 0`, itself useful triage signal.) Lock files: acknowledge, don't review the contents (flag a lock change with no package change). Generated: skip. Large moves/renames: note. Huge diff (>2000 meaningful lines): SHOULD NOT stop to ask which areas to focus on — review all of it. Show the stat, auto-escalate to the parallel team (Step 7), announce rather than request approval, and note the scale in Coverage.
 
-Route the change per `<core>/references/routing.md`'s pull-request command on the same file list. Keep its line for Coverage and its risk file for Step 10.
+Route the change per `<core>/references/routing.md`'s pull-request command on the same file list. Keep its line for Coverage and its risk file for Step 10. Where `routing.dispatchOn:` names `pr`, append `--dispatch`.
 
 ## Step 7 — Delegate to reviewer agent(s)
 
@@ -218,7 +218,7 @@ Route the change per `<core>/references/routing.md`'s pull-request command on th
 
 **Single reviewer (default).** Spawn one `@agent-gadfly:reviewer` with `isolation: worktree`, the guarded head-checkout step with `$INVOKING_TOP` filled in, the diff for meaningful files, the stack tag + loaded checklist content, project conventions, the PR description + commit messages (attribution stripped), and `$TICKET_CONTEXT` when Step 5.5 resolved one, carrying that step's acceptance-criteria instruction. Add what the grounding files supply; both go into every prompt on the parallel path too.
 
-**Parallel multi-role review.** When the user asks (parallel agents, multiple roles, agent team, N agents, in-depth) or the diff is large/cross-cutting, follow `<core>/references/parallel-review.md`: pick lenses, spawn the batch concurrently (each with `isolation: worktree` and the same guarded head checkout), then merge the findings yourself. If you auto-escalate because the diff is large, say so before fanning out.
+**Parallel multi-role review.** When the user asks (parallel agents, multiple roles, agent team, N agents, in-depth), the diff is large/cross-cutting, or Step 6's routing dispatched a non-required lens, follow `<core>/references/parallel-review.md`: pick lenses, spawn the batch concurrently (each with `isolation: worktree` and the same guarded head checkout), then merge the findings yourself. If you auto-escalate because the diff is large, say so before fanning out.
 
 **Re-read the PR body on every round, not just the first.** Intent changes between rounds, silently — measured: an author rewrote it mid-round to declare two choices deliberate, and the re-review reported both as new findings.
 

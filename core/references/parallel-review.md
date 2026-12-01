@@ -2,10 +2,11 @@
 
 <!-- cap: 1200 -->
 
-Shared by `gadfly-review-local` and `gadfly-review-pr`: run a review as a **team of role-lensed reviewers** rather than one pass, then merge their findings into one deduped, verified list. For a small diff with no request for a team, one `@agent-gadfly:reviewer` is correct — MUST NOT fan out.
+Shared by `gadfly-review-local` and `gadfly-review-pr`: run a review as a **team of role-lensed reviewers** rather than one pass, then merge their findings into one deduped, verified list. For a small diff with no request for a team and no routed lens, one `@agent-gadfly:reviewer` is correct — MUST NOT fan out.
 
 ## When to fan out
 
+- **Routed** — where routing dispatches a lens beyond the required ones, per [routing.md](routing.md)'s Dispatch section.
 - **On request** — *"parallel agents"*, *"different roles"*, *"agent team"*, *"N agents minimum"*, *"in-depth review"*. Honor any explicit count; absent one, pick 3–5 lenses.
 - **Auto-escalate** a diff past **the invoking skill's huge-diff threshold**, or spanning many unrelated areas, to 3–4 lenses — and say so. That threshold MUST NOT be restated here. **Meaningful** counts what remains *after* triage drops tests, generated files, docs and lock files, never the raw `--stat` total.
 - **Split by area too** where the diff is large *and* spans distinct areas: give each its own reviewers, so no agent holds the whole thing.
@@ -14,7 +15,7 @@ Shared by `gadfly-review-local` and `gadfly-review-pr`: run a review as a **team
 
 Each reviewer gets the **same** diff, checklists and context, plus a directive to review **primarily through one lens**, leaning on the others only for ripple effects — identical reviews are waste.
 
-The lenses are the `lenses` slot. List it per [slots.md](slots.md): every lens with `required: true` MUST run, and the rest are picked from the candidates whose `when` matches what the diff touches, up to the requested count.
+The lenses are the `lenses` slot. List it per [slots.md](slots.md): every lens with `required: true` or dispatched by routing MUST run. The rest are picked from the candidates whose `when` matches what the diff touches, up to the requested count.
 
 ## Running the team
 
