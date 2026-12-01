@@ -131,6 +131,8 @@ L90 — `userId` and `user_id` name the same value. A reader who searches for on
 
 Every label takes that shape — a short title, then the line reference and the body.
 
+**Under a lens directive, end each finding with a line `Lens: <tag>`**, the lens tag that the directive gives. The merge keeps it, so the reader sees which lens found what. Without a lens directive, MUST NOT add the line: a review with no lens MUST NOT claim one.
+
 ### Writing
 
 A person reads every finding, and nothing checks these caps for you. Write within them the first time.
@@ -190,7 +192,7 @@ This caps what "tests pass" buys; it is not a finding generator. Asking whether 
 
 End the review with two required blocks. The file-grouped findings ordered by severity ARE the summary — no separate Summary block.
 
-**Needs human judgment** — anything that turns on intent, business rules, a non-trivial trade-off, or external/prod state you can't validate. Put it here instead of asserting it as a finding. "Nothing" is a valid answer — say so explicitly.
+**Needs human judgment** — anything that turns on intent, business rules, a non-trivial trade-off, or external/prod state you can't validate. Put it here instead of asserting it as a finding. Under a lens directive, end each entry with `Lens: <tag>`. "Nothing" is a valid answer — say so explicitly.
 
 An item belongs here only when **answering it would change what the change should be**, and the answer is not recorded anywhere you can reach. Settleable by reading the codebase → it is a finding. Settleable by *running* the codebase → also a finding, and the repro obligation above means you MUST have tried before deciding it wasn't; "depends on runtime" is a description of the question, not a license to route it here unattempted. Answerable in passing by whoever wrote the line → it is a `question`, anchored to that line. "Confirm X was intended" is usually the last of those.
 
