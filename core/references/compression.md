@@ -15,7 +15,7 @@ Two rows whose mechanism clauses say the same thing are one row. Two rows differ
 
 **The mechanism goes in the body and the consequence in its own clause**, `impact` in a PR review, each carrying only what the reviewer had evidence for. Where the reviewer gave one half and not the other, the merged finding carries only that half: MUST NOT write the missing one, which manufactures a diagnosis the reviewer never made.
 
-**The merged `severity` is the highest across the rows, and `verified` is omitted unless every row was reproduced.** Taking the lowest severity would hide the worst site behind its mildest sibling, and one row's repro says nothing about a site it never ran.
+**The merged `severity` is the highest across the rows, `verified` is omitted unless every row was reproduced, and the lenses are every row's lenses, each once, in the order the lenses were spawned.** Taking the lowest severity would hide the worst site behind its mildest sibling, and one row's repro says nothing about a site it never ran.
 
 **A finding carrying a hybrid-keep panel dissent keeps it through the merge.** The dissent is the reader's only signal that a verifier disputed the disposition, and `<core>/references/verification-panel.md` requires every consumer to preserve it.
 
