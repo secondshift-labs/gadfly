@@ -682,6 +682,16 @@ ARM_SUBJECTS=("${CANDIDATE_ID}")
 [[ "${BENCH_ARMS}" == "both" ]] && ARM_SUBJECTS=("${BASELINE_ID}" "${ARM_SUBJECTS[@]}")
 [[ "${BENCH_ARMS}" == "baseline" ]] && ARM_SUBJECTS=("${BASELINE_ID}")
 
+# run_alive PID: whether PID runs and is not a zombie. A killed run stays a zombie until its parent reaps it, and a
+# parent that reads the run's output to the end reaps it only once this watch, which holds that output, exits.
+# A sandbox can refuse ps, and a refused probe says nothing about the run, so the run then counts as alive.
+run_alive() {
+    local state
+    kill -0 "$1" 2>/dev/null || return 1
+    state="$(ps -o stat= -p "$1" 2>/dev/null)" || return 0
+    [[ "${state}" != *Z* ]]
+}
+
 # stop_runs PID: stop the harness that PID started, and the launchers it started. The harness is
 # frozen first, so it starts no new launcher while they are stopped. Each launcher stops its
 # review when it gets SIGTERM.
@@ -702,7 +712,8 @@ start_quota_watch() {
     echo "Quota stop at weekly ${BENCH_QUOTA_STOP}, read from ${GADFLY_BENCH_RUNS}" >&2
     (
         trap - EXIT
-        while :; do
+        # A run killed outright, such as by SIGKILL, never stops this watch, so the watch ends with it.
+        while run_alive "${main_pid}"; do
             if reading="$(python3 "${SCRIPT_DIR}/quota.py" check --runs-dir "${GADFLY_BENCH_RUNS}" \
                     --limit "${BENCH_QUOTA_STOP}")"; then
                 echo "${reading}" > "${QUOTA_DIR}/stopped"
@@ -711,10 +722,12 @@ start_quota_watch() {
             sleep "${BENCH_QUOTA_POLL:-60}"
         done
         # Keep stopping: a harness that started just as the limit was read is stopped on the next pass.
-        while :; do
+        while [[ -f "${QUOTA_DIR}/stopped" ]] && run_alive "${main_pid}"; do
             stop_runs "${main_pid}"
             sleep "${BENCH_QUOTA_POLL:-60}"
         done
+        # Only a run that is gone gets here, because a live run kills this watch first. Its cleanup never ran.
+        rm -rf "${QUOTA_DIR}"
     ) &
     WATCH_PID=$!
 }

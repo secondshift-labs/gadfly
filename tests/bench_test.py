@@ -2,9 +2,11 @@
 import importlib.util
 import json
 import os
+import signal
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -580,7 +582,7 @@ class TestCandidateId(unittest.TestCase):
 
 
 STUB_RUN_VARIANCE = """
-import json, os, subprocess, sys, time
+import json, os, signal, subprocess, sys, time
 from pathlib import Path
 
 
@@ -624,6 +626,8 @@ if __name__ == "__main__":
         open(os.environ["STUB_LOCK_PROBE"], "a").write(state + "\\n")
     if os.environ.get("STUB_HANG") and opt("--runs") in ("3", "6"):
         # Stand in for a sweep that reaches the weekly limit. The launcher records the signal that stops it.
+        if os.environ.get("STUB_FREEZE_PARENT"):
+            os.kill(os.getppid(), signal.SIGSTOP)
         store = Path(os.environ["GADFLY_BENCH_RUNS"])
         store.mkdir(parents=True, exist_ok=True)
         window = {"utilization": 0.9, "resetsAt": time.time() + 86400}
@@ -688,7 +692,7 @@ class TestArmSelection(unittest.TestCase):
 
     def _run(self, seed_settings=None, expect_ok=True, rerun_label=None, args=(), subjects=None, guides=False,
              logged_out=(), prepared=True, agents=None, release_tag=True, first_arms=None,
-             first_verdict="RERUN", first_runs_from=None, **env):
+             first_verdict="RERUN", first_runs_from=None, background=False, **env):
         self.base_id = None
         tmp = Path(tempfile.mkdtemp())
         self.addCleanup(__import__("shutil").rmtree, tmp)
@@ -804,6 +808,13 @@ class TestArmSelection(unittest.TestCase):
             (tmp / "bin").mkdir()
             (tmp / "bin" / "bash").symlink_to(self.shell)
             clean["PATH"] = f"{tmp / 'bin'}:{clean['PATH']}"
+        if background:
+            # Its own process group, so the cleanup reaches every process the run left behind.
+            with open(tmp / "stderr.txt", "w") as err:
+                run = subprocess.Popen(command, env=clean, stdout=subprocess.DEVNULL, stderr=err,
+                                       start_new_session=True)
+            self.addCleanup(self.kill_group, run)
+            return run
         result = subprocess.run(command, env=clean,
                                 capture_output=True, text=True, check=False, timeout=120)
         self.result = result
@@ -1426,6 +1437,73 @@ class TestArmSelection(unittest.TestCase):
                   STUB_HANG="1")
         self.assertEqual(self.result.returncode, 3, self.result.stderr)
         self.assertIn("BENCH_BASELINE_ID=gadfly-baseline-new", self.result.stderr)
+
+    @staticmethod
+    def kill_group(run):
+        try:
+            os.killpg(run.pid, signal.SIGKILL)
+        # macOS refuses a group whose only member is its unreaped leader, which leaves nothing to kill.
+        except (ProcessLookupError, PermissionError):
+            pass
+        finally:
+            run.wait()
+
+    def run_shells(self, run):
+        """The run.sh processes in RUN's process group other than RUN: the quota watch and its subshells."""
+        ps = subprocess.run(["ps", "-A", "-ww", "-o", "pid=,pgid=,command="], capture_output=True, text=True,
+                            check=True).stdout
+        rows = [line.split(None, 2) for line in ps.splitlines()]
+        return [row for row in rows if len(row) == 3 and row[1] == str(run.pid) and row[0] != str(run.pid)
+                and "bench/run.sh" in row[2]]
+
+    def wait_for(self, condition, what, seconds=60):
+        deadline = time.monotonic() + seconds
+        while not condition():
+            if time.monotonic() > deadline:
+                self.fail(f"{what} (waited {seconds}s): {(self.tmp / 'stderr.txt').read_text()}")
+            time.sleep(0.2)
+
+    def test_a_killed_run_leaves_no_quota_watch(self):
+        # Under 0.95 the watch is still reading the quota. Under 0.85 it has read the limit and keeps
+        # stopping runs, while the stand-in harness holds the run frozen so it cannot exit on its own.
+        for limit in ("0.95", "0.85"):
+            with self.subTest(limit=limit):
+                # The quota folder goes here, where the test sees whether the watch removed it.
+                scratch = Path(tempfile.mkdtemp())
+                self.addCleanup(__import__("shutil").rmtree, scratch)
+                run = self._run(background=True, BENCH_ARMS="candidate", BENCH_QUOTA_STOP=limit,
+                                BENCH_QUOTA_POLL="1", STUB_HANG="1", STUB_FREEZE_PARENT="1", TMPDIR=str(scratch))
+                live = self.tmp / "state"
+                if limit == "0.85":
+                    self.wait_for(lambda: any(scratch.glob("gadfly-bench-quota.*/stopped")),
+                                  "the watch never read the limit")
+                else:
+                    self.wait_for(lambda: any(live.rglob("live.events.jsonl")), "the stand-in harness never hung")
+                self.assertTrue(any(scratch.glob("gadfly-bench-quota.*")), "the run made no quota folder")
+                self.assertTrue(self.run_shells(run), "no quota watch was running")
+                # The run stays a zombie until the watch is gone, as under a parent that reads the run's output
+                # to its end before it reaps the run.
+                run.kill()
+                self.wait_for(lambda: not self.run_shells(run), "the quota watch outlived its run", seconds=10)
+                run.wait()
+                # Bash 5 runs the watch's last command, the rm, in place of the shell, so the folder can outlast it.
+                self.wait_for(lambda: not any(scratch.glob("gadfly-bench-quota.*")),
+                              "the watch left its quota folder", seconds=10)
+
+    def test_a_refused_ps_neither_ends_the_watch_nor_stops_runs(self):
+        scratch = Path(tempfile.mkdtemp())
+        self.addCleanup(__import__("shutil").rmtree, scratch)
+        shim = scratch / "shim"
+        shim.mkdir()
+        (shim / "ps").write_text("#!/bin/sh\necho 'ps: operation not permitted' >&2\nexit 1\n")
+        (shim / "ps").chmod(0o755)
+        run = self._run(background=True, BENCH_ARMS="candidate", BENCH_QUOTA_STOP="0.95", BENCH_QUOTA_POLL="1",
+                        STUB_HANG="1", TMPDIR=str(scratch), PATH=f"{shim}:{os.environ['PATH']}")
+        self.wait_for(lambda: any((self.tmp / "state").rglob("live.events.jsonl")), "the stand-in harness never hung")
+        time.sleep(3)
+        self.assertTrue(self.run_shells(run), "a refused ps ended the quota watch")
+        self.assertFalse(any(scratch.glob("gadfly-bench-quota.*/stopped")), "the watch read a limit it never reached")
+        self.assertIsNone(run.poll(), "the watch stopped a run under the limit")
 
     def fake_docker(self):
         return str(REPO / "tests" / "fake_docker.py")
