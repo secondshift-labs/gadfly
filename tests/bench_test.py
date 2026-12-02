@@ -1319,7 +1319,7 @@ class TestArmSelection(unittest.TestCase):
 
     def run_shells(self, run):
         """The run.sh processes in RUN's process group other than RUN: the quota watch and its subshells."""
-        ps = subprocess.run(["ps", "-A", "-o", "pid=,pgid=,command="], capture_output=True, text=True,
+        ps = subprocess.run(["ps", "-A", "-ww", "-o", "pid=,pgid=,command="], capture_output=True, text=True,
                             check=True).stdout
         rows = [line.split(None, 2) for line in ps.splitlines()]
         return [row for row in rows if len(row) == 3 and row[1] == str(run.pid) and row[0] != str(run.pid)
@@ -1342,12 +1342,13 @@ class TestArmSelection(unittest.TestCase):
                 self.addCleanup(__import__("shutil").rmtree, scratch)
                 run = self._run(background=True, BENCH_ARMS="candidate", BENCH_QUOTA_STOP=limit,
                                 BENCH_QUOTA_POLL="1", STUB_HANG="1", STUB_FREEZE_PARENT="1", TMPDIR=str(scratch))
-                signals = self.bench / "launcher-signals"
                 live = self.tmp / "state"
                 if limit == "0.85":
-                    self.wait_for(signals.exists, "the watch stopped no launcher")
+                    self.wait_for(lambda: any(scratch.glob("gadfly-bench-quota.*/stopped")),
+                                  "the watch never read the limit")
                 else:
                     self.wait_for(lambda: any(live.rglob("live.events.jsonl")), "the stand-in harness never hung")
+                self.assertTrue(any(scratch.glob("gadfly-bench-quota.*")), "the run made no quota folder")
                 self.assertTrue(self.run_shells(run), "no quota watch was running")
                 run.kill()
                 run.wait()
