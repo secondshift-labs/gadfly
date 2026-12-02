@@ -741,7 +741,7 @@ def check_rules_dir(value):
 
 
 def assess_risk(source, result, cfg, rules_dir):
-    rules = {"status": "none", "dir": rules_dir, "rev": source.rules_rev, "error": None, "off": []}
+    rules = {"status": "none", "dir": rules_dir, "rev": source.rules_rev, "error": None, "off": [], "offError": None}
     repo_rules = None
     if source.missing:
         rules.update(status="not read", error=source.missing)
@@ -756,22 +756,27 @@ def assess_risk(source, result, cfg, rules_dir):
                 except risk.RiskError as e:
                     raise risk.RiskError(f"{rules_path}: {e}") from e
                 rules["status"] = "found"
+        except risk.RiskError as e:
+            rules.update(status="failed", error=str(e))
+        # The off-list fails apart from the rules, so a bad one hides neither the rules nor their commit.
+        try:
             text = source.read(off_path)
             if text is not None:
-                try:
-                    rules["off"] = risk.load_ceiling_off(text, cfg)
-                except risk.RiskError as e:
-                    raise risk.RiskError(f"{off_path}: {e}") from e
-                rules["status"] = "found"
+                rules["off"] = risk.load_ceiling_off(text, cfg)
+                if rules["status"] == "none":
+                    rules["status"] = "found"
         except risk.RiskError as e:
             # A file that fails keeps every built-in entry on: a failure can only hide more risk.
-            rules.update(status="failed", error=str(e), off=[])
+            rules["offError"] = f"{off_path}: {e}"
+            if rules["status"] == "none":
+                rules["status"] = "found"
     out = risk.verdict(result["files"], result["signals"], source.added_lines, cfg, rules_dir, repo_rules,
                        rules["status"], rules["error"], rules["off"])
-    if source.diff_error:
-        out["failures"].append(f"cannot read the change's renames: {source.diff_error}")
-        if out["tier"] == "not-high":
-            out["tier"] = "unknown"
+    for extra in (rules["offError"], source.diff_error and f"cannot read the change's renames: {source.diff_error}"):
+        if extra:
+            out["failures"].append(extra)
+            if out["tier"] == "not-high":
+                out["tier"] = "unknown"
     out["rules"] = rules
     out["judgementLines"] = repo_rules["judgementLines"] if repo_rules else []
     return out
@@ -786,7 +791,7 @@ def risk_part(verdict):
     """The two risk fields of the Coverage line."""
     tier, rules = verdict["tier"], verdict["rules"]
     ids = list(dict.fromkeys(line_text(r["id"]) for r in verdict["reasons"]))
-    other = [f for f in verdict["failures"] if f != rules["error"]]
+    other = [f for f in verdict["failures"] if f not in (rules["error"], rules.get("offError"))]
     if tier == "high":
         tier += f" ({', '.join(ids)})"
     elif tier == "unknown" and other:
@@ -797,6 +802,8 @@ def risk_part(verdict):
         where = "none"
     else:
         where = f"{rules['status']} ({line_text(rules['error'])})"
+    if rules.get("offError"):
+        where += f" (off failed: {line_text(rules['offError'])})"
     return f"risk={tier}; risk rules={where}"
 
 

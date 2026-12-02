@@ -597,11 +597,19 @@ class TestRouteRisk(unittest.TestCase):
     def test_an_invalid_off_list_keeps_every_built_in(self):
         bad = {"docs/policy/risk-ceiling.yml": "schema: 1\nturn_off: [auth, nope]\n"}
         plain = risk_of(repo_with(bad, {"src/a.ts": "a\n"}), "--base", "main")
-        self.assertEqual((plain["tier"], plain["rules"]["status"]), ("unknown", "failed"))
-        self.assertIn("docs/policy/risk-ceiling.yml", plain["rules"]["error"])
-        self.assertIn("nope", plain["rules"]["error"])
+        self.assertEqual((plain["tier"], plain["rules"]["status"], plain["rules"]["off"]), ("unknown", "found", []))
+        self.assertIn("docs/policy/risk-ceiling.yml", plain["rules"]["offError"])
+        self.assertIn("nope", plain["rules"]["offError"])
         auth = risk_of(repo_with(bad, {"src/auth/a.ts": "a\n"}), "--base", "main")
         self.assertEqual(auth["tier"], "high")
+
+    def test_a_bad_off_list_keeps_the_repo_rules_in_the_line(self):
+        root = repo_with({**POLICY, "docs/policy/risk-ceiling.yml": "schema: 1\nturn_off: [nope]\n"}, {"src/a.ts": "a\n"})
+        risk = risk_of(root, "--base", "main")
+        self.assertEqual((risk["tier"], risk["judgementLines"]), ("unknown", ["H3"]))
+        sha = git(root, "rev-parse", "--short=7", "main").strip()
+        line = run(root, "--base", "main", "--line").strip()
+        self.assertIn(f"; risk=unknown; risk rules=docs/policy at {sha} (off failed: docs/policy/risk-ceiling.yml: turn_off names 'nope'", line)
 
     def test_off_list_beside_repo_rules(self):
         root = repo_with({**POLICY, "docs/policy/risk-ceiling.yml": "schema: 1\nturn_off: [auth]\n"},
