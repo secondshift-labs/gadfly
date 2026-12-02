@@ -307,6 +307,81 @@ class TestVerdict(unittest.TestCase):
         self.assertEqual(v["failures"], ["rule destructive-sql: a binary diff shows no added lines"])
 
 
+class TestLoupeRisk(unittest.TestCase):
+    def verdict(self, reasons=(), failures=(), tier=None, status="none", error=None):
+        tier = tier or ("high" if reasons else "unknown" if failures else "not-high")
+        return {"tier": tier, "reasons": list(reasons), "failures": list(failures),
+                "rules": {"status": status, "dir": "docs/policy", "rev": "a" * 40, "error": error}}
+
+    def reason(self, rid, paths, evidence=None, text="Changes auth"):
+        return {"id": rid, "source": "ceiling", "reason": text, "paths": paths, "evidence": evidence or paths}
+
+    def test_not_high_has_no_reasons(self):
+        self.assertEqual(K.loupe_risk(self.verdict()), {"tier": "not-high", "reasons": []})
+
+    def test_high_names_rule_reason_and_path(self):
+        v = self.verdict([self.reason("auth", ["src/auth/a.ts"]),
+                          self.reason("R1", ["a/x.kt", "a/y.kt", "a/z.kt"], text="Security code")])
+        self.assertEqual(K.loupe_risk(v)["reasons"], ["auth: Changes auth (`src/auth/a.ts`)",
+                                                      "R1: Security code (`a/x.kt` and 2 more)"])
+
+    def test_line_rule_names_the_file_not_the_line(self):
+        v = self.verdict([self.reason("destructive-sql", ["db/1.sql"], ["DROP TABLE `users`;"], "Drops")])
+        self.assertEqual(K.loupe_risk(v)["reasons"], ["destructive-sql: Drops (`db/1.sql`)"])
+
+    def test_size_reason_keeps_its_count(self):
+        v = self.verdict([{"id": "size", "source": "ceiling", "reason": "Too big", "paths": [],
+                           "evidence": ["1501 changed lines (total) exceed 1500"]}])
+        self.assertEqual(K.loupe_risk(v)["reasons"], ["size: Too big (1501 changed lines (total) exceed 1500)"])
+
+    def test_limits(self):
+        many = [self.reason(f"R{i}", [f"p{i}"], text="x" * 300 + "\nmore") for i in range(12)]
+        out = K.loupe_risk(self.verdict(many))["reasons"]
+        self.assertEqual(len(out), 10)
+        for r in out:
+            self.assertLessEqual(len(r), 200)
+            self.assertNotIn("\n", r)
+
+    def test_finding_id_shape_is_left_out(self):
+        v = self.verdict([self.reason("R1", ["db/f-001.sql"], text="Migration"),
+                          self.reason("R2", ["a.ts"], text="See f-1234")])
+        self.assertEqual(K.loupe_risk(v)["reasons"], ["R1: Migration", "R2"])
+
+    def test_html_is_escaped(self):
+        v = self.verdict([self.reason("R1", ["a.ts"], text="Changes <tenant> auth, a\\<b>")])
+        self.assertEqual(K.loupe_risk(v)["reasons"], ["R1: Changes \\<tenant\\> auth, a\\\\\\<b\\> (`a.ts`)"])
+
+    def test_text_from_the_change_cannot_inject_markdown(self):
+        v = self.verdict([self.reason("R1", ["db/[x](https://e.example)`.sql"], text="Moves *money*")],
+                         failures=["rule R2: db/[y](https://e.example).sql is binary"])
+        self.assertEqual(K.loupe_risk(v)["reasons"], ["R1: Moves \\*money\\* (``db/[x](https://e.example)`.sql``)"])
+        v = self.verdict(failures=["rule R2: db/[y](https://e.example).sql is binary",
+                                   "rule R3: www.attacker.example.sql is binary"])
+        self.assertEqual(K.loupe_risk(v)["reasons"], ["`rule R2: db/[y](https://e.example).sql is binary`",
+                                                      "`rule R3: www.attacker.example.sql is binary`"])
+        long = K.loupe_risk(self.verdict(failures=["`" + "x" * 300]))["reasons"][0]
+        self.assertLessEqual(len(long), 200)
+        self.assertTrue(long.startswith("`` `x") and long.endswith("... ``"), long)
+
+    def test_a_path_too_long_to_fit_is_left_out_whole(self):
+        v = self.verdict([self.reason("R1", ["a/" * 120 + "x.sql"], text="Moves money")])
+        self.assertEqual(K.loupe_risk(v)["reasons"], ["R1: Moves money"])
+
+    def test_unknown_names_the_failures(self):
+        v = self.verdict(failures=["docs/policy/risk-rules.yml: bad"], status="failed",
+                         error="docs/policy/risk-rules.yml: bad")
+        self.assertEqual(K.loupe_risk(v), {"tier": "unknown",
+                                           "reasons": ["`risk rules failed: docs/policy/risk-rules.yml: bad`"]})
+
+    def test_route_writes_the_object(self):
+        root = repo_with({}, {"src/auth/a.ts": "a\n"})
+        out = root / "risk.json"
+        run(root, "--base", "main", "--line", "--risk-out", str(out))
+        self.assertEqual(json.loads(out.read_text()), {
+            "tier": "high",
+            "reasons": ["auth: Authentication or session validation changes (`src/auth/a.ts`)"]})
+
+
 # ── through route.py, in git repositories ────────────────────────────────────
 
 def git(cwd, *args):
