@@ -741,12 +741,12 @@ def check_rules_dir(value):
 
 
 def assess_risk(source, result, cfg, rules_dir):
-    rules = {"status": "none", "dir": rules_dir, "rev": source.rules_rev, "error": None}
+    rules = {"status": "none", "dir": rules_dir, "rev": source.rules_rev, "error": None, "off": []}
     repo_rules = None
     if source.missing:
         rules.update(status="not read", error=source.missing)
     else:
-        rules_path = f"{rules_dir}/risk-rules.yml"
+        rules_path, off_path = f"{rules_dir}/risk-rules.yml", f"{rules_dir}/risk-ceiling.yml"
         try:
             text = source.read(rules_path)
             if text is not None:
@@ -756,10 +756,18 @@ def assess_risk(source, result, cfg, rules_dir):
                 except risk.RiskError as e:
                     raise risk.RiskError(f"{rules_path}: {e}") from e
                 rules["status"] = "found"
+            text = source.read(off_path)
+            if text is not None:
+                try:
+                    rules["off"] = risk.load_ceiling_off(text, cfg)
+                except risk.RiskError as e:
+                    raise risk.RiskError(f"{off_path}: {e}") from e
+                rules["status"] = "found"
         except risk.RiskError as e:
-            rules.update(status="failed", error=str(e))
+            # A file that fails keeps every built-in entry on: a failure can only hide more risk.
+            rules.update(status="failed", error=str(e), off=[])
     out = risk.verdict(result["files"], result["signals"], source.added_lines, cfg, rules_dir, repo_rules,
-                       rules["status"], rules["error"])
+                       rules["status"], rules["error"], rules["off"])
     if source.diff_error:
         out["failures"].append(f"cannot read the change's renames: {source.diff_error}")
         if out["tier"] == "not-high":
@@ -784,7 +792,7 @@ def risk_part(verdict):
     elif tier == "unknown" and other:
         tier += f" ({line_text('; '.join(other))})"
     if rules["status"] == "found":
-        where = f"{line_text(rules['dir'])} at {rules['rev'][:7]}"
+        where = f"{line_text(rules['dir'])} at {rules['rev'][:7]}" + (f" (off: {', '.join(rules['off'])})" if rules["off"] else "")
     elif rules["status"] == "none":
         where = "none"
     else:

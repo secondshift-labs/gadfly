@@ -97,7 +97,7 @@
   },
   "risk": {
     "rulesDir": "docs/policy",
-    "ruleFiles": ["risk-rules.yml", "risk.md", "blast-radius-map.yml"],
+    "ruleFiles": ["risk-rules.yml", "risk.md", "blast-radius-map.yml", "risk-ceiling.yml"],
     "ruleFilesReason": "Changes the rules that judge a change's risk",
     "ceiling": [
       {

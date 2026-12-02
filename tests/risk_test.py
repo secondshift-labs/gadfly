@@ -167,6 +167,25 @@ class TestGlob(unittest.TestCase):
         self.assertFalse(K.glob_match(glob, "a/" * 200 + "y"))
 
 
+class TestCeilingOff(unittest.TestCase):
+    def test_valid(self):
+        self.assertEqual(K.load_ceiling_off("schema: 1\nturn_off:\n  - auth\n  - destructive-sql\n", CFG),
+                         ["auth", "destructive-sql"])
+
+    def test_invalid_files(self):
+        cases = {
+            "nope": "schema: 1\nturn_off: [auth, nope]\n",
+            "risk-rules": "schema: 1\nturn_off: [risk-rules]\n",
+            "size": "schema: 1\nturn_off: [size]\n",
+            "unknown top-level key": "schema: 1\nturn_off: [auth]\nextra: 1\n",
+            "unsupported schema": "turn_off: [auth]\n",
+            "list of names": "schema: 1\nturn_off: auth\n",
+        }
+        for want, text in cases.items():
+            with self.subTest(want=want), self.assertRaisesRegex(K.RiskError, want):
+                K.load_ceiling_off(text, CFG)
+
+
 def files(*specs):
     return [{"path": p, "additions": a, "deletions": d} for p, a, d in specs]
 
@@ -188,6 +207,12 @@ class TestVerdict(unittest.TestCase):
         self.assertEqual(v["reasons"][0]["id"], "auth")
         self.assertEqual(v["reasons"][0]["source"], "ceiling")
         self.assertEqual(v["reasons"][0]["evidence"], ["src/auth/a.ts"])
+
+    def test_turned_off_entries_do_not_fire(self):
+        v = K.verdict(files(("src/auth/a.ts", 1, 0), ("db/1.sql", 1, 0)), {"auth": ["src/auth/a.ts"]},
+                      lambda f: ["DROP TABLE users;"], CFG, "docs/policy", None, "found", None,
+                      off=["auth", "destructive-sql"])
+        self.assertEqual(v["tier"], "not-high")
 
     def test_destructive_sql(self):
         cases = {
@@ -244,7 +269,8 @@ class TestVerdict(unittest.TestCase):
         self.assertEqual(v["tier"], "not-high")
 
     def test_rule_file_edit_is_high(self):
-        for path in ("docs/policy/risk-rules.yml", "docs/policy/risk.md", "docs/policy/blast-radius-map.yml"):
+        for path in ("docs/policy/risk-rules.yml", "docs/policy/risk.md", "docs/policy/blast-radius-map.yml",
+                     "docs/policy/risk-ceiling.yml"):
             with self.subTest(path=path):
                 v = self.verdict(files((path, 1, 1)))
                 self.assertEqual([r["id"] for r in v["reasons"]], ["risk-rules"])
@@ -553,6 +579,35 @@ class TestRouteRisk(unittest.TestCase):
         risk = risk_of(root, "--numstat", "-", "--rev", "other", "--base-rev", "main", stdin="1\t0\tapp/security/a.kt\n")
         self.assertEqual([r["id"] for r in risk["reasons"]], ["R1"])
         self.assertTrue(any("merge base" in f for f in risk["failures"]), risk["failures"])
+
+    def test_repo_turns_off_a_built_in_signal(self):
+        off = {"docs/policy/risk-ceiling.yml": "schema: 1\nturn_off: [auth]\n"}
+        root = repo_with(off, {"src/auth/session.ts": "a\n"})
+        risk = risk_of(root, "--base", "main")
+        self.assertEqual((risk["tier"], risk["rules"]["status"], risk["rules"]["off"]), ("not-high", "found", ["auth"]))
+        sha = git(root, "rev-parse", "--short=7", "main").strip()
+        line = run(root, "--base", "main", "--line").strip()
+        self.assertTrue(line.endswith(f"; risk=not-high; risk rules=docs/policy at {sha} (off: auth)"), line)
+
+    def test_a_change_cannot_turn_off_a_signal_for_itself(self):
+        root = repo_with({}, {"docs/policy/risk-ceiling.yml": "schema: 1\nturn_off: [auth]\n",
+                              "src/auth/session.ts": "a\n"})
+        self.assertEqual([r["id"] for r in risk_of(root, "--base", "main")["reasons"]], ["auth", "risk-rules"])
+
+    def test_an_invalid_off_list_keeps_every_built_in(self):
+        bad = {"docs/policy/risk-ceiling.yml": "schema: 1\nturn_off: [auth, nope]\n"}
+        plain = risk_of(repo_with(bad, {"src/a.ts": "a\n"}), "--base", "main")
+        self.assertEqual((plain["tier"], plain["rules"]["status"]), ("unknown", "failed"))
+        self.assertIn("docs/policy/risk-ceiling.yml", plain["rules"]["error"])
+        self.assertIn("nope", plain["rules"]["error"])
+        auth = risk_of(repo_with(bad, {"src/auth/a.ts": "a\n"}), "--base", "main")
+        self.assertEqual(auth["tier"], "high")
+
+    def test_off_list_beside_repo_rules(self):
+        root = repo_with({**POLICY, "docs/policy/risk-ceiling.yml": "schema: 1\nturn_off: [auth]\n"},
+                         {"src/auth/a.ts": "a\n", "app/security/a.kt": "a\n"})
+        risk = risk_of(root, "--base", "main")
+        self.assertEqual(([r["id"] for r in risk["reasons"]], risk["judgementLines"]), (["R1"], ["H3"]))
 
     def test_custom_rules_dir(self):
         root = repo_with({"policy/risk-rules.yml": RULES, "policy/risk.md": RUBRIC},
