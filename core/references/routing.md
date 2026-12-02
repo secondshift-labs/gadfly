@@ -20,8 +20,18 @@ The verdict is `high`, `not-high`, or `unknown`, with the id and the reason of e
 
 - **The ceiling** is gadfly's own rules, in `routing.json`. Each of the seven risk signals is a rule, with the signal's name as its id. `destructive-sql` fires on an added line of a `.sql` file, in any case of the extension, that drops a table, a column, a schema, a database or a view, truncates, or deletes with no `WHERE` within 200 characters on its line. A plain `CREATE TABLE` or `ADD COLUMN` does not fire. `risk-rules` fires on a change to the repo's rule files. `size` fires on a change of more than 1500 lines or more than 40 files, and a repo's rule file MAY set other limits.
 - **The repo rules** are optional. A repository writes them as `risk-rules.yml`, schema 1, beside an optional rubric `risk.md`, in its rules folder. The folder is `docs/policy` unless `--risk-rules` names another. Each rule has an `id`, `tier: high`, an `axis` (`consequence` or `proneness`), a `reason`, a list of path globs, and optional `added_line_patterns`, regular expressions over added lines. `size` sets a limit on changed lines and files, and `judgement_lines` lists the rubric's High lines that the model judges. The format is shared with other risk classifiers, so one file serves both.
-- **Trust.** The script reads the repo rules from the base, never from the change: the `--base` ref, `HEAD` for staged or working-tree changes, and the PR's base commit for a pull request. So a change cannot lower its own risk, and a change to the rule files is `high`.
-- **Failure.** A missing rule file is normal: the ceiling alone decides, and the line says `risk rules=none`. A rule file that cannot be read or is not valid, an added line that cannot be read, or a pull request without its base commit gives `unknown`, never `not-high`. A rule that fired keeps the verdict `high` all the same, because a failure can only hide more risk.
+- **Turning a built-in entry off.** A repository whose rubric grades a ceiling risk more finely MAY turn that entry off in `risk-ceiling.yml`, in the same folder. The file is gadfly's own, apart from `risk-rules.yml`, because another classifier reads that file and refuses a key it does not know:
+
+  ```yaml
+  schema: 1
+  turn_off:
+    - auth
+    - authorization
+  ```
+
+  `turn_off` takes the seven signal names and `destructive-sql`. It cannot turn off `risk-rules` or `size`. An unknown name makes the file invalid, so the verdict is `unknown` and the error names the entry. Without the file every built-in entry stays on. The line names what the repo turned off, as `risk rules=docs/policy at 1a2b3c4 (off: auth, authorization)`. The off-list changes the risk verdict only: a turned-off signal still sets the depth and selects its lenses.
+- **Trust.** The script reads the repo rules from the base, never from the change: the `--base` ref, `HEAD` for staged or working-tree changes, and the PR's base commit for a pull request. So a change cannot lower its own risk, and a change to the rule files, `risk-ceiling.yml` among them, is `high`.
+- **Failure.** A missing rule file is normal: the ceiling alone decides, and the line says `risk rules=none`. A rule file that cannot be read or is not valid, which keeps every built-in entry on, an added line that cannot be read, or a pull request without its base commit gives `unknown`, never `not-high`. A rule that fired keeps the verdict `high` all the same, because a failure can only hide more risk.
 
 The script reads only the YAML that a rule file needs: mappings, lists, one-line values, and quoted text. Anything else makes the file invalid. Blast radius, which the classifiers that share this format read from `blast-radius-map.yml`, is not read yet, and wide reach stays `unknown`.
 

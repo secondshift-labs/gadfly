@@ -291,6 +291,31 @@ def load_repo_rules(rules_text, rubric_text):
     }
 
 
+def load_ceiling_off(text, cfg):
+    """Check `risk-ceiling.yml`, gadfly's own file, and return the built-in entries that it turns off.
+
+    The file is apart from `risk-rules.yml` because another classifier reads that one and refuses a key it does
+    not know. `risk-rules` and `size` are not built-in entries that a repo can turn off.
+    """
+    data = parse_yaml(text)
+    if not isinstance(data, dict):
+        raise RiskError("risk-ceiling.yml must be a mapping")
+    unknown = [k for k in data if k not in ("schema", "turn_off")]
+    if unknown:
+        raise RiskError(f"unknown top-level key(s): {', '.join(unknown)}")
+    if type(data.get("schema")) is not int or data["schema"] != 1:
+        raise RiskError(f"unsupported schema {data.get('schema')!r}, expected 1")
+    names = data.get("turn_off", [])
+    if not (isinstance(names, list) and all(_text(n) for n in names)):
+        raise RiskError("turn_off must be a list of names")
+    allowed = list(cfg["riskSignals"]) + [r["id"] for r in cfg["risk"]["ceiling"]]
+    for name in names:
+        if name not in allowed:
+            raise RiskError(f"turn_off names {name!r}, which is not a built-in entry a repo can turn off; "
+                            f"it takes {', '.join(allowed)}")
+    return list(dict.fromkeys(names))
+
+
 # ── globs ─────────────────────────────────────────────────────────────────────
 # Schema 1's globs: `**/` is zero or more folders, `**` is any text, `*` and `?` stay inside one
 # folder, and every other character is itself. A glob matches the whole path, case-sensitively.
@@ -391,21 +416,22 @@ def _fire(rule, files, added_lines):
     return paths, lines[:3], errors
 
 
-def verdict(files, signals, added_lines, cfg, rules_dir, repo, status, failure):
+def verdict(files, signals, added_lines, cfg, rules_dir, repo, status, failure, off=()):
     """Apply the ceiling and the repo rules.
 
     `signals` maps each risk signal that fired to its paths. `added_lines(file)` returns the file's
     added lines, or raises RiskError. `repo` is the result of load_repo_rules, or None. `failure`
-    says why the repo rules could not be read, when they could not.
+    says why the repo rules could not be read, when they could not. `off` names the built-in entries that
+    the repo turned off.
     """
     reasons, failures = [], [failure] if failure else []
     for name, sig in cfg["riskSignals"].items():
-        if name in signals:
+        if name in signals and name not in off:
             reasons.append({"id": name, "source": "ceiling", "reason": sig["description"],
                             "paths": list(signals[name]), "evidence": list(signals[name])[:5]})
 
     own = [f"{rules_dir}/{name}" for name in cfg["risk"]["ruleFiles"]]
-    rules = [(r, "ceiling") for r in cfg["risk"]["ceiling"]]
+    rules = [(r, "ceiling") for r in cfg["risk"]["ceiling"] if r["id"] not in off]
     rules.append(({"id": "risk-rules", "reason": cfg["risk"]["ruleFilesReason"], "paths": own,
                    "addedLinePatterns": []}, "ceiling"))
     rules += [(r, "repo") for r in (repo["rules"] if repo else [])]
