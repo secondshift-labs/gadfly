@@ -37,7 +37,7 @@ The script reads only the YAML that a rule file needs: mappings, lists, one-line
 
 ## Procedure
 
-1. Run the script on the same change the review reads. Each call names the lens folder with `--lenses <core>/lenses`, so that the script reads the lenses in effect, with a flavor's among them. Where the review dispatches, as **Dispatch** below says, append `--dispatch`, so that the line says so:
+1. Run the script on the same change the review reads. Each call names the lens folder with `--lenses <core>/lenses`, so that the script reads the lenses in effect, with a flavor's among them. Where the review dispatches, as **Dispatch** below says, add `--dispatch` before any `-- <path>`, so that the line says so:
    - Local, pre-commit: `python3 <root>/core/scripts/route.py --lenses <core>/lenses --working-tree --line`, or `--staged` when the review covers staged changes only. When the review is scoped to a file, append `-- <path>`.
    - Local, pre-push: `python3 <root>/core/scripts/route.py --lenses <core>/lenses --base <base> --line`, with the base that Step 1 resolved.
    - Pull request: bind the PR's base commit and fetch it, then pipe the file list from the PR's stat step into the script, run from the local clone:
@@ -63,8 +63,8 @@ The model MAY raise the depth, add a lens, or raise the risk from `not-high` or 
 
 The resolve command's `routing.dispatchOn:` line names the reviews that dispatch: `pr` for `gadfly-review-pr`, and `pre-push` and `pre-commit` for the two modes of `gadfly-review-local`. A review that the line names dispatches. One that it does not name, or a line of `none`, keeps routing report only.
 
-1. **Solo or team.** When the script selected only required lenses, the model added none, and no trigger of the parallel review applies, the review stays solo. When the script selected or the model added any other lens, the review runs a team: every lens that the script selected, each as its own reviewer, and the lenses that the model added in step 5. There is no cap on the number.
-2. **Additions and drops.** The model MAY add a lens whose `when` matches the change, with evidence from the change, as step 5 says. It MUST NOT drop a lens that the script selected. A flavor's lens is selected by the same frontmatter as a core lens and runs the same way.
+1. **Solo or team.** When each lens that the script selected has `required` as its only reason, the model added none, and no trigger of the parallel review applies, the review stays solo. When a lens has a `path` or `signal` reason, or the model added one, the review runs a team: every lens that the script selected, each as its own reviewer, and the lenses that the model added in step 5. There is no cap on the number.
+2. **Additions and drops.** The model MAY add a lens whose `when` matches the change, with evidence from the change, as step 5 says. It MUST NOT drop a lens that the script selected, except under a count that the user named, as rule 3 says. A flavor's lens is selected by the same frontmatter as a core lens and runs the same way.
 3. **Other triggers.** A request from the user, the huge-diff threshold and the cross-cutting judgment still fan out as the parallel review says. The team then holds the selected lenses and the lenses that those triggers pick. A count that the user named wins: fill it with the selected lenses first, required ones before the others, and name in Coverage each selected lens that did not run.
 4. **Coverage.** The line names each selected lens and what selected it: `required`, `path`, or `signal <names>`. The sentence after it names each lens that the model added, marked `(model)`, with its evidence. Coverage names each lens of the team that never reported.
 5. **A failed route.** Where the script failed, record `routing: failed` as step 2 says, and run the review as a review that does not dispatch.
