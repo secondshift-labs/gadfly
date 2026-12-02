@@ -826,6 +826,8 @@ def main(argv=None):
                     help="with --numstat: the commit whose workspace manifests apply (default HEAD)")
     ap.add_argument("--base-rev", metavar="REF",
                     help="with --numstat: the base commit, which holds the risk rules")
+    ap.add_argument("--risk-out", metavar="FILE",
+                    help="also write the risk verdict as the `risk` object that `loupe summary` takes")
     ap.add_argument("--risk-rules", metavar="DIR",
                     help="the folder of the repo's risk rules, from the repository root (default docs/policy)")
     ap.add_argument("--line", action="store_true", help="print the Coverage line, not JSON")
@@ -863,6 +865,8 @@ def main(argv=None):
             source = RiskSource.for_git(Path.cwd(), mode, args.base)
         result = route(facts, lenses, cfg)
         result["risk"] = assess_risk(source, result, cfg, rules_dir)
+        if args.risk_out:
+            Path(args.risk_out).write_text(json.dumps(risk.loupe_risk(result["risk"])) + "\n", encoding="utf-8")
     except (RouteError, OSError, json.JSONDecodeError, KeyError) as e:
         print(f"route.py: {e}", file=sys.stderr)
         return 2

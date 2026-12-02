@@ -432,3 +432,79 @@ def verdict(files, signals, added_lines, cfg, rules_dir, repo, status, failure):
 
     tier = "high" if reasons else ("unknown" if failures else "not-high")
     return {"tier": tier, "reasons": reasons, "failures": failures}
+
+
+# ── the loupe field ───────────────────────────────────────────────────────────
+# loupe takes at most 10 reasons of one line and 200 characters each, refuses raw HTML, and refuses a reason
+# that holds what looks like a finding id. Paths and errors come from the change under review, and the published
+# review shows the reasons as Markdown, so a crafted file name MUST NOT become a link or a tag.
+
+LOUPE_MAX_REASONS, LOUPE_MAX_CHARS = 10, 200
+FINDING_ID = re.compile(r"f-[0-9]{3,}")
+MARKDOWN = set("\\`*_[]<>|~&#")
+
+
+def _flat(text):
+    return " ".join(str(text).split())
+
+
+def _md(text):
+    """Backslash-escape the characters that make Markdown, which loupe and GitHub read as plain text."""
+    return "".join("\\" + c if c in MARKDOWN else c for c in _flat(text))
+
+
+def _code(text):
+    """A code span that holds the text whole: its fence is longer than any run of backticks inside."""
+    text = _flat(text)
+    fence = "`" * (max((len(run) for run in re.findall(r"`+", text)), default=0) + 1)
+    pad = " " if text.startswith("`") or text.endswith("`") else ""
+    return f"{fence}{pad}{text}{pad}{fence}"
+
+
+def _code_fit(text):
+    """A code span that fits loupe's limit, its text cut inside the span. GFM links a bare www. or https:// in
+    plain text, which no escape stops, so a failure, which can name a file of the change, goes in a span whole."""
+    text = _flat(text)
+    if FINDING_ID.search(text):
+        return None
+    if len(_code(text)) <= LOUPE_MAX_CHARS:
+        return _code(text)
+    n = len(text)
+    while n > 0:
+        line = _code(text[:n] + "...")
+        if len(line) <= LOUPE_MAX_CHARS:
+            return line
+        n -= len(line) - LOUPE_MAX_CHARS
+    return None
+
+
+def _fit(candidates):
+    """The first candidate that fits loupe's limits. The last one is cut to fit, outside any code span."""
+    for line in candidates:
+        if len(line) <= LOUPE_MAX_CHARS and not FINDING_ID.search(line):
+            return line
+    last = candidates[-1]
+    if FINDING_ID.search(last):
+        return None
+    return last[:LOUPE_MAX_CHARS - 3] + "..."
+
+
+def loupe_risk(v):
+    """The `risk` object for `loupe summary`: the tier, and one short line per rule that fired or failure."""
+    reasons = []
+    for r in v["reasons"]:
+        head = f"{_md(r['id'])}: {_md(_flat(r['reason']).rstrip('.'))}"
+        if r["paths"]:
+            where = _code(r["paths"][0]) + (f" and {len(r['paths']) - 1} more" if len(r["paths"]) > 1 else "")
+        else:
+            where = _md(r["evidence"][0]) if r["evidence"] else ""
+        line = _fit(([f"{head} ({where})"] if where else []) + [head, _md(r["id"])])
+        if line:
+            reasons.append(line)
+    if v["tier"] == "unknown":
+        rules = v["rules"]
+        for f in v["failures"]:
+            line = _code_fit(f"risk rules {rules['status']}: {f}" if f == rules["error"] else f)
+            if line:
+                reasons.append(line)
+    return {"tier": v["tier"], "reasons": reasons[:LOUPE_MAX_REASONS]}
