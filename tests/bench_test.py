@@ -1313,9 +1313,11 @@ class TestArmSelection(unittest.TestCase):
     def kill_group(run):
         try:
             os.killpg(run.pid, signal.SIGKILL)
-        except ProcessLookupError:
+        # macOS refuses a group whose only member is its unreaped leader, which leaves nothing to kill.
+        except (ProcessLookupError, PermissionError):
             pass
-        run.wait()
+        finally:
+            run.wait()
 
     def run_shells(self, run):
         """The run.sh processes in RUN's process group other than RUN: the quota watch and its subshells."""
