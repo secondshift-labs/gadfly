@@ -1352,7 +1352,9 @@ class TestArmSelection(unittest.TestCase):
                 run.kill()
                 run.wait()
                 self.wait_for(lambda: not self.run_shells(run), "the quota watch outlived its run", seconds=10)
-                self.assertEqual(list(scratch.glob("gadfly-bench-quota.*")), [])
+                # Bash 5 runs the watch's last command, the rm, in place of the shell, so the folder can outlast it.
+                self.wait_for(lambda: not any(scratch.glob("gadfly-bench-quota.*")),
+                              "the watch left its quota folder", seconds=10)
 
     def fake_docker(self):
         return str(REPO / "tests" / "fake_docker.py")
