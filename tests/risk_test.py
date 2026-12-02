@@ -1,0 +1,547 @@
+#!/usr/bin/env python3
+"""Tests for the risk verdict: core/scripts/risk.py, and how core/scripts/route.py runs it.
+
+The unit tests prove the rule-file reader, the glob matcher and the verdict. The git tests
+build small repositories and prove where the rules are read from and which lines count.
+"""
+import importlib.util
+import json
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parent.parent
+SCRIPTS = REPO / "core" / "scripts"
+ROUTE = SCRIPTS / "route.py"
+
+
+def load(name):
+    sys.path.insert(0, str(SCRIPTS))
+    try:
+        spec = importlib.util.spec_from_file_location(name, SCRIPTS / f"{name}.py")
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        return mod
+    finally:
+        sys.path.remove(str(SCRIPTS))
+
+
+K = load("risk")
+R = load("route")
+CFG = R.load_config()
+LENSES = R.load_lenses([REPO / "core" / "lenses"])
+
+RULES = """\
+schema: 1
+test_paths:
+  - "**/test/**"
+  - "**/*Test.kt"
+size:
+  max_lines: 1500
+  max_files: 40
+  basis: total
+rules:
+  - id: R1
+    tier: high
+    axis: consequence
+    reason: Changes authentication or authorization code
+    paths:
+      - "**/security/**"
+  - id: R2
+    tier: high
+    axis: proneness
+    reason: Edits a migration that has already run
+    paths:
+      - "**/db/migration/**"
+    added_line_patterns:
+      - '\\balter\\s+table\\b'
+judgement_lines:
+  - id: H3
+    axis: consequence
+"""
+
+RUBRIC = """\
+# Risk rubric
+
+- H3 Production database changes applied by hand
+- M1 Touches shared UI components
+"""
+
+
+class TestYaml(unittest.TestCase):
+    def test_schema_one_example(self):
+        data = K.parse_yaml(RULES)
+        self.assertEqual(data["schema"], 1)
+        self.assertEqual(data["test_paths"], ["**/test/**", "**/*Test.kt"])
+        self.assertEqual(data["size"], {"max_lines": 1500, "max_files": 40, "basis": "total"})
+        self.assertEqual(data["rules"][1]["added_line_patterns"], ["\\balter\\s+table\\b"])
+        self.assertEqual(data["judgement_lines"], [{"id": "H3", "axis": "consequence"}])
+
+    def test_comments_and_quotes(self):
+        data = K.parse_yaml("# head\na: 'x # not a comment' # a comment\nb: \"q\\\"d\"\nc: it's plain\n")
+        self.assertEqual(data, {"a": "x # not a comment", "b": 'q"d', "c": "it's plain"})
+
+    def test_list_at_key_indent_and_flow_list(self):
+        data = K.parse_yaml("paths:\n- a/**\n- b\nmore: [\"c\", 'd', e]\n")
+        self.assertEqual(data, {"paths": ["a/**", "b"], "more": ["c", "d", "e"]})
+
+    def test_single_quote_escape(self):
+        self.assertEqual(K.parse_yaml("a: 'it''s'\n"), {"a": "it's"})
+
+    def test_unsupported_yaml_fails(self):
+        for text in ("a: &x 1\n", "a: {b: 1}\n", "a: >\n  folded\n", "a: b\n  c\n",
+                     "a: 1\na: 2\n", "\ta: 1\n", "a: \"open\n", "a: !tag x\n"):
+            with self.subTest(text=text), self.assertRaises(K.RiskError):
+                K.parse_yaml(text)
+
+
+class TestRubric(unittest.TestCase):
+    def test_ids_open_a_list_item_or_heading(self):
+        text = "- H3 one\n* **M1** two\n## H9 three\nH10 four\nnot H5 here\n- H12x counts: any non-digit ends the id\n- H3 again\n"
+        self.assertEqual(K.rubric_ids(text), ["H3", "M1", "H9", "H10", "H12"])
+
+
+class TestLoadRules(unittest.TestCase):
+    def test_valid_rules(self):
+        rules = K.load_repo_rules(RULES, RUBRIC)
+        self.assertEqual([r["id"] for r in rules["rules"]], ["R1", "R2"])
+        self.assertEqual(rules["judgementLines"], ["H3"])
+        self.assertEqual(rules["size"], {"maxLines": 1500, "maxFiles": 40, "basis": "total"})
+
+    def test_defaults(self):
+        rules = K.load_repo_rules("schema: 1\n", None)
+        self.assertEqual(rules["rules"], [])
+        self.assertEqual(rules["size"], {"maxLines": 1500, "maxFiles": 40, "basis": "total"})
+
+    def test_invalid_files(self):
+        rule = "rules:\n  - id: R1\n    tier: high\n    axis: consequence\n    reason: r\n    paths: [a]\n"
+        cases = {
+            "unknown top-level key": "schema: 1\nextra: 1\n",
+            "unsupported schema": "schema: 2\n",
+            "unsupported schema true": "schema: true\n",
+            "must have tier high": "schema: 1\n" + rule.replace("tier: high", "tier: low"),
+            "axis": "schema: 1\n" + rule.replace("consequence", "speed"),
+            "non-empty paths": "schema: 1\n" + rule.replace("paths: [a]", "paths: []"),
+            "unique": "schema: 1\n" + rule + rule[len("rules:\n"):],
+            "max_lines": "schema: 1\nsize:\n  max_lines: 0\n",
+            "basis": "schema: 1\nsize:\n  basis: some\n",
+            "bad pattern": "schema: 1\n" + rule + "    added_line_patterns: ['(']\n",
+            "not in risk.md": "schema: 1\njudgement_lines:\n  - id: H7\n    axis: proneness\n",
+            "collide": "schema: 1\n" + rule + "judgement_lines:\n  - id: R1\n    axis: proneness\n",
+        }
+        for want, text in cases.items():
+            with self.subTest(want=want), self.assertRaises(K.RiskError):
+                K.load_repo_rules(text, RUBRIC)
+
+    def test_rubric_without_ids_fails(self):
+        with self.assertRaisesRegex(K.RiskError, "no H<n>/M<n> ids"):
+            K.load_repo_rules("schema: 1\n", "| H3 | a table |\n")
+
+
+class TestGlob(unittest.TestCase):
+    def test_matches(self):
+        cases = [
+            ("**/auth/**", "auth/x.ts", True),
+            ("**/auth/**", "a/b/auth/c/d.ts", True),
+            ("**/auth/**", "a/authz/c.ts", False),
+            ("**/*.sql", "x.sql", True),
+            ("**/*.sql", "db/m/1.sql", True),
+            ("*.sql", "db/1.sql", False),
+            ("db/?.sql", "db/1.sql", True),
+            ("db/?.sql", "db/12.sql", False),
+            ("docs/policy/**", "docs/policy/risk.md", True),
+            ("docs/policy/**", "docs/policy", False),
+            ("a[1].txt", "a[1].txt", True),
+            ("a[1].txt", "a1.txt", False),
+            ("**/Jenkinsfile*", "Jenkinsfile.prod", True),
+        ]
+        for glob, path, want in cases:
+            with self.subTest(glob=glob, path=path):
+                self.assertIs(K.glob_match(glob, path), want)
+
+    def test_long_globstar_chain_is_fast(self):
+        glob = "**/" * 30 + "x"
+        self.assertFalse(K.glob_match(glob, "a/" * 200 + "y"))
+
+
+def files(*specs):
+    return [{"path": p, "additions": a, "deletions": d} for p, a, d in specs]
+
+
+class TestVerdict(unittest.TestCase):
+    def verdict(self, fs, signals=None, added=None, repo=None, status="none", fail=None):
+        lines = added or {}
+        return K.verdict(fs, signals or {}, lambda f: lines.get(f["path"], []), CFG,
+                         "docs/policy", repo, status, fail)
+
+    def test_no_hit_is_not_high(self):
+        v = self.verdict(files(("src/a.ts", 3, 1)))
+        self.assertEqual(v["tier"], "not-high")
+        self.assertEqual(v["reasons"], [])
+
+    def test_signal_is_high(self):
+        v = self.verdict(files(("src/auth/a.ts", 3, 1)), signals={"auth": ["src/auth/a.ts"]})
+        self.assertEqual(v["tier"], "high")
+        self.assertEqual(v["reasons"][0]["id"], "auth")
+        self.assertEqual(v["reasons"][0]["source"], "ceiling")
+        self.assertEqual(v["reasons"][0]["evidence"], ["src/auth/a.ts"])
+
+    def test_destructive_sql(self):
+        cases = {
+            "DROP TABLE users;": True,
+            "truncate orders": True,
+            "DELETE FROM sessions;": True,
+            "ALTER TABLE t DROP c;": True,
+            "ALTER TABLE t DROP CONSTRAINT k;": False,
+            "alter table t drop constraint k, drop c;": True,
+            "alter table a add b int; alter table c drop d;": True,
+            "ALTER TABLE t ALTER COLUMN c DROP DEFAULT;": False,
+            "ALTER TABLE t DROP  CONSTRAINT k;": False,
+            "ALTER TABLE t DROP\t\tDEFAULT;": False,
+            "CREATE TABLE t (id int);": False,
+            "ALTER TABLE t ADD COLUMN c int;": False,
+            "DELETE FROM sessions WHERE id = 1;": False,
+            "DELETE FROM sessions -- every row": True,
+            "DELETE FROM sessions": True,
+            "delete from t\twhere id = 1": False,
+            "DELETE FROM t /*" + "x" * 250 + "*/ WHERE id = 1;": True,
+        }
+        for line, want in cases.items():
+            with self.subTest(line=line):
+                v = self.verdict(files(("db/1.sql", 1, 0)), added={"db/1.sql": [line]})
+                self.assertEqual(v["tier"], "high" if want else "not-high")
+
+    def test_ceiling_patterns_stay_linear(self):
+        for line in ("alter table x " * 40000, "delete from x " * 40000 + "where"):
+            start = time.monotonic()
+            self.verdict(files(("db/1.sql", 1, 0)), added={"db/1.sql": [line]})
+            self.assertLess(time.monotonic() - start, 5, line[:20])
+
+    def test_ceiling_patterns_compile_on_python_3_9(self):
+        # macOS ships Python 3.9, which has no possessive quantifier and no atomic group.
+        for rule in CFG["risk"]["ceiling"]:
+            for pattern in rule["addedLinePatterns"]:
+                with self.subTest(pattern=pattern):
+                    self.assertNotRegex(pattern, r"[*+?}]\+|\(\?>")
+
+    def test_sql_extension_in_any_case(self):
+        for path in ("db/1.sQl", "db/1.SQL", "1.sql"):
+            with self.subTest(path=path):
+                v = self.verdict(files((path, 1, 0)), added={path: ["DROP TABLE users;"]})
+                self.assertEqual(v["tier"], "high")
+
+    def test_repo_globs_keep_their_case(self):
+        repo = K.load_repo_rules("schema: 1\nrules:\n  - id: R1\n    tier: high\n    axis: consequence\n"
+                                 "    reason: r\n    paths: ['**/Auth/**']\n", None)
+        v = self.verdict(files(("src/auth/a.ts", 1, 0)), repo=repo, status="found")
+        self.assertEqual(v["tier"], "not-high")
+
+    def test_sql_rule_ignores_other_extensions(self):
+        v = self.verdict(files(("notes.txt", 1, 0)), added={"notes.txt": ["DROP TABLE users;"]})
+        self.assertEqual(v["tier"], "not-high")
+
+    def test_rule_file_edit_is_high(self):
+        for path in ("docs/policy/risk-rules.yml", "docs/policy/risk.md", "docs/policy/blast-radius-map.yml"):
+            with self.subTest(path=path):
+                v = self.verdict(files((path, 1, 1)))
+                self.assertEqual([r["id"] for r in v["reasons"]], ["risk-rules"])
+
+    def test_rule_file_moved_away_is_high(self):
+        fs = [{"path": "old/risk-rules.yml", "oldPath": "docs/policy/risk-rules.yml",
+               "additions": 0, "deletions": 0}]
+        self.assertEqual(self.verdict(fs)["tier"], "high")
+
+    def test_repo_path_and_line_rules(self):
+        repo = K.load_repo_rules(RULES, RUBRIC)
+        v = self.verdict(files(("app/security/a.kt", 1, 0), ("app/db/migration/V2.sql", 1, 0)),
+                         added={"app/db/migration/V2.sql": ["alter table t add c int;"]},
+                         repo=repo, status="found")
+        self.assertEqual([(r["id"], r["source"]) for r in v["reasons"]], [("R1", "repo"), ("R2", "repo")])
+        self.assertEqual(v["reasons"][1]["evidence"], ["alter table t add c int;"])
+
+    def test_size_limit(self):
+        repo = K.load_repo_rules("schema: 1\ntest_paths: ['**/test/**']\nsize:\n  max_lines: 10\n"
+                                 "  max_files: 3\n  basis: excl_tests\n", None)
+        small = self.verdict(files(("a.ts", 5, 0), ("test/a.ts", 50, 0)), repo=repo, status="found")
+        self.assertEqual(small["tier"], "not-high")
+        big = self.verdict(files(("a.ts", 11, 0)), repo=repo, status="found")
+        self.assertEqual(big["reasons"][0]["id"], "size")
+        many = self.verdict(files(*[(f"f{i}", 0, 0) for i in range(4)]), repo=repo, status="found")
+        self.assertEqual(many["reasons"][0]["id"], "size")
+
+    def test_default_size_limit_without_repo_rules(self):
+        self.assertEqual(self.verdict(files(("a.ts", 1500, 0)))["tier"], "not-high")
+        v = self.verdict(files(("a.ts", 1501, 0)))
+        self.assertEqual([(r["id"], r["source"]) for r in v["reasons"]], [("size", "ceiling")])
+        self.assertEqual(v["reasons"][0]["evidence"], ["1501 changed lines (total) exceed 1500"])
+
+    def test_failure_without_hit_is_unknown(self):
+        v = self.verdict(files(("a.ts", 1, 0)), status="failed", fail="risk-rules.yml: bad")
+        self.assertEqual(v["tier"], "unknown")
+        self.assertEqual(v["failures"], ["risk-rules.yml: bad"])
+
+    def test_failure_with_hit_stays_high(self):
+        v = self.verdict(files(("src/auth/a.ts", 1, 0)), signals={"auth": ["src/auth/a.ts"]},
+                         status="failed", fail="risk-rules.yml: bad")
+        self.assertEqual(v["tier"], "high")
+
+    def test_unread_added_lines_is_unknown(self):
+        def boom(_f):
+            raise K.RiskError("diff failed")
+        v = K.verdict(files(("db/1.sql", 1, 0)), {}, boom, CFG, "docs/policy", None, "none", None)
+        self.assertEqual(v["tier"], "unknown")
+        self.assertEqual(v["failures"], ["rule destructive-sql: diff failed"])
+
+
+    def test_one_unread_file_keeps_another_files_hit(self):
+        def lines(f):
+            if f["path"] == "db/b.sql":
+                raise K.RiskError("a binary diff shows no added lines")
+            return ["DROP TABLE users;"]
+        v = K.verdict(files(("db/a.sql", 1, 0), ("db/b.sql", 1, 0)), {}, lines, CFG, "docs/policy", None, "none", None)
+        self.assertEqual(v["tier"], "high")
+        self.assertEqual(v["reasons"][0]["paths"], ["db/a.sql"])
+        self.assertEqual(v["failures"], ["rule destructive-sql: a binary diff shows no added lines"])
+
+
+# ── through route.py, in git repositories ────────────────────────────────────
+
+def git(cwd, *args):
+    return subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True, text=True).stdout
+
+
+def write(root, tree):
+    for rel, text in tree.items():
+        p = root / rel
+        if text is None:
+            p.unlink()
+            continue
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(text, encoding="utf-8")
+
+
+def repo_with(base_files, change_files):
+    """Make a repo whose `main` holds base_files and whose HEAD on `change` writes change_files."""
+    root = Path(tempfile.mkdtemp(prefix="risk-"))
+    git(root, "init", "-q", "-b", "main")
+    git(root, "config", "user.email", "t@example.com")
+    git(root, "config", "user.name", "t")
+    git(root, "config", "commit.gpgsign", "false")
+    write(root, {"README.md": "x\n", **base_files})
+    git(root, "add", "-A")
+    git(root, "commit", "-q", "-m", "base")
+    git(root, "checkout", "-q", "-b", "change")
+    write(root, change_files)
+    git(root, "add", "-A")
+    git(root, "commit", "-q", "--allow-empty", "-m", "change")
+    return root
+
+
+def run(root, *args, stdin=None):
+    proc = subprocess.run([sys.executable, str(ROUTE), "--lenses", str(REPO / "core" / "lenses"), *args],
+                          cwd=root, input=stdin, capture_output=True, text=True)
+    if proc.returncode != 0:
+        raise AssertionError(proc.stderr)
+    return proc.stdout
+
+
+def risk_of(root, *args, stdin=None):
+    return json.loads(run(root, *args, stdin=stdin))["risk"]
+
+
+POLICY = {"docs/policy/risk-rules.yml": RULES, "docs/policy/risk.md": RUBRIC}
+
+
+class TestRouteRisk(unittest.TestCase):
+    def test_no_rule_files_is_ceiling_only(self):
+        root = repo_with({}, {"src/a.ts": "a\n"})
+        risk = risk_of(root, "--base", "main")
+        self.assertEqual((risk["tier"], risk["rules"]["status"]), ("not-high", "none"))
+
+    def test_repo_rule_from_base_fires(self):
+        root = repo_with(POLICY, {"app/security/a.kt": "a\n"})
+        risk = risk_of(root, "--base", "main")
+        self.assertEqual(risk["tier"], "high")
+        self.assertEqual([r["id"] for r in risk["reasons"]], ["R1"])
+        self.assertEqual(risk["rules"]["status"], "found")
+        self.assertEqual(risk["rules"]["rev"], git(root, "rev-parse", "main").strip())
+        self.assertEqual(risk["judgementLines"], ["H3"])
+
+    def test_change_cannot_lower_its_own_risk(self):
+        loose = RULES.replace('"**/security/**"', '"nowhere/**"')
+        root = repo_with(POLICY, {"docs/policy/risk-rules.yml": loose, "app/security/a.kt": "a\n"})
+        risk = risk_of(root, "--base", "main")
+        self.assertEqual([r["id"] for r in risk["reasons"]], ["risk-rules", "R1"])
+
+    def test_rules_added_by_the_change_are_not_used(self):
+        root = repo_with({}, {**POLICY, "app/security/a.kt": "a\n"})
+        risk = risk_of(root, "--base", "main")
+        self.assertEqual([r["id"] for r in risk["reasons"]], ["risk-rules"])
+        self.assertEqual(risk["rules"]["status"], "none")
+
+    def test_invalid_rules_are_unknown(self):
+        root = repo_with({"docs/policy/risk-rules.yml": "schema: 2\n"}, {"src/a.ts": "a\n"})
+        risk = risk_of(root, "--base", "main")
+        self.assertEqual(risk["tier"], "unknown")
+        self.assertEqual(risk["rules"]["status"], "failed")
+        self.assertIn("schema", risk["rules"]["error"])
+
+    def test_destructive_sql_on_added_lines_only(self):
+        base = {"db/1.sql": "DROP TABLE old;\nCREATE TABLE a (id int);\n"}
+        added = repo_with(base, {"db/2.sql": "drop table users;\n"})
+        self.assertEqual(risk_of(added, "--base", "main")["reasons"][0]["evidence"], ["drop table users;"])
+        removed = repo_with(base, {"db/1.sql": "CREATE TABLE a (id int);\n"})
+        self.assertEqual(risk_of(removed, "--base", "main")["tier"], "not-high")
+
+    def test_renamed_sql_counts_only_its_edits(self):
+        body = "".join(f"-- line {i}\n" for i in range(20)) + "DROP TABLE old;\n"
+        root = repo_with({"db/1.sql": body}, {"db/1.sql": None, "db/archive/1.sql": body + "-- moved\n"})
+        self.assertEqual(risk_of(root, "--base", "main")["tier"], "not-high")
+
+    def test_move_into_a_guarded_path_counts_the_whole_file(self):
+        body = "".join(f"-- line {i}\n" for i in range(20)) + "DROP TABLE users;\n"
+        root = repo_with({"notes/drop.txt": body}, {"notes/drop.txt": None, "db/1.sql": body + "-- moved\n"})
+        risk = risk_of(root, "--base", "main")
+        self.assertEqual((risk["tier"], risk["reasons"][0]["evidence"]), ("high", ["DROP TABLE users;"]))
+
+    def test_untracked_move_into_a_guarded_path_counts_the_whole_file(self):
+        body = "".join(f"-- line {i}\n" for i in range(20)) + "DROP TABLE users;\n"
+        root = repo_with({"notes/drop.txt": body}, {})
+        (root / "notes" / "drop.txt").unlink()
+        write(root, {"db/1.sql": body + "-- moved\n"})
+        self.assertEqual(risk_of(root, "--working-tree")["tier"], "high")
+
+    def test_working_tree_untracked_sql(self):
+        root = repo_with({}, {})
+        write(root, {"db/new.sql": "TRUNCATE orders;\n"})
+        risk = risk_of(root, "--working-tree")
+        self.assertEqual((risk["tier"], risk["rules"]["rev"]), ("high", git(root, "rev-parse", "HEAD").strip()))
+
+    def test_staged_reads_rules_from_head(self):
+        root = repo_with(POLICY, {})
+        write(root, {"app/security/a.kt": "a\n"})
+        git(root, "add", "-A")
+        self.assertEqual(risk_of(root, "--staged")["reasons"][0]["id"], "R1")
+
+    def test_numstat_needs_a_base_rev(self):
+        root = repo_with(POLICY, {"app/security/a.kt": "a\n"})
+        tsv = "1\t0\tsrc/a.ts\n"
+        risk = risk_of(root, "--numstat", "-", stdin=tsv)
+        self.assertEqual((risk["tier"], risk["rules"]["status"]), ("unknown", "not read"))
+
+    def test_numstat_with_base_rev(self):
+        root = repo_with(POLICY, {"db/2.sql": "drop table users;\n", "app/security/a.kt": "a\n"})
+        tsv = "1\t0\tdb/2.sql\n1\t0\tapp/security/a.kt\n"
+        risk = risk_of(root, "--numstat", "-", "--rev", "change", "--base-rev", "main", stdin=tsv)
+        self.assertEqual([r["id"] for r in risk["reasons"]], ["destructive-sql", "R1"])
+
+    def test_numstat_rename_away_from_the_rules_is_high(self):
+        root = repo_with(POLICY, {"docs/policy/risk-rules.yml": None, "archive/rules.yml": RULES})
+        risk = risk_of(root, "--numstat", "-", "--rev", "change", "--base-rev", "main",
+                       stdin="0\t0\tarchive/rules.yml\n")
+        self.assertEqual([r["id"] for r in risk["reasons"]], ["risk-rules"])
+
+    def test_binary_sql_is_unknown(self):
+        root = repo_with({}, {})
+        (root / "db").mkdir()
+        (root / "db" / "1.sql").write_bytes("DROP TABLE users;\n".encode("utf-16"))
+        git(root, "add", "-A")
+        git(root, "commit", "-q", "-m", "utf-16")
+        risk = risk_of(root, "--base", "main")
+        self.assertEqual(risk["tier"], "unknown")
+        self.assertIn("binary", risk["failures"][0])
+
+    def test_untracked_binary_sql_is_unknown(self):
+        root = repo_with({}, {})
+        (root / "db").mkdir()
+        (root / "db" / "1.sql").write_bytes("DROP TABLE users;\n".encode("utf-16"))
+        self.assertEqual(risk_of(root, "--working-tree")["tier"], "unknown")
+
+    def test_untracked_move_counts_only_its_edits(self):
+        body = "".join(f"-- line {i}\n" for i in range(20)) + "DROP TABLE historical;\n"
+        root = repo_with({"db/1.sql": body}, {})
+        (root / "db" / "1.sql").unlink()
+        (root / "db" / "archive").mkdir()
+        (root / "db" / "archive" / "1.sql").write_text(body + "-- moved\n", encoding="utf-8")
+        self.assertEqual(risk_of(root, "--working-tree")["tier"], "not-high")
+
+    def test_a_failed_diff_still_reads_the_repo_rules(self):
+        root = repo_with(POLICY, {})
+        git(root, "checkout", "-q", "--orphan", "other")
+        git(root, "rm", "-rq", "--cached", ".")
+        write(root, {"app/security/a.kt": "a\n"})
+        git(root, "add", "app")
+        git(root, "commit", "-q", "-m", "unrelated")
+        risk = risk_of(root, "--numstat", "-", "--rev", "other", "--base-rev", "main", stdin="1\t0\tapp/security/a.kt\n")
+        self.assertEqual([r["id"] for r in risk["reasons"]], ["R1"])
+        self.assertTrue(any("merge base" in f for f in risk["failures"]), risk["failures"])
+
+    def test_custom_rules_dir(self):
+        root = repo_with({"policy/risk-rules.yml": RULES, "policy/risk.md": RUBRIC},
+                         {"app/security/a.kt": "a\n", "docs/policy/risk.md": "x\n"})
+        risk = risk_of(root, "--base", "main", "--risk-rules", "policy")
+        self.assertEqual([r["id"] for r in risk["reasons"]], ["R1"])
+        self.assertEqual(risk["rules"]["dir"], "policy")
+
+    def test_rules_dir_must_stay_inside_the_repo(self):
+        root = repo_with({}, {})
+        for bad in ("/etc", " /etc", "../x", "a/../../b", "a\\b", "", "~/policy"):
+            with self.subTest(bad=bad):
+                proc = subprocess.run([sys.executable, str(ROUTE), "--base", "main", "--risk-rules", bad],
+                                      cwd=root, capture_output=True, text=True)
+                self.assertEqual(proc.returncode, 2)
+                self.assertIn("--risk-rules", proc.stderr)
+
+
+class TestLine(unittest.TestCase):
+    def test_high(self):
+        root = repo_with(POLICY, {"src/auth/session.ts": "a\n", "app/security/a.kt": "a\n"})
+        sha = git(root, "rev-parse", "--short=7", "main").strip()
+        line = run(root, "--base", "main", "--line").strip()
+        self.assertTrue(line.endswith(
+            f"wide reach=unknown; risk=high (auth, R1); risk rules=docs/policy at {sha}"), line)
+
+    def test_not_high_without_rules(self):
+        root = repo_with({}, {"src/a.ts": "a\n"})
+        line = run(root, "--base", "main", "--line").strip()
+        self.assertTrue(line.endswith("; risk=not-high; risk rules=none"), line)
+
+    def test_unknown_names_the_failure(self):
+        root = repo_with({"docs/policy/risk-rules.yml": "schema: 2\n"}, {"src/a.ts": "a\n"})
+        line = run(root, "--base", "main", "--line").strip()
+        self.assertTrue(line.endswith("; risk=unknown; risk rules=failed "
+                                      "(docs/policy/risk-rules.yml: unsupported schema 2, expected 1)"), line)
+
+    def test_a_failure_keeps_the_line_one_code_span(self):
+        root = repo_with({"docs/policy/risk-rules.yml": "schema: 1\n- x\n"}, {"src/a.ts": "a\n"})
+        line = run(root, "--base", "main", "--line").strip()
+        self.assertIn("risk rules=failed (", line)
+        self.assertNotIn("`", line)
+        self.assertNotIn("\n", line)
+
+    def test_rule_ids_keep_the_line_one_code_span(self):
+        rules = RULES.replace("id: R1", "id: 'R`1'")
+        root = repo_with({"docs/policy/risk-rules.yml": rules, "docs/policy/risk.md": RUBRIC}, {"app/security/a.kt": "a\n"})
+        line = run(root, "--base", "main", "--line").strip()
+        self.assertIn("risk=high (R'1)", line)
+        self.assertNotIn("`", line)
+
+    def test_bench_parser_keeps_the_risk_fields(self):
+        sys.path.insert(0, str(REPO / "bench"))
+        try:
+            spec = importlib.util.spec_from_file_location("export", REPO / "bench" / "export.py")
+            export = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(export)
+        finally:
+            sys.path.remove(str(REPO / "bench"))
+        root = repo_with({}, {"src/auth/a.ts": "a\n"})
+        line = run(root, "--base", "main", "--line").strip()
+        found = export.ROUTING_LINE.search(f"- Routing: `{line}`\n").group(0)
+        self.assertEqual(found, line)
+
+
+if __name__ == "__main__":
+    unittest.main()
