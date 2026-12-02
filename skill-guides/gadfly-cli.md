@@ -153,7 +153,7 @@ A file can hold a key that this `gadfly` does not know, such as one that a newer
 
 ### The editor
 
-`gadfly settings edit` fills the terminal with a menu of ten groups of keys. A group shows each key's value and source, and the selected key's purpose, input, default and variable. `Enter` changes a key, `x` removes it from the file, `/` searches every key, and `Esc` goes back. Each change is written at once, and a value that fails its check is not saved. It needs a terminal: a script or an agent uses `set` and `unset`.
+`gadfly settings edit` fills the terminal with a menu of eleven groups of keys. A group shows each key's value and source, and the selected key's purpose, input, default and variable. `Enter` changes a key, `x` removes it from the file, `/` searches every key, and `Esc` goes back. Each change is written at once, and a value that fails its check is not saved. It needs a terminal: a script or an agent uses `set` and `unset`.
 
 ### Exit statuses
 
@@ -196,6 +196,7 @@ A review skill runs it once, at its first step, with the plugin's folder as `--r
 flavor: acme on default
 core: /home/user/.local/state/gadfly/resolved/3f2a9c81b04e/core
 model.second-opinion: <a model>
+routing.dispatchOn: pr, pre-push
 coverage: flavor: acme on default
 coverage: override: core/lenses/security.md by acme (current)
 coverage: gadfly: 4.1.0
@@ -378,9 +379,9 @@ A pull request is written as a number, `#N`, `repo#N`, `owner/repo#N` or its URL
 
 **The plan file** is `/tmp/review-batch-plan-<id>.json`, where the id is made from the pull requests' names. A second plan of the same pull requests reaches the same file and keeps its record of what was launched. `launch` and `wait` take the path that `plan` printed, and refuse a file that belongs to another batch.
 
-**An earlier launch holds a new one back while its agent can still be there.** `launch` reads the records of every plan file of yours. It passes over a pull request whose newest launch on record can still be at work, with `already launched — skipping`: for fifteen minutes after that launch, while that launch's terminal is open, and while an agent is in the review's worktree. The head and the review command of that launch do not matter: the worktree is the pull request's. A terminal open with no agent in it holds a setup that runs long or failed, or the shell that an agent left, and the line says to close that tab. Once the terminal is gone, `launch` starts it again. After a launch at the same head and review command it says so, and the new record carries `attempt`, 2 for the second launch of a head. A failed second or later launch is recorded too, with `failed` and no terminal, and the rest of the wave still launches.
+**An earlier launch holds a new one back while its agent can still be there.** `launch` reads the records of every plan file of yours. It skips a pull request whose newest launch on record can still be at work, with `already launched — skipping`: for fifteen minutes after that launch, while that launch's terminal is open, and while an agent is in the review's worktree. The head and the review command of that launch do not matter: the worktree is the pull request's. A terminal open with no agent in it holds a long or failed setup, or the shell that an agent left, and the line says to close that tab. Once the terminal is gone, `launch` starts it again. After a launch at the same head and review command it says so, and the new record carries `attempt`, 2 for the second launch of a head. A failed second or later launch is recorded too, with `failed` and no terminal, and the rest of the wave still launches.
 
-**A pull request from a fork, or from an author who is no owner, member or collaborator, is launched as untrusted.** Its worktree is made at the base branch and moved to the pull request's head with git hooks off, the repository's setup does not run, and the agent starts with your user settings alone. git's hooks and file monitor are also off for the agent and every command it starts, so a `git status` there runs no script of the pull request. Two things on your machine can still run the pull request's code, and gadfly turns neither off: a mise setting that trusts a folder above the worktree (`trusted_config_paths`), and a shell prompt that runs git in the folder that it shows.
+**A pull request from a fork, or from an author who is no owner, member or collaborator, is launched as untrusted.** Its worktree is made at the base branch and moved to the pull request's head with git hooks off, the repository's setup does not run, and the agent starts with your user settings alone. git's hooks and file monitor are also off for the agent and every command it starts, so a `git status` there runs no script of the pull request. Two things on your machine can still run the pull request's code, and gadfly leaves both on: a mise setting that trusts a folder above the worktree (`trusted_config_paths`), and a shell prompt that runs git in the folder that it shows.
 
 **The verbs read their own arguments,** with the rules of the script that they replace. A flag's value is the next word: `--max 4`, and never `--max=4`. A flag that no verb knows stops the command, so that a typing mistake never becomes a pull request's number. A failure prints one line on stderr that starts with `review-batch:`, and the status is 1. `--help` prints a verb's help.
 
@@ -446,7 +447,7 @@ timing: loupe 0.05s, 1 call
 timing: lookups 0.92s, 4 pull requests
 ```
 
-Two settings, both off by default, make the check ask less. With `sweep.checkChangedOnly`, the check first asks GitHub whether any pull request in the queue's scope was updated since five minutes before the last sweep read its queue. When none was, no tidying is due, and that sweep left no review that can start with no change on GitHub, it answers without reading the queue. Such a review is one that the sweep planned, one past the number that runs at once, one that an unread draft holds back, one whose agent is still at work, and one whose repository has no clone or Orca repository on this machine. So it saves time only while no review is under way and every repository of the queue can be hosted here. `sweep.checkLightQuery` is for a smaller query not built yet, so it changes nothing today. Each trusts a smaller question than the sweep asks, so it can skip an hour that had work, and falls back to the full check when unsure.
+Two settings, both off by default, make the check ask less. With `sweep.checkChangedOnly`, the check first asks GitHub whether any pull request in the queue's scope was updated since five minutes before the last sweep read its queue. When none was, no tidying is due, and that sweep left no review that can start with no change on GitHub, it answers without reading the queue. Such a review is one that the sweep planned, one past the number that runs at once, one that an unread draft holds back, one whose agent is still at work, and one whose repository has no clone or Orca repository on this machine. So it saves time only while no review is under way and every repository of the queue can be hosted here. `sweep.checkLightQuery` is for a smaller query not built yet and changes nothing today. Each trusts a smaller question than the sweep asks and can skip an hour that had work, and falls back to the full check when unsure.
 
 ## `gadfly bot`
 
