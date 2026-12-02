@@ -1,0 +1,434 @@
+"""Decide a change's risk verdict: `high`, `not-high` or `unknown`, with the rules that fired.
+
+route.py gathers the facts and calls `verdict`. The rules come from two places. gadfly's own
+ceiling is in routing.json: each risk signal, destructive SQL on added lines, and an edit of the
+rule files. A reviewed repository MAY add its own rules in `risk-rules.yml`, schema 1. A rule can
+only make a change high. A failure makes the verdict `unknown`, never `not-high`, unless a rule
+already fired.
+"""
+import functools
+import re
+
+SCHEMA_KEYS = ("schema", "test_paths", "size", "rules", "judgement_lines")
+SIZE_KEYS = ("max_lines", "max_files", "basis")
+AXES = ("consequence", "proneness")
+DEFAULT_SIZE = {"maxLines": 1500, "maxFiles": 40, "basis": "total"}
+RUBRIC_ID = re.compile(r"^[ \t]*(?:[-*][ \t]+|#+[ \t]+)?(?:\*\*|__)?([HM][0-9]+)(?:[^0-9].*)?$")
+
+
+class RiskError(Exception):
+    pass
+
+
+# ── a YAML subset ─────────────────────────────────────────────────────────────
+# The standard library reads no YAML, and the plugin installs no package. A rule file uses
+# block mappings, block lists, one-line flow lists and one-line scalars. Anything else is an
+# error, so that a file this reader does not understand gives `unknown`, not a wrong verdict.
+
+KEY = re.compile(r"^([A-Za-z_][\w.-]*)[ \t]*:(?:[ \t]+(.*))?$")
+
+
+def _strip_comment(line):
+    quote, prev, i = None, " ", 0
+    while i < len(line):
+        ch = line[i]
+        if quote == '"' and ch == "\\":
+            prev, i = "x", i + 2
+            continue
+        if quote == "'" and line.startswith("''", i):
+            prev, i = "x", i + 2
+            continue
+        if quote:
+            if ch == quote:
+                quote = None
+        elif ch in "'\"" and prev in " \t-:[,":
+            quote = ch
+        elif ch == "#" and prev in " \t":
+            return line[:i]
+        prev, i = ch, i + 1
+    return line
+
+
+def _lines(text):
+    out = []
+    for n, raw in enumerate(text.split("\n"), 1):
+        body = raw.lstrip(" ")
+        if body.startswith("\t"):
+            raise RiskError(f"line {n}: a tab indents the line")
+        line = _strip_comment(raw).rstrip()
+        if not line.strip() or (not out and line == "---"):
+            continue
+        out.append([len(line) - len(line.lstrip(" ")), line.strip(), n])
+    return out
+
+
+def _quoted(s, n):
+    q = s[0]
+    out, i = [], 1
+    while i < len(s):
+        ch = s[i]
+        if q == "'" and ch == "'":
+            if s[i + 1:i + 2] == "'":
+                out.append("'")
+                i += 2
+                continue
+            return "".join(out), s[i + 1:]
+        if q == '"' and ch == '"':
+            return "".join(out), s[i + 1:]
+        if q == '"' and ch == "\\":
+            esc = {"\\": "\\", '"': '"', "/": "/", "n": "\n", "t": "\t", " ": " "}.get(s[i + 1:i + 2])
+            if esc is None:
+                raise RiskError(f"line {n}: unsupported escape in {s!r}")
+            out.append(esc)
+            i += 2
+            continue
+        out.append(ch)
+        i += 1
+    raise RiskError(f"line {n}: unclosed quote in {s!r}")
+
+
+def _scalar(s, n):
+    if not s:
+        raise RiskError(f"line {n}: empty value")
+    if s[0] in "'\"":
+        value, rest = _quoted(s, n)
+        if rest.strip():
+            raise RiskError(f"line {n}: text after a quoted value: {s!r}")
+        return value
+    if s[0] == "[":
+        if not s.endswith("]"):
+            raise RiskError(f"line {n}: a flow list must close on its line: {s!r}")
+        items, body = [], s[1:-1].strip()
+        while body:
+            if body[0] in "'\"":
+                value, body = _quoted(body, n)
+                body = body.strip()
+            else:
+                value, sep, body = body.partition(",")
+                value, body = _scalar(value.strip(), n), sep + body
+            items.append(value)
+            if body and not body.startswith(","):
+                raise RiskError(f"line {n}: bad flow list {s!r}")
+            body = body[1:].strip()
+        return items
+    if s[0] in "{&*!|>%@`" or s.startswith(("- ", "? ")):
+        raise RiskError(f"line {n}: unsupported YAML {s!r}")
+    if re.fullmatch(r"-?[0-9]+", s):
+        return int(s)
+    if s in ("true", "false"):
+        return s == "true"
+    if s in ("null", "~"):
+        return None
+    return s
+
+
+def _block(lines, i, indent):
+    if lines[i][1] == "-" or lines[i][1].startswith("- "):
+        return _list(lines, i, indent)
+    return _map(lines, i, indent)
+
+
+def _nested(lines, i, indent, list_at_same_indent):
+    """The value of a key or a dash with nothing after it: a deeper block, or null."""
+    if i < len(lines):
+        nxt_indent, nxt_text = lines[i][0], lines[i][1]
+        is_item = nxt_text == "-" or nxt_text.startswith("- ")
+        if nxt_indent > indent or (list_at_same_indent and nxt_indent == indent and is_item):
+            return _block(lines, i, nxt_indent)
+    return None, i
+
+
+def _map(lines, i, indent):
+    out = {}
+    while i < len(lines) and lines[i][0] >= indent:
+        ind, text, n = lines[i]
+        if ind > indent:
+            raise RiskError(f"line {n}: unexpected indent")
+        m = KEY.match(text)
+        if not m:
+            raise RiskError(f"line {n}: expected `key: value`, got {text!r}")
+        key, rest = m.group(1), m.group(2)
+        if key in out:
+            raise RiskError(f"line {n}: key {key!r} appears twice")
+        if rest:
+            out[key], i = _scalar(rest, n), i + 1
+        else:
+            out[key], i = _nested(lines, i + 1, indent, True)
+    return out, i
+
+
+def _list(lines, i, indent):
+    out = []
+    while i < len(lines) and lines[i][0] == indent and (lines[i][1] == "-" or lines[i][1].startswith("- ")):
+        _, text, n = lines[i]
+        rest = text[1:].lstrip(" ")
+        if not rest:
+            value, i = _nested(lines, i + 1, indent, False)
+        elif KEY.match(rest):
+            # The mapping's first key shares the dash's line. Its column is the mapping's indent.
+            lines[i] = [indent + len(text) - len(rest), rest, n]
+            value, i = _map(lines, i, lines[i][0])
+        else:
+            value, i = _scalar(rest, n), i + 1
+        out.append(value)
+    if i < len(lines) and lines[i][0] > indent:
+        raise RiskError(f"line {lines[i][2]}: unexpected indent")
+    return out, i
+
+
+def parse_yaml(text):
+    lines = _lines(text)
+    if not lines:
+        return None
+    value, i = _block(lines, 0, lines[0][0])
+    if i < len(lines):
+        raise RiskError(f"line {lines[i][2]}: unexpected indent")
+    return value
+
+
+# ── rule files ────────────────────────────────────────────────────────────────
+
+def rubric_ids(text):
+    """The H<n> and M<n> ids that open a list item or a heading of risk.md, in order, once each."""
+    ids = []
+    for line in text.splitlines():
+        m = RUBRIC_ID.match(line)
+        if m and m.group(1) not in ids:
+            ids.append(m.group(1))
+    return ids
+
+
+def _text(v):
+    return isinstance(v, str) and v != ""
+
+
+def _pos_int(v):
+    return type(v) is int and v > 0
+
+
+@functools.lru_cache(maxsize=None)
+def line_pattern(pattern):
+    try:
+        return re.compile(pattern, re.I)
+    except re.error as e:
+        raise RiskError(f"bad pattern {pattern!r}: {e}") from e
+
+
+def check_rule(rule, where):
+    if not isinstance(rule, dict):
+        raise RiskError(f"{where} must be a mapping")
+    rid = rule.get("id")
+    if not _text(rid):
+        raise RiskError(f"{where} needs a non-empty string id")
+    if rule.get("tier") != "high":
+        raise RiskError(f"rule {rid} must have tier high, got {rule.get('tier')!r}")
+    if rule.get("axis") not in AXES:
+        raise RiskError(f"rule {rid} axis must be consequence or proneness")
+    if not _text(rule.get("reason")):
+        raise RiskError(f"rule {rid} needs a non-empty reason")
+    paths = rule.get("paths")
+    if not (isinstance(paths, list) and paths and all(_text(p) for p in paths)):
+        raise RiskError(f"rule {rid} needs a non-empty paths list of strings")
+    lines = rule.get("added_line_patterns", [])
+    if not (isinstance(lines, list) and all(_text(p) for p in lines)):
+        raise RiskError(f"rule {rid} added_line_patterns must be a list of strings")
+    for p in lines:
+        line_pattern(p)
+    return {"id": rid, "axis": rule["axis"], "reason": rule["reason"], "paths": paths, "addedLinePatterns": lines}
+
+
+def load_repo_rules(rules_text, rubric_text):
+    """Check `risk-rules.yml` and `risk.md` against schema 1. Raise RiskError on the first fault."""
+    data = parse_yaml(rules_text)
+    if not isinstance(data, dict):
+        raise RiskError("risk-rules.yml must be a mapping")
+    unknown = [k for k in data if k not in SCHEMA_KEYS]
+    if unknown:
+        raise RiskError(f"unknown top-level key(s): {', '.join(unknown)}")
+    if type(data.get("schema")) is not int or data["schema"] != 1:
+        raise RiskError(f"unsupported schema {data.get('schema')!r}, expected 1")
+    raw = data.get("rules", [])
+    if not isinstance(raw, list):
+        raise RiskError("rules must be a list")
+    rules = [check_rule(r, "repo rule") for r in raw]
+    ids = [r["id"] for r in rules]
+    if len(ids) != len(set(ids)):
+        raise RiskError("repo rule ids must be unique")
+    tests = data.get("test_paths", [])
+    if not (isinstance(tests, list) and all(_text(p) for p in tests)):
+        raise RiskError("test_paths must be a list of strings")
+    size = data.get("size", {})
+    if not isinstance(size, dict):
+        raise RiskError("size must be a mapping")
+    if any(k not in SIZE_KEYS for k in size):
+        raise RiskError("size may only set max_lines, max_files and basis")
+    for key in ("max_lines", "max_files"):
+        if not _pos_int(size.get(key, 1)):
+            raise RiskError(f"size.{key} must be a positive integer")
+    if size.get("basis", "total") not in ("total", "excl_tests"):
+        raise RiskError("size.basis must be total or excl_tests")
+    judgement = data.get("judgement_lines", [])
+    if not (isinstance(judgement, list)
+            and all(isinstance(j, dict) and _text(j.get("id")) and j.get("axis") in AXES for j in judgement)):
+        raise RiskError("judgement_lines must be a list of {id, axis}")
+    judged = [j["id"] for j in judgement]
+    clash = [i for i in ids if i in judged]
+    if clash:
+        raise RiskError(f"repo rule id(s) collide with a judgement_lines id: {', '.join(clash)}")
+    rubric = rubric_ids(rubric_text) if rubric_text is not None else []
+    if rubric_text is not None and not rubric:
+        raise RiskError("risk.md has no H<n>/M<n> ids; ids must start a list item or heading")
+    missing = [j for j in judged if j not in rubric]
+    if missing:
+        raise RiskError(f"judgement line {', '.join(missing)} is not in risk.md")
+    return {
+        "rules": rules,
+        "testPaths": tests,
+        "size": {"maxLines": size.get("max_lines", DEFAULT_SIZE["maxLines"]),
+                 "maxFiles": size.get("max_files", DEFAULT_SIZE["maxFiles"]),
+                 "basis": size.get("basis", DEFAULT_SIZE["basis"])},
+        "judgementLines": judged,
+    }
+
+
+# ── globs ─────────────────────────────────────────────────────────────────────
+# Schema 1's globs: `**/` is zero or more folders, `**` is any text, `*` and `?` stay inside one
+# folder, and every other character is itself. A glob matches the whole path, case-sensitively.
+# The glob comes from the reviewed repository, so it runs as a state set, not a backtracking regex.
+
+_ANY, _NOT_SLASH = object(), object()
+
+
+class _Glob:
+    def __init__(self, glob):
+        self.edges, self.eps = [[]], [[]]
+        cur, i = 0, 0
+        while i < len(glob):
+            if glob.startswith("**/", i):
+                loop, nxt = self._state(), self._state()
+                self.eps[cur] += [loop, nxt]
+                self.edges[loop] += [(_ANY, loop), ("/", nxt)]
+                cur, i = nxt, i + 3
+            elif glob.startswith("**", i) or glob[i] == "*":
+                test = _ANY if glob.startswith("**", i) else _NOT_SLASH
+                loop = self._state()
+                self.eps[cur].append(loop)
+                self.edges[loop].append((test, loop))
+                cur, i = loop, i + (2 if test is _ANY else 1)
+            else:
+                nxt = self._state()
+                self.edges[cur].append((_NOT_SLASH if glob[i] == "?" else glob[i], nxt))
+                cur, i = nxt, i + 1
+        self.accept = cur
+
+    def _state(self):
+        self.edges.append([])
+        self.eps.append([])
+        return len(self.edges) - 1
+
+    def _close(self, states):
+        seen, todo = set(states), list(states)
+        while todo:
+            for nxt in self.eps[todo.pop()]:
+                if nxt not in seen:
+                    seen.add(nxt)
+                    todo.append(nxt)
+        return seen
+
+    def match(self, path):
+        live = self._close([0])
+        for ch in path:
+            hits = [to for st in live for test, to in self.edges[st]
+                    if test is _ANY or (test is _NOT_SLASH and ch != "/") or test == ch]
+            if not hits:
+                return False
+            live = self._close(hits)
+        return self.accept in live
+
+
+@functools.lru_cache(maxsize=None)
+def _compiled(glob):
+    return _Glob(glob)
+
+
+def glob_match(glob, path):
+    return _compiled(glob).match(path)
+
+
+# ── the verdict ───────────────────────────────────────────────────────────────
+
+def _names(f):
+    return [f["path"]] + ([f["oldPath"]] if f.get("oldPath") else [])
+
+
+def _fire(rule, files, added_lines):
+    """Return the paths that fire a rule, its evidence (up to five paths, or up to three added lines), and the
+    errors of the files whose added lines could not be read. One such file does not hide another file's hit."""
+    fold = str.lower if rule.get("ignoreCase") else str
+    globs = [fold(g) for g in rule["paths"]]
+
+    def hit(f):
+        return next((p for p in _names(f) if any(glob_match(g, fold(p)) for g in globs)), None)
+    touched = [(f, hit(f)) for f in files]
+    touched = [(f, p) for f, p in touched if p]
+    if not rule["addedLinePatterns"]:
+        paths = [p for _, p in touched]
+        return paths, paths[:5], []
+    patterns = [line_pattern(p) for p in rule["addedLinePatterns"]]
+    paths, lines, errors = [], [], []
+    for f, p in touched:
+        if f.get("oldPath") and not any(glob_match(g, fold(f["oldPath"])) for g in globs):
+            # A file moved in from outside the rule's paths brings every line in, not only its edits.
+            f = {k: v for k, v in f.items() if k != "oldPath"}
+        try:
+            found = [line for line in added_lines(f) if any(rx.search(line) for rx in patterns)]
+        except RiskError as e:
+            errors.append(str(e))
+            continue
+        if found:
+            paths.append(p)
+            lines += found
+    return paths, lines[:3], errors
+
+
+def verdict(files, signals, added_lines, cfg, rules_dir, repo, status, failure):
+    """Apply the ceiling and the repo rules.
+
+    `signals` maps each risk signal that fired to its paths. `added_lines(file)` returns the file's
+    added lines, or raises RiskError. `repo` is the result of load_repo_rules, or None. `failure`
+    says why the repo rules could not be read, when they could not.
+    """
+    reasons, failures = [], [failure] if failure else []
+    for name, sig in cfg["riskSignals"].items():
+        if name in signals:
+            reasons.append({"id": name, "source": "ceiling", "reason": sig["description"],
+                            "paths": list(signals[name]), "evidence": list(signals[name])[:5]})
+
+    own = [f"{rules_dir}/{name}" for name in cfg["risk"]["ruleFiles"]]
+    rules = [(r, "ceiling") for r in cfg["risk"]["ceiling"]]
+    rules.append(({"id": "risk-rules", "reason": cfg["risk"]["ruleFilesReason"], "paths": own,
+                   "addedLinePatterns": []}, "ceiling"))
+    rules += [(r, "repo") for r in (repo["rules"] if repo else [])]
+    for rule, source in rules:
+        paths, evidence, errors = _fire(rule, files, added_lines)
+        failures += [f"rule {rule['id']}: {e}" for e in dict.fromkeys(errors)]
+        if evidence:
+            reasons.append({"id": rule["id"], "source": source, "reason": rule["reason"], "paths": paths,
+                            "evidence": evidence})
+
+    size = repo["size"] if repo else DEFAULT_SIZE
+    tests = repo["testPaths"] if repo else []
+    counted = files if size["basis"] == "total" else [
+        f for f in files if not any(glob_match(g, f["path"]) for g in tests)]
+    n = sum(f["additions"] + f["deletions"] for f in counted)
+    evidence = []
+    if n > size["maxLines"]:
+        evidence.append(f"{n} changed lines ({size['basis']}) exceed {size['maxLines']}")
+    if len(files) > size["maxFiles"]:
+        evidence.append(f"{len(files)} changed files exceed {size['maxFiles']}")
+    if evidence:
+        reasons.append({"id": "size", "source": "repo" if repo else "ceiling",
+                        "reason": "The change is larger than the size limit", "paths": [], "evidence": evidence})
+
+    tier = "high" if reasons else ("unknown" if failures else "not-high")
+    return {"tier": tier, "reasons": reasons, "failures": failures}
