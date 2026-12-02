@@ -758,17 +758,20 @@ def assess_risk(source, result, cfg, rules_dir):
                 rules["status"] = "found"
         except risk.RiskError as e:
             rules.update(status="failed", error=str(e))
-        # The off-list fails apart from the rules, so a bad one hides neither the rules nor their commit.
-        try:
-            text = source.read(off_path)
-            if text is not None:
-                rules["off"] = risk.load_ceiling_off(text, cfg)
-                if rules["status"] == "none":
-                    rules["status"] = "found"
-        except risk.RiskError as e:
-            # A file that fails keeps every built-in entry on: a failure can only hide more risk.
-            rules["offError"] = f"{off_path}: {e}"
-            if rules["status"] == "none":
+        # The off-list fails apart from the rules, so a bad one hides neither the rules nor their commit. It
+        # applies only beside rules that hold: a repo turns a built-in entry off for its own rules to replace.
+        if rules["status"] != "failed":
+            try:
+                text = source.read(off_path)
+                if text is not None:
+                    try:
+                        rules["off"] = risk.load_ceiling_off(text, cfg)
+                    except risk.RiskError as e:
+                        raise risk.RiskError(f"{off_path}: {e}") from e
+            except risk.RiskError as e:
+                # A file that fails keeps every built-in entry on: a failure can only hide more risk.
+                rules["offError"] = str(e)
+            if (rules["off"] or rules["offError"]) and rules["status"] == "none":
                 rules["status"] = "found"
     out = risk.verdict(result["files"], result["signals"], source.added_lines, cfg, rules_dir, repo_rules,
                        rules["status"], rules["error"], rules["off"])

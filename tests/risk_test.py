@@ -611,6 +611,17 @@ class TestRouteRisk(unittest.TestCase):
         line = run(root, "--base", "main", "--line").strip()
         self.assertIn(f"; risk=unknown; risk rules=docs/policy at {sha} (off failed: docs/policy/risk-ceiling.yml: turn_off names 'nope'", line)
 
+    def test_failed_repo_rules_void_the_off_list(self):
+        root = repo_with({"docs/policy/risk-rules.yml": "schema: 2\n",
+                          "docs/policy/risk-ceiling.yml": "schema: 1\nturn_off: [auth]\n"}, {"src/auth/a.ts": "a\n"})
+        risk = risk_of(root, "--base", "main")
+        self.assertEqual(([r["id"] for r in risk["reasons"]], risk["rules"]["off"]), (["auth"], []))
+
+    def test_an_unreadable_off_list_names_its_path_once(self):
+        root = repo_with({"docs/policy/risk-ceiling.yml/x": "a\n"}, {"src/a.ts": "a\n"})
+        error = risk_of(root, "--base", "main")["rules"]["offError"]
+        self.assertEqual(error.count("risk-ceiling.yml"), 1, error)
+
     def test_off_list_beside_repo_rules(self):
         root = repo_with({**POLICY, "docs/policy/risk-ceiling.yml": "schema: 1\nturn_off: [auth]\n"},
                          {"src/auth/a.ts": "a\n", "app/security/a.kt": "a\n"})
