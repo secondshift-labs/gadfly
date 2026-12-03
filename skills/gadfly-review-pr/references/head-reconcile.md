@@ -68,7 +68,7 @@ gh api "repos/$PR_REPO/compare/$HEAD_OWNER:$HEAD_REPO:$HEAD_FULL...$HEAD_OWNER:$
 - **Delta touches those files** → read it, and drop findings the new commits fix. Capture again (a new round), then **re-check every surviving finding's anchor against the new round's diff, one at a time.** This is a required step, not a tidy-up: measured, one citation had shifted 11 lines and would have landed on unrelated code. Reporting into the captured run instead is not refused, but an inline comment on a line the new commits changed then shows beside the new code, and GitHub does not mark it outdated.
 - **Delta too large to re-read credibly** → report into the captured run, and say in Coverage and at Step 10.9 that newer commits landed unreviewed. Step 3.5's gate then correctly re-reviews the newer head next run.
 
-Rebind `$RUN` and `$CUR` whenever a branch captures again, and say at Step 10.9 which round is live; the old one stays on disk. At any moved head, Step 10.9 MUST NOT recommend `approve`.
+Rebind `$RUN` and `$CUR` whenever a branch captures again, and say at Step 10.9 which round is live; the old one stays on disk. At any moved head, Step 10 MUST NOT send `approve` as the `verdict`, and Step 10.9 MUST NOT recommend it.
 
 **What licenses a new capture is having read the delta**, which both capturing branches do. The three captured-run branches keep the head you reviewed: one because nothing was worth reading, one because the delta missed every finding, one because there was too much. MUST NOT report into a run whose head you did not read.
 
@@ -77,5 +77,5 @@ Rebind `$RUN` and `$CUR` whenever a branch captures again, and say at Step 10.9 
 A closed PR changes the recommendation, not the findings. With no merge left to gate, a "Changes needed" headline and blocking inline threads are the wrong shape. When `$STATE` is not `OPEN`, reframe rather than abort — the findings are still true and still worth reading.
 
 - **Cap every survivor at non-blocking** before Step 10 reports it.
-- **Recommend `--action comment --inline none`** at Step 10.9. Loupe's capture refuses a PR that is not open; whether its publish accepts one that closed after capture is loupe's decision, so say that the command may refuse.
+- **Send `comment` as Step 10's `verdict`, and recommend `--action comment --inline none`** at Step 10.9. Loupe's capture refuses a PR that is not open; whether its publish accepts one that closed after capture is loupe's decision, so say that the command may refuse.
 - **Say which happened, not "merged".** `$STATE` is `MERGED` or `CLOSED`, and a PR the author closed unmerged gets a summary claiming a merge that never occurred. Name the one that matches, and in both cases say that nothing here gated anything.
