@@ -844,6 +844,8 @@ def main(argv=None):
                     help="with --numstat: the commit whose workspace manifests apply (default HEAD)")
     ap.add_argument("--base-rev", metavar="REF",
                     help="with --numstat: the base commit, which holds the risk rules")
+    ap.add_argument("--no-risk", action="store_true",
+                    help="leave the risk verdict out, as the setting risk.verdict off asks")
     ap.add_argument("--risk-out", metavar="FILE",
                     help="also write the risk verdict as the `risk` object that `loupe summary` takes")
     ap.add_argument("--risk-rules", metavar="DIR",
@@ -858,6 +860,8 @@ def main(argv=None):
         ap.error("a pathspec needs --base, --staged, or --working-tree")
     if args.base_rev and not args.numstat:
         ap.error("--base-rev needs --numstat")
+    if args.no_risk and args.risk_out:
+        ap.error("--risk-out cannot go with --no-risk")
     try:
         cfg = load_config()
         rules_dir = check_rules_dir(cfg["risk"]["rulesDir"] if args.risk_rules is None else args.risk_rules)
@@ -882,7 +886,8 @@ def main(argv=None):
             facts = facts_from_git(Path.cwd(), mode, args.base, cfg, args.pathspec)
             source = RiskSource.for_git(Path.cwd(), mode, args.base)
         result = route(facts, lenses, cfg)
-        result["risk"] = assess_risk(source, result, cfg, rules_dir)
+        if not args.no_risk:
+            result["risk"] = assess_risk(source, result, cfg, rules_dir)
         if args.risk_out:
             Path(args.risk_out).write_text(json.dumps(risk.loupe_risk(result["risk"])) + "\n", encoding="utf-8")
     except (RouteError, OSError, json.JSONDecodeError, KeyError) as e:

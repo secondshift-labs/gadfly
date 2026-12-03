@@ -132,15 +132,15 @@ func TestMethodResolvePrintsTheRiskRulesFolderOnlyWhereSomethingSetsIt(t *testin
 	standin.Only(t)
 	root := repoRoot(t)
 	version := shipped.PluginVersion()
-	chosen := flavorFolder(t, "acme", map[string]string{"defaults.json": `{"riskRulesDir": "policy/risk"}`})
+	chosen := flavorFolder(t, "acme", map[string]string{"defaults.json": `{"riskRulesDir": "policy/risk", "risk": {"verdict": "off"}}`})
 	deps := flavorDeps(t, chosen)
 	out, errOut, status := gadfly(t, deps, "method", "resolve", "--root", root)
-	if status != 0 || errOut != "" || !strings.Contains(out, "\nriskRulesDir: policy/risk\ncoverage: ") {
-		t.Errorf("a flavor's folder: status %d, stderr %q\n%s", status, errOut, out)
+	if status != 0 || errOut != "" || !strings.Contains(out, "\nriskRulesDir: policy/risk\nrisk.verdict: off\ncoverage: ") {
+		t.Errorf("a flavor's folder and verdict: status %d, stderr %q\n%s", status, errOut, out)
 	}
 	plain := settingsMachine(t, "", nil)
 	plain.Version, plain.PluginVersion = version, version
-	if out, _, status := gadfly(t, plain, "method", "resolve", "--root", root); status != 0 || strings.Contains(out, "riskRulesDir") {
+	if out, _, status := gadfly(t, plain, "method", "resolve", "--root", root); status != 0 || strings.Contains(out, "riskRulesDir") || strings.Contains(out, "risk.verdict") {
 		t.Errorf("the built-in folder is printed: status %d\n%s", status, out)
 	}
 }

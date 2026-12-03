@@ -252,6 +252,7 @@ All of this subsection is **Proposed**.
 *   **Decided.** `gadfly settings edit` is an interactive editor that fills the terminal, built with bubbletea as loupe's interface is. It runs only with a terminal attached. The plain commands stay as they are for a script and an agent, and `gadfly settings` with no verb never waits for a key, because an agent in an Orca terminal runs it too.
 *   **Decided.** A command colors its lines only when its output is a terminal that has color and `NO_COLOR` is not set. The text is the same with and without color. The package `internal/style` decides every color, with loupe's palette and loupe's rule for when color is on.
 *   **Proposed.** The groups of keys. The plan holds the full table, with each key's type, check and default.
+    *   `risk.verdict`: whether a review gives the change a risk verdict.
     *   `flavor`, `cloneRoots`, `orgs`, `lensModels` and `riskRulesDir`: the flavor, the folders that hold local clones, the organizations that the queue searches, the model for a lens tier on a harness, and the folder of a reviewed repository's risk rules.
     *   `queue.exclude`: the pull requests that the queue leaves out.
     *   `batch.*`: how many reviews run at once, the review command, and the time limits that the batch script has today.

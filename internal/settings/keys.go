@@ -78,6 +78,7 @@ var (
 	LensHarnesses = []string{"claude", "pi"}
 	LensTiers     = []string{"default", "second-opinion"}
 	syncOn        = []string{"precheck", "sweep", "review"}
+	onOff         = []string{"on", "off"}
 	attestations  = []string{"when-present", "required"}
 )
 
@@ -181,6 +182,8 @@ var Keys = []Key{
 
 	// Last, so that the listing's first lines stay as the guide of gadfly-cli shows them.
 	{Path: "riskRulesDir", Kind: Text, Default: "docs/policy", check: repoFolder},
+	// A word that this release does not know keeps the verdict on: a review that reports less risk is weaker.
+	{Path: "risk.verdict", Kind: Text, Default: "on", Choices: onOff, strictest: "on", check: oneOf(onOff...)},
 }
 
 // help says in one sentence what each key is for. `gadfly settings edit` shows it.
@@ -190,6 +193,7 @@ var help = map[string]string{
 	"orgs":                         "The organizations whose pull requests the queue searches.",
 	"lensModels":                   "The model that a lens tier runs on, for each harness.",
 	"riskRulesDir":                 "The folder, from a reviewed repository's root, that holds its risk rules.",
+	"risk.verdict":                 "Whether a review gives the change a risk verdict.",
 	"queue.exclude":                "Search qualifiers for pull requests that the queue leaves out, each with no dash before it.",
 	"batch.max":                    "How many reviews a batch runs at once.",
 	"batch.reviewCommand":          "The command that each review agent is started with.",

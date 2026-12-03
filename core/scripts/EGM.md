@@ -27,6 +27,7 @@ Each entry below cites its source as `[file:symbol_or_flag]`.
 | `--facts FILE` | Labeled facts as JSON, or `-` for stdin. |
 | `--rev REF` | With `--numstat`: the commit whose workspace manifests apply. Default `HEAD`. No other source reads it. |
 | `--base-rev REF` | With `--numstat`: the base commit. The repo's risk rules come from it, and the added lines from the diff `REF...--rev`. Without it the verdict is `unknown` unless a ceiling rule fires. Any other source is a usage error. |
+| `--no-risk` | Leave the risk verdict out: no `risk` in the JSON, and no risk fields on the line. The setting `risk.verdict` set to `off` asks for it. `--risk-out` with it is a usage error. |
 | `--risk-out FILE` | Also write `risk.loupe_risk` of the verdict to `FILE`, as one JSON object: the `risk` field of `loupe summary`'s input. |
 | `--risk-rules DIR` | The folder of the repo's risk rules, from the repository root. Default `risk.rulesDir` in `routing.json`, `docs/policy`. An absolute path, a `..` part, or a backslash is a usage error. |
 | `--line` | Print the one Coverage line in place of the JSON. |

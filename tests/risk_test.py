@@ -678,6 +678,19 @@ class TestLine(unittest.TestCase):
         self.assertIn("risk=high (R'1)", line)
         self.assertNotIn("`", line)
 
+    def test_no_risk_leaves_the_verdict_out(self):
+        root = repo_with({}, {"src/auth/a.ts": "a\n"})
+        line = run(root, "--base", "main", "--line", "--no-risk").strip()
+        self.assertTrue(line.endswith("; wide reach=unknown"), line)
+        self.assertNotIn("risk", json.loads(run(root, "--base", "main", "--no-risk")))
+
+    def test_no_risk_refuses_risk_out(self):
+        root = repo_with({}, {})
+        proc = subprocess.run([sys.executable, str(ROUTE), "--base", "main", "--no-risk", "--risk-out", str(root / "r.json")],
+                              cwd=root, capture_output=True, text=True)
+        self.assertEqual(proc.returncode, 2)
+        self.assertIn("--risk-out cannot go with --no-risk", proc.stderr)
+
     def test_bench_parser_keeps_the_risk_fields(self):
         sys.path.insert(0, str(REPO / "bench"))
         try:

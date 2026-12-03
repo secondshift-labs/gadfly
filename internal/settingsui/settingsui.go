@@ -71,6 +71,7 @@ var groups = []group{
 	{id: "bot", name: "Bot", about: "The Orca bot's name, its project, its two schedules, and what a precheck gets."},
 	{id: "update", name: "Update", about: "A release to hold this machine at, whether a newer one installs itself, and what an update installs."},
 	{id: "flavors", name: "Flavors", about: "How long a resolved flavor folder is kept."},
+	{id: "risk", name: "Risk", about: "Whether a review gives the change a risk verdict."},
 	{id: "extensions", name: "Extensions", about: "When an extension's flavor is refreshed, and the time limits of an extension's calls."},
 }
 

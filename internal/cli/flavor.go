@@ -159,7 +159,8 @@ Exits 0 when done, 1 when the plugin and gadfly are two major versions, and 3 fo
 // methodSettings returns the lines of the settings that a review reads. There is one line for each lens tier
 // whose model the settings or a flavor set for a harness, in the order of the tiers. With no harness, and for
 // a harness that takes no model from the settings, there is none. Then riskRulesDir follows where something
-// sets it. Its built-in value is the review script's own default, so the line is left out.
+// sets it, and risk.verdict where it is off. Their built-in values are the review script's own defaults, so
+// those lines are left out.
 //
 // chain is the chain that the resolve built, and the flavor's defaults are read from it. The settings would
 // read the chain again on their own, from the records on the machine. Where a review just refreshed an
@@ -188,6 +189,13 @@ func (d Deps) methodSettings(harnessName string, chain flavor.Chain) ([]string, 
 	}
 	if rules.Source != settings.FromBuiltIn {
 		lines = append(lines, "riskRulesDir: "+rules.V.(string))
+	}
+	verdict, err := s.Resolve("risk.verdict")
+	if err != nil {
+		return nil, err
+	}
+	if verdict.V == "off" {
+		lines = append(lines, "risk.verdict: off")
 	}
 	return lines, nil
 }
