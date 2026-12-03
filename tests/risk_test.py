@@ -243,6 +243,8 @@ class TestVerdict(unittest.TestCase):
             "SELECT 'delete me' FROM carts;": False,
             "SELECT 'delete old', note FROM carts;": False,
             "SELECT /* delete */ note FROM carts;": False,
+            "SELECT $$delete me$$ FROM carts;": False,
+            "SELECT $msg$delete me$msg$ FROM carts;": False,
             "DELETE `order-items` FROM `order-items` JOIN carts ON 1;": True,
             "DELETE tmp$orders, `cart-lines` FROM tmp$orders JOIN `cart-lines` ON 1;": True,
             "DELETE tmp$orders FROM tmp$orders JOIN carts ON 1 WHERE carts.stale = 1;": False,
