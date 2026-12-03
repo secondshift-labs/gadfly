@@ -59,7 +59,7 @@ func TestTheDefaultsAreTheScriptsValues(t *testing.T) {
 		"extensions.syncOn":          []string{"precheck"},
 		"riskRulesDir":               "docs/policy",
 		"risk.verdict":               "on",
-		"routing.dispatchOn":         []string{"pr", "pre-push"},
+		"routing.dispatchOn":         []string{"pr"},
 	} {
 		k, ok := Find(path)
 		if !ok {

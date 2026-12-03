@@ -218,7 +218,7 @@ A value that fails its check is an error that names the key and where the value 
 | `extensions.checksSeconds` | whole number, at least 1 | none | `30` |
 | `extensions.flavorSeconds` | whole number, at least 1 | none | `120` |
 | `hooks.prNudge` | true or false | none | `false` |
-| `routing.dispatchOn` | list of text: `pr`, `pre-push` or `pre-commit` | none | `pr`, `pre-push` |
+| `routing.dispatchOn` | list of text: `pr`, `pre-push` or `pre-commit` | none | `pr` |
 | `riskRulesDir` | text: a folder from the reviewed repository's root, such as `docs/policy`, with no `.` or `..` part | none | `docs/policy` |
 | `risk.verdict` | text: `on` or `off` | none | `on` |
 
