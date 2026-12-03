@@ -68,7 +68,7 @@ The resolve command's `routing.dispatchOn:` line names the reviews that dispatch
 4. **Coverage.** The line names each selected lens and what selected it: `required`, `path`, or `signal <names>`. The sentence after it names each lens that the model added, marked `(model)`, with its evidence. Coverage names each lens of the team that never reported.
 5. **A failed route.** Where the script failed, record `routing: failed` as step 2 says, and run the review as a review that does not dispatch.
 
-`pre-commit` is not in the setting's built-in value. A pre-commit review runs again and again while the author works on one change, so a team at each run would multiply the cost by the number of runs. The pre-push review runs the same lenses over the same change before anyone else sees it. A team that wants them at every run adds `pre-commit` to the setting, in its flavor's defaults or in the settings file.
+The setting's built-in value is `pr` alone. A pull request review sends each `issue`-class finding to the verification panel, which refutes the false ones. A local review has no panel. Measured on the bench, label `gadfly-bench-20261203-092616`: routed teams in the pre-push review raised recall from 0.572 to 0.630, and their false positives lowered F1 past the pass rule's limit. A team that wants routed lenses before the pull request adds `pre-push` to the setting, in its flavor's defaults or in the settings file. `pre-commit` costs more again, because a pre-commit review runs again and again over one change.
 
 ## Open questions
 

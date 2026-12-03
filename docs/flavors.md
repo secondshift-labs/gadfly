@@ -103,7 +103,7 @@ A child flavor can override a file that its parent overrides. Its record is then
 
 A value comes from the first source that has one: a variable, the settings file, the flavor's defaults from the chosen flavor toward the default one, and then gadfly's built-in value. `gadfly settings` shows each value with its source, such as `flavor acme`. The models of `lensModels` are taken one by one, so your own model for one tier keeps the flavor's model for another.
 
-`routing.dispatchOn` names the reviews that run each lens that routing selects as its own reviewer: `pr`, `pre-push` and `pre-commit`. The built-in value is `["pr", "pre-push"]`. A team that wants routing to only report, as it did before, sets `"routing": { "dispatchOn": [] }`. One that wants a team at every pre-commit review too adds `"pre-commit"`.
+`routing.dispatchOn` names the reviews that run each lens that routing selects as its own reviewer: `pr`, `pre-push` and `pre-commit`. The built-in value is `["pr"]`. A team that wants routing to only report, as it did before, sets `"routing": { "dispatchOn": [] }`. One that wants routed teams before the pull request too adds `"pre-push"`.
 
 A value that no machine could use is a fault of the flavor, and stops a review: a text where a number belongs, a number below the key's lowest, a model with no text, or a folder that is not a full path and does not start with `~/`.
 
