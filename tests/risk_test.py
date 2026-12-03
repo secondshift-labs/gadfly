@@ -233,6 +233,13 @@ class TestVerdict(unittest.TestCase):
             "DELETE FROM sessions": True,
             "delete from t\twhere id = 1": False,
             "DELETE FROM t /*" + "x" * 250 + "*/ WHERE id = 1;": True,
+            "DELETE orders FROM orders JOIN carts ON orders.cart_id = carts.id;": True,
+            "DELETE o FROM orders o JOIN carts c ON o.cart_id = c.id WHERE c.stale = 1;": False,
+            "DELETE orders, carts FROM orders INNER JOIN carts ON orders.cart_id = carts.id;": True,
+            "DELETE orders, carts FROM orders JOIN carts ON orders.cart_id = carts.id WHERE carts.stale = 1;": False,
+            "DELETE LOW_PRIORITY orders FROM orders JOIN carts ON orders.cart_id = carts.id;": True,
+            "DELETE o.* FROM orders o JOIN carts c ON o.cart_id = c.id;": True,
+            "SELECT 'delete' FROM carts;": False,
         }
         for line, want in cases.items():
             with self.subTest(line=line):
@@ -240,7 +247,8 @@ class TestVerdict(unittest.TestCase):
                 self.assertEqual(v["tier"], "high" if want else "not-high")
 
     def test_ceiling_patterns_stay_linear(self):
-        for line in ("alter table x " * 40000, "delete from x " * 40000 + "where"):
+        for line in ("alter table x " * 40000, "delete from x " * 40000 + "where", "delete a," * 100000,
+                     "delete a " * 100000 + "from x where"):
             start = time.monotonic()
             self.verdict(files(("db/1.sql", 1, 0)), added={"db/1.sql": [line]})
             self.assertLess(time.monotonic() - start, 5, line[:20])

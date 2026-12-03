@@ -110,7 +110,7 @@
         "added_line_patterns": [
           "\\bdrop\\s+(table|column|schema|database|view)\\b",
           "\\btruncate\\b",
-          "\\bdelete\\s+from\\s+(?=([^\\s;]+))\\1(?![^;]{0,200}\\bwhere\\b)",
+          "\\bdelete\\s+(?:(?:low_priority|quick|ignore)\\s+)*(?:[\\w.`\"*]+(?:\\s*,\\s*[\\w.`\"*]+)*\\s+)?from\\s+(?=([^\\s;]+))\\1(?![^;]{0,200}\\bwhere\\b)",
           "alter\\s+table\\b(?:(?!alter\\s+table\\b)[^;])*?\\bdrop(?=(\\s+))\\1(?!constraint\\b|default\\b|not\\s+null\\b|identity\\b|expression\\b)"
         ]
       }
