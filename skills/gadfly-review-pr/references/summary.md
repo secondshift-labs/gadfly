@@ -4,7 +4,7 @@ Read this at SKILL.md Step 10, before writing `summary.json`, and again at Step 
 
 ## The loupe summary
 
-Written to the scratch `…-summary.json` as `{"summary": "…"}` with the file tool, then set by Step 10's `summary`. It is public once the user publishes.
+Written to the scratch `…-summary.json` as `{"summary": "…", "verdict": "…"}` with the file tool, then set by Step 10's `summary`. It is public once the user publishes. `verdict` is loupe's field for the publish action Step 10 recommends. It sets only where `loupe review` starts its publish step, and it never appears in the summary text.
 
 - **One short assessment paragraph**: the overall read and the principal risk, without repeating any finding's diagnosis. At most one sentence of read on the PR, and that sentence is one clause. It MUST NOT open by describing what the change does — the author wrote it, and every reader has the title and the diff. It MUST NOT diagnose a finding: name the principal risk by its mechanism in a clause, and let the finding carry the argument, or the reader reads the same case twice.
 - **One sentence of consequential verification limits**, taken from Coverage: tests not run, a browser path not exercised, an external dependency not verified. Only limits that change how the findings read.
