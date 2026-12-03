@@ -97,7 +97,7 @@ func TestMethodResolveWithTheDefaultFlavorAlonePrintsThePluginsFolderAndWritesNo
 		}(),
 	} {
 		out, errOut, status := gadfly(t, deps, "method", "resolve", "--root", root, "--harness", "claude")
-		want := "flavor: default\ncore: " + filepath.Join(root, "core") + "\nrouting.dispatchOn: pr, pre-push\ncoverage: flavor: default\ncoverage: gadfly: " + version + "\n"
+		want := "flavor: default\ncore: " + filepath.Join(root, "core") + "\nrouting.dispatchOn: pr\ncoverage: flavor: default\ncoverage: gadfly: " + version + "\n"
 		if status != 0 || errOut != "" || out != want {
 			t.Errorf("%s: status %d, stderr %q\n%s\nwant\n%s", name, status, errOut, out, want)
 		}

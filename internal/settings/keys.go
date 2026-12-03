@@ -178,7 +178,7 @@ var Keys = []Key{
 	{Path: "extensions.checksSeconds", Kind: Whole, Default: 30, check: atLeast(1)},
 	{Path: "extensions.flavorSeconds", Kind: Whole, Default: 120, check: atLeast(1)},
 
-	{Path: "routing.dispatchOn", Kind: List, Default: []string{"pr", "pre-push"}, Choices: DispatchOn, check: each(oneOf(DispatchOn...))},
+	{Path: "routing.dispatchOn", Kind: List, Default: []string{"pr"}, Choices: DispatchOn, check: each(oneOf(DispatchOn...))},
 
 	// Last, so that the listing's first lines stay as the guide of gadfly-cli shows them.
 	{Path: "riskRulesDir", Kind: Text, Default: "docs/policy", check: repoFolder},

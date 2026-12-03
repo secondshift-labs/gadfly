@@ -87,7 +87,7 @@ extensions.syncWarnDays       7                                                 
 extensions.describeSeconds    5                                                 built-in
 extensions.checksSeconds      30                                                built-in
 extensions.flavorSeconds      120                                               built-in
-routing.dispatchOn            ["pr","pre-push"]                                 built-in
+routing.dispatchOn            ["pr"]                                            built-in
 riskRulesDir                  docs/policy                                       built-in
 `
 

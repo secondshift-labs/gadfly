@@ -196,7 +196,7 @@ A review skill runs it once, at its first step, with the plugin's folder as `--r
 flavor: acme on default
 core: /home/user/.local/state/gadfly/resolved/3f2a9c81b04e/core
 model.second-opinion: <a model>
-routing.dispatchOn: pr, pre-push
+routing.dispatchOn: pr
 coverage: flavor: acme on default
 coverage: override: core/lenses/security.md by acme (current)
 coverage: gadfly: 4.1.0

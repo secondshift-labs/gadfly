@@ -214,7 +214,7 @@ A value that fails its check is an error that names the key and where the value 
 | `extensions.describeSeconds` | whole number, at least 1 | none | `5` |
 | `extensions.checksSeconds` | whole number, at least 1 | none | `30` |
 | `extensions.flavorSeconds` | whole number, at least 1 | none | `120` |
-| `routing.dispatchOn` | list of text: `pr`, `pre-push` or `pre-commit` | none | `pr`, `pre-push` |
+| `routing.dispatchOn` | list of text: `pr`, `pre-push` or `pre-commit` | none | `pr` |
 | `riskRulesDir` | text: a folder from the reviewed repository's root, such as `docs/policy`, with no `.` or `..` part | none | `docs/policy` |
 
 A leading `~` in a folder's value is the home folder. A folder that `gadfly settings set` is given from the working folder is stored as its full path, because the file is read from every folder. An empty item of a list is dropped.
