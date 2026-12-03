@@ -26,7 +26,7 @@ No round, or an empty `$RUN_HEAD`, continues to Step 3.6.
 |---|---|
 | same head, `$STATE` `published` | Skip with Step 3.5's report. `--force` continues to Step 3.6, where capture starts a new round. |
 | same head, `$SUMMARY_SET` false, `$FINDINGS` 0 | The run died before reporting. Bind `RUN`, `HEAD_FULL` and `CUR` from the read and continue at Step 4. |
-| same head, `$SUMMARY_SET` false, findings present | The run died partway through Step 10. MUST NOT re-run the fan-out. Bind as above, write the summary per summary.md from the draft's findings, run Step 10's `summary` with `--expect-findings "$INCLUDED"`, then Steps 10.5 and 10.9. Say at the hand-off that withdrawals may be incomplete. |
+| same head, `$SUMMARY_SET` false, findings present | The run died partway through Step 10. MUST NOT re-run the fan-out. Bind as above, write the summary per summary.md from the draft's findings, run Step 10's `summary` with `--expect-findings "$INCLUDED"` and `verdict` `comment`, because the judgment block died with the run, then Steps 10.5 and 10.9. Say at the hand-off that withdrawals may be incomplete. |
 | same head, `$AWAITING` non-empty | SKILL.md's Answer mode on `$RUN`, running no reviewer. |
 | same head, summary set, nothing awaiting | The draft waits on the human. Capture nothing, run no reviewer, and hand off again at Step 10.9. |
 | older head, `$AWAITING` non-empty | Run the older-head compare below. `ahead` → Answer mode on `$RUN`: `publish` still sends that round at its captured commit. Any other status, or a 404 → say those notes can no longer publish, name the ref, and continue to Step 3.6. |
