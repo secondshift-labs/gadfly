@@ -14,7 +14,7 @@ Every skill shares one method of five stages. Not every skill runs every stage.
 
 A lens is one focus area. In a team review, Correctness always runs. Each other lens is a candidate when the change touches its area, and the review picks from the candidates up to the team size. That size is the count you ask for, or three to five lenses.
 
-Routing selects some lenses from the changed paths alone: Security for an auth, permission, payment, secret or public-contract path, Architecture for a public-contract or deployment path, Tests for a test file, and Accessibility for a UI file. A pull request review and a pre-push review run each selected lens as its own reviewer. A pre-commit review only reports them. The setting `routing.dispatchOn` changes which reviews do this, and an empty list turns it off.
+Routing selects some lenses from the changed paths alone: Security for an auth, permission, payment, secret or public-contract path, Architecture for a public-contract or deployment path, Tests for a test file, and Accessibility for a UI file. A pull request review runs each selected lens as its own reviewer, and its verification panel then refutes the false findings. A local review only reports the selected lenses, because it has no panel. The setting `routing.dispatchOn` changes which reviews run them, and an empty list turns it off.
 
 | Lens | Candidate when |
 |---|---|
