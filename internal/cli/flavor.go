@@ -319,7 +319,7 @@ func (d Deps) flavorCheck(ctx context.Context) error {
 		lines = append(lines, "unknown  "+line)
 	}
 	if len(report.Unknown) > 0 {
-		lines = append(lines, "  such a word is left out of the setting's value, and for update.attestation it counts as required.",
+		lines = append(lines, "  such a word is left out of the setting's value, and for update.attestation it counts as required and for risk.verdict as on.",
 			"  mend the word, or leave it for the gadfly that knows it.")
 	}
 	if len(report.Chain) > 0 && len(report.Verdicts) == 0 {

@@ -204,7 +204,7 @@ gh api "repos/$PR_REPO/pulls/$PR_NUM/files" --paginate \
 
 (Binary files show as `0 0`, itself useful triage signal.) Lock files: acknowledge, don't review the contents (flag a lock change with no package change). Generated: skip. Large moves/renames: note. Huge diff (>2000 meaningful lines): SHOULD NOT stop to ask which areas to focus on — review all of it. Show the stat, auto-escalate to the parallel team (Step 7), announce rather than request approval, and note the scale in Coverage.
 
-Route the change per `<core>/references/routing.md`'s pull-request command on the same file list. Keep its line for Coverage and its risk file for Step 10.
+Route the change per `<core>/references/routing.md`'s pull-request command on the same file list. Keep its line for Coverage, and its risk file, if written, for Step 10.
 
 ## Step 7 — Delegate to reviewer agent(s)
 
@@ -303,7 +303,7 @@ Reviewer and verifier worktrees survive the run, nothing else collects them, and
 
 Present all of it in **one** chat message, in this order:
 
-1. **The verdict** from summary.md's lookup beside the risk tier, the draft's counts by label and blocking, the run ref and the PR link.
+1. **The verdict** from summary.md's lookup beside any risk tier, the draft's counts by label and blocking, the run ref and the PR link.
 2. **Needs your judgment** — open with `Judgment: R raised · S settled in-run · Y yours`, where `S` counts tier-1 settles and the user's answers alike, then list only the `Y` entries still open, one line each: the open question, then the tier-1 check it tried. An answered entry has folded in and is not listed, so an attended run the user answers in full leaves the block empty. MUST NOT hand off while any listed entry lacks its check.
 3. **Blocking** — `file:line · title · finding id`, one line each. These become inline threads when published.
 4. **Withdrawn** — `id · label · title`, one line each. Each adds ` · <reason>`, one of the no-effect kinds that `<core>/references/selection.md` lists, verbatim. Then once: `loupe edit <id> --run <ref> --include` restores one before publish.

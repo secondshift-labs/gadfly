@@ -600,7 +600,7 @@ func TestAFlavorWithAWordOfALaterGadflyStopsNoReview(t *testing.T) {
 	want := "flavor: acme on default\n" +
 		"unknown  " + file + " gives lensModels the harness a-later-harness, which this gadfly does not know\n" +
 		"unknown  " + file + " gives update.attestation \"a-later-word\", which this gadfly does not know\n" +
-		"  such a word is left out of the setting's value, and for update.attestation it counts as required.\n" +
+		"  such a word is left out of the setting's value, and for update.attestation it counts as required and for risk.verdict as on.\n" +
 		"  mend the word, or leave it for the gadfly that knows it.\n" +
 		"it has no override\n"
 	if status != 1 || errOut != "" || out != want {
