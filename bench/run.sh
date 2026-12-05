@@ -702,7 +702,8 @@ start_quota_watch() {
     echo "Quota stop at weekly ${BENCH_QUOTA_STOP}, read from ${GADFLY_BENCH_RUNS}" >&2
     (
         trap - EXIT
-        while :; do
+        # A run killed outright, such as by SIGKILL, never stops this watch, so the watch ends with it.
+        while kill -0 "${main_pid}" 2>/dev/null; do
             if reading="$(python3 "${SCRIPT_DIR}/quota.py" check --runs-dir "${GADFLY_BENCH_RUNS}" \
                     --limit "${BENCH_QUOTA_STOP}")"; then
                 echo "${reading}" > "${QUOTA_DIR}/stopped"
@@ -711,10 +712,12 @@ start_quota_watch() {
             sleep "${BENCH_QUOTA_POLL:-60}"
         done
         # Keep stopping: a harness that started just as the limit was read is stopped on the next pass.
-        while :; do
+        while kill -0 "${main_pid}" 2>/dev/null; do
             stop_runs "${main_pid}"
             sleep "${BENCH_QUOTA_POLL:-60}"
         done
+        # Only a run that is gone gets here, because a live run kills this watch first. Its cleanup never ran.
+        rm -rf "${QUOTA_DIR}"
     ) &
     WATCH_PID=$!
 }
