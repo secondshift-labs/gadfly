@@ -8,6 +8,7 @@
 \btype40\b
 application-platform
 \bcore-platform\b
+\bdata-platform\b
 # Work ticket keys (project prefixes seen in the imported source)
 \b(ECO|PROM|PLAT)-[0-9]+
 
@@ -23,6 +24,7 @@ ledger\.py
 
 # Personal names
 \bErik\b
+\bHaris\b
 
 # Home skill names — matched in three forms only:
 #   after a slash (/pickup, not src/implementation),

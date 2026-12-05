@@ -543,6 +543,13 @@ class TestDeny(unittest.TestCase):
     def test_core_platform_clean(self):
         self._check("The core service.", False)
 
+    # \bdata-platform\b
+    def test_data_platform_hit(self):
+        self._check("The data-platform service.", True)
+
+    def test_data_platform_clean(self):
+        self._check("The data service.", False)
+
     # \b(ECO|PROM|PLAT)-[0-9]+
     def test_work_ticket_key_hit(self):
         self._check("Measured on PROM-1.", True)
@@ -584,6 +591,13 @@ class TestDeny(unittest.TestCase):
         self._check("Author: Erik", True)
 
     def test_erik_clean(self):
+        self._check("Author: the engineer", False)
+
+    # \bHaris\b
+    def test_haris_hit(self):
+        self._check("Author: Haris", True)
+
+    def test_haris_clean(self):
         self._check("Author: the engineer", False)
 
     # pickup — slash form
