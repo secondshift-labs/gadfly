@@ -1,6 +1,6 @@
 ---
 name: gadfly-pr-feedback
-version: 4.0.1 # x-release-please-version
+version: 4.0.2 # x-release-please-version
 description: >-
   Work through code-review feedback on a GitHub pull request end-to-end: fetch the outstanding feedback from all three channels — the unresolved inline threads, the review bodies, and the top-level comments a clean review posts instead of a review — triage which ones genuinely need a code fix vs. a reply-and-resolve (stale, by-design, or won't-fix), get your sign-off on that triage BEFORE changing anything, then apply the approved fixes, commit, push (with a confirm), and reply + resolve the threads. Use whenever you want to address, respond to, action, or clean up review comments on your own PR: "address the PR feedback", "handle the review comments on #123", "go through the PR comments and fix what's needed", "resolve the review threads", "respond to the bot comments on my PR". This is the inverse of /gadfly-review-pr, if installed (which critiques someone else's PR) — this acts on the critique of yours.
 argument-hint: "[PR number, URL, or blank for the current branch's PR]"
