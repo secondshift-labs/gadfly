@@ -35,8 +35,8 @@ func TestEveryKeyIsWhole(t *testing.T) {
 			}
 		}
 	}
-	if len(Keys) != 46 {
-		t.Errorf("the table has %d keys; the design's table has 46, so change both", len(Keys))
+	if len(Keys) != 47 {
+		t.Errorf("the table has %d keys; the design's table has 47, so change both", len(Keys))
 	}
 }
 

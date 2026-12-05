@@ -1,0 +1,297 @@
+package update
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"time"
+
+	"github.com/secondshift-labs/gadfly/internal/lock"
+	"github.com/secondshift-labs/gadfly/internal/proc"
+	"github.com/secondshift-labs/gadfly/internal/settings"
+)
+
+// autoFlight is how long an update that a command started may still be at work. Within it, no command starts
+// a second one, and none says that the first did not finish. An update waits a minute for the sweep's lock
+// by default, downloads one archive, and installs the plugin in each harness, so it ends well inside this.
+const autoFlight = 30 * time.Minute
+
+// LogPath is the file that takes the output of an update that a command started.
+func LogPath(env settings.Env) string { return filepath.Join(settings.StateDir(env), "update.log") }
+
+// lookLock is the lock of the commands' look, in the state folder. It is held for one read and one write of
+// update.json, and never while GitHub is asked. lookLockAge is longer than any command holds it: a lock that
+// has been there for that long was left behind.
+const (
+	lookLock    = "update.lock"
+	lookLockAge = time.Minute
+)
+
+// AfterCommand does what follows a command's own work, and returns the lines for stderr. It looks for a
+// release to install at most once in the hours that the setting update.noticeHours gives. It records the
+// look before it makes it, so that a machine with no network does not wait at every command, and so that a
+// machine whose state folder cannot be written, such as a harness's sandbox, makes no look at all. The look
+// gives up after the seconds that update.noticeSeconds gives. Of the commands that end at one time, one
+// makes the look, so one update starts.
+//
+// With the setting update.auto, a release to install is installed: `gadfly update` is started in the
+// background, with its output in a log, and the command does not wait for it. Without the setting, or where
+// update would refuse the binary's place, the line says that a newer release exists.
+//
+// tell says that a person reads stderr. Without it the function returns no line. It still looks and starts
+// an update, and it leaves the word about an update that an earlier command started for a command that can
+// say it. It is silent on every failure.
+func AfterCommand(ctx context.Context, e Env, tell bool) []string {
+	if !isRelease(e.Version) {
+		return nil
+	}
+	s, err := settings.Load(e.Settings)
+	if err != nil {
+		return nil
+	}
+	auto, err := s.Bool("update.auto")
+	if err != nil {
+		return nil
+	}
+	notice, err := s.Bool("update.notice")
+	if err != nil {
+		return nil
+	}
+	hours, err := s.Int("update.noticeHours")
+	if err != nil {
+		return nil
+	}
+	seconds, err := s.Int("update.noticeSeconds")
+	if err != nil {
+		return nil
+	}
+	pin, err := s.Text("update.version")
+	if err != nil {
+		return nil
+	}
+	// A machine that is held at one release is not told about another. With no update of its own to start,
+	// it has nothing to look for.
+	wants := auto || (notice && pin == "")
+	lines, look := e.claim(tell, wants, time.Duration(hours)*time.Hour)
+	if !look {
+		return lines
+	}
+
+	lookCtx, cancel := context.WithTimeout(ctx, time.Duration(seconds)*time.Second)
+	defer cancel()
+	tag, pinned, err := wanted(lookCtx, e.gh(), pin)
+	if err != nil {
+		return lines
+	}
+	// The state is read again for each write. The look took its seconds, and an update can have written the
+	// file meanwhile.
+	st, err := ReadState(e.Settings)
+	if err != nil {
+		return lines
+	}
+	if !pinned && st.Latest != tag {
+		st.Latest = tag
+		if err := WriteState(e.Settings, st); err != nil {
+			return lines
+		}
+	}
+	if !st.installs(tag, pinned, e.Version) {
+		return lines
+	}
+	out := "gadfly " + versionOf(tag) + " is out, and this is " + e.Version
+	if pinned {
+		// A pin can name an earlier release, which is not out in any sense that a person means.
+		out = "the setting update.version names " + versionOf(tag) + ", and this is " + e.Version
+	}
+	if auto {
+		switch e.start(tag) {
+		case started:
+			if tell {
+				lines = append(lines, out+"; it is being installed in the background")
+			}
+			return lines
+		case inFlight:
+			return lines
+		}
+	}
+	if tell && notice && !pinned {
+		lines = append(lines, out+"; run `gadfly update`")
+	}
+	return lines
+}
+
+// claim does what one command at a time may do: it says how an update that an earlier command started has
+// ended, and it records the look that this command is about to make. look says that the look is this
+// command's to make. Two commands that end at one moment would else both find the look due, and each would
+// start an update.
+//
+// The lock is taken only when there is something to do, which the state says without it, so a command with
+// nothing to do takes no lock and writes no file. A lock that another command holds, and a state folder
+// that cannot be written, both leave the look to another time.
+func (e Env) claim(tell, wants bool, every time.Duration) (lines []string, look bool) {
+	due := func(st State) bool {
+		last, err := time.Parse(time.RFC3339, st.CheckedAt)
+		return wants && (err != nil || e.now().Sub(last) >= every)
+	}
+	// over says that an update is on record and has ended, so that there is a word to say about it.
+	over := func(st State) bool {
+		if !tell || st.Auto == nil {
+			return false
+		}
+		_, ended := e.ended(st)
+		return ended
+	}
+	st, err := ReadState(e.Settings)
+	if err != nil || (!due(st) && !over(st)) {
+		return nil, false
+	}
+	held, err := takeLook(filepath.Join(settings.StateDir(e.Settings), lookLock), e.Lock)
+	if err != nil {
+		return nil, false
+	}
+	defer func() { _ = held.Release() }()
+	// What was read without the lock may be old by now.
+	if st, err = ReadState(e.Settings); err != nil {
+		return nil, false
+	}
+	changed := false
+	if over(st) {
+		line, _ := e.ended(st)
+		st.Auto, changed = nil, true
+		if line != "" {
+			lines = append(lines, line)
+		}
+	}
+	if due(st) {
+		st.CheckedAt, changed, look = e.now().UTC().Format(time.RFC3339), true, true
+	}
+	if changed {
+		if err := WriteState(e.Settings, st); err != nil {
+			return nil, false
+		}
+	}
+	return lines, look
+}
+
+// takeLook takes the lock of the look. A lock that has been there for longer than any command holds it is
+// taken as left behind, by a command that died or that has stood still that long, whatever it holds: a file
+// that names no holder, the id of a process that is alive because another program has that id now, or the
+// folder of a takeover that never ended. Such a lock would stop every later look, and no line would say so.
+// It is cleared through the lock's own code, which lets one process at a time do that, and the lock is tried
+// once more.
+//
+// The second try distrusts one holder only: the one that the first try found in the old file. Another
+// command can have cleared the same lock and taken it since, and its holder is alive.
+func takeLook(path string, o lock.Options) (*lock.Lock, error) {
+	held, err := lock.Take(path, o)
+	if err == nil {
+		return held, nil
+	}
+	takeover := path + ".takeover"
+	old := left(path)
+	if !old && !left(takeover) {
+		return nil, err
+	}
+	if left(takeover) {
+		_ = os.Remove(takeover)
+	}
+	// A file that names no holder goes here. One that names a holder goes in the take below.
+	_ = lock.Clear(path)
+	var live *lock.Held
+	if old && errors.As(err, &live) {
+		alive := o.Alive
+		if alive == nil {
+			alive = lock.Running
+		}
+		stale := live.Pid
+		o.Alive = func(pid int) bool { return pid != stale && alive(pid) }
+	}
+	return lock.Take(path, o)
+}
+
+// left reports whether a file of the look's lock has been there for longer than any command holds the lock.
+// The time is the file's own, against the clock of the machine. A file from more than that long ahead was
+// written under another clock, and no command holds it either.
+func left(path string) bool {
+	info, err := os.Stat(path)
+	if err != nil {
+		return false
+	}
+	age := time.Since(info.ModTime())
+	return age > lookLockAge || age < -lookLockAge
+}
+
+// What became of the try to start an update in the background.
+const (
+	// started: `gadfly update` runs, and the state says so.
+	started = iota
+	// inFlight: an update that an earlier command started may still be at work.
+	inFlight
+	// cannot: update would refuse this binary's place, or the process could not be started.
+	cannot
+)
+
+// start starts `gadfly update` in the background and records it. It starts none while an earlier one may
+// still be at work, and none where update would refuse the binary's place: a binary that mise or Homebrew
+// installed, and a folder that cannot be written.
+func (e Env) start(tag string) int {
+	st, err := ReadState(e.Settings)
+	if err != nil {
+		return cannot
+	}
+	if st.Auto != nil {
+		if at, err := time.Parse(time.RFC3339, st.Auto.StartedAt); err == nil && e.now().Sub(at) < autoFlight {
+			return inFlight
+		}
+	}
+	target, err := e.target()
+	if err != nil {
+		return cannot
+	}
+	now := e.now().UTC().Format(time.RFC3339)
+	log := LogPath(e.Settings)
+	// A line of the log's own first, so that the update's lines have a time and a reason above them.
+	if f, err := os.OpenFile(log, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600); err == nil {
+		_, _ = fmt.Fprintf(f, "%s gadfly %s starts `gadfly update` for %s\n", now, e.Version, tag)
+		_ = f.Close()
+	}
+	// The record goes first. The update reads the state and writes it again, and a record that came after
+	// its read would be lost with that write.
+	before := st.Auto
+	st.Auto = &Auto{StartedAt: now, From: e.Version, Tag: tag}
+	if err := WriteState(e.Settings, st); err != nil {
+		return cannot
+	}
+	// The state folder is the update's working folder. The command's own can be a review's worktree, which
+	// a sweep removes.
+	if err := e.Run.Detach(proc.Cmd{Name: target, Args: []string{"update"}, Dir: settings.StateDir(e.Settings)}, log); err != nil {
+		st.Auto = before
+		_ = WriteState(e.Settings, st)
+		return cannot
+	}
+	return started
+}
+
+// ended says how the update that a command started came out, and whether it is over. The binary that runs
+// is the evidence: the release that the update was to install, the one that started it, or another.
+func (e Env) ended(st State) (line string, over bool) {
+	a := *st.Auto
+	version := versionOf(a.Tag)
+	switch {
+	case e.Version == version:
+		return "gadfly updated itself from " + a.From + " to " + version, true
+	case e.Version != a.From:
+		// A person or the daily automation installed another release since. Nothing is left to say.
+		return "", true
+	case st.bad(a.Tag):
+		// The update put the release in place, and took it out again. `gadfly update` would now say that
+		// there is nothing to install, so the log is the one place that says why.
+		return "gadfly could not update itself to " + version + ": that release failed where it was installed, and is skipped from now on; read " + LogPath(e.Settings), true
+	}
+	if at, err := time.Parse(time.RFC3339, a.StartedAt); err == nil && e.now().Sub(at) < autoFlight {
+		return "", false
+	}
+	return "gadfly could not update itself to " + version + "; run `gadfly update`, which says why, or read " + LogPath(e.Settings), true
+}

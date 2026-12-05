@@ -107,7 +107,7 @@ A person has gadfly flavor for the same question.`,
 		Use:   "resolve",
 		Short: "Print the flavor in effect and the folder that holds its review material",
 		Long: `It prints lines of key: value. core: names the folder that the review reads its material from.
-With the default flavor alone that is the plugin's own core folder, and nothing is written.
+With the default flavor alone that is the plugin's own core folder, and no folder is written.
 With a flavor on top it is a folder under ~/.local/state/gadfly/resolved.
 This command writes that folder when it is not there.
 Each coverage: line is one that the review copies into its Coverage section.
@@ -224,7 +224,7 @@ That folder is under ~/.local/state/gadfly/resolved, and a review writes it wher
 Codex's sandbox refuses the write, so a review there needs the folder written ahead of time.
 gadfly settings set flavor, gadfly update and gadfly sweep write it too.
 With --root, the default flavor's files are the ones of that plugin, as a review reads them.
-With the default flavor alone, nothing is written.`,
+With the default flavor alone, no folder is written.`,
 		Args: cobra.NoArgs,
 		RunE: run(func(*cobra.Command, []string) error {
 			res, err := deps.flavorAheadFrom(aheadRoot)

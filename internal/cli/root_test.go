@@ -19,7 +19,7 @@ func gadfly(t *testing.T, deps Deps, args ...string) (stdout, stderr string, sta
 	deps.Stdin = strings.NewReader("")
 	deps.Stdout, deps.Stderr = &out, &errOut
 	if deps.Run == nil {
-		deps.Run = proc.OS{}
+		deps.Run = guarded{t: t}
 	}
 	if deps.IsTerminal == nil {
 		deps.IsTerminal = func() bool { return false }
@@ -30,6 +30,20 @@ func gadfly(t *testing.T, deps Deps, args ...string) (stdout, stderr string, sta
 	}
 	status = Execute(deps, args)
 	return out.String(), errOut.String(), status
+}
+
+// guarded is the runner of a test that names none. It starts real processes, and none in the background. A
+// command that acts as a release and finds a newer one would start the binary that runs with `update`, and
+// in a test that binary is the test's own, which would run every test again.
+type guarded struct {
+	proc.OS
+	t *testing.T
+}
+
+func (g guarded) Detach(c proc.Cmd, _ string) error {
+	g.t.Helper()
+	g.t.Errorf("the test started %s %q in the background; give it a runner that records the start", c.Name, c.Args)
+	return errors.New("a test starts no process in the background")
 }
 
 func TestVersion(t *testing.T) {

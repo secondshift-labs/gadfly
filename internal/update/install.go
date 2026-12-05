@@ -103,14 +103,7 @@ func Check(ctx context.Context, e Env) (Due, error) {
 	if err != nil {
 		return Due{}, err
 	}
-	switch {
-	case st.bad(tag):
-		// Its binary failed here after it was installed. A later release is tried again.
-	case pinned:
-		due.Install = versionOf(tag) != e.Version
-	default:
-		due.Install = newer(versionOf(tag), e.Version)
-	}
+	due.Install = st.installs(tag, pinned, e.Version)
 	return due, nil
 }
 

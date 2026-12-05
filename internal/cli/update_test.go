@@ -13,9 +13,39 @@ import (
 	"testing"
 	"time"
 
+	shipped "github.com/secondshift-labs/gadfly"
+	"github.com/secondshift-labs/gadfly/internal/proc"
 	"github.com/secondshift-labs/gadfly/internal/settings"
 	"github.com/secondshift-labs/gadfly/internal/testutil/standin"
 )
+
+// background is a runner that records each start in the background, and starts nothing for it.
+type background struct {
+	proc.OS
+	started []proc.Cmd
+}
+
+func (b *background) Detach(c proc.Cmd, _ string) error {
+	b.started = append(b.started, c)
+	return nil
+}
+
+// lookMachine is updateMachine with a runner that records an update's start. Its look for a release gets
+// more seconds than its two, because a stand-in gh on a busy machine has taken longer than that to start.
+func lookMachine(t *testing.T, running, latest, more string) (Deps, *standin.Dir, *background) {
+	t.Helper()
+	deps, d, _ := updateMachine(t, running, latest)
+	back := &background{}
+	deps.Run = back
+	path := settings.FilePath(deps.settingsEnv())
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(`{"update": {"noticeSeconds": 30`+more+`}}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return deps, d, back
+}
 
 // updateMachine is a home folder with a gadfly of one version installed, and a stand-in gh whose latest
 // release is another.
@@ -263,26 +293,87 @@ func TestUpdateFlags(t *testing.T) {
 	}
 }
 
-func TestANoticeFollowsACommandOnATerminal(t *testing.T) {
-	deps, _, _ := updateMachine(t, "3.4.0", "3.5.0")
+func TestACommandStartsTheUpdateAndALaterOneSaysHowItEnded(t *testing.T) {
+	deps, d, back := lookMachine(t, "3.4.0", "3.5.0", "")
 	deps.StderrIsTerminal = onTerminal
 	// After a command's own output, on stderr.
 	out, errOut, status := gadfly(t, deps, "settings", "--format", "json")
-	if status != 0 || !strings.HasPrefix(out, "{") || errOut != "notice: gadfly 3.5.0 is out, and this is 3.4.0; run `gadfly update`\n" {
+	if status != 0 || !strings.HasPrefix(out, "{") || errOut != "notice: gadfly 3.5.0 is out, and this is 3.4.0; it is being installed in the background\n" {
 		t.Errorf("out starts %q, stderr %q, status %d", out[:1], errOut, status)
 	}
-	// At most once in the hours: the next command has none.
-	if _, errOut, _ = gadfly(t, deps, "settings", "--format", "json"); errOut != "" {
-		t.Errorf("a second notice: %q", errOut)
+	if len(back.started) != 1 || filepath.Base(back.started[0].Name) != "gadfly" || strings.Join(back.started[0].Args, " ") != "update" {
+		t.Fatalf("started in the background: %+v", back.started)
 	}
-	// Never after update, and never when stderr is not a terminal.
-	deps, _, _ = updateMachine(t, "3.4.0", "3.5.0")
+	// At most once in the hours: the next command has no line, and starts nothing.
+	if _, errOut, _ = gadfly(t, deps, "settings", "--format", "json"); errOut != "" || len(back.started) != 1 {
+		t.Errorf("a second command: stderr %q, %d updates started", errOut, len(back.started))
+	}
+	// Once the new release runs, the next command at a terminal says so, and one time only.
+	deps.Version = "3.5.0"
+	if _, errOut, _ = gadfly(t, deps, "settings", "--format", "json"); errOut != "notice: gadfly updated itself from 3.4.0 to 3.5.0\n" {
+		t.Errorf("after the update: stderr %q", errOut)
+	}
+	if _, errOut, _ = gadfly(t, deps, "settings", "--format", "json"); errOut != "" {
+		t.Errorf("a second time: stderr %q", errOut)
+	}
+	if looks := len(d.Calls("gh")); looks != 1 {
+		t.Errorf("gh was asked %d times, want once", looks)
+	}
+
+	// With the setting turned off, the line names the command to run, and nothing starts.
+	deps, _, back = lookMachine(t, "3.4.0", "3.5.0", `, "auto": false`)
 	deps.StderrIsTerminal = onTerminal
-	if _, errOut, _ = gadfly(t, deps, "update", "--check"); errOut != "" {
-		t.Errorf("a notice after update: %q", errOut)
+	if _, errOut, _ = gadfly(t, deps, "settings", "--format", "json"); errOut != "notice: gadfly 3.5.0 is out, and this is 3.4.0; run `gadfly update`\n" || len(back.started) != 0 {
+		t.Errorf("turned off: stderr %q, %d updates started", errOut, len(back.started))
 	}
-	deps, _, _ = updateMachine(t, "3.4.0", "3.5.0")
-	if _, errOut, _ = gadfly(t, deps, "settings", "--format", "json"); errOut != "" {
-		t.Errorf("a notice with no terminal: %q", errOut)
+}
+
+func TestWhichCommandsLookForARelease(t *testing.T) {
+	// A command that an agent runs has no terminal. It starts the update all the same, and prints nothing
+	// about it.
+	deps, _, back := lookMachine(t, "3.4.0", "3.5.0", "")
+	if _, errOut, status := gadfly(t, deps, "settings", "--format", "json"); status != 0 || errOut != "" || len(back.started) != 1 {
+		t.Errorf("with no terminal: status %d, stderr %q, %d updates started", status, errOut, len(back.started))
+	}
+	// `method resolve` is the command of gadfly's that every review runs. It prints no line at a terminal
+	// either, because an agent reads its output, and it does start the update.
+	version := shipped.PluginVersion()
+	deps, _, back = lookMachine(t, version, "999.0.0", "")
+	deps.PluginVersion = version
+	deps.StderrIsTerminal = onTerminal
+	if out, errOut, status := gadfly(t, deps, "method", "resolve", "--root", repoRoot(t), "--harness", "claude"); status != 0 || errOut != "" ||
+		!strings.HasPrefix(out, "flavor: default\n") || len(back.started) != 1 {
+		t.Errorf("method resolve: status %d, stderr %q, %d updates started\n%s", status, errOut, len(back.started), out)
+	}
+
+	// These never look. Each is a command that a program runs by a rule of its own: the update itself, the
+	// hourly check, the commands that read the binary alone, a shell's script, and the text of an automation.
+	// gadfly with no command is among them: an update runs the binary with --version, the old one too.
+	for _, args := range [][]string{
+		{"--version"},
+		{"--help"},
+		{"update", "--check"},
+		{"sweep", "--check"},
+		{"batch", "sweep", "--check"},
+		{"skills", "list"},
+		{"skills", "get", "gadfly-cli"},
+		{"completion", "zsh"},
+		{"bot", "print", "sweep"},
+		{"batch", "close-session-worker"},
+	} {
+		deps, d, back := lookMachine(t, "3.4.0", "3.5.0", "")
+		deps.StderrIsTerminal = onTerminal
+		_, errOut, _ := gadfly(t, deps, args...)
+		if strings.Contains(errOut, "notice:") || len(back.started) != 0 {
+			t.Errorf("gadfly %q: stderr %q, %d updates started", args, errOut, len(back.started))
+		}
+		// `update --check` asks gh itself, as the daily precheck. No other of them asks at all, and none
+		// writes the record of a look.
+		if args[0] != "update" && len(d.Calls("gh")) != 0 {
+			t.Errorf("gadfly %q asked gh: %q", args, d.Calls("gh"))
+		}
+		if st, err := os.ReadFile(filepath.Join(deps.Home, ".local", "state", "gadfly", "update.json")); err == nil && strings.Contains(string(st), "checkedAt") {
+			t.Errorf("gadfly %q recorded a look: %s", args, st)
+		}
 	}
 }

@@ -159,6 +159,7 @@ var Keys = []Key{
 	{Path: "bot.statusRuns", Kind: Whole, Default: 50, check: atLeast(1)},
 
 	{Path: "update.version", Kind: Text, NoFlavor: true, check: matches(release, "X.Y.Z, with or without a leading v")},
+	{Path: "update.auto", Kind: Bool, Default: true},
 	{Path: "update.notice", Kind: Bool, Default: true},
 	{Path: "update.noticeHours", Kind: Whole, Default: 24, check: atLeast(1)},
 	{Path: "update.noticeSeconds", Kind: Whole, Default: 2, check: atLeast(1)},
@@ -211,8 +212,9 @@ var help = map[string]string{
 	"bot.precheckPath":             "The folders where a precheck looks for programs, after its own PATH.",
 	"bot.statusRuns":               "How many past runs the bot's status counts.",
 	"update.version":               "A release to hold this machine at.",
+	"update.auto":                  "Whether a command installs a newer release in the background.",
 	"update.notice":                "Whether a command says that a newer release exists.",
-	"update.noticeHours":           "How often gadfly looks for a newer release.",
+	"update.noticeHours":           "How often a command looks for a newer release.",
 	"update.noticeSeconds":         "How long that look may take.",
 	"update.lockWaitSeconds":       "How long an update waits for a running sweep to finish.",
 	"update.checkSeconds":          "When the daily precheck gives up and lets the update run.",

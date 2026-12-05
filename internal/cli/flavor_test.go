@@ -101,8 +101,16 @@ func TestMethodResolveWithTheDefaultFlavorAlonePrintsThePluginsFolderAndWritesNo
 		if status != 0 || errOut != "" || out != want {
 			t.Errorf("%s: status %d, stderr %q\n%s\nwant\n%s", name, status, errOut, out, want)
 		}
-		if _, err := os.Stat(filepath.Join(deps.Home, ".local")); err == nil {
-			t.Errorf("%s: something was written under the state folder", name)
+		// The command writes nothing. The look for a newer release that follows it keeps its one file.
+		var written []string
+		_ = filepath.WalkDir(filepath.Join(deps.Home, ".local"), func(path string, d os.DirEntry, err error) error {
+			if err == nil && !d.IsDir() {
+				written = append(written, strings.TrimPrefix(path, deps.Home+string(filepath.Separator)))
+			}
+			return nil
+		})
+		if len(written) > 1 || (len(written) == 1 && written[0] != filepath.Join(".local", "state", "gadfly", "update.json")) {
+			t.Errorf("%s: written under the state folder: %q", name, written)
 		}
 	}
 	// A gadfly at another version than the plugin says so in a line that Coverage copies.

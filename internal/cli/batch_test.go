@@ -1,6 +1,8 @@
 package cli
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -103,9 +105,10 @@ func TestTheCheckOfASweepEndsWithZeroForAFaultAndPrintsNoNotice(t *testing.T) {
 		t.Errorf("a sweep with a broken settings file: status %d, want 1", status)
 	}
 
-	// A release at a terminal is when a command ends with the notice of a newer release, which asks gh and
-	// writes a file. The check runs unattended before every sweep, and ends with no notice.
-	release := settingsMachine(t, "", nil)
+	// A release is when a command ends with a look for a newer release, which asks gh and writes a file.
+	// The check runs unattended before every sweep, and ends with no look. The look gets more seconds than
+	// its two, because a stand-in gh on a busy machine has taken longer than that to start.
+	release := settingsMachine(t, `{"update": {"noticeSeconds": 30}}`, nil)
 	release.Version, release.PluginVersion = "3.4.0", "3.4.0"
 	release.StderrIsTerminal = func() bool { return true }
 	if _, _, status := gadfly(t, release, "sweep", "--check"); status != 0 {
@@ -114,9 +117,12 @@ func TestTheCheckOfASweepEndsWithZeroForAFaultAndPrintsNoNotice(t *testing.T) {
 	if calls := d.Calls("gh"); len(calls) != 0 {
 		t.Errorf("the check asked gh for a newer release: %q", calls)
 	}
-	// The same machine does give another command its notice, so the check above can fail.
+	if _, err := os.Stat(filepath.Join(release.Home, ".local")); err == nil {
+		t.Error("the check as a release wrote under the state folder")
+	}
+	// The same machine does give another command its look, so the check above can fail.
 	d.Add("gh", standin.Answer{Stdout: "{}\n"})
 	if _, _, status := gadfly(t, release, "settings"); status != 0 || len(d.Calls("gh")) == 0 {
-		t.Errorf("gadfly settings: status %d, and gh was asked %d times, so this test cannot tell a notice from none", status, len(d.Calls("gh")))
+		t.Errorf("gadfly settings: status %d, and gh was asked %d times, so this test cannot tell a look from none", status, len(d.Calls("gh")))
 	}
 }

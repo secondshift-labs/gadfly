@@ -130,7 +130,7 @@ func TestTheFirstMenuListsTheGroups(t *testing.T) {
 	has(t, m.render(),
 		"gadfly settings\n",
 		"> ~/.config/gadfly/settings.json  (each change is saved at once)\n",
-		"1 from the file | 1 from a variable | 47 built-in\n",
+		"1 from the file | 1 from a variable | 48 built-in\n",
 		"Settings\n↑↓ select, Enter open, / search every key, (q)uit\n",
 		"▶ General      3 keys, 1 set\n",
 		"  Lens models  4 keys\n",
@@ -188,7 +188,7 @@ func TestEnterEditsAKeyAndWritesTheFile(t *testing.T) {
 	if got := resolved(t, m, "batch.max"); got != (settings.Value{V: 7, Source: "file"}) {
 		t.Errorf("batch.max = %+v", got)
 	}
-	has(t, m.render(), "▶ max                   7 ", "  saved batch.max\n", "1 from the file | 0 from a variable | 48 built-in\n")
+	has(t, m.render(), "▶ max                   7 ", "  saved batch.max\n", "1 from the file | 0 from a variable | 49 built-in\n")
 }
 
 func TestAValueThatFailsItsCheckIsRefusedAndTheEditStaysOpen(t *testing.T) {
@@ -352,14 +352,14 @@ func TestSearchFindsAKeyInAnyGroup(t *testing.T) {
 	if m.screen != search || len(m.found) != len(m.rows) {
 		t.Fatalf("screen %d, %d found; want the search with every key", m.screen, len(m.found))
 	}
-	has(t, m.render(), "/ ▏\n", "Search: 49 of 49 keys\ntype to search every key, ↑↓ select, Enter edit, ESC clear or go back\n")
+	has(t, m.render(), "/ ▏\n", "Search: 50 of 50 keys\ntype to search every key, ↑↓ select, Enter edit, ESC clear or go back\n")
 
 	// A letter that is a key elsewhere is text here: q does not quit and x removes nothing.
 	press(m, "qx")
 	if m.query.Value() != "qx" || m.screen != search {
 		t.Fatalf("typed %q on screen %d", m.query.Value(), m.screen)
 	}
-	has(t, m.render(), "Search: 0 of 49 keys\n", "  no key has that in its name or in what it is for\n")
+	has(t, m.render(), "Search: 0 of 50 keys\n", "  no key has that in its name or in what it is for\n")
 	press(m, "enter")
 	if m.mode != browsing {
 		t.Error("enter on a search that found nothing opened an edit")
@@ -373,7 +373,7 @@ func TestSearchFindsAKeyInAnyGroup(t *testing.T) {
 	if len(m.found) != 1 || m.rows[m.found[0]].path != "sweep.checkParallel" {
 		t.Fatalf("found %d keys for a name, whatever its case", len(m.found))
 	}
-	has(t, m.render(), "/ Parallel▏\n", "Search: 1 of 49 keys\n", "▶ sweep.checkParallel  6 ", "  How many pull requests the precheck looks up at once.\n")
+	has(t, m.render(), "/ Parallel▏\n", "Search: 1 of 50 keys\n", "▶ sweep.checkParallel  6 ", "  How many pull requests the precheck looks up at once.\n")
 
 	// Enter changes the key that was found, and the search stays open.
 	press(m, "enter", "backspace", "9", "enter")
@@ -425,7 +425,7 @@ func TestSearchMarksThePartThatMatched(t *testing.T) {
 
 func TestTheEditorOpensOnAValueThatIsNotValidSoThatItCanBeMended(t *testing.T) {
 	m := editor(t, `{"batch": {"max": 0}}`, map[string]string{"REVIEW_BATCH_CONFIRM_S": "soon"})
-	has(t, m.render(), "0 from the file | 0 from a variable | 47 built-in | 2 not valid\n")
+	has(t, m.render(), "0 from the file | 0 from a variable | 48 built-in | 2 not valid\n")
 	goTo(t, m, "batch.max")
 	has(t, m.render(), "▶ max                   not valid", "  not valid: must be at least 1\n")
 	press(m, "enter", "3", "enter")
@@ -642,7 +642,7 @@ func TestAKeyThatFailsForTheOtherKeyOfItsPairShowsItsOwnValue(t *testing.T) {
 	goTo(t, m, "bot.precheckSeconds")
 	has(t, m.render(), "▶ precheckSeconds  30 ", "file\n")
 	press(m, "enter", "backspace", "backspace", "90", "enter")
-	has(t, m.render(), "1 from the file | 0 from a variable | 48 built-in\n")
+	has(t, m.render(), "1 from the file | 0 from a variable | 49 built-in\n")
 	// Its removal is refused when that would break the order again.
 	if _, _, err := settings.Set(m.env, "sweep.checkSeconds", []string{"80"}); err != nil {
 		t.Fatal(err)
@@ -675,7 +675,7 @@ func TestAModelsObjectThatIsNotValidCanBeRemovedWhole(t *testing.T) {
 	}
 	// The row goes with the problem, and each model can be set again.
 	view := m.render()
-	if strings.Contains(view, "(the whole object)") || !strings.Contains(view, "0 from the file | 0 from a variable | 49 built-in\n") {
+	if strings.Contains(view, "(the whole object)") || !strings.Contains(view, "0 from the file | 0 from a variable | 50 built-in\n") {
 		t.Errorf("the view after the removal:\n%s", view)
 	}
 	if len(m.rows) != len(settings.Keys)-1+4 {

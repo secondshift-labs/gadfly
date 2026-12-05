@@ -101,7 +101,9 @@ With no Orca, no bot or no automation it changes nothing, says which of them it 
 setup says how to make the bot in Orca. Each text holds the settings' values and this gadfly's full path.`,
 			Example: "gadfly bot print sweep",
 			// A bot reads the text at each run. A notice of a newer release would be one more thing in it.
-			Annotations:       map[string]string{noNotice: "true"},
+			// The daily automation reads its steps here and then runs the update itself, so this command
+			// starts none beside it.
+			Annotations:       map[string]string{noNotice: "true", noUpdate: "true"},
 			ValidArgsFunction: words(bot.Texts...),
 			Args: func(_ *cobra.Command, args []string) error {
 				if len(args) != 1 || !slices.Contains(bot.Texts, args[0]) {

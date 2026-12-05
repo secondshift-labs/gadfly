@@ -53,7 +53,7 @@ Each goal names what a person can observe when it is met.
 *   **G3. One check of a machine.** `gadfly doctor` reports what a machine is missing for gadfly, and it prints the fix for each gap.
 *   **G4. One place for settings.** `gadfly settings` keeps a settings file of values and paths. `init` creates it, and one value can be changed at a time. Every number, name and schedule that this design fixes is a setting, with the design's value as its default. The same settings reach every `gadfly` command, however it was started. One exception is stated: `gadfly-review-pr` finds a local clone through the `GADFLY_CLONE_ROOT` variable, which it reads itself.
 *   **G5. A bot that comes from the installed gadfly.** `gadfly bot` sets up the Orca bot and its automations. The steps that the bot follows are printed by the installed binary, so they change with an update and nobody shares a copy.
-*   **G6. An update that needs no person.** `gadfly update` installs the latest release of the binary and the plugin together. A person can run it, and a daily automation runs it. At most once a day, gadfly also says when a newer release exists.
+*   **G6. An update that needs no person.** `gadfly update` installs the latest release of the binary and the plugin together. A person can run it, and a daily automation runs it. At most once a day, a command of gadfly's also looks for a newer release, and starts that update in the background unless the setting `update.auto` is off. With it off, the command says that a newer release exists.
 *   **G7. A team changes the review without a fork.** A flavor names its parent, adds material, and overrides its parent's files. Each override is declared and records the file that it replaced. When that file changes, gadfly gives a notice. This is the author's product decision. One flavor exists to build it against: the overlay that the fork carries.
 *   **G8. The fork has nothing left that only it carries.** Each thing that the fork adds has a place: the public package, a flavor, or the organization's own settings.
 *   **G9. The scripts become Go.** The queue script, the batch script with its twelve modules, and the launch script become Go code. The binary runs Go code only. The reason is Problem 1: a binary that started the Node scripts would have to find them in a harness's cache, or carry Node with it. A Go command also starts in about 3 ms where the Node script takes about 36 ms (measured; see Additional Resources), and the hourly precheck pays that on every call. A ported command reaches `main` only when it meets the acceptance of G1.
@@ -158,6 +158,12 @@ None remain. Each question that this design raised was answered by a trial or by
 *   **Given**: a machine with `gadfly` on `PATH`, and the gadfly plugin installed in a harness at an older version than the binary.
 *   **When**: a person asks for their review queue.
 *   **Then**: the skill's file tells the agent to run `gadfly skills get gadfly-pr-queue`. The agent follows what that prints, which names the commands of the binary that printed it. The last line of the output names the guide and the binary's version.
+
+### CUJ 14: gadfly updates itself on a machine with no bot
+
+*   **Given**: a release of gadfly with the setting `update.auto` on, which is the default, and a newer release.
+*   **When**: a review runs `gadfly method resolve`, as the day's first command of gadfly's.
+*   **Then**: the review goes on at once. `gadfly update` runs in the background, with its output in `update.log` in the state folder. The next command at a terminal says `gadfly updated itself` with both versions, one time.
 
 ## Technical Plan (Architecture)
 
@@ -306,6 +312,10 @@ All of this subsection is **Proposed**.
 *   **Proposed.** Once a machine has installed a release with an attestation, it installs only a release that has one. The refusal offers no setting as a way past it. The pin can still go back to a release from before the first one that passed on that machine. The setting `update.attestation` can also require one from the start.
 *   **Proposed.** Before the swap, `update` runs the new binary twice, with `--version` and with `update --check`, and installs nothing when either run fails. It keeps the previous binary beside the new one. After the swap it runs the installed binary once more, and on failure it puts the previous binary back and records the release as bad, so that later runs skip it.
 *   **Proposed.** After the swap, the old process starts the new binary to do the rest: install the plugin, sync the extensions and update the bot. Those steps then use the new release's text and tag. When no newer release exists, `update` does those steps itself.
+*   **Decided 2026-12-05, after the eight stages were built.** A command updates gadfly in the background, as Claude Code's own program updates itself. After its own work, and at most once in `update.noticeHours`, a command looks for the release that `gadfly update` would install, the pin included. With the setting `update.auto`, which is on by default, it starts `gadfly update` in a session of its own, with the output in `update.log` in the state folder, and does not wait. `update.json` records the update before it starts. A later command at a terminal says once how it ended, and reads that from the version that then runs. For a release that the update put in place and took out again, the line names the log alone, because `gadfly update` then finds nothing to install. With the setting off, or where `update` would refuse the binary's place, the command says that a release is out, as it did before.
+*   **Decided.** `gadfly method resolve` looks too, and prints nothing about it. It is the one command of gadfly's that every review runs after its guide, so a machine that only reviews is updated as well. No look follows `gadfly update`, `gadfly skills`, `gadfly completion`, `gadfly bot print`, the hourly precheck, the worker of `close-session`, or `gadfly` with no command, such as `gadfly --version`. Each of those is run by a program under a rule of its own, or promises to read the binary alone. An update runs the old binary and the new one with `--version`, so a look there would start a second update inside the first.
+*   **Decided.** The look is recorded before it is made. A machine whose state folder cannot be written, such as a harness's sandbox, then makes no look, and no command there waits for GitHub. No second update starts for 30 minutes after one was started. Of the commands that end at one moment, as those of reviews that start together do, one makes the look: the record is made under a lock in the state folder, which is held for one read and one write. A lock that has been there for a minute is taken as left behind, by a command that died or that has stood still that long, and the next command clears it, so that a lock left behind cannot end the updates with no word.
+*   **Decided.** The update that a command starts is `gadfly update` itself, so it makes the same three checks, runs the new binary before the swap, and keeps the way back. The look and the download go through `gh`, which serves a public repository and a private one.
 *   **Proposed.** `update` refuses a build that is not a release, a binary that another tool installed, and a folder that it cannot write. Each refusal prints the command that installs gadfly in that case.
 *   **Proposed.** `update` installs the plugin at the same tag into each harness that `update.harnesses` names, by default each one on `PATH`. It uses the command forms that `docs/install.md` gives for each harness, and it prints that running sessions must be restarted. When the install fails for one harness, `update` finishes the others, names that harness's command, and exits 1. The binary stays.
 
@@ -518,6 +528,8 @@ Each entry gives the trade-off that decided it. "Rejected by author" marks a cho
 
 | Option | Pros | Cons | Reason for rejection |
 |---|---|---|---|
+| Only a person and the daily automation update a machine | A machine changes at a time that its owner chose. | A machine with no bot stays at its release until a person runs the update. | Rejected by author on 2026-12-05: a command starts the update in the background, and `update.auto` turns that off. |
+| A hook of the harness starts the update when a session starts | The update starts before the first review. | Each harness needs a hook of its own, in its own form, and a harness with none is left out. | Rejected by author: the look follows a command, which every harness runs. |
 | A person runs every update | No release reaches a machine unseen. | A team's machines each wait for a person, and the bot's steps stay old until then. | Rejected by author, who first chose this and then reversed it: the automation is off until its owner turns it on, and the `update.version` setting holds a machine at a release. |
 | A list of held releases, or a wait of some days before an unattended install | A bad release could be stopped without a new release. | A second record of which release is current, which someone has to keep. Fixes arrive later. | Rejected by author: the new binary is run before the swap and the previous one is kept, and the rest of the risk is accepted (see Risks and Limits). |
 
@@ -618,7 +630,7 @@ Each entry names what can go wrong, and what limits it. "Accepted" means that th
 
 **The update**
 
-*   **A release with a defect reaches every machine that turned the daily automation on, on its next scheduled day.** The new binary is run before the swap, the previous one is kept and put back when the installed one fails, and `update.version` holds a machine at a release. A defect that those runs do not show is accepted. Its fix is a new release, which waits for a bench run while `main` holds a method change that no pass covers.
+*   **A release with a defect reaches every machine within a day:** one with `update.auto` on, which is the default, at its first command of the day, and one with the daily automation on its next scheduled day. The new binary is run before the swap, the previous one is kept and put back when the installed one fails, and `update.version` holds a machine at a release. A defect that those runs do not show is accepted. Its fix is a new release, which waits for a bench run while `main` holds a method change that no pass covers.
 *   **The checks show less than where a release came from.** The checksum shows that the download is whole. The Developer ID covers macOS only. No release has an attestation while the repository is private. The plugin is not verified, because each harness installs it from a git tag with its own command. Accepted, with the rule that a machine which has seen an attestation refuses a release without one.
 *   **No rollback reaches before the first release that carries an archive.** Before that release, the earlier plugin is installed with the harness commands in `docs/install.md`.
 
@@ -668,6 +680,9 @@ Each entry names what can go wrong, and what limits it. "Accepted" means that th
 
 --------------------------------------------------------------------------------
 
+*   **An update can land in the middle of a review.** The review read its guide from the binary that ran before, and its later commands run the new one. The daily automation had the same effect at its hour. Within one major version a release keeps the commands that a guide names, so this is accepted.
+*   **A command that an agent runs starts a process that outlives it.** The update runs with the environment of that command. A sandbox that lets the state folder be written and keeps the binary's folder or GitHub out of reach makes each day's update fail, and a command at a terminal then says so once a day, with the command to run.
+
 ## Non-Functional Requirements
 
 ### Security and privacy
@@ -685,7 +700,7 @@ Each entry names what can go wrong, and what limits it. "Accepted" means that th
 *   `gadfly sweep --check` gives up after `sweep.checkSeconds` and exits 0. It stops at the first work that it finds, and looks up pull requests several at a time. On the measured queue that puts the slowest case near 16 seconds.
 *   An hour with nothing to do spends no model turn (G2).
 *   A review makes two calls to `gadfly`. The first prints its guide, and reads the binary alone. The second is at the guide's first step, with or without a flavor on top. That call starts no other program, unless `extensions.syncOn` holds `review`, when it can wait for the extension. Otherwise, for a chain of three flavors it MUST return within one second. A trial resolved 57 files in about 10 ms.
-*   The check for a newer release runs at most once in `update.noticeHours`, 24 by default. It runs after the command's own output, with the limit of `update.noticeSeconds`, two by default, and prints nothing when it fails.
+*   The check for a newer release runs at most once in `update.noticeHours`, 24 by default. It runs after the command's own output, with the limit of `update.noticeSeconds`, two by default, and prints nothing when it fails. The update that it starts does not make the command wait.
 
 ### Rollout and rollback
 
@@ -796,6 +811,7 @@ Each key's default is the value that the design or the script has today.
 | `bot.precheckPath` | list of text | each is a folder | none | none: the folders that `gadfly bot setup` recorded |
 | `bot.statusRuns` | whole number | at least 1 | none | 50 |
 | `update.version` | text | `X.Y.Z`, with or without a leading `v` | none | none: the latest release |
+| `update.auto` | true or false | none | none | true |
 | `update.notice` | true or false | none | none | true |
 | `update.noticeHours` | whole number | at least 1 | none | 24 |
 | `update.noticeSeconds` | whole number | at least 1 | none | 2 |
@@ -822,7 +838,9 @@ Each is one JSON object. Each but `settings.json` has a `version` key, which is 
 | `settings.json` | the configuration folder | the settings keys above |
 | the batch's files | `/tmp` and the batch's state folder | the plan, `sweep-state.json`, `sweep.lock` and `close-session.log`, as the scripts keep them, with no `version` key. The state file gains four keys after the script's: the reviews that the sweep kept, what it said today, when it read its queue, and how many reviews it left for a later launch or a later sweep to start. |
 | `extensions.json` | the configuration folder | `extensions`: a list of objects with `name`, `program` (a full path) and `args` |
-| `update.json` | the state folder | `attested` (true or false), `badTags` (a list), `checkedAt` (a time) and `latest` (a tag) |
+| `update.json` | the state folder | `attested` (true or false), `badTags` (a list), `checkedAt` (a time), `latest` (a tag) and `auto` (the update that a command started: `startedAt`, `from` and `tag`) |
+| `update.log` | the state folder | no JSON: the lines of each update that a command started, under a line with the time, the version and the release |
+| `update.lock` | the state folder | the lock of the commands' look, as the sweep's lock is written: `pid` and `started_at`. It is there for one read and one write |
 | `bot.json` | the state folder | `bot` (a name), `automations` (an object with the ids under `sweep` and `daily`) and `tools` (an object with the folder of each of `orca`, `gh`, `git` and `loupe` that was found) |
 | `extensions/<name>.json` | the state folder | `path`, `syncedAt`, `extensionVersion`, and `triedAt` and `lastError` for a refresh that failed |
 | `resolved/<id>/manifest.json` | `~/.local/state/gadfly/`, always | `id`, `chain` (a list of objects with `name` and `folder`), `files` (a list with `path`, `slot`, `from` and `sha256`) and `overrides` (a list with `path`, `flavor`, `replacesSha256`, `replacesVersion` and `behind`) |
@@ -1156,6 +1174,15 @@ The three trials that this stage rests on have run, and entry 92 writes what the
 128. **`internal/extension/EGM.md`** (Create), **`EGM.md`, `internal/cli/EGM.md`, `internal/flavor/EGM.md`, `internal/batch/EGM.md`, `internal/doctor/EGM.md`, `internal/update/EGM.md`** (Modify).
 
 **Cases.** `add` records the extension and prints what it describes. `add` records the program's full path, and a file of the working folder at the same path is never started. `add` refuses a built-in's name. An unknown API version exits 3. A call that hangs counts as failed after its limit. The chain uses the folder that `flavor` returned. `doctor` shows the extension's checks. `run` returns the command's status. A shortcut that a built-in has taken is reported. Coverage names the time of the last sync. `gadfly flavor keep` refuses an extension's flavor. With the default setting, `update --check` runs the sync and a review does not. A sync that fails in `update --check` leaves its exit status as it was. With `review` in the setting, a review whose record is older than the limit runs the sync, and one whose sync fails goes on with the last folder and a line in Coverage, also where the record cannot be written. A review starts only the extensions of its flavor's chain. A call that prints without end is stopped. The precheck writes the resolved folder of a flavor that changed.
+
+#### Stage 9: the update in the background
+
+129. **`internal/update/auto.go`** (Create, in place of `notice.go`), **`internal/update/state.go`, `internal/update/install.go`** (Modify). `AfterCommand` is the look, the start of `gadfly update` through `proc.Detach`, and the lines. `update.json` gains `auto`. `Check` and `AfterCommand` share one rule for what a machine installs.
+130. **`internal/settings/keys.go`** (Modify). The key `update.auto`, true by default.
+131. **`internal/cli/update.go`, `internal/cli/skills.go`, `internal/cli/completion.go`, `internal/cli/batch.go`, `internal/cli/bot.go`** (Modify). The annotation `no-update` marks each command that no look follows.
+132. **`skill-guides/gadfly-cli.md`, `docs/install.md`, `EGM.md`, `internal/EGM.md`, `internal/update/EGM.md`, `internal/cli/EGM.md`** (Modify).
+
+**Cases.** A command starts the update once in the hours, with a terminal and without one. It starts none beside one that may be at work, none where `update` would refuse, and none with the setting off. A start that fails leaves no record. A later command says once that the update went through, or that it did not, and nothing when another release was installed meanwhile. A machine that cannot record a look makes none. Eight commands that end at one time ask GitHub once and start one update. A lock of the look that was left behind is taken over after a minute, and one that is held is left alone. A release that failed in its place gets a line that names the log alone. `method resolve` looks and prints nothing. The six commands above never look, and neither does `gadfly --version`.
 
 #### Files that a reader would expect to change, and do not
 

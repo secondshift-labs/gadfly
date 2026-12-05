@@ -60,8 +60,8 @@ A release carries the binary when its page lists `gadfly_*.tar.gz` files. The ma
 
 `gadfly update` installs the latest release over the one that runs, and then the plugin at the same release in each harness. [The command reference](../skill-guides/gadfly-cli.md#gadfly-update) gives its checks.
 
-- To hold a machine at one release, run `gadfly settings set update.version 3.4.0`. `gadfly update` then installs that release and no other.
-- At most once a day, a command says on stderr that a newer release exists. `gadfly settings set update.notice false` turns that off.
+- To hold a machine at one release, run `gadfly settings set update.version 3.4.0`. `gadfly update` then installs that release and no other. A machine that updates itself installs that release too, within a day, an earlier one as well.
+- gadfly updates itself. At most once a day, a command looks for a newer release and starts `gadfly update` in the background, and a later command says how that ended. `gadfly settings set update.auto false` turns that off. A command then only says on stderr that a newer release exists, and `gadfly settings set update.notice false` turns that off too.
 - `gadfly update` installs a release over a release. A binary that mise or Homebrew installed is updated with that tool.
 
 ### Shell completion
@@ -200,6 +200,7 @@ A value that fails its check is an error that names the key and where the value 
 | `bot.precheckPath` | list of text: folders | none | none |
 | `bot.statusRuns` | whole number, at least 1 | none | `50` |
 | `update.version` | text: `X.Y.Z`, with or without a leading `v` | none | none: the latest release |
+| `update.auto` | true or false | none | `true` |
 | `update.notice` | true or false | none | `true` |
 | `update.noticeHours` | whole number, at least 1 | none | `24` |
 | `update.noticeSeconds` | whole number, at least 1 | none | `2` |

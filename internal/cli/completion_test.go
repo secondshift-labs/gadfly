@@ -6,6 +6,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/secondshift-labs/gadfly/internal/testutil/standin"
 )
 
 // answers runs the hidden command that a shell calls at a press of the tab key, and returns the words that it
@@ -122,7 +124,9 @@ func TestAShellIsOfferedWhatCanFollow(t *testing.T) {
 
 func TestCompletionEndsWithNoNoticeOfANewerRelease(t *testing.T) {
 	// A shell reads the script at each start, and asks what can follow at each press of the tab key. A
-	// notice of a newer release would read the settings, ask gh and write a file every time.
+	// look for a newer release would read the settings, ask gh and write a file every time.
+	// No program is on PATH, so that the look of the last command below asks no real gh.
+	standin.Only(t)
 	release := settingsMachine(t, "", nil)
 	release.Version, release.PluginVersion = "3.4.0", "3.4.0"
 	release.StderrIsTerminal = func() bool { return true }
@@ -145,11 +149,11 @@ func TestCompletionEndsWithNoNoticeOfANewerRelease(t *testing.T) {
 	if after := written(); !slices.Equal(after, before) {
 		t.Errorf("a completion wrote %q", after)
 	}
-	// The same machine does give another command its notice, so the checks above can fail.
+	// The same machine does give another command its look, so the checks above can fail.
 	if _, _, status := gadfly(t, release, "settings"); status != 0 {
 		t.Fatalf("gadfly settings: status %d", status)
 	}
 	if slices.Equal(written(), before) {
-		t.Error("gadfly settings wrote nothing, so this test cannot tell a notice from none")
+		t.Error("gadfly settings wrote nothing, so this test cannot tell a look from none")
 	}
 }

@@ -25,7 +25,7 @@ func newSkills(deps Deps) *cobra.Command {
 		Example: skillsExamples,
 		// The command holds two commands and does nothing itself. With a rule for its words and a function
 		// to run, a word that names no command is a usage error, and not a help page with status 0.
-		Annotations: map[string]string{holdsCommands: "true", noNotice: "true"},
+		Annotations: map[string]string{holdsCommands: "true", noNotice: "true", noUpdate: "true"},
 		Args:        cobra.NoArgs,
 		RunE:        func(cmd *cobra.Command, _ []string) error { return cmd.Help() },
 	}
@@ -33,9 +33,9 @@ func newSkills(deps Deps) *cobra.Command {
 		&cobra.Command{
 			Use:   "list",
 			Short: "List the guides that this gadfly carries",
-			// No notice of a newer release: that reads the settings and can call GitHub, and these commands
+			// No look for a newer release: that reads the settings and can call GitHub, and these commands
 			// read the binary alone.
-			Annotations: map[string]string{noNotice: "true"},
+			Annotations: map[string]string{noNotice: "true", noUpdate: "true"},
 			Args:        cobra.NoArgs,
 			RunE: run(func(*cobra.Command, []string) error {
 				guides, err := skills.All()
@@ -62,7 +62,7 @@ func newSkills(deps Deps) *cobra.Command {
 			Long: `The first line starts with ` + skills.StartPrefix + `, and the last with ` + skills.EndPrefix + `.
 Output without both was cut short. The last line names the gadfly that printed the guide.`,
 			Example:           `gadfly skills get gadfly-review-pr`,
-			Annotations:       map[string]string{noNotice: "true"},
+			Annotations:       map[string]string{noNotice: "true", noUpdate: "true"},
 			ValidArgsFunction: skillNames,
 			Args: func(_ *cobra.Command, args []string) error {
 				if len(args) != 1 {
