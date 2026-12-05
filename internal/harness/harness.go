@@ -33,6 +33,14 @@ const (
 // installLimit is how long one command of an install may take. An install clones a repository.
 const installLimit = 5 * time.Minute
 
+// listLimit is how long a harness may take to list its plugins. Codex can fetch its catalog of remote plugins
+// before it lists. Measured once, with Codex 0.171.0: one list took 68 seconds and left Codex a copy of the
+// catalog of 125 MB, and the lists after it took 1 second. The list before that one had been stopped at the
+// default limit of 30 seconds, and had left no copy. So under a limit that is shorter than the fetch, running
+// the command again does not help. The list of the marketplaces ran in that install too, was not stopped, and
+// keeps the default limit.
+const listLimit = 5 * time.Minute
+
 // Harness is one program that runs gadfly's skills.
 type Harness struct {
 	// Name is the harness's name, which is also its program's.
@@ -64,7 +72,7 @@ func Named(name string) (Harness, bool) {
 // when the harness does not have it. Only the user's own plugins count: an entry that belongs to a project
 // depends on a folder.
 func (h Harness) PluginVersion(ctx context.Context, run proc.Runner) (string, error) {
-	out, err := h.call(ctx, run, proc.DefaultLimit, h.list...)
+	out, err := h.call(ctx, run, listLimit, h.list...)
 	if err != nil {
 		return "", err
 	}
@@ -318,7 +326,7 @@ func installCodex(ctx context.Context, run proc.Runner, h Harness, want string) 
 // add fails after it.
 func installFrom(ctx context.Context, run proc.Runner, h Harness, want string, have, scoped bool,
 	plugin func(stdout []byte, id string) (version string, found bool, err error), remove, add, install []string) (Outcome, error) {
-	out, err := h.call(ctx, run, proc.DefaultLimit, h.list...)
+	out, err := h.call(ctx, run, listLimit, h.list...)
 	if err != nil {
 		return Outcome{}, err
 	}
@@ -355,7 +363,7 @@ func installFrom(ctx context.Context, run proc.Runner, h Harness, want string, h
 }
 
 func installPi(ctx context.Context, run proc.Runner, h Harness, want string) (Outcome, error) {
-	out, err := h.call(ctx, run, proc.DefaultLimit, "list")
+	out, err := h.call(ctx, run, listLimit, h.list...)
 	if err != nil {
 		return Outcome{}, err
 	}
