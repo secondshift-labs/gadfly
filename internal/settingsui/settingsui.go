@@ -63,7 +63,7 @@ type group struct {
 // groups is the first menu, in order. A key belongs to the group whose id starts its path, and a key with no
 // dot belongs to the first.
 var groups = []group{
-	{id: "", name: "General", about: "The flavor, the folders that hold local clones, and the organizations that the queue searches."},
+	{id: "", name: "General", about: "The flavor, the folders that hold local clones, the organizations that the queue searches, and where a repository keeps its risk rules."},
 	{id: "lensModels", name: "Lens models", about: "The model that a lens tier runs on, for each harness."},
 	{id: "queue", name: "Queue", about: "The pull requests that the queue leaves out."},
 	{id: "batch", name: "Batch", about: "How many reviews run at once, the review command, and the batch's time limits."},

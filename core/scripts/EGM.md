@@ -6,6 +6,7 @@
 
 - The facts layer reads a diff. It gives each changed file its line counts, a kind, and a system.
 - The rules layer turns those facts into a depth, a lens list, and the risk signals that the changed paths show.
+- `risk.py` turns the facts, the signals, and the repo's own risk rules into a risk verdict: `high`, `not-high`, or `unknown`.
 
 `routing.json` holds the thresholds, the file-kind patterns, and the risk signals. `core/references/routing.md` gives the commands that the review skills run and says what they do with the result.
 
@@ -25,12 +26,15 @@ Each entry below cites its source as `[file:symbol_or_flag]`.
 | `--numstat FILE` | Lines of `additions<TAB>deletions<TAB>path`, or `-` for stdin. |
 | `--facts FILE` | Labeled facts as JSON, or `-` for stdin. |
 | `--rev REF` | With `--numstat`: the commit whose workspace manifests apply. Default `HEAD`. No other source reads it. |
+| `--base-rev REF` | With `--numstat`: the base commit. The repo's risk rules come from it, and the added lines from the diff `REF...--rev`. Without it the verdict is `unknown` unless a ceiling rule fires. Any other source is a usage error. |
+| `--risk-out FILE` | Also write `risk.loupe_risk` of the verdict to `FILE`, as one JSON object: the `risk` field of `loupe summary`'s input. |
+| `--risk-rules DIR` | The folder of the repo's risk rules, from the repository root. Default `risk.rulesDir` in `routing.json`, `docs/policy`. An absolute path, a `..` part, or a backslash is a usage error. |
 | `--line` | Print the one Coverage line in place of the JSON. |
 | `--lenses DIR` | A lens folder. Repeatable. The folders given replace the default ones from `default_lens_dirs`. |
 | `pathspec` | Positional, after `--`: limit `--base`, `--staged`, or `--working-tree` to these paths. |
 
 - Standard output without `--line` is the result of `route` as indented JSON. `[route.py:main]`
-- Standard output with `--line` is one line: `routing (report only): depth=...; lenses=...; signals=...; N meaningful lines in N system(s); wide reach=...`. Required lenses come first. Each lens shows its reasons: `reason_kind` cuts a path reason to the word `path`, and a signal reason prints whole, as `signal <names>`. An empty lens list or signal list prints as `none`. Wide reach prints as `unknown`, `yes`, or `no`. `[route.py:format_line]` `[route.py:reason_kind]`
+- Standard output with `--line` is one line: `routing (report only): depth=...; lenses=...; signals=...; N meaningful lines in N system(s); wide reach=...; risk=...; risk rules=...`. Required lenses come first. Each lens shows its reasons: `reason_kind` cuts a path reason to the word `path`, and a signal reason prints whole, as `signal <names>`. An empty lens list or signal list prints as `none`. Wide reach prints as `unknown`, `yes`, or `no`. `risk=` prints the tier, with the ids of the rules that fired when it is `high`, and with a failure that is not the rules' own when it is `unknown`. `risk rules=` prints `<dir> at <sha7>`, `none`, `failed (<error>)`, or `not read (<error>)`. After it come `(off: <names>)` for the entries that `risk-ceiling.yml` turns off, or `(off failed: <error>)` when that file fails. `[route.py:format_line]` `[route.py:reason_kind]` `[route.py:risk_part]`
 - The exit status is 0 on success. It is 2, with `route.py: <error>` on standard error, when the run raises `RouteError`, `OSError`, `json.JSONDecodeError`, or `KeyError`. `main` catches no other exception, so a `ValueError` or a `TypeError` ends the run with a traceback and status 1. `[route.py:main]`
 - A pathspec with `--numstat` or `--facts` is a usage error from `ap.error`. A usage error also exits with status 2. `[route.py:main]`
 
@@ -48,6 +52,7 @@ Each entry below cites its source as `[file:symbol_or_flag]`.
 | `systems` | The sorted names of the systems that changed. |
 | `wideReach` | `true`, `false`, or `"unknown"`. |
 | `files` | The files from the facts, each with its `kind`. |
+| `risk` | Added by `main`, not by `route`: `tier`, `reasons` (each `id`, `source` of `ceiling` or `repo`, `reason`, `evidence`), `failures`, `rules` (`status` of `found`, `none`, `failed`, or `not read`, with `dir`, `rev`, `error`, `off`, and `offError`), and `judgementLines`. `[route.py:assess_risk]` |
 
 ### Facts
 
@@ -104,7 +109,23 @@ Helpers that the functions above call:
 - `thresholds.deep.minMeaningfulLines`, `thresholds.deep.minSystems`, `thresholds.deep.riskSignalWithWideReach`. `[route.py:route]`
 - `thresholds.otherwise`. `[route.py:route]`
 
-`route.py` does not read `version`, `depths`, `meaningfulLines.count`, `systems`, `wideReach`, or a signal's `description`. `scripts/check_package.py` reads the names under `riskSignals` to check each lens's `risk-signals`. `[scripts/check_package.py:risk_signal_names]`
+`route.py` does not read `version`, `depths`, `meaningfulLines.count`, `systems`, or `wideReach`. `risk.py` reads a signal's `description` as the reason of its ceiling rule. `scripts/check_package.py` reads the names under `riskSignals` to check each lens's `risk-signals`. `[scripts/check_package.py:risk_signal_names]`
+
+- `risk.rulesDir`, `risk.ruleFiles`, `risk.ruleFilesReason`, and `risk.ceiling`, whose rules have the shape of a repo rule. `load_config` checks each ceiling rule with `risk.check_rule`. `[route.py:load_config]`, `[risk.py:verdict]`
+
+### Risk verdict
+
+- The repo rules come from a commit, never from the change: the `--base` ref, `HEAD` for `--staged` and `--working-tree`, or `--base-rev`. `[route.py:RiskSource]`
+- `risk-rules.yml` is schema 1. `load_repo_rules` refuses an unknown top-level key, a schema other than the integer 1, a rule without `tier: high`, an axis other than `consequence` or `proneness`, an empty `paths`, a pattern that does not compile, a repeated repo rule id, a repo rule id that is also a `judgement_lines` id, and a `judgement_lines` id that `risk.md` lacks. A `risk.md` that is present MUST yield an id. `[risk.py:load_repo_rules]`
+- `risk-ceiling.yml` is schema 1 with one other key, `turn_off`: the risk signals and ceiling rules that the repo turns off. `load_ceiling_off` refuses an unknown key, another schema, and a name that is not a signal or a ceiling rule, so `risk-rules` and `size` stay on. A file that fails turns nothing off and adds its error to `failures` and `offError`. A `risk-rules.yml` that fails voids the off-list, because the repo's own rules are what the off-list makes room for. `status` stays `found` or `failed` as `risk-rules.yml` set it, and an off-list alone that turns an entry off or fails turns `none` into `found`, so the line names the commit. An off-list alone with an empty `turn_off` changes nothing, so `none` stays. `verdict` skips the entries in `off`, and the line prints them after the rules' commit. `[risk.py:load_ceiling_off]`, `[route.py:assess_risk]`, `[route.py:risk_part]`
+- `parse_yaml` reads block mappings, block lists, one-line flow lists, and one-line scalars. Anything else raises `RiskError`. `[risk.py:parse_yaml]`
+- A rule glob matches the whole path, case-sensitively. `**/` is zero or more folders, `**` any text, `*` and `?` stay inside one folder, and every other character stands for itself. The matcher is a state set. `[risk.py:_Glob]`
+- Each reason names the `paths` that fired it. A rule with `added_line_patterns` fires on an added line of a file that its paths match. The patterns ignore case. A rename's added lines are its edits, unless the rename moves the file into the rule's paths from outside them: then every line counts. In `--working-tree` mode an untracked file adds every line, unless it is the new name of a moved file: then only its edits count. A binary diff, or an untracked file with a NUL byte, fails the rule, so the verdict is `unknown` unless another rule fired. With `--base-rev`, the old path of each rename comes from `git diff -M`, because a PR's file list has none. `[risk.py:_fire]`, `[route.py:RiskSource.added_lines]`, `[route.py:RiskSource.renames]`
+- A ceiling rule with `ignore_case` matches its paths in any case. `destructive-sql` has it, so that `x.sQl` cannot pass it. A repo rule's globs keep their case, as schema 1 says. `[route.py:load_config]`, `[risk.py:_fire]`
+- The ceiling's patterns stay linear on a long added line: the `WHERE` that clears a delete MUST lie within 200 characters of it, and a farther one reads as no `WHERE`. An `ALTER TABLE` looks for its `DROP` only up to the next `ALTER TABLE`. The patterns MUST compile on Python 3.9, which macOS ships, so an atomic group is written `(?=(X))\1`, not with a possessive quantifier. A repo's own patterns come from the base, which the repo's maintainers control, so no time limit guards them. `[routing.json:risk.ceiling]`
+- The tier is `high` when a rule fired, else `unknown` when anything failed, else `not-high`. `[risk.py:verdict]`
+- `loupe_risk` keeps loupe's limits: at most 10 reasons, each one line of at most 200 characters. A reason is `<id>: <reason> (<first path> and N more)`. The path sits in a code span whose fence is longer than any backtick run inside it, and every other part has its Markdown characters escaped with a backslash, because paths and errors come from the change and the published review renders Markdown. A line too long with its path drops the path whole, so no cut lands inside a code span. A failure goes whole into a code span, cut inside the span to fit, because GFM makes a bare `www.` or `https://` a link and no escape stops it. A part that holds `f-` and three digits, which loupe reads as a finding id, is dropped. `[risk.py:loupe_risk]`
+- The size limit always applies. Its defaults, 1500 lines and 40 files over all changed files, are schema 1's. A repo rule file's `size` replaces them, and its `test_paths` serve the `excl_tests` basis. `[risk.py:verdict]`, `[risk.py:DEFAULT_SIZE]`
 
 ### Lens frontmatter keys that the code reads
 
@@ -174,10 +195,10 @@ Helpers that the functions above call:
 - **Environment read.** `GADFLY_OVERLAY` and `GIT_ALTERNATE_OBJECT_DIRECTORIES`. `[route.py:default_lens_dirs]`, `[route.py:working_tree_numstat]`
 - **Files read.** `routing.json`, every `*.md` file in each lens folder, the `--facts` or `--numstat` file, and, from the reviewed repository, `package.json`, `pnpm-workspace.yaml`, and `go.work`. `[route.py:load_config]`, `[route.py:load_lenses]`, `[route.py:main]`, `[route.py:workspace_patterns]`
 - **Streams.** The script reads standard input when `--facts` or `--numstat` is `-`. It prints the result to standard output and an error to standard error. `[route.py:main]`
-- **Files written.** The script itself writes only inside the temporary folder. `[route.py:working_tree_numstat]`
+- **Files written.** The script itself writes only inside the temporary folder, and to the file that `--risk-out` names. `--working-tree` writes an untracked moved file's old content to one more temporary file, which it removes. `[route.py:working_tree_numstat]`, `[route.py:main]`, `[route.py:RiskSource._untracked_lines]`
 - **Network.** None in the script: it imports no network module. The docstring of `working_tree_numstat` allows for git fetching a blob, which then goes to the throwaway object folder. `[route.py:working_tree_numstat]`
 
 ## Verification
 
 - Run: `mise run check`
-- The tests for this folder are `tests/route_test.py` and `tests/route_control_test.py`.
+- The tests for this folder are `tests/route_test.py`, `tests/route_control_test.py`, and `tests/risk_test.py`.

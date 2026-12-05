@@ -13,12 +13,15 @@ Usage:
                                         staged, unstaged, and untracked changes
   route.py --staged [--line] [-- <pathspec>...]
                                         staged changes only
-  route.py --numstat <file|-> [--rev <ref>] [--line]
+  route.py --numstat <file|-> [--rev <ref>] [--base-rev <ref>] [--line]
                                         "additions<TAB>deletions<TAB>path" lines, such as a PR's
-                                        file list; workspace manifests come from <ref> (HEAD)
+                                        file list; workspace manifests come from <ref> (HEAD),
+                                        and the risk rules from the --base-rev commit
   route.py --facts <file.json> [--line] labeled facts, for tests
 
-The output is JSON. With --line it is the one line that Coverage records.
+The output is JSON. With --line it is the one line that Coverage records. The JSON's `risk`
+holds the risk verdict that risk.py decides. Its repo rules come from the base, never from the
+change: the --base ref, HEAD for --staged and --working-tree, or --base-rev for --numstat.
 """
 import argparse
 import json
@@ -31,6 +34,8 @@ import tempfile
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+import risk  # noqa: E402
 ROOT = HERE.parent.parent
 CONFIG_PATH = HERE / "routing.json"
 DEPTHS = ("quick", "standard", "deep")
@@ -59,6 +64,12 @@ def load_config(path=CONFIG_PATH):
     cfg["_kinds"] = [(k, compile_all(kinds[k], f"{path} fileKinds.{k}")) for k in kinds["order"]]
     cfg["_risk"] = {name: compile_all(sig["paths"], f"{path} riskSignals.{name}")
                     for name, sig in cfg["riskSignals"].items()}
+    try:
+        # A ceiling rule MAY match its paths in any case, so that a file named x.sQl cannot pass it.
+        cfg["risk"]["ceiling"] = [{**risk.check_rule(r, f"{path} risk.ceiling"), "ignoreCase": r.get("ignore_case") is True}
+                                  for r in cfg["risk"]["ceiling"]]
+    except risk.RiskError as e:
+        raise RouteError(f"{path}: {e}") from e
     return cfg
 
 
@@ -599,6 +610,206 @@ def route(facts, lenses, cfg, added_lenses=()):
     }
 
 
+# ── risk ──────────────────────────────────────────────────────────────────────
+
+class RiskSource:
+    """Where the risk verdict reads from: the commit that holds the repo rules, and the diff."""
+
+    def __init__(self, repo=None, rules_rev=None, diff=(), untracked=False, missing=None):
+        self.repo, self.rules_rev, self.diff = repo, rules_rev, list(diff)
+        # missing: nothing can be read, the rules included. diff_error: the rules can be read, the diff cannot.
+        self.untracked, self.missing, self.diff_error = untracked, missing, None
+
+    @classmethod
+    def for_git(cls, cwd, mode, base):
+        repo = Path(git_out(cwd, "rev-parse", "--show-toplevel").strip())
+        if mode == "base":
+            return cls(repo, commit_of(repo, base), [f"{base}...HEAD"])
+        if mode == "staged":
+            return cls(repo, commit_of(repo, "HEAD"), ["--cached"])
+        return cls(repo, commit_of(repo, "HEAD"), ["HEAD"], untracked=True)
+
+    @classmethod
+    def for_numstat(cls, cwd, rev, base_rev):
+        proc = subprocess.run(["git", "rev-parse", "--show-toplevel"], cwd=cwd, capture_output=True, text=True)
+        if proc.returncode != 0:
+            return cls(missing="not in a git repository")
+        if not base_rev:
+            return cls(missing="no --base-rev")
+        repo = Path(proc.stdout.strip())
+        try:
+            return cls(repo, commit_of(repo, base_rev), [f"{base_rev}...{rev}"])
+        except RouteError as e:
+            return cls(missing=str(e))
+
+    def read(self, path):
+        """The file at the rules commit as text, or None when the commit has no such file."""
+        spec = f"{self.rules_rev}:{path}"
+        kind = subprocess.run(["git", "cat-file", "-t", spec], cwd=self.repo, capture_output=True, text=True)
+        if kind.returncode != 0:
+            return None
+        if kind.stdout.strip() != "blob":
+            raise risk.RiskError(f"{path} is a {kind.stdout.strip()}, not a file")
+        proc = subprocess.run(["git", "cat-file", "blob", spec], cwd=self.repo, capture_output=True)
+        if proc.returncode != 0:
+            raise risk.RiskError(f"cannot read {path}: {proc.stderr.decode(errors='replace').strip()}")
+        try:
+            return proc.stdout.decode("utf-8")
+        except UnicodeDecodeError as e:
+            raise risk.RiskError(f"{path} is not UTF-8: {e}") from e
+
+    def added_lines(self, f):
+        """The lines that the change adds to a file, a rename counted by its edits alone."""
+        if self.missing or self.diff_error:
+            raise risk.RiskError(f"cannot read the added lines: {self.missing or self.diff_error}")
+        disk = self.repo / f["path"]
+        if self.untracked and disk.is_file() and not disk.is_symlink() and not git_out(
+                self.repo, "ls-files", "-z", "--", f":(literal){f['path']}"):
+            return self._untracked_lines(f, disk)
+        return self._diff_lines(*self.diff, "--", *(f":(literal){p}" for p in paths_of(f)))
+
+    def _diff_lines(self, *args, ok=(0,)):
+        proc = subprocess.run(["git", "-c", "core.hooksPath=" + os.devnull, "diff", "--no-relative", "--no-color",
+                               "--no-ext-diff", "--no-textconv", "-U0", "-M", *args], cwd=self.repo, capture_output=True)
+        if proc.returncode not in ok:
+            raise risk.RiskError(f"git diff failed: {proc.stderr.decode(errors='replace').strip()}")
+        added, in_hunk = [], False
+        for line in proc.stdout.decode("utf-8", errors="replace").split("\n"):
+            if line.startswith("diff --git "):
+                in_hunk = False
+            elif line.startswith("@@"):
+                in_hunk = True
+            elif in_hunk and line.startswith("+"):
+                added.append(line[1:])
+            elif not in_hunk and line.startswith("Binary files "):
+                # A file that git reads as binary, such as UTF-16 text, shows no lines, so a rule cannot clear it.
+                raise risk.RiskError("a binary diff shows no added lines")
+        return added
+
+    def _untracked_lines(self, f, disk):
+        """An untracked file adds every line, unless it is the new name of a moved file: then only its edits."""
+        data = disk.read_bytes()
+        if b"\0" in data:
+            raise risk.RiskError(f"{f['path']} is binary, so it shows no added lines")
+        if not f.get("oldPath"):
+            return data.decode("utf-8", errors="replace").splitlines()
+        old = subprocess.run(["git", "cat-file", "blob", f"HEAD:{f['oldPath']}"], cwd=self.repo, capture_output=True)
+        if old.returncode != 0:
+            raise risk.RiskError(f"cannot read {f['oldPath']} at HEAD: {old.stderr.decode(errors='replace').strip()}")
+        with tempfile.NamedTemporaryFile(prefix="route-") as before:
+            before.write(old.stdout)
+            before.flush()
+            # --no-index exits 1 when the two files differ.
+            return self._diff_lines("--no-index", "--", before.name, str(disk), ok=(0, 1))
+
+    def renames(self):
+        """Map each renamed path of the change to its old path, from git, for a file list that has none.
+
+        A failure leaves the verdict unknown, because the risk rules then cannot see a move. The rules are still
+        read, so a path rule that fires keeps the verdict high.
+        """
+        if self.missing:
+            return {}
+        try:
+            out = git_out(self.repo, "diff", "--no-relative", "-M", "--name-status", "-z", *self.diff)
+        except RouteError as e:
+            self.diff_error = str(e)
+            return {}
+        tokens, found, i = out.split("\0"), {}, 0
+        while i < len(tokens) and tokens[i]:
+            if tokens[i].startswith("R"):
+                found[tokens[i + 2]] = tokens[i + 1]
+                i += 3
+            else:
+                i += 2
+        return found
+
+
+def commit_of(repo, ref):
+    return git_out(repo, "rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}").strip()
+
+
+def check_rules_dir(value):
+    """Return the rules folder as a clean relative path, or None when it could leave the repository."""
+    value = value.strip()
+    if value.startswith(("/", "~")):
+        return None
+    value = value.rstrip("/")
+    if not value or "\\" in value or any(part in ("", ".", "..") for part in value.split("/")):
+        return None
+    return value
+
+
+def assess_risk(source, result, cfg, rules_dir):
+    rules = {"status": "none", "dir": rules_dir, "rev": source.rules_rev, "error": None, "off": [], "offError": None}
+    repo_rules = None
+    if source.missing:
+        rules.update(status="not read", error=source.missing)
+    else:
+        rules_path, off_path = f"{rules_dir}/risk-rules.yml", f"{rules_dir}/risk-ceiling.yml"
+        try:
+            text = source.read(rules_path)
+            if text is not None:
+                rubric = source.read(f"{rules_dir}/risk.md")
+                try:
+                    repo_rules = risk.load_repo_rules(text, rubric)
+                except risk.RiskError as e:
+                    raise risk.RiskError(f"{rules_path}: {e}") from e
+                rules["status"] = "found"
+        except risk.RiskError as e:
+            rules.update(status="failed", error=str(e))
+        # The off-list fails apart from the rules, so a bad one hides neither the rules nor their commit. It
+        # applies only beside rules that hold: a repo turns a built-in entry off for its own rules to replace.
+        if rules["status"] != "failed":
+            try:
+                text = source.read(off_path)
+                if text is not None:
+                    try:
+                        rules["off"] = risk.load_ceiling_off(text, cfg)
+                    except risk.RiskError as e:
+                        raise risk.RiskError(f"{off_path}: {e}") from e
+            except risk.RiskError as e:
+                # A file that fails keeps every built-in entry on: a failure can only hide more risk.
+                rules["offError"] = str(e)
+            if (rules["off"] or rules["offError"]) and rules["status"] == "none":
+                rules["status"] = "found"
+    out = risk.verdict(result["files"], result["signals"], source.added_lines, cfg, rules_dir, repo_rules,
+                       rules["status"], rules["error"], rules["off"])
+    for extra in (rules["offError"], source.diff_error and f"cannot read the change's renames: {source.diff_error}"):
+        if extra:
+            out["failures"].append(extra)
+            if out["tier"] == "not-high":
+                out["tier"] = "unknown"
+    out["rules"] = rules
+    out["judgementLines"] = repo_rules["judgementLines"] if repo_rules else []
+    return out
+
+
+def line_text(text):
+    """Text from git or a rule file, made safe for the line: one line, and no backtick to end its code span."""
+    return " ".join(str(text).split()).replace("`", "'")
+
+
+def risk_part(verdict):
+    """The two risk fields of the Coverage line."""
+    tier, rules = verdict["tier"], verdict["rules"]
+    ids = list(dict.fromkeys(line_text(r["id"]) for r in verdict["reasons"]))
+    other = [f for f in verdict["failures"] if f not in (rules["error"], rules.get("offError"))]
+    if tier == "high":
+        tier += f" ({', '.join(ids)})"
+    elif tier == "unknown" and other:
+        tier += f" ({line_text('; '.join(other))})"
+    if rules["status"] == "found":
+        where = f"{line_text(rules['dir'])} at {rules['rev'][:7]}" + (f" (off: {', '.join(rules['off'])})" if rules["off"] else "")
+    elif rules["status"] == "none":
+        where = "none"
+    else:
+        where = f"{rules['status']} ({line_text(rules['error'])})"
+    if rules.get("offError"):
+        where += f" (off failed: {line_text(rules['offError'])})"
+    return f"risk={tier}; risk rules={where}"
+
+
 def reason_kind(reason):
     """Shorten a lens reason to its kind: `path src/a.ts` becomes `path`. The JSON keeps the path."""
     return "path" if reason.startswith("path ") else reason
@@ -616,7 +827,8 @@ def format_line(result):
     wide = "unknown" if wide == "unknown" else ("yes" if wide else "no")
     return (f"routing (report only): depth={result['depth']}; lenses={lenses}; "
             f"signals={', '.join(result['signals']) or 'none'}; "
-            f"{result['meaningfulLines']} meaningful lines in {systems}; wide reach={wide}")
+            f"{result['meaningfulLines']} meaningful lines in {systems}; wide reach={wide}"
+            + (f"; {risk_part(result['risk'])}" if "risk" in result else ""))
 
 
 def main(argv=None):
@@ -630,6 +842,12 @@ def main(argv=None):
     src.add_argument("--facts", metavar="FILE", help="labeled facts as JSON, or - for stdin")
     ap.add_argument("--rev", default="HEAD", metavar="REF",
                     help="with --numstat: the commit whose workspace manifests apply (default HEAD)")
+    ap.add_argument("--base-rev", metavar="REF",
+                    help="with --numstat: the base commit, which holds the risk rules")
+    ap.add_argument("--risk-out", metavar="FILE",
+                    help="also write the risk verdict as the `risk` object that `loupe summary` takes")
+    ap.add_argument("--risk-rules", metavar="DIR",
+                    help="the folder of the repo's risk rules, from the repository root (default docs/policy)")
     ap.add_argument("--line", action="store_true", help="print the Coverage line, not JSON")
     ap.add_argument("--lenses", action="append", metavar="DIR",
                     help="a lens folder; repeatable (default: core lenses plus the overlay's)")
@@ -638,22 +856,35 @@ def main(argv=None):
     args = ap.parse_args(argv)
     if args.pathspec and (args.numstat or args.facts):
         ap.error("a pathspec needs --base, --staged, or --working-tree")
+    if args.base_rev and not args.numstat:
+        ap.error("--base-rev needs --numstat")
     try:
         cfg = load_config()
+        rules_dir = check_rules_dir(cfg["risk"]["rulesDir"] if args.risk_rules is None else args.risk_rules)
+        if rules_dir is None:
+            ap.error(f"--risk-rules {args.risk_rules!r} must be a folder inside the repository")
         lenses = load_lenses(args.lenses or default_lens_dirs())
         if args.facts:
             raw = sys.stdin.read() if args.facts == "-" else Path(args.facts).read_text(encoding="utf-8")
             facts = json.loads(raw)
+            source = RiskSource(missing="labeled facts carry no repository")
         elif args.numstat:
             text = sys.stdin.read() if args.numstat == "-" else Path(args.numstat).read_text(encoding="utf-8")
             facts = facts_from_numstat(Path.cwd(), text, cfg, args.rev)
-        elif args.base:
-            facts = facts_from_git(Path.cwd(), "base", args.base, cfg, args.pathspec)
-        elif args.staged:
-            facts = facts_from_git(Path.cwd(), "staged", None, cfg, args.pathspec)
+            source = RiskSource.for_numstat(Path.cwd(), args.rev, args.base_rev)
+            # A PR's file list has no old paths. A move out of a guarded path still counts, as it does locally.
+            moved = source.renames()
+            for f in facts["files"]:
+                if f["path"] in moved and not f.get("oldPath"):
+                    f["oldPath"] = moved[f["path"]]
         else:
-            facts = facts_from_git(Path.cwd(), "working-tree", None, cfg, args.pathspec)
+            mode = "base" if args.base else "staged" if args.staged else "working-tree"
+            facts = facts_from_git(Path.cwd(), mode, args.base, cfg, args.pathspec)
+            source = RiskSource.for_git(Path.cwd(), mode, args.base)
         result = route(facts, lenses, cfg)
+        result["risk"] = assess_risk(source, result, cfg, rules_dir)
+        if args.risk_out:
+            Path(args.risk_out).write_text(json.dumps(risk.loupe_risk(result["risk"])) + "\n", encoding="utf-8")
     except (RouteError, OSError, json.JSONDecodeError, KeyError) as e:
         print(f"route.py: {e}", file=sys.stderr)
         return 2
