@@ -1,5 +1,12 @@
 # Changelog
 
+## [4.0.3](https://github.com/secondshift-labs/gadfly/compare/v4.0.2...v4.0.3) (2026-12-05)
+
+
+### Bug Fixes
+
+* **harness:** read a failed command's error whole, from a file ([23c0c1d](https://github.com/secondshift-labs/gadfly/commit/23c0c1dfa70ec27189e4cdc9576ef47931faec04))
+
 ## [4.0.2](https://github.com/secondshift-labs/gadfly/compare/v4.0.1...v4.0.2) (2026-12-05)
 
 
