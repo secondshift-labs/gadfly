@@ -36,9 +36,9 @@ func newCompletion(deps Deps) *cobra.Command {
 		Short:   "Print the script that completes gadfly's commands in your shell",
 		Long:    completionNotes,
 		Example: "gadfly completion zsh\nsource <(gadfly completion zsh)",
-		// A shell reads the script each time it starts. A notice of a newer release there would read the
+		// A shell reads the script each time it starts. A look for a newer release there would read the
 		// settings and could call GitHub, once for every new terminal.
-		Annotations:       map[string]string{noNotice: "true"},
+		Annotations:       map[string]string{noNotice: "true", noUpdate: "true"},
 		ValidArgsFunction: words(shells...),
 		Args: func(_ *cobra.Command, args []string) error {
 			if len(args) != 1 || !slices.Contains(shells, args[0]) {

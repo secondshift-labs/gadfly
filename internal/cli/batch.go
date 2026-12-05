@@ -137,12 +137,13 @@ func (d Deps) batchRun(cmd *cobra.Command, args []string) error {
 	if slices.Contains(args, "--help") || slices.Contains(args, "-h") {
 		return cmd.Help()
 	}
-	// The check runs unattended before every sweep. It prints no notice of a newer release.
+	// The check runs unattended before every sweep. It prints no notice of a newer release, and it does not
+	// look for one: it writes no file, and the hour's sweep is what it is there to decide.
 	if slices.Contains(args, "--check") {
 		if cmd.Annotations == nil {
 			cmd.Annotations = map[string]string{}
 		}
-		cmd.Annotations[noNotice] = "true"
+		cmd.Annotations[noNotice], cmd.Annotations[noUpdate] = "true", "true"
 		// Orca gives a precheck a short PATH. The folders that the bot's setup recorded come after it.
 		d.precheckPath()
 	}
@@ -190,10 +191,10 @@ func newBatch(deps Deps) *cobra.Command {
 		cmd.AddCommand(verb)
 	}
 	// The worker that close-session starts, with its output in a log. No person calls it, and it prints no
-	// notice of a newer release.
+	// notice of a newer release and looks for none.
 	cmd.AddCommand(&cobra.Command{
 		Use: "close-session-worker", Hidden: true, DisableFlagParsing: true, Args: cobra.ArbitraryArgs,
-		Annotations: map[string]string{noNotice: "true"},
+		Annotations: map[string]string{noNotice: "true", noUpdate: "true"},
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return deps.batchRun(cmd, append([]string{"close-session-worker"}, args...))
 		},

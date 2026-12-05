@@ -73,6 +73,7 @@ bot.precheckSeconds           60                                                
 bot.precheckPath              -                                                 built-in
 bot.statusRuns                50                                                built-in
 update.version                -                                                 built-in
+update.auto                   true                                              built-in
 update.notice                 true                                              built-in
 update.noticeHours            24                                                built-in
 update.noticeSeconds          2                                                 built-in

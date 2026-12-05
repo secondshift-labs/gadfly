@@ -201,7 +201,7 @@ coverage: override: core/lenses/security.md by acme (current)
 coverage: gadfly: 4.1.0
 ```
 
-`core:` names the folder that the review reads its material from. With the default flavor alone it is `<root>/core`, and nothing is written. With a flavor on top it is a folder of the files in effect, with a `manifest.json` beside it that lists each slot's files. A `model.<tier>` line appears only for a tier whose model is set for that harness. The review copies each `coverage:` line.
+`core:` names the folder that the review reads its material from. With the default flavor alone it is `<root>/core`, and no folder is written. With a flavor on top it is a folder of the files in effect, with a `manifest.json` beside it that lists each slot's files. A `model.<tier>` line appears only for a tier whose model is set for that harness. The review copies each `coverage:` line.
 
 It exits `0` when done, `1` when the plugin and gadfly are two major versions, and `3` for a fault in a flavor or a folder that cannot be written.
 
@@ -267,9 +267,11 @@ For the plugin, `update` acts on each harness on `PATH`, or on the ones that `up
 - `2` for wrong arguments.
 - `3` for a fault, such as a download that failed, or a new binary that failed where it was installed.
 
-### The notice
+### Updates in the background
 
-At most once in `update.noticeHours`, 24 by default, a command looks for a newer release and says so in one line on stderr, after its own output. It does so only when stderr is a terminal, and never after `gadfly update`, `gadfly skills`, `gadfly completion`, `gadfly sweep --check`, or a shell's own question of what can follow. It is silent on any failure, and gives up after `update.noticeSeconds`. `update.notice` set to `false` turns it off, and a machine with `update.version` set gets none.
+At most once in `update.noticeHours`, 24 by default, a command looks for the release that `update` would install, a pinned one too. The look gives up after `update.noticeSeconds`, and is silent on any failure. With `update.auto`, on by default, the command then starts `gadfly update` in the background, logged to `update.log` in the state folder. A later command says once how it ended. With `update.auto` off, or where `update` would refuse, the command only says that a release is out, unless `update.notice` is off or `update.version` is set. Its lines go to stderr, to a terminal only.
+
+No look follows `gadfly update`, `skills`, `completion`, `bot print`, `sweep --check`, `--version`, or a shell's question of what can follow.
 
 ## `gadfly completion`
 
@@ -505,7 +507,7 @@ gadfly-review-repo     Review a whole codebase, one folder at a time
 
 A harness cuts a long output short, and each harness keeps a different part of it. So a stub tells the agent to look for both lines, and to read the rest when one is missing or the harness says that it left part out. Claude Code keeps an output over about 30 KB in a file and shows its start, which happens for the guides of `gadfly-review-pr` and `gadfly-review-batch`: the agent reads the rest from that file. No guide is larger than 45,000 bytes, which Codex and Pi deliver whole.
 
-Both commands read the binary alone. They read no file and no setting, and they start no other program, so they work on a machine where everything else is broken. They end with no notice of a newer release, which is what would read the settings and ask GitHub.
+Both commands read the binary alone. They read no file and no setting, and they start no other program, so they work on a machine where everything else is broken.
 
 A guide still names files of the plugin: the flow steps and checklists under `core/`, and the references of its own skill. Those are read from the plugin's folder. Keep the plugin and the binary at one version, which `gadfly update` does. `gadfly doctor` reports a plugin at another version.
 

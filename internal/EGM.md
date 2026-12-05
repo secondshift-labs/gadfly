@@ -15,7 +15,7 @@ A Go file that holds logic has a test file beside it. The tests run the real com
 - skills: [skills/EGM.md](./skills/EGM.md) - The skills' guides, which the binary carries and `gadfly skills get` prints, and the rules that tie each skill's stub to its guide.
 - jscompat: [jscompat/EGM.md](./jscompat/EGM.md) - The rules that make Go print what Node prints: JSON, whitespace, lengths in UTF-16 units, and the order of two texts.
 - bot: [bot/EGM.md](./bot/EGM.md) - `gadfly bot`: the Orca bot that runs the review sweep, its two automations and the steps that each follows, which the binary carries.
-- update: [update/EGM.md](./update/EGM.md) - `gadfly update`: the install of a release over the binary that runs, with its three checks and its way back, the plugin in each harness, and the notice of a newer release.
+- update: [update/EGM.md](./update/EGM.md) - `gadfly update`: the install of a release over the binary that runs, with its three checks and its way back, the plugin in each harness, and the look for a newer release that follows a command and can start that install in the background.
 - harness: [harness/EGM.md](./harness/EGM.md) - What gadfly knows about each harness's plugin commands: how to read the installed version, and how to install the plugin at a tag.
 - lock: [lock/EGM.md](./lock/EGM.md) - The sweep's lock, which lets one sweep or one update run at a time. `gadfly sweep` and `gadfly update` both take it.
 - extension: [extension/EGM.md](./extension/EGM.md) - Extensions: the registry of the programs that a person registered, the four calls that gadfly makes to one, and the record of its flavor's last sync.

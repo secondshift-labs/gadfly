@@ -28,9 +28,19 @@ type State struct {
 	AttestedFrom string `json:"attestedFrom,omitempty"`
 	// BadTags lists each release whose binary failed after it was installed. Later runs skip them.
 	BadTags []string `json:"badTags"`
-	// CheckedAt is when the notice last looked for a newer release, and Latest is the tag that it saw.
+	// CheckedAt is when a command last looked for a newer release, and Latest is the tag that it saw.
 	CheckedAt string `json:"checkedAt,omitempty"`
 	Latest    string `json:"latest,omitempty"`
+	// Auto is the update that a command started in the background. It stays until a command has said how
+	// the update ended.
+	Auto *Auto `json:"auto,omitempty"`
+}
+
+// Auto is an update that a command started in the background: when, by which version, and for which release.
+type Auto struct {
+	StartedAt string `json:"startedAt"`
+	From      string `json:"from"`
+	Tag       string `json:"tag"`
 }
 
 func statePath(env settings.Env) string {
@@ -88,3 +98,15 @@ func WriteState(env settings.Env, st State) error {
 
 // bad reports whether a release's binary failed on this machine after it was installed.
 func (st State) bad(tag string) bool { return slices.Contains(st.BadTags, tag) }
+
+// installs reports whether a machine at version installs the release: any other version for a pin, and a
+// later one otherwise. A release whose binary failed here is never installed again.
+func (st State) installs(tag string, pinned bool, version string) bool {
+	switch {
+	case st.bad(tag):
+		return false
+	case pinned:
+		return versionOf(tag) != version
+	}
+	return newer(versionOf(tag), version)
+}

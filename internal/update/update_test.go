@@ -10,7 +10,9 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -140,6 +142,42 @@ func (m *machine) installed() string {
 		m.t.Fatal(err)
 	}
 	return string(b)
+}
+
+// recorder is a runner that records each start in the background, and starts nothing for it.
+type recorder struct {
+	proc.OS
+	mu      sync.Mutex
+	started []proc.Cmd
+	logs    []string
+	fail    error
+	// before runs at each start, before it is recorded.
+	before func()
+}
+
+func (r *recorder) Detach(c proc.Cmd, logPath string) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.before != nil {
+		r.before()
+	}
+	if r.fail != nil {
+		return r.fail
+	}
+	r.started, r.logs = append(r.started, c), append(r.logs, logPath)
+	return nil
+}
+
+// background gives the machine a recorder as its runner.
+func (m *machine) background() *recorder {
+	r := &recorder{}
+	m.env.Run = r
+	return r
+}
+
+// after runs AfterCommand as a command at a terminal does, and joins its lines.
+func after(m *machine) string {
+	return strings.Join(AfterCommand(context.Background(), m.env, true), "\n")
 }
 
 func refusal(t *testing.T, err error) *Refusal {
@@ -341,8 +379,9 @@ func TestAnInstalledBinaryThatFailsIsTakenOutAndSkipped(t *testing.T) {
 	if got, err := Install(context.Background(), m.env); err != nil || got.Installed {
 		t.Errorf("a second update: %+v, %v", got, err)
 	}
-	if line := Notice(context.Background(), m.env); line != "" {
-		t.Errorf("the notice names a release that is skipped: %q", line)
+	back := m.background()
+	if line := after(m); line != "" || len(back.started) != 0 {
+		t.Errorf("a command after it: %q, and %d updates started; want none for a release that is skipped", line, len(back.started))
 	}
 	// Only that release is skipped. The next one is due again.
 	m.publish("3.6.0", binary("3.6.0", m.marker, 1), "")
@@ -929,26 +968,27 @@ func TestPlugins(t *testing.T) {
 
 func TestTheNoticeAppearsAtMostOnceInTheSetHours(t *testing.T) {
 	m := newMachine(t, "3.4.0")
+	m.settings(`{"update": {"auto": false}}`)
 	m.gh.Add("gh", standin.Answer{When: []string{"release", "view"}, Stdout: `{"tagName":"v3.5.0"}`})
 	now := m.env.Now()
 	m.env.Now = func() time.Time { return now }
-	if got := Notice(context.Background(), m.env); got != "gadfly 3.5.0 is out, and this is 3.4.0; run `gadfly update`" {
+	if got := after(m); got != "gadfly 3.5.0 is out, and this is 3.4.0; run `gadfly update`" {
 		t.Errorf("the first notice = %q", got)
 	}
 	// Within the hours, there is no second look and no second line.
 	now = now.Add(23 * time.Hour)
-	if got := Notice(context.Background(), m.env); got != "" {
+	if got := after(m); got != "" {
 		t.Errorf("a notice within the hours = %q", got)
 	}
 	if calls := m.gh.Calls("gh"); len(calls) != 1 {
 		t.Errorf("gh was called %d times, want once", len(calls))
 	}
 	now = now.Add(2 * time.Hour)
-	if got := Notice(context.Background(), m.env); got == "" {
+	if got := after(m); got == "" {
 		t.Error("no notice after the hours")
 	}
 	st, _ := ReadState(m.env.Settings)
-	if st.Latest != "v3.5.0" || st.CheckedAt != now.UTC().Format(time.RFC3339) {
+	if st.Latest != "v3.5.0" || st.CheckedAt != now.UTC().Format(time.RFC3339) || st.Auto != nil {
 		t.Errorf("state = %+v", st)
 	}
 }
@@ -956,19 +996,19 @@ func TestTheNoticeAppearsAtMostOnceInTheSetHours(t *testing.T) {
 func TestTheNoticeObeysItsSettings(t *testing.T) {
 	// The hours between two looks.
 	m := newMachine(t, "3.4.0")
-	m.settings(`{"update": {"noticeHours": 2}}`)
+	m.settings(`{"update": {"auto": false, "noticeHours": 2}}`)
 	m.gh.Add("gh", standin.Answer{When: []string{"release", "view"}, Stdout: `{"tagName":"v3.5.0"}`})
 	now := m.env.Now()
 	m.env.Now = func() time.Time { return now }
-	if got := Notice(context.Background(), m.env); got == "" {
+	if got := after(m); got == "" {
 		t.Fatal("no first notice")
 	}
 	now = now.Add(time.Hour)
-	if got := Notice(context.Background(), m.env); got != "" {
+	if got := after(m); got != "" {
 		t.Errorf("a notice after one hour of two = %q", got)
 	}
 	now = now.Add(2 * time.Hour)
-	if got := Notice(context.Background(), m.env); got == "" {
+	if got := after(m); got == "" {
 		t.Error("no notice after the two hours")
 	}
 
@@ -976,9 +1016,10 @@ func TestTheNoticeObeysItsSettings(t *testing.T) {
 	slow := newMachine(t, "3.4.0")
 	slow.settings(`{"update": {"noticeSeconds": 1}}`)
 	slow.gh.Add("gh", standin.Answer{When: []string{"release", "view"}, Run: "/bin/sleep 20"})
+	back := slow.background()
 	started := time.Now()
-	if got := Notice(context.Background(), slow.env); got != "" {
-		t.Errorf("a notice from a gh that hangs = %q", got)
+	if got := after(slow); got != "" || len(back.started) != 0 {
+		t.Errorf("from a gh that hangs: %q, and %d updates started", got, len(back.started))
 	}
 	if took := time.Since(started); took > 10*time.Second {
 		t.Errorf("the look took %s, and the setting gives it one second", took)
@@ -988,17 +1029,23 @@ func TestTheNoticeObeysItsSettings(t *testing.T) {
 	}
 }
 
-func TestTheNoticeIsSilent(t *testing.T) {
+func TestACommandIsSilentAndStartsNoUpdate(t *testing.T) {
 	for name, c := range map[string]struct {
 		running, file string
 		gh            standin.Answer
+		// looks is how often gh is asked.
+		looks int
 	}{
-		"nothing newer":                {"3.5.0", "", standin.Answer{Stdout: `{"tagName":"v3.5.0"}`}},
-		"a failure":                    {"3.4.0", "", standin.Answer{Stderr: "no network\n", Status: 1}},
-		"turned off":                   {"3.4.0", `{"update": {"notice": false}}`, standin.Answer{Stdout: `{"tagName":"v3.5.0"}`}},
-		"a machine at a pin":           {"3.4.0", `{"update": {"version": "3.4.0"}}`, standin.Answer{Stdout: `{"tagName":"v3.5.0"}`}},
-		"a build from a clone":         {"dev", "", standin.Answer{Stdout: `{"tagName":"v3.5.0"}`}},
-		"settings that cannot be read": {"3.4.0", `{"update": `, standin.Answer{Stdout: `{"tagName":"v3.5.0"}`}},
+		"nothing newer":                       {"3.5.0", "", standin.Answer{Stdout: `{"tagName":"v3.5.0"}`}, 1},
+		"a failure":                           {"3.4.0", "", standin.Answer{Stderr: "no network\n", Status: 1}, 1},
+		"both turned off":                     {"3.4.0", `{"update": {"auto": false, "notice": false}}`, standin.Answer{Stdout: `{"tagName":"v3.5.0"}`}, 0},
+		"a machine at its pin":                {"3.4.0", `{"update": {"version": "3.4.0"}}`, standin.Answer{Stdout: `{"tagName":"v3.4.0"}`}, 1},
+		"a pin, and no update of its own":     {"3.4.0", `{"update": {"auto": false, "version": "3.3.0"}}`, standin.Answer{Stdout: `{"tagName":"v3.3.0"}`}, 0},
+		"a build from a clone":                {"dev", "", standin.Answer{Stdout: `{"tagName":"v3.5.0"}`}, 0},
+		"settings that cannot be read":        {"3.4.0", `{"update": `, standin.Answer{Stdout: `{"tagName":"v3.5.0"}`}, 0},
+		"a setting of the wrong kind":         {"3.4.0", `{"update": {"auto": "yes"}}`, standin.Answer{Stdout: `{"tagName":"v3.5.0"}`}, 0},
+		"a release that names no tag":         {"3.4.0", "", standin.Answer{Stdout: `{}`}, 1},
+		"a release that is not three numbers": {"3.4.0", "", standin.Answer{Stdout: `{"tagName":"v3.5.0-rc.1"}`}, 1},
 	} {
 		t.Run(name, func(t *testing.T) {
 			m := newMachine(t, c.running)
@@ -1006,18 +1053,467 @@ func TestTheNoticeIsSilent(t *testing.T) {
 				m.settings(c.file)
 			}
 			m.gh.Add("gh", c.gh)
-			if got := Notice(context.Background(), m.env); got != "" {
-				t.Errorf("notice = %q", got)
+			back := m.background()
+			if got := after(m); got != "" || len(back.started) != 0 {
+				t.Errorf("lines %q, and %d updates started", got, len(back.started))
+			}
+			if calls := m.gh.Calls("gh"); len(calls) != c.looks {
+				t.Errorf("gh was asked %d times, want %d: %q", len(calls), c.looks, calls)
+			}
+			if st, _ := ReadState(m.env.Settings); st.Auto != nil {
+				t.Errorf("the state records an update: %+v", st.Auto)
 			}
 		})
 	}
 	// A look that failed is recorded too, so that a machine with no network does not wait at every command.
 	m := newMachine(t, "3.4.0")
 	m.gh.Add("gh", standin.Answer{Stderr: "no network\n", Status: 1})
-	Notice(context.Background(), m.env)
-	Notice(context.Background(), m.env)
+	m.background()
+	after(m)
+	after(m)
 	if calls := m.gh.Calls("gh"); len(calls) != 1 {
 		t.Errorf("gh was called %d times after a failure, want once", len(calls))
+	}
+}
+
+func TestAMachineThatCannotRecordALookMakesNone(t *testing.T) {
+	// A harness's sandbox can keep the state folder from being written. The look is recorded before it is
+	// made, so such a machine asks GitHub nothing, at this command and at every later one.
+	m := newMachine(t, "3.4.0")
+	m.gh.Add("gh", standin.Answer{When: []string{"release", "view"}, Stdout: `{"tagName":"v3.5.0"}`})
+	back := m.background()
+	// The folder above the state folder takes no new entry, so the state reads as new and cannot be written.
+	above := filepath.Dir(settings.StateDir(m.env.Settings))
+	if err := os.MkdirAll(above, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(above, 0o555); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(above, 0o755) })
+	if os.Geteuid() == 0 {
+		t.Skip("the superuser writes into a folder of any mode")
+	}
+	if _, err := ReadState(m.env.Settings); err != nil {
+		t.Fatalf("the state does not read as new: %v", err)
+	}
+	for range 2 {
+		if got := after(m); got != "" || len(back.started) != 0 || len(m.gh.Calls("gh")) != 0 {
+			t.Errorf("lines %q, %d updates started, gh asked %d times", got, len(back.started), len(m.gh.Calls("gh")))
+		}
+	}
+}
+
+func TestACommandStartsTheUpdateInTheBackground(t *testing.T) {
+	m := newMachine(t, "3.4.0")
+	m.gh.Add("gh", standin.Answer{When: []string{"release", "view"}, Stdout: `{"tagName":"v3.5.0"}`})
+	back := m.background()
+	now := m.env.Now()
+	m.env.Now = func() time.Time { return now }
+	// The update reads the state and writes it again, so the record is in the file before the process starts.
+	onRecord := false
+	back.before = func() {
+		st, err := ReadState(m.env.Settings)
+		onRecord = err == nil && st.Auto != nil && st.Auto.Tag == "v3.5.0"
+	}
+	if got := after(m); got != "gadfly 3.5.0 is out, and this is 3.4.0; it is being installed in the background" {
+		t.Errorf("the line = %q", got)
+	}
+	if !onRecord {
+		t.Error("the update was started before the state recorded it")
+	}
+	// It starts the binary that runs, by its real path, with the one word, in the state folder, and with
+	// its output in the log.
+	target, err := filepath.EvalSymlinks(m.target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	state := settings.StateDir(m.env.Settings)
+	if len(back.started) != 1 || back.started[0].Name != target || strings.Join(back.started[0].Args, " ") != "update" ||
+		back.started[0].Dir != state || back.started[0].Env != nil || back.logs[0] != filepath.Join(state, "update.log") {
+		t.Fatalf("started %+v, with the logs %q", back.started, back.logs)
+	}
+	st, _ := ReadState(m.env.Settings)
+	at := now.UTC().Format(time.RFC3339)
+	if st.Auto == nil || *st.Auto != (Auto{StartedAt: at, From: "3.4.0", Tag: "v3.5.0"}) || st.CheckedAt != at {
+		t.Errorf("state = %+v, auto %+v", st, st.Auto)
+	}
+	// The log's first line says when, by which version and for which release.
+	if text, _ := os.ReadFile(LogPath(m.env.Settings)); string(text) != at+" gadfly 3.4.0 starts `gadfly update` for v3.5.0\n" {
+		t.Errorf("the log = %q", text)
+	}
+	// Within the hours no command looks again, so none starts a second update.
+	now = now.Add(23 * time.Hour)
+	if got := AfterCommand(context.Background(), m.env, false); len(got) != 0 || len(back.started) != 1 || len(m.gh.Calls("gh")) != 1 {
+		t.Errorf("within the hours: lines %q, %d updates, %d looks", got, len(back.started), len(m.gh.Calls("gh")))
+	}
+
+	// With nobody to read stderr, the update starts all the same, and no line is returned.
+	quiet := newMachine(t, "3.4.0")
+	quiet.gh.Add("gh", standin.Answer{When: []string{"release", "view"}, Stdout: `{"tagName":"v3.5.0"}`})
+	back = quiet.background()
+	if got := AfterCommand(context.Background(), quiet.env, false); len(got) != 0 || len(back.started) != 1 {
+		t.Errorf("with no terminal: lines %q, %d updates started", got, len(back.started))
+	}
+
+	// An update that an earlier command started may still be at work. No second one starts beside it, and
+	// nothing is said, although the look is due.
+	busy := newMachine(t, "3.4.0")
+	busy.gh.Add("gh", standin.Answer{When: []string{"release", "view"}, Stdout: `{"tagName":"v3.5.0"}`})
+	back = busy.background()
+	earlier := Auto{StartedAt: busy.env.Now().Add(-29 * time.Minute).UTC().Format(time.RFC3339), From: "3.4.0", Tag: "v3.5.0"}
+	if err := WriteState(busy.env.Settings, State{Auto: &earlier}); err != nil {
+		t.Fatal(err)
+	}
+	if got := after(busy); got != "" || len(back.started) != 0 {
+		t.Errorf("beside an update at work: %q, %d updates started", got, len(back.started))
+	}
+	if st, _ := ReadState(busy.env.Settings); st.Auto == nil || *st.Auto != earlier {
+		t.Errorf("the record of the update at work = %+v", st.Auto)
+	}
+}
+
+func TestCommandsThatEndAtOneTimeStartOneUpdate(t *testing.T) {
+	// Reviews that start together each run a command at the same moment. One of them makes the look, so gh
+	// is asked once and one update starts.
+	for round := range 10 {
+		m := newMachine(t, "3.4.0")
+		m.gh.Add("gh", standin.Answer{When: []string{"release", "view"}, Stdout: `{"tagName":"v3.5.0"}`})
+		back := m.background()
+		// The lock of the real process: a holder that is this process counts as alive.
+		m.env.Lock = lock.Options{}
+		var wg sync.WaitGroup
+		gate := make(chan struct{})
+		for range 8 {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				<-gate
+				AfterCommand(context.Background(), m.env, false)
+			}()
+		}
+		close(gate)
+		wg.Wait()
+		if len(back.started) != 1 || len(m.gh.Calls("gh")) != 1 {
+			t.Fatalf("round %d: %d updates started and gh asked %d times, want one of each", round, len(back.started), len(m.gh.Calls("gh")))
+		}
+		// The lock is gone once the commands have ended.
+		if _, err := os.Stat(filepath.Join(settings.StateDir(m.env.Settings), "update.lock")); err == nil {
+			t.Fatalf("round %d: the lock of the look was left behind", round)
+		}
+	}
+}
+
+func TestALockOfTheLookThatWasLeftBehindIsTakenOver(t *testing.T) {
+	// The lock is held for one read and one write. One that a command left as it died would stop every later
+	// look, and no line would say so. After a minute it is cleared, whatever it holds.
+	alive := `{"pid":` + strconv.Itoa(os.Getpid()) + `,"started_at":"2026-11-21T08:00:00.000Z"}` + "\n"
+	scene := func(t *testing.T, lockText string, age time.Duration, takeover bool) (*machine, *recorder, string) {
+		m := newMachine(t, "3.4.0")
+		m.gh.Add("gh", standin.Answer{When: []string{"release", "view"}, Stdout: `{"tagName":"v3.5.0"}`})
+		back := m.background()
+		// The lock of the real process, so that a holder with this process's id counts as alive.
+		m.env.Lock = lock.Options{}
+		state := settings.StateDir(m.env.Settings)
+		if err := os.MkdirAll(state, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		path := filepath.Join(state, "update.lock")
+		if err := os.WriteFile(path, []byte(lockText), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		old := time.Now().Add(-age)
+		if err := os.Chtimes(path, old, old); err != nil {
+			t.Fatal(err)
+		}
+		if takeover {
+			if err := os.Mkdir(path+".takeover", 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Chtimes(path+".takeover", old, old); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return m, back, path
+	}
+	for name, c := range map[string]struct {
+		text     string
+		takeover bool
+		age      time.Duration
+	}{
+		"an empty file":               {"", false, 2 * time.Minute},
+		"a file that names no holder": {"not a lock\n", false, 2 * time.Minute},
+		// A file from a clock that ran ahead is nobody's either.
+		"an empty file from an hour ahead":            {"", false, -time.Hour},
+		"a live holder from an hour ahead":            {alive, false, -time.Hour},
+		"a holder whose id a live process has":        {alive, false, 2 * time.Minute},
+		"a holder that is gone, and a takeover":       {`{"pid":999999,"started_at":"2026-11-21T08:00:00.000Z"}` + "\n", true, 2 * time.Minute},
+		"a file that names no holder, and a takeover": {"", true, 2 * time.Minute},
+	} {
+		t.Run(name, func(t *testing.T) {
+			m, back, path := scene(t, c.text, c.age, c.takeover)
+			AfterCommand(context.Background(), m.env, false)
+			if len(back.started) != 1 || len(m.gh.Calls("gh")) != 1 {
+				t.Errorf("%d updates started and gh asked %d times, want one of each", len(back.started), len(m.gh.Calls("gh")))
+			}
+			for _, left := range []string{path, path + ".takeover"} {
+				if _, err := os.Stat(left); err == nil {
+					t.Errorf("%s is still there", left)
+				}
+			}
+		})
+	}
+
+	// A lock that another command holds at this moment is left alone. This command makes no look and records
+	// none, so the next command makes it.
+	m, back, path := scene(t, alive, 0, false)
+	AfterCommand(context.Background(), m.env, false)
+	if st, _ := ReadState(m.env.Settings); len(back.started) != 0 || len(m.gh.Calls("gh")) != 0 || st.CheckedAt != "" {
+		t.Errorf("beside a held lock: %d updates started, gh asked %d times, a look on record at %q", len(back.started), len(m.gh.Calls("gh")), st.CheckedAt)
+	}
+	if text, err := os.ReadFile(path); err != nil || string(text) != alive {
+		t.Errorf("the held lock: %q, %v", text, err)
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	AfterCommand(context.Background(), m.env, false)
+	if len(back.started) != 1 || len(m.gh.Calls("gh")) != 1 {
+		t.Errorf("once the lock is free: %d updates started and gh asked %d times, want one of each", len(back.started), len(m.gh.Calls("gh")))
+	}
+
+	// The folder of a takeover that never ended, beside a lock that a command holds at this moment. The
+	// folder goes, and the lock stays its holder's: the second try distrusts only a holder that it found in
+	// an old file.
+	m, back, path = scene(t, alive, 0, false)
+	if err := os.Mkdir(path+".takeover", 0o755); err != nil {
+		t.Fatal(err)
+	}
+	old := time.Now().Add(-2 * time.Minute)
+	if err := os.Chtimes(path+".takeover", old, old); err != nil {
+		t.Fatal(err)
+	}
+	AfterCommand(context.Background(), m.env, false)
+	if len(back.started) != 0 || len(m.gh.Calls("gh")) != 0 {
+		t.Errorf("beside a held lock and an old takeover: %d updates started, gh asked %d times", len(back.started), len(m.gh.Calls("gh")))
+	}
+	if text, err := os.ReadFile(path); err != nil || string(text) != alive {
+		t.Errorf("the held lock, beside an old takeover: %q, %v", text, err)
+	}
+	if _, err := os.Stat(path + ".takeover"); err == nil {
+		t.Error("the old takeover's folder is still there")
+	}
+}
+
+func TestCommandsThatFindOneLockLeftBehindStartOneUpdate(t *testing.T) {
+	// Each of the commands that end at one time finds the same old lock. One of them ends with the lock.
+	for round := range 10 {
+		m := newMachine(t, "3.4.0")
+		m.gh.Add("gh", standin.Answer{When: []string{"release", "view"}, Stdout: `{"tagName":"v3.5.0"}`})
+		back := m.background()
+		m.env.Lock = lock.Options{}
+		state := settings.StateDir(m.env.Settings)
+		if err := os.MkdirAll(state, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		path := filepath.Join(state, "update.lock")
+		if err := os.WriteFile(path, nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		old := time.Now().Add(-2 * time.Minute)
+		if err := os.Chtimes(path, old, old); err != nil {
+			t.Fatal(err)
+		}
+		var wg sync.WaitGroup
+		gate := make(chan struct{})
+		for range 8 {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				<-gate
+				AfterCommand(context.Background(), m.env, false)
+			}()
+		}
+		close(gate)
+		wg.Wait()
+		if len(back.started) > 1 || len(m.gh.Calls("gh")) > 1 {
+			t.Fatalf("round %d: %d updates started and gh asked %d times, want one of each at most", round, len(back.started), len(m.gh.Calls("gh")))
+		}
+	}
+}
+
+func TestACommandWithNothingToDoTakesNoLock(t *testing.T) {
+	// An update is on record and may still be at work, and the look is not due. A command at a terminal has
+	// no word to say yet. It takes no lock, which a folder that takes no new entry shows, and it changes
+	// nothing.
+	m := newMachine(t, "3.4.0")
+	m.background()
+	at := m.env.Now().Add(-time.Minute).UTC().Format(time.RFC3339)
+	if err := WriteState(m.env.Settings, State{CheckedAt: at, Auto: &Auto{StartedAt: at, From: "3.4.0", Tag: "v3.5.0"}}); err != nil {
+		t.Fatal(err)
+	}
+	state := settings.StateDir(m.env.Settings)
+	before, err := os.ReadFile(filepath.Join(state, "update.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	locks := 0
+	m.env.Lock = lock.Options{Now: func() time.Time { locks++; return time.Now() }}
+	if got := after(m); got != "" || locks != 0 {
+		t.Errorf("lines %q, and the lock was taken %d times", got, locks)
+	}
+	if now, _ := os.ReadFile(filepath.Join(state, "update.json")); string(now) != string(before) {
+		t.Errorf("update.json changed:\n%s", now)
+	}
+}
+
+func TestTheUpdateInTheBackgroundObeysItsSettings(t *testing.T) {
+	latest := standin.Answer{When: []string{"release", "view"}, Stdout: `{"tagName":"v3.5.0"}`}
+	// Turned off, a command says that a release is out, and starts nothing.
+	off := newMachine(t, "3.4.0")
+	off.settings(`{"update": {"auto": false}}`)
+	off.gh.Add("gh", latest)
+	back := off.background()
+	if got := after(off); got != "gadfly 3.5.0 is out, and this is 3.4.0; run `gadfly update`" || len(back.started) != 0 {
+		t.Errorf("turned off: %q, %d updates started", got, len(back.started))
+	}
+	// With the notice turned off, the update starts with no line that would follow it elsewhere.
+	silent := newMachine(t, "3.4.0")
+	silent.settings(`{"update": {"notice": false}}`)
+	silent.gh.Add("gh", latest)
+	back = silent.background()
+	if got := after(silent); got != "gadfly 3.5.0 is out, and this is 3.4.0; it is being installed in the background" || len(back.started) != 1 {
+		t.Errorf("with the notice off: %q, %d updates started", got, len(back.started))
+	}
+
+	// A pin that names another release than the one that runs is installed too, an earlier one as well. gh
+	// is asked for that release, and the line does not call it out.
+	pinned := newMachine(t, "3.4.0")
+	pinned.settings(`{"update": {"version": "3.3.0"}}`)
+	pinned.gh.Add("gh", standin.Answer{When: []string{"release", "view", "v3.3.0"}, Stdout: `{"tagName":"v3.3.0"}`})
+	back = pinned.background()
+	if got := after(pinned); got != "the setting update.version names 3.3.0, and this is 3.4.0; it is being installed in the background" || len(back.started) != 1 {
+		t.Errorf("a pin: %q, %d updates started", got, len(back.started))
+	}
+	if st, _ := ReadState(pinned.env.Settings); st.Latest != "" || st.Auto == nil || st.Auto.Tag != "v3.3.0" {
+		t.Errorf("a pin: state = %+v, auto %+v; the pinned release is not the latest one", st, st.Auto)
+	}
+
+	// Where update would refuse the binary's place, a command starts none, and says what a person can run:
+	// update names the tool that installed the binary.
+	for _, tool := range []string{"mise/installs/gadfly/3.4.0", "Cellar/gadfly/3.4.0/bin"} {
+		kept := newMachine(t, "3.4.0")
+		kept.gh.Add("gh", latest)
+		back = kept.background()
+		dir := filepath.Join(filepath.Dir(kept.target), tool)
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		elsewhere := filepath.Join(dir, "gadfly")
+		if err := os.WriteFile(elsewhere, []byte(binary("3.4.0", kept.marker, 1)), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		kept.env.Executable = func() (string, error) { return elsewhere, nil }
+		if got := after(kept); got != "gadfly 3.5.0 is out, and this is 3.4.0; run `gadfly update`" || len(back.started) != 0 {
+			t.Errorf("under %s: %q, %d updates started", tool, got, len(back.started))
+		}
+		if st, _ := ReadState(kept.env.Settings); st.Auto != nil {
+			t.Errorf("under %s: the state records an update: %+v", tool, st.Auto)
+		}
+	}
+
+	// A process that cannot be started leaves no record behind, and the line is the notice.
+	broken := newMachine(t, "3.4.0")
+	broken.gh.Add("gh", latest)
+	back = broken.background()
+	back.fail = errors.New("no more processes")
+	if got := after(broken); got != "gadfly 3.5.0 is out, and this is 3.4.0; run `gadfly update`" {
+		t.Errorf("a start that failed: %q", got)
+	}
+	if st, _ := ReadState(broken.env.Settings); st.Auto != nil || st.CheckedAt == "" {
+		t.Errorf("a start that failed: state = %+v, auto %+v", st, st.Auto)
+	}
+}
+
+func TestALaterCommandSaysHowTheUpdateEnded(t *testing.T) {
+	// started is how long ago the earlier command started the update.
+	scene := func(running string, started time.Duration) (*machine, *recorder) {
+		m := newMachine(t, running)
+		m.gh.Add("gh", standin.Answer{When: []string{"release", "view"}, Stdout: `{"tagName":"v3.5.0"}`})
+		back := m.background()
+		at := m.env.Now().Add(-started).UTC().Format(time.RFC3339)
+		// The look is not due, so the command only reports.
+		st := State{CheckedAt: at, Latest: "v3.5.0", Auto: &Auto{StartedAt: at, From: "3.4.0", Tag: "v3.5.0"}}
+		if err := WriteState(m.env.Settings, st); err != nil {
+			t.Fatal(err)
+		}
+		return m, back
+	}
+	pending := func(m *machine) bool {
+		st, err := ReadState(m.env.Settings)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return st.Auto != nil
+	}
+
+	// The new release runs: the update went through. It is said once.
+	m, _ := scene("3.5.0", time.Minute)
+	if got := after(m); got != "gadfly updated itself from 3.4.0 to 3.5.0" || pending(m) {
+		t.Errorf("after the update: %q, still on record: %v", got, pending(m))
+	}
+	if got := after(m); got != "" {
+		t.Errorf("a second time: %q", got)
+	}
+	// With nobody to read it, the word waits for a command that can say it.
+	m, _ = scene("3.5.0", time.Minute)
+	if got := AfterCommand(context.Background(), m.env, false); len(got) != 0 || !pending(m) {
+		t.Errorf("with no terminal: %q, still on record: %v", got, pending(m))
+	}
+	if got := after(m); got != "gadfly updated itself from 3.4.0 to 3.5.0" {
+		t.Errorf("at the next terminal: %q", got)
+	}
+
+	// The old release still runs. While the update may be at work, nothing is said.
+	m, _ = scene("3.4.0", 29*time.Minute)
+	if got := after(m); got != "" || !pending(m) {
+		t.Errorf("while the update may be at work: %q, still on record: %v", got, pending(m))
+	}
+	// After that, it did not go through. The line names the command that says why, and the log.
+	m, back := scene("3.4.0", 31*time.Minute)
+	want := "gadfly could not update itself to 3.5.0; run `gadfly update`, which says why, or read " + LogPath(m.env.Settings)
+	if got := after(m); got != want || pending(m) {
+		t.Errorf("after an update that did not finish: %q, still on record: %v", got, pending(m))
+	}
+	if len(back.started) != 0 || len(m.gh.Calls("gh")) != 0 {
+		t.Errorf("the report started %d updates and asked gh %d times; the next look does that", len(back.started), len(m.gh.Calls("gh")))
+	}
+	// The next look, a day later, starts the update again.
+	day := m.env.Now().Add(24 * time.Hour)
+	m.env.Now = func() time.Time { return day }
+	if got := after(m); got != "gadfly 3.5.0 is out, and this is 3.4.0; it is being installed in the background" || len(back.started) != 1 {
+		t.Errorf("a day later: %q, %d updates started", got, len(back.started))
+	}
+
+	// The update put the release in place and took it out again, and recorded it as one to skip. `gadfly
+	// update` now finds nothing to install, so the line names the log alone, and it does not wait for the
+	// 30 minutes: the record of the release says that the update is over.
+	m, _ = scene("3.4.0", time.Minute)
+	st, _ := ReadState(m.env.Settings)
+	st.BadTags = []string{"v3.5.0"}
+	if err := WriteState(m.env.Settings, st); err != nil {
+		t.Fatal(err)
+	}
+	want = "gadfly could not update itself to 3.5.0: that release failed where it was installed, and is skipped from now on; read " + LogPath(m.env.Settings)
+	if got := after(m); got != want || pending(m) {
+		t.Errorf("after a release that failed in its place: %q, still on record: %v", got, pending(m))
+	}
+
+	// Another release runs than the two that the record names: a person or the daily automation installed
+	// it. Nothing is left to say, and the record goes.
+	m, _ = scene("3.6.0", time.Minute)
+	if got := after(m); got != "" || pending(m) {
+		t.Errorf("after another release was installed: %q, still on record: %v", got, pending(m))
 	}
 }
 
@@ -1037,7 +1533,15 @@ func TestTheState(t *testing.T) {
 	if string(b) != want {
 		t.Errorf("update.json:\n%s\nwant:\n%s", b, want)
 	}
-	if st, err := ReadState(env); err != nil || st.AttestedFrom != "3.5.0" || !st.bad("v3.5.0") || st.bad("v3.6.0") {
+	if st, err := ReadState(env); err != nil || st.AttestedFrom != "3.5.0" || !st.bad("v3.5.0") || st.bad("v3.6.0") || st.Auto != nil {
+		t.Errorf("state = %+v, %v", st, err)
+	}
+	// An update that a command started is kept, and read back.
+	started := Auto{StartedAt: "2026-11-21T09:00:00Z", From: "3.5.0", Tag: "v3.6.0"}
+	if err := WriteState(env, State{Auto: &started}); err != nil {
+		t.Fatal(err)
+	}
+	if st, err := ReadState(env); err != nil || st.Auto == nil || *st.Auto != started {
 		t.Errorf("state = %+v, %v", st, err)
 	}
 	// A file that a newer gadfly wrote, with a key that this one does not know, is read.

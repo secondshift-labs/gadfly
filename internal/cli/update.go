@@ -16,8 +16,12 @@ import (
 	"github.com/secondshift-labs/gadfly/internal/update"
 )
 
-// noNotice marks a command that prints no notice of a newer release after its own output.
-const noNotice = "no-notice"
+// noNotice marks a command that prints no notice of a newer release after its own output. noUpdate marks
+// one after which gadfly does not look for a release at all, and so starts no update in the background.
+const (
+	noNotice = "no-notice"
+	noUpdate = "no-update"
+)
 
 func newUpdate(deps Deps) *cobra.Command {
 	var check, plugins, finish bool
@@ -30,8 +34,9 @@ The binary before it is kept beside the new one as gadfly.previous, and comes ba
 With nothing newer, update only brings each harness's plugin to this binary's version.
 --check is the precheck of the daily automation. It exits 0 on an error too, so that a fault never skips a run.
 Exits 0 when done, 1 for a refusal or a plugin that was not installed, and 3 for a fault.`,
-		Args:        cobra.NoArgs,
-		Annotations: map[string]string{noNotice: "true"},
+		Args: cobra.NoArgs,
+		// The command is the update. One that started another in the background would wait for itself.
+		Annotations: map[string]string{noNotice: "true", noUpdate: "true"},
 		RunE: run(func(cmd *cobra.Command, _ []string) error {
 			if n := count(check, plugins, finish); n > 1 {
 				return usage("--check and --plugins are each used alone")
@@ -211,17 +216,26 @@ func updateError(err error) error {
 	return err
 }
 
-// notice prints, on stderr, that a newer release exists. It runs after a command's own output, only when
-// stderr is a terminal, and never after a command that is marked as printing none.
+// notice does what follows a command about releases, after the command's own output. It looks for a newer
+// release, and with the setting update.auto it starts the update in the background. It prints its lines on
+// stderr only when stderr is a terminal, and never after a command that is marked as printing none. After
+// a command that is marked noUpdate it does nothing at all.
 func notice(ctx context.Context, deps Deps, cmd *cobra.Command) {
 	// A shell asks what can follow at each press of the tab key. That is no command that a person ran.
-	if cmd == nil || cmd.Annotations[noNotice] != "" || completing(cmd) || deps.StderrIsTerminal == nil || !deps.StderrIsTerminal() {
+	if cmd == nil || cmd.Annotations[noUpdate] != "" || completing(cmd) {
 		return
 	}
+	// gadfly with no command is `gadfly --version` and `gadfly --help`. An update runs the binary with
+	// --version, the old one too, to see that it works. A look there would start a second update inside
+	// the first.
+	if !cmd.HasParent() {
+		return
+	}
+	tell := cmd.Annotations[noNotice] == "" && deps.StderrIsTerminal != nil && deps.StderrIsTerminal()
 	env := deps.updateEnv()
 	env.Out = nil
-	if line := update.Notice(ctx, env); line != "" {
-		st := deps.styleFor(deps.StderrIsTerminal)
+	st := deps.styleFor(deps.StderrIsTerminal)
+	for _, line := range update.AfterCommand(ctx, env, tell) {
 		_, _ = fmt.Fprintf(deps.Stderr, "%s %s\n", st.Paint(st.Accent, "notice:"), line)
 	}
 }

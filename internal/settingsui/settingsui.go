@@ -69,7 +69,7 @@ var groups = []group{
 	{id: "batch", name: "Batch", about: "How many reviews run at once, the review command, and the batch's time limits."},
 	{id: "sweep", name: "Sweep", about: "When the hourly precheck gives up, and how it looks for work."},
 	{id: "bot", name: "Bot", about: "The Orca bot's name, its project, its two schedules, and what a precheck gets."},
-	{id: "update", name: "Update", about: "A release to hold this machine at, the notice of a newer one, and what an update installs."},
+	{id: "update", name: "Update", about: "A release to hold this machine at, whether a newer one installs itself, and what an update installs."},
 	{id: "flavors", name: "Flavors", about: "How long a resolved flavor folder is kept."},
 	{id: "extensions", name: "Extensions", about: "When an extension's flavor is refreshed, and the time limits of an extension's calls."},
 }
