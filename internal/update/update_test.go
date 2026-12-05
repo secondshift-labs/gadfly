@@ -225,7 +225,7 @@ func TestInstallPutsANewerReleaseInPlace(t *testing.T) {
 		}
 	}
 	// GitHub is asked about the archive's own digest, on the host that the repository names.
-	if asked := m.called("api"); len(asked) != 1 || strings.Join(asked[0], " ") != "api --hostname github.com repos/secondshift-labs/gadfly/attestations/sha256:"+m.sum {
+	if asked := m.called("api"); len(asked) != 1 || strings.Join(asked[0], " ") != "api --hostname github.com -X GET repos/secondshift-labs/gadfly/attestations/sha256:"+m.sum+" -f predicate_type=https://slsa.dev/provenance/v1" {
 		t.Errorf("the question about the attestation = %q, want the digest %s", asked, m.sum)
 	}
 	// The download names the tag, the host and the two files.
@@ -527,8 +527,9 @@ func TestAMachineThatHasSeenAnAttestationRefusesAReleaseWithout(t *testing.T) {
 		}
 		// The check is given the archive that was downloaded, on the host that the repository names.
 		verified := m.called("attestation", "verify")
-		if len(verified) != 1 || len(verified[0]) != 7 || !strings.HasSuffix(verified[0][2], "/gadfly_3.5.0_linux_amd64.tar.gz") ||
-			!strings.Contains(verified[0][2], "/.gadfly-update-") || strings.Join(verified[0][3:], " ") != "--repo secondshift-labs/gadfly --hostname github.com" {
+		if len(verified) != 1 || len(verified[0]) != 9 || !strings.HasSuffix(verified[0][2], "/gadfly_3.5.0_linux_amd64.tar.gz") ||
+			!strings.Contains(verified[0][2], "/.gadfly-update-") ||
+			strings.Join(verified[0][3:], " ") != "--repo secondshift-labs/gadfly --predicate-type https://slsa.dev/provenance/v1 --hostname github.com" {
 			t.Errorf("the check of the attestation = %q", verified)
 		}
 		// The next release has none.

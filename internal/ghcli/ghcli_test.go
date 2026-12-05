@@ -312,7 +312,10 @@ func TestAttested(t *testing.T) {
 	if err != nil || !has {
 		t.Errorf("has %v, err %v", has, err)
 	}
-	if got := d.Calls("gh"); !reflect.DeepEqual(got, [][]string{{"api", "--hostname", "github.com", "repos/acme/tool/attestations/sha256:" + digest}}) {
+	// The question names the kind. GitHub lists an attestation of its own for each file of an immutable
+	// release, which `gh attestation verify` does not count as provenance.
+	if got := d.Calls("gh"); !reflect.DeepEqual(got, [][]string{{"api", "--hostname", "github.com", "-X", "GET",
+		"repos/acme/tool/attestations/sha256:" + digest, "-f", "predicate_type=https://slsa.dev/provenance/v1"}}) {
 		t.Errorf("calls = %q", got)
 	}
 	// 404 is GitHub's answer for a digest that has none.
@@ -344,7 +347,7 @@ func TestAttestationVerify(t *testing.T) {
 		t.Fatal(err)
 	}
 	// The host goes with the call, so that gh does not ask another one that GH_HOST names.
-	if got := d.Calls("gh"); !reflect.DeepEqual(got, [][]string{{"attestation", "verify", "/tmp/a.tar.gz", "--repo", "acme/tool", "--hostname", "github.com"}}) {
+	if got := d.Calls("gh"); !reflect.DeepEqual(got, [][]string{{"attestation", "verify", "/tmp/a.tar.gz", "--repo", "acme/tool", "--predicate-type", "https://slsa.dev/provenance/v1", "--hostname", "github.com"}}) {
 		t.Errorf("calls = %q", got)
 	}
 	d = standin.New(t)

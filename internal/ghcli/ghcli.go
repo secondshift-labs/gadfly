@@ -342,16 +342,25 @@ func (c Client) Release(ctx context.Context, repo, tag string) (string, error) {
 	return answer.TagName, nil
 }
 
-// Attested reports whether GitHub lists an attestation for the SHA-256 digest of one of a repository's files.
-// GitHub answers 404 for a digest that has none, which is an answer and not an error. repo names the host, as
-// in github.com/owner/name.
+// provenance is the kind of attestation that gadfly asks for and verifies: SLSA build provenance, which says
+// which workflow built a file. It is the kind that `gh attestation verify` checks when no other is named.
+const provenance = "https://slsa.dev/provenance/v1"
+
+// Attested reports whether GitHub lists an attestation of build provenance for the SHA-256 digest of one of
+// a repository's files. GitHub answers 404 for a digest that has none, which is an answer and not an error.
+// repo names the host, as in github.com/owner/name.
+//
+// The question names the kind. GitHub lists an attestation of its own for each file of an immutable release,
+// which says that the file belongs to the release and nothing about who built it. `gh attestation verify`
+// does not count that one, so a file with it alone would read as attested and then fail to verify.
 func (c Client) Attested(ctx context.Context, repo, digest string) (bool, error) {
 	host, path, ok := strings.Cut(repo, "/")
 	if !ok || strings.Count(path, "/") != 1 {
 		return false, fmt.Errorf("%q is not host/owner/name", repo)
 	}
 	call := "repos/" + path + "/attestations/sha256:" + digest
-	res, err := c.Run.Capture(ctx, proc.Cmd{Name: "gh", Args: []string{"api", "--hostname", host, call}})
+	// A field makes gh send a POST, so the method is named.
+	res, err := c.Run.Capture(ctx, proc.Cmd{Name: "gh", Args: []string{"api", "--hostname", host, "-X", "GET", call, "-f", "predicate_type=" + provenance}})
 	if err != nil {
 		return false, err
 	}
@@ -370,11 +379,12 @@ func (c Client) Attested(ctx context.Context, repo, digest string) (bool, error)
 	return len(answer.Attestations) > 0, nil
 }
 
-// AttestationVerify checks a file against its attestation, with `gh attestation verify`. A file that does not
+// AttestationVerify checks a file against its attestation of build provenance, with `gh attestation verify`. A file that does not
 // pass is an error. It asks the host that repo names, as Attested does, and not the one that gh would pick.
 func (c Client) AttestationVerify(ctx context.Context, repo, file string) error {
 	host, path := split(repo)
-	args := []string{"attestation", "verify", file, "--repo", path}
+	// The kind is the one that Attested asks about, so that the two never mean two things.
+	args := []string{"attestation", "verify", file, "--repo", path, "--predicate-type", provenance}
 	if host != "" {
 		args = append(args, "--hostname", host)
 	}
