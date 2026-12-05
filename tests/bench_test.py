@@ -1021,7 +1021,7 @@ class TestArmSelection(unittest.TestCase):
             roots.add(root)
             sha = sha_of[root]
             self.assertEqual(build, {
-                "argv": ["build", "-ldflags",
+                "argv": ["build", "-buildvcs=false", "-ldflags",
                          f"-X github.com/secondshift-labs/gadfly/internal/cli.version=bench-{sha}",
                          "-o", str(state / "bin" / f"bench-{sha}" / "gadfly"), "./cmd/gadfly"],
                 "cgo": "0", "goos": None, "goarch": None})

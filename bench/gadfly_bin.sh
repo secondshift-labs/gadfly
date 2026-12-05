@@ -52,7 +52,9 @@ build_gadfly() {
     fi
     mkdir -p "${dir}"
     # bash 3.2 treats an empty array as unset under set -u, so it expands only when it has items.
-    if ! (cd "${root}" && env CGO_ENABLED=0 ${target[@]+"${target[@]}"} "${BENCH_GO:-go}" build \
+    # An exported commit has no .git, so VCS stamping would read the repository of a parent folder, or fail on
+    # one git refuses. The version comes from -ldflags instead.
+    if ! (cd "${root}" && env CGO_ENABLED=0 ${target[@]+"${target[@]}"} "${BENCH_GO:-go}" build -buildvcs=false \
             -ldflags "-X github.com/secondshift-labs/gadfly/internal/cli.version=$(gadfly_stamp "${root}")" \
             -o "${dir}/gadfly" ./cmd/gadfly) >&2; then
         echo "bench: could not build gadfly from ${root}. That arm's skill loads its guide from that binary, so no review was started." >&2
