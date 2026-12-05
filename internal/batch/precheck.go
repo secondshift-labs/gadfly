@@ -542,10 +542,14 @@ func (c *checker) launchDue(reviews []queueReview, worktrees []orcaWorktree, sta
 	}
 
 	// A finished draft that nobody has read stops every launch. Only a pull request with a round that is
-	// not published can have one.
+	// not published can have one. The draft of a pull request that the queue holds as clear stops none, as
+	// in the sweep, so that pull request is not looked up.
 	var drafts []func() (bool, error)
 	for _, host := range hosts {
 		review := host.review
+		if review.Bucket == "clear" {
+			continue
+		}
 		unpublished := false
 		for _, round := range roundsOf(runs, review.Repo, review.Number) {
 			unpublished = unpublished || round.State != "published"
