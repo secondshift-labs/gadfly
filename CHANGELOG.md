@@ -1,5 +1,12 @@
 # Changelog
 
+## [4.0.1](https://github.com/secondshift-labs/gadfly/compare/v4.0.0...v4.0.1) (2026-12-05)
+
+
+### Bug Fixes
+
+* **harness:** wait for Codex's plugin list, which can take a minute ([8efa49e](https://github.com/secondshift-labs/gadfly/commit/8efa49ecf0f807fb356fc809309bde394fcbc469))
+
 ## [4.0.0](https://github.com/secondshift-labs/gadfly/compare/v3.4.0...v4.0.0) (2026-12-05)
 
 

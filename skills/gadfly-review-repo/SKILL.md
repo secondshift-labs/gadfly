@@ -1,6 +1,6 @@
 ---
 name: gadfly-review-repo
-version: 4.0.0 # x-release-please-version
+version: 4.0.1 # x-release-please-version
 description: >-
   Review an entire codebase in directory-based chunks. Identifies the stack, loads relevant checklists, and delegates to the codebase-reviewer agent per chunk. Aggregates findings into a structured report. Trigger on: "review codebase", "review everything", "codebase review", "review this repo", "review the whole thing", or any variant. For uncommitted or branch changes use gadfly-review-local; for a PR use /gadfly:gadfly-review-pr — this skill reviews the whole codebase, not a diff.
 argument-hint: "[directory path, 'depth=N', or 'focus <area>']"
