@@ -41,6 +41,16 @@ type Auto struct {
 	StartedAt string `json:"startedAt"`
 	From      string `json:"from"`
 	Tag       string `json:"tag"`
+	// Plugins is how the update's plugin step ended. It is nil until that step has ended and has said so.
+	Plugins *PluginStep `json:"plugins,omitempty"`
+}
+
+// PluginStep is how the step that installs the plugin in each harness ended.
+type PluginStep struct {
+	// Behind names each harness that the plugin was not installed in.
+	Behind []string `json:"behind"`
+	// Stopped says that the step ended before it came to the harnesses, so it installed the plugin in none.
+	Stopped bool `json:"stopped,omitempty"`
 }
 
 func statePath(env settings.Env) string {

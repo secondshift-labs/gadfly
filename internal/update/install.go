@@ -38,7 +38,8 @@ type Env struct {
 	Out io.Writer
 	// Lock is what the sweep's lock needs from the process.
 	Lock lock.Options
-	// LockEvery is how long the wait for the lock rests between tries. Zero means one second.
+	// LockEvery is how long the wait for the lock rests between tries. Zero means one second for the sweep's
+	// lock, and 200 milliseconds for the look's lock when the plugin step records how it ended.
 	LockEvery time.Duration
 }
 

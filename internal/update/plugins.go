@@ -16,17 +16,27 @@ import (
 //
 // It holds the sweep's lock while it changes a harness. An install removes the plugin's marketplace before
 // it adds it again, and a sweep that started agents in between would start them with no plugin.
+//
+// Where a command started this update in the background, it records how the step ended, so that a later
+// command can say which harness was left behind.
 func Plugins(ctx context.Context, e Env) (failed int, err error) {
 	if !isRelease(e.Version) {
 		return 0, &Refusal{Msg: "this gadfly is a build from a clone (" + e.Version + "), and the plugin is installed at a release's tag", Fix: installCommand}
 	}
+	behind, err := e.plugins(ctx)
+	e.pluginsEnded(ctx, behind, err != nil)
+	return len(behind), err
+}
+
+// plugins does the work of Plugins, and names each harness that the plugin was not installed in.
+func (e Env) plugins(ctx context.Context) (behind []string, err error) {
 	s, err := settings.Load(e.Settings)
 	if err != nil {
-		return 0, err
+		return nil, err
 	}
 	given, err := s.Resolve("update.harnesses")
 	if err != nil {
-		return 0, err
+		return nil, err
 	}
 	names, _ := given.V.([]string)
 	chosen := names != nil
@@ -44,14 +54,14 @@ func Plugins(ctx context.Context, e Env) (failed int, err error) {
 				here = strings.Join(found, " ")
 			}
 			e.say("to install it, mend those words in the flavor's defaults.json, or run `gadfly settings set update.harnesses %s` on this machine", here)
-			return 0, nil
+			return nil, nil
 		}
 		e.say("no harness to install the plugin into")
-		return 0, nil
+		return nil, nil
 	}
 	held, err := e.takeLock(ctx, s, "gadfly update --plugins")
 	if err != nil {
-		return 0, err
+		return nil, err
 	}
 	defer func() { _ = held.Release() }()
 	installed := false
@@ -59,7 +69,7 @@ func Plugins(ctx context.Context, e Env) (failed int, err error) {
 		h, _ := harness.Named(name)
 		if _, err := e.Run.LookPath(name); err != nil {
 			e.say("%s: not on PATH, and the setting update.harnesses names it", name)
-			failed++
+			behind = append(behind, name)
 			continue
 		}
 		outcome, err := h.Install(ctx, e.Run, e.Version)
@@ -74,7 +84,7 @@ func Plugins(ctx context.Context, e Env) (failed int, err error) {
 					e.say("  %s", line)
 				}
 			}
-			failed++
+			behind = append(behind, name)
 		case outcome.LeftAlone != "":
 			e.say("%s: left alone: %s", name, outcome.LeftAlone)
 		case outcome.Already:
@@ -87,7 +97,7 @@ func Plugins(ctx context.Context, e Env) (failed int, err error) {
 	if installed {
 		e.say("restart running sessions to load the plugin")
 	}
-	return failed, nil
+	return behind, nil
 }
 
 // onPath lists the harnesses that this machine has on PATH.
