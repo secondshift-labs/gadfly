@@ -77,12 +77,23 @@ type sweepClasses struct {
 // stops every launch: more reviews while one waits for a read only make the pile higher. The open run rides
 // on every skipped entry, so that a live agent that is done does not hide the draft behind it.
 //
+// The draft of a pull request that the queue holds as clear stops nothing. The viewer already reviewed that
+// head on GitHub, loupe cannot discard a draft, and the queue keeps the pull request until it merges, so its
+// draft would stop every sweep until then.
+//
 // At most max reviews launch with no pick, in the order of the queue and not of the plan: the plan sorts by
 // the depth of the stack, and the queue already ranks what most needs a read.
 func classifySweep(reviews []queueReview, plan planFile, max int) sweepClasses {
 	out := sweepClasses{Unread: []planEntry{}, Auto: []queueReview{}, Rest: []queueReview{}, Skipped: []planEntry{}}
+	cleared := map[string]bool{}
+	for _, r := range reviews {
+		if r.Bucket == "clear" {
+			cleared[keyOf(refOf(r))] = true
+		}
+	}
+	isUnread := func(e planEntry) bool { return e.OpenRun != nil && !cleared[keyOf(e.Ref)] }
 	for _, e := range plan.Skipped {
-		if e.OpenRun != nil {
+		if isUnread(e) {
 			out.Unread = append(out.Unread, e)
 		}
 	}
@@ -99,7 +110,7 @@ func classifySweep(reviews []queueReview, plan planFile, max int) sweepClasses {
 	if len(out.Unread) > 0 {
 		out.Rest = append(out.Rest, open...)
 		for _, e := range plan.Skipped {
-			if e.OpenRun == nil {
+			if !isUnread(e) {
 				out.Skipped = append(out.Skipped, e)
 			}
 		}

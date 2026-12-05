@@ -511,6 +511,17 @@ func TestTheCheckJudgesAReviewAsThePlanDoes(t *testing.T) {
 	if status, _, errOut := checkRun(c.box); status != 1 || errOut != "" {
 		t.Errorf("an unread draft: status %d, stderr %q, want 1", status, errOut)
 	}
+	// The draft of a pull request that the queue holds as clear stops no launch, as in the sweep, and that
+	// pull request is not looked up.
+	c = checkLaunch(t, []string{never, checkReview(41, "clear", "direct", 0)}, "", draft)
+	c.head(41, "cccc")
+	c.show("acme/widget#41@1", "cccc", "done")
+	if status, _, errOut := checkRun(c.box); status != 0 || errOut != "" {
+		t.Errorf("an unread draft of a clear pull request: status %d, stderr %q, want 0", status, errOut)
+	}
+	if checkCalled(c.box, "gh", "pr", "view", "41") {
+		t.Errorf("the clear pull request was looked up: %q", c.Stand.Calls("gh"))
+	}
 	// A draft that is not finished stops nothing: the review of its pull request goes on in it.
 	c = checkLaunch(t, []string{never, second}, "", draft)
 	c.head(41, "cccc")

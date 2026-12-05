@@ -84,6 +84,25 @@ func TestAnUnreadDraftAbortsNothingAutoLaunchesEvenANeverReviewedPR(t *testing.T
 	}
 }
 
+func TestADraftOnAPRTheOwnerAlreadyClearedDoesNotAbort(t *testing.T) {
+	reviews := []queueReview{reviewOf("wa", 1, "never_reviewed", nil), reviewOf("uk", 2, "clear", nil)}
+	cleared := unreadOf("uk", 2, "draft ready for review")
+	plan := planFile{Launch: []planEntry{entryOf("wa", 1, "")}, Skipped: []planEntry{cleared}}
+	r := classifySweep(reviews, plan, 4)
+	if len(r.Unread) != 0 || !reflect.DeepEqual(reviewNumbers(r.Auto), []int{1}) || !reflect.DeepEqual(r.Skipped, []planEntry{cleared}) {
+		t.Errorf("classifySweep = %+v", r)
+	}
+	// Beside a draft that does wait for a read, the cleared one is still no unread review: it stays with the
+	// skipped entries.
+	reviews = append(reviews, reviewOf("fr", 3, "team_only", nil))
+	waiting := unreadOf("fr", 3, "live agent x (done) in /w")
+	plan.Skipped = []planEntry{cleared, waiting}
+	r = classifySweep(reviews, plan, 4)
+	if !reflect.DeepEqual(r.Unread, []planEntry{waiting}) || len(r.Auto) != 0 || !reflect.DeepEqual(r.Skipped, []planEntry{cleared}) {
+		t.Errorf("classifySweep, beside a draft that waits = %+v", r)
+	}
+}
+
 func TestALiveAgentWithNoFinishedDraftDoesNotAbort(t *testing.T) {
 	reviews := []queueReview{reviewOf("wa", 1, "never_reviewed", nil), reviewOf("uk", 2, "team_only", nil)}
 	plan := planFile{Launch: []planEntry{entryOf("wa", 1, "")}, Skipped: []planEntry{entryOf("uk", 2, "live agent x (working) in /w")}}
