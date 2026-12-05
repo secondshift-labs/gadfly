@@ -1,6 +1,6 @@
 {
   "name": "gadfly",
-  "version": "4.0.0",
+  "version": "4.0.1",
   "description": "Code review for local changes, pull requests, whole repositories, and batches of PRs, with lens reviewers and a verifier panel.",
   "license": "MIT",
   "repository": "github:secondshift-labs/gadfly",
