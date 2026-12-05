@@ -85,9 +85,13 @@ func (h Harness) PluginVersion(ctx context.Context, run proc.Runner) (string, er
 
 // call runs one command of the harness and returns what it printed. A status other than 0 is a *Failure,
 // which names the command.
+//
+// The command's stderr goes to a file. Pi is a program of Node, and one that dies prints a line of its code
+// before the error. Through a pipe, pi 1.6.0 on a Node that it cannot run on lost all of its 125 KB past the
+// first 64, and the error with it.
 func (h Harness) call(ctx context.Context, run proc.Runner, limit time.Duration, args ...string) ([]byte, error) {
 	command := h.Name + " " + strings.Join(args, " ")
-	res, err := run.Capture(ctx, proc.Cmd{Name: h.Name, Args: args, Limit: limit})
+	res, err := run.Capture(ctx, proc.Cmd{Name: h.Name, Args: args, Limit: limit, ErrFile: true})
 	if err != nil {
 		return nil, fmt.Errorf("`%s` failed: %w", command, err)
 	}
@@ -100,8 +104,10 @@ func (h Harness) call(ctx context.Context, run proc.Runner, limit time.Duration,
 const (
 	// failureLines is how many lines of what a command printed on stderr a Failure keeps, and failureWidth is
 	// where it cuts each. A program of Node that dies prints the place in its code first, then that line of
-	// code, which can be one line of 100,000 characters, and only then the error and where it came from.
-	failureLines = 13
+	// code, which can be one line of 100,000 characters, and only then the error, the ten places that it
+	// came through, and the version of Node. That last line can be the one that says what is wrong, so the
+	// number leaves room for it after an error of three lines.
+	failureLines = 16
 	failureWidth = 200
 )
 
@@ -110,8 +116,8 @@ type Failure struct {
 	// Command is the command as a person would type it.
 	Command string
 	Status  int
-	// Stderr holds the first lines that the command printed on stderr: no empty line, each cut at
-	// failureWidth, and failureLines of them at most.
+	// Stderr holds the first lines that the command printed on stderr: no empty line and none that only
+	// points at a column, each cut at failureWidth, and failureLines of them at most.
 	Stderr []string
 }
 
@@ -132,8 +138,9 @@ func (f *Failure) More() []string {
 	return f.Stderr[1:]
 }
 
-// said returns the first lines of what a command printed: no empty line, each without the space at its end
-// and cut at failureWidth characters, and failureLines of them at most.
+// said returns the first lines of what a command printed: no empty line and none that only points at a
+// column, each without the space at its end and cut at failureWidth characters, and failureLines of them at
+// most.
 func said(output []byte) []string {
 	var lines []string
 	for _, line := range strings.Split(string(output), "\n") {
@@ -142,8 +149,9 @@ func said(output []byte) []string {
 			cut = append(cut[:failureWidth], '…')
 		}
 		line = strings.TrimRight(string(cut), " \t\r")
-		// A line of nothing but space up to the cut is a line that points at a column far to the right.
-		if strings.TrimSpace(strings.TrimSuffix(line, "…")) == "" {
+		// A line of nothing but space and marks points at a column of the line above it, and says nothing
+		// that the place does not. Cut, it is all space.
+		if strings.Trim(line, " \t^~…") == "" {
 			continue
 		}
 		lines = append(lines, line)

@@ -480,6 +480,14 @@ func TestAFailureKeepsTheLinesAfterTheFirst(t *testing.T) {
 		t.Errorf("%d lines after the first, want %d", len(more), failureLines-1)
 	}
 
+	// All that a dying Node prints is kept: the place, the line of code, an error of three lines, the ten
+	// places that it came through, and the version of Node, which can be the line that says what is wrong.
+	whole := "file:///opt/pi/chunk.js:47\nthe line of code\n   ^\n\nTypeError: no such function\n  it is not in this Node\n  see the engines\n" +
+		strings.Repeat("    at a place\n", 10) + "\nNode.js v23.2.0\n"
+	if got := said([]byte(whole)); len(got) != failureLines || got[len(got)-1] != "Node.js v23.2.0" {
+		t.Errorf("of a dying Node's %d lines, %d are kept, and the last is %q", 16, len(got), got[len(got)-1])
+	}
+
 	// A command that printed one line, or none, has no more to give.
 	for _, quiet := range []*Failure{{Command: "pi list", Status: 2}, {Command: "pi list", Status: 2, Stderr: said([]byte("no such package\n"))}} {
 		if got := quiet.More(); got != nil {
@@ -488,6 +496,18 @@ func TestAFailureKeepsTheLinesAfterTheFirst(t *testing.T) {
 	}
 	if got := (&Failure{Command: "pi list", Status: 2}).Error(); got != "`pi list` exited with status 2" {
 		t.Errorf("a failure that printed nothing reads %q", got)
+	}
+}
+
+// A harness's command gets a file for its stderr, and not a pipe. A program of Node that dies loses what it
+// prints past the 64 KB that a pipe takes at once, and the error comes after a line of its code that can be
+// longer than that.
+func TestAHarnesssCommandGetsAFileForItsStderr(t *testing.T) {
+	d := standin.Only(t)
+	d.Add("pi", standin.Answer{When: []string{"list"}, Run: `if [ -f /dev/stderr ]; then echo "stderr is a file" >&2; else echo "stderr is no file" >&2; fi; exit 1`})
+	_, err := install(t, "pi", "3.2.0")
+	if err == nil || err.Error() != "`pi list` exited with status 1: stderr is a file" {
+		t.Fatalf("err = %v", err)
 	}
 }
 
