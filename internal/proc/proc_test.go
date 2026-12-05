@@ -84,6 +84,67 @@ func TestCaptureStopsAChildThatPrintsMoreThanItMay(t *testing.T) {
 	}
 }
 
+// A program of Node that dies writes its last words without waiting for a pipe that is full, and the error
+// itself comes last, after a line of its code that can be longer than the pipe takes. A file takes all of it.
+func TestCaptureGivesTheChildAFileForItsStderrWhereTheCommandAsks(t *testing.T) {
+	// The child says what its stderr is, prints more than a pipe holds, and then its last line.
+	const script = `if [ -f /dev/stderr ]; then echo "a file" >&2; elif [ -p /dev/stderr ]; then echo "a pipe" >&2; else echo "neither" >&2; fi
+head -c 200000 /dev/zero | tr '\0' x >&2
+echo >&2
+echo "the last line" >&2
+exit 3`
+	tmp := t.TempDir()
+	t.Setenv("TMPDIR", tmp)
+	left := func() []string {
+		t.Helper()
+		entries, err := os.ReadDir(tmp)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var names []string
+		for _, e := range entries {
+			names = append(names, e.Name())
+		}
+		return names
+	}
+	sh := func(c Cmd) (string, int) {
+		t.Helper()
+		c.Name, c.Args = "sh", []string{"-c", script}
+		res, err := OS{}.Capture(context.Background(), c)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(res.Stderr), res.Status
+	}
+
+	got, status := sh(Cmd{ErrFile: true})
+	if want := "a file\n" + strings.Repeat("x", 200000) + "\nthe last line\n"; got != want || status != 3 {
+		t.Errorf("to a file: %d bytes that start %q and end %q, status %d", len(got), got[:min(len(got), 10)], got[max(len(got)-20, 0):], status)
+	}
+	if names := left(); len(names) != 0 {
+		t.Errorf("the file of the stderr was left behind: %q", names)
+	}
+	// The file has no name while the child runs, so a gadfly that is stopped then leaves nothing.
+	c := Cmd{Name: "sh", Args: []string{"-c", `ls "$TMPDIR" >&2`}, ErrFile: true}
+	if res, err := (OS{}).Capture(context.Background(), c); err != nil || string(res.Stderr) != "" {
+		t.Errorf("while the child runs, the folder for temporary files holds %q (%v)", res.Stderr, err)
+	}
+	// With no word of it, the child has a pipe, as before.
+	if got, _ := sh(Cmd{}); !strings.HasPrefix(got, "a pipe\n") {
+		t.Errorf("with no ErrFile, the stderr starts %q", got[:min(len(got), 10)])
+	}
+	// A command with a limit on its output keeps the pipe: a child that prints without end is stopped
+	// there, and a file would take all that it prints.
+	if got, status := sh(Cmd{ErrFile: true, MaxOutput: 300000}); !strings.HasPrefix(got, "a pipe\n") || status != 3 {
+		t.Errorf("with a limit on the output, the stderr starts %q, status %d", got[:min(len(got), 10)], status)
+	}
+	// Where no file can be made, the child gets a pipe, and the call goes on.
+	t.Setenv("TMPDIR", filepath.Join(tmp, "no-such-folder"))
+	if got, status := sh(Cmd{ErrFile: true}); !strings.HasPrefix(got, "a pipe\n") || !strings.HasSuffix(got, "the last line\n") || status != 3 {
+		t.Errorf("with no folder for the file: starts %q, status %d", got[:min(len(got), 10)], status)
+	}
+}
+
 func TestPassWaitsForAChildThatAnInterruptDidNotEnd(t *testing.T) {
 	// The terminal sends an interrupt to this process and to the child. The child here catches it and goes
 	// on, as a program that cleans up would. The interrupt of this process is sent by the child itself.

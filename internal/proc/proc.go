@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -41,9 +42,22 @@ type Cmd struct {
 	// MaxOutput is the most bytes that Capture keeps of the child's stdout, and of its stderr. A child that
 	// prints more on either is stopped. Zero means no limit, which is for a program that gadfly itself
 	// chose to call. A program that somebody registered gets a limit, because Capture holds the output
-	// in memory.
+	// in memory. One stderr has a limit with no MaxOutput: the one that ErrFile sends to a file, of which
+	// Capture keeps errFileMax bytes and stops nothing.
 	MaxOutput int
+	// ErrFile gives the child a file for its stderr, and not a pipe, and Capture reads the file when the
+	// child has ended. A program of Node that dies writes its last words without waiting, and a pipe takes
+	// 64 KB at once: what comes after that is lost, and the error itself comes last. A file takes all of
+	// it, and Capture keeps the first errFileMax bytes.
+	//
+	// The file has no name from the moment it is made, so nothing is left behind where gadfly is stopped
+	// in the middle of the call. Where no file can be made, the child gets a pipe. So does a command with
+	// MaxOutput: a file would take what the child prints without end, and nothing would stop the child.
+	ErrFile bool
 }
+
+// errFileMax is the most that Capture keeps of a stderr that went to a file.
+const errFileMax = 1 << 20
 
 // Result is what a captured child printed and the status that it exited with.
 type Result struct {
@@ -104,6 +118,17 @@ func (o OS) Capture(ctx context.Context, c Cmd) (Result, error) {
 		cmd.Stdout = &capped{into: &stdout, left: c.MaxOutput, over: stop}
 		cmd.Stderr = &capped{into: &stderr, left: c.MaxOutput, over: stop}
 	}
+	var errFile *os.File
+	if c.ErrFile && c.MaxOutput == 0 {
+		// A folder for temporary files that cannot be written, as in a harness's sandbox, leaves the pipe.
+		if f, err := os.CreateTemp("", "gadfly-stderr-"); err == nil {
+			// The name goes at once. The child writes through the open file, and this process reads
+			// through it. A gadfly that a signal ends has no moment to remove a file in.
+			_ = os.Remove(f.Name())
+			defer func() { _ = f.Close() }()
+			errFile, cmd.Stderr = f, f
+		}
+	}
 	// The child leads its own process group, so that the stop below reaches what it started too.
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
@@ -112,6 +137,10 @@ func (o OS) Capture(ctx context.Context, c Cmd) (Result, error) {
 
 	err = cmd.Run()
 	res := Result{Stdout: stdout.Bytes(), Stderr: stderr.Bytes()}
+	if errFile != nil {
+		// The child wrote through its own copy of the file, so the read starts at the file's start.
+		res.Stderr, _ = io.ReadAll(io.NewSectionReader(errFile, 0, errFileMax))
+	}
 	if flooded.Load() {
 		return res, fmt.Errorf("%s: %w: more than %d bytes", c.Name, ErrOutput, c.MaxOutput)
 	}
