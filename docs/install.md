@@ -38,15 +38,15 @@ Each skill loads its guide from the `gadfly` binary: the skill's file in a harne
 
 ## The `gadfly` binary
 
-Install it from a release with the GitHub CLI, logged in to an account that can read the repository:
+Install it from a release:
 
 ```
-gh release download --repo github.com/secondshift-labs/gadfly --pattern install.sh --output - | sh
+curl -fsSL https://secondshift-labs.github.io/gadfly/install.sh | sh
 ```
 
 The installer downloads the archive for your machine, checks it against the release's `checksums.txt`, and puts `gadfly` in `~/.local/bin`. Then it runs `gadfly update --plugins`, which installs the plugin at the same release in each of Claude Code, Codex and Pi on `PATH`.
 
-It downloads with `curl` first and falls back to `gh`. While the repository is private, only `gh` can read its releases, so `gh` must be installed and logged in. Once the repository is public, the same script needs neither.
+GitHub Pages serves the installer of the `main` branch at that address. It downloads the release's files with `curl`, so it needs neither `gh` nor a login. Where `curl` is missing or gets no file, it falls back to `gh`.
 
 | Variable | Effect |
 |---|---|
@@ -58,7 +58,7 @@ A release carries the binary when its page lists `gadfly_*.tar.gz` files. The ma
 
 ### Updating
 
-`gadfly update` installs the latest release over the one that runs, and then the plugin at the same release in each harness. [The command reference](../skill-guides/gadfly-cli.md#gadfly-update) gives its checks.
+`gadfly update` installs the latest release over the one that runs, and then the plugin at the same release in each harness. It asks GitHub and downloads through `gh`, which must be installed and logged in, unlike the installer. [The command reference](../skill-guides/gadfly-cli.md#gadfly-update) gives its checks.
 
 - To hold a machine at one release, run `gadfly settings set update.version 3.4.0`. `gadfly update` then installs that release and no other. A machine that updates itself installs that release too, within a day, an earlier one as well.
 - gadfly updates itself. At most once a day, a command looks for a newer release and starts `gadfly update` in the background, and a later command says how that ended. `gadfly settings set update.auto false` turns that off. A command then only says on stderr that a newer release exists, and `gadfly settings set update.notice false` turns that off too.
@@ -79,7 +79,7 @@ The build writes `dist/gadfly`. Inside the clone, mise puts `dist/` first on `PA
 
 ## Access and release tags
 
-gadfly is a private repository. Each harness clones it with your git credentials, so you MUST have read access to `secondshift-labs/gadfly` over SSH or through `gh auth setup-git`.
+gadfly is a public repository. Each harness clones it with git, and needs no login for that.
 
 Pin a release tag. The [Releases page](https://github.com/secondshift-labs/gadfly/releases) lists each tag that release-please cut, with its notes. `CHANGELOG.md` covers every release, including 3.0.0 and 3.1.0, which have no Releases entry. The examples below use `vX.Y.Z` for the tag.
 

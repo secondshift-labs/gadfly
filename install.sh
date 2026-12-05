@@ -1,17 +1,20 @@
 #!/bin/sh
 # Installs the gadfly binary from a GitHub release:
 #
-#   gh release download --repo github.com/secondshift-labs/gadfly --pattern install.sh --output - | sh
+#   curl -fsSL https://secondshift-labs.github.io/gadfly/install.sh | sh
 #
 # Then it runs `gadfly update --plugins`, which installs or updates the gadfly plugin, at the same release, for each of
 # Claude Code, Codex and Pi on PATH.
 #
-# It downloads with curl first, as loupe's installer does, and falls back to gh. A release of a private repository
-# cannot be downloaded with curl, so while this repository is private it needs gh, logged in to an account that can
-# read the repository. Once the repository is public, the same script needs neither gh nor a login.
+# It downloads with curl first, as loupe's installer does. GitHub serves a public repository's release to anyone, so
+# the script needs neither gh nor a login. It falls back to gh where curl is missing or gets no file, as from a copy
+# of this repository that is private.
 #
 # GADFLY_VERSION pins a release. GADFLY_INSTALL_DIR replaces the default directory, $HOME/.local/bin.
 # GADFLY_NO_PLUGINS, like CI, skips the plugins. docs/install.md describes all three.
+#
+# GitHub Pages serves this file from the main branch, and it installs the latest release. So a change here MUST work
+# with the gadfly of that release, and not only with the one that the change is released with.
 #
 # All logic runs from main on the last line, so a download cut short runs nothing.
 
@@ -40,8 +43,9 @@ cleanup() {
 
 # Downloads one file of a release into $tmp. $1 is the tag, or nothing for the latest release, and $2 is the file.
 #
-# curl goes first: GitHub serves a public repository's release to anyone. It answers 404 for a private one, and then
-# gh downloads the file with the user's login. curl's own message is dropped, because a 404 here is the usual case.
+# curl goes first: GitHub serves a public repository's release to anyone. Where curl is missing or gets no file, gh
+# downloads the file with the user's login, and gh's own message says what is wrong. curl's message is dropped: it
+# is a bare status for a file that is not there, which the lines below say better.
 fetch() {
 	if [ -n "$1" ]; then
 		url=$releases/download/$1/$2
@@ -55,7 +59,7 @@ fetch() {
 	rm -f "$tmp/$2"
 
 	command -v gh >/dev/null 2>&1 ||
-		fail "could not download $2 with curl, and gh is not on PATH" "While the repository is private its releases need gh: install the GitHub CLI from https://cli.github.com, run gh auth login, then run this script again."
+		fail "could not download $2 with curl, and gh is not on PATH" "Check the network, and check that the release at $releases lists $2. On a machine without curl, install the GitHub CLI from https://cli.github.com, run gh auth login, then run this script again."
 	if [ -n "$1" ]; then
 		gh release download "$1" --repo "$repo" --dir "$tmp" --clobber --pattern "$2"
 	else

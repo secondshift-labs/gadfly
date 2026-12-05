@@ -8,7 +8,13 @@ gadfly reviews local changes, pull requests, whole repositories, and batches of 
 
 ## Quick start
 
-gadfly is a private repository, so you MUST have read access to `secondshift-labs/gadfly`. Replace `vX.Y.Z` with a [release tag](https://github.com/secondshift-labs/gadfly/releases), and run the lines for your harness:
+Install the `gadfly` binary. The installer then installs the gadfly plugin, at the same release, in each of Claude Code, Codex and Pi on `PATH`:
+
+```sh
+curl -fsSL https://secondshift-labs.github.io/gadfly/install.sh | sh
+```
+
+To install the plugin by hand, replace `vX.Y.Z` with a [release tag](https://github.com/secondshift-labs/gadfly/releases), and run the lines for your harness:
 
 ```sh
 # Claude Code
@@ -24,7 +30,7 @@ pi install npm:pi-subagents
 pi install git:github.com/secondshift-labs/gadfly@vX.Y.Z
 ```
 
-Every skill needs the `gadfly` binary. The `gadfly` binary checks a machine with `gadfly doctor`, keeps the settings, updates itself and the plugin with `gadfly update`, prints the queue of pull requests with `gadfly queue`, sets up the Orca bot that runs the review sweep every hour with `gadfly bot setup`, and prints each skill's guide with `gadfly skills get`, which is where a skill's file sends the agent. It is installed with `gh release download --repo github.com/secondshift-labs/gadfly --pattern install.sh --output - | sh`.
+Every skill needs the `gadfly` binary. The `gadfly` binary checks a machine with `gadfly doctor`, keeps the settings, updates itself and the plugin with `gadfly update`, prints the queue of pull requests with `gadfly queue`, sets up the Orca bot that runs the review sweep every hour with `gadfly bot setup`, and prints each skill's guide with `gadfly skills get`, which is where a skill's file sends the agent. The command above installs it.
 
 Then open a session in a repository that has uncommitted changes and ask for `review my changes`. The findings come back in the session.
 

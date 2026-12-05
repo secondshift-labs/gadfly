@@ -16,7 +16,7 @@ import (
 )
 
 // The installer is an sh script at the repository's root. These tests run it against a stand-in gh that
-// serves a release from a folder, a stand-in curl that answers as GitHub does for a private repository, and a
+// serves a release from a folder, a stand-in curl that answers as GitHub does for a release it will not serve, and a
 // stand-in uname, so that the archive's name is the same on every machine that runs them. No test reaches the
 // network: both programs that could are stood in for.
 
@@ -67,7 +67,7 @@ fi
 /bin/cp "$from/$pat" "$dir/"
 `})
 	f.d.Add("uname", standin.Answer{When: []string{"-s"}, Stdout: system + "\n"}, standin.Answer{When: []string{"-m"}, Stdout: "x86_64\n"})
-	// The repository is private: curl gets a 404, which it reports with status 22.
+	// curl gets a 404, as from a private copy of the repository, which it reports with status 22.
 	f.d.Add("curl", standin.Answer{Status: 22})
 	// The script's own environment: no CI variable, whatever the machine that runs the test has.
 	f.env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + f.home, "GADFLY_INSTALL_DIR=" + f.dir, "TMPDIR=" + t.TempDir()}
@@ -260,7 +260,7 @@ func TestTheInstallerSaysWhatItNeeds(t *testing.T) {
 		var errOut bytes.Buffer
 		cmd.Stderr = &errOut
 		err := cmd.Run()
-		if err == nil || !strings.Contains(errOut.String(), "error: could not download checksums.txt with curl, and gh is not on PATH\nfix: While the repository is private its releases need gh") {
+		if err == nil || !strings.Contains(errOut.String(), "error: could not download checksums.txt with curl, and gh is not on PATH\nfix: Check the network, and check that the release at https://github.com/secondshift-labs/gadfly/releases lists checksums.txt. On a machine without curl, install the GitHub CLI") {
 			t.Errorf("%v, stderr %q", err, errOut.String())
 		}
 		if _, statErr := os.Stat(filepath.Join(home, ".local", "bin", "gadfly")); statErr == nil {

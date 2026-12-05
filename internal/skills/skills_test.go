@@ -221,7 +221,7 @@ func TestEachStubSendsItsReaderToItsGuideAndBindsWhatTheGuideNames(t *testing.T)
 		// Every skill needs the binary, so a stub has one answer for a machine where the command fails: stop.
 		// It says how to install gadfly when there is none, and gives the command's error for any other failure.
 		for _, rule := range []string{
-			"- If `gadfly` is not on `PATH`, stop, and print the command that installs it: `gh release download --repo github.com/secondshift-labs/gadfly --pattern install.sh --output - | sh`.",
+			"- If `gadfly` is not on `PATH`, stop, and print the command that installs it: `curl -fsSL https://secondshift-labs.github.io/gadfly/install.sh | sh`.",
 			"- If the command fails for any other reason, stop, and print its error.",
 		} {
 			if !strings.Contains(body, rule) {
