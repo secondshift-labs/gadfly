@@ -26,12 +26,12 @@ This package holds what gadfly knows about how each harness keeps the gadfly plu
 - **The older plugin is told by the plugin, and not by its marketplace.** The marketplace `gadfly-bench` with no plugin from it is a leftover, and the install goes on. [harness.go:installFrom] [harness_test.go:TestALeftoverOlderMarketplaceDoesNotStopAnInstall]
 - **A marketplace is gadfly's by its repository.** The short form `secondshift-labs/gadfly` and a URL of GitHub's over HTTPS or SSH count, and a repository whose name only starts with gadfly's does not. Claude Code's field for a marketplace that was added by a URL is read as `url`, which was not measured: when the field has another name, such a marketplace is left alone. [harness.go:repoURL] [harness.go:installClaude]
 - **An error names the command that failed,** with its status and the first line that it printed on stderr. [harness.go:call] [harness_test.go:TestAnInstallThatFailsNamesItsCommand]
-- A command that lists has the default time limit of `proc`. A command that installs has five minutes, because it clones a repository. [harness.go:installLimit]
+- **A list of the plugins may take five minutes, as a command that installs may.** An install clones a repository. Codex can fetch its catalog of remote plugins before it lists. Measured once, with Codex 0.171.0: one list took 68 seconds and left Codex a copy of 125 MB, and the lists after it took 1 second. The list before that one was stopped at 30 seconds and left no copy, so under a limit that is shorter than the fetch, running the command again does not help. The list of the marketplaces has the default time limit of `proc`. [harness.go:listLimit] [harness.go:installLimit] [harness_test.go:TestAListOfPluginsHasMoreTimeThanTheDefault]
 - An install is not undone when a later command of it fails. The marketplace can then be gone, and the next `Install` adds it again. [harness.go:installFrom]
 
 ## Side Effects
 
-- Starts `claude`, `codex` or `pi` through the `proc.Runner` that it is given. `PluginVersion` only reads. [harness.go:call]
+- Starts `claude`, `codex` or `pi` through the `proc.Runner` that it is given. `PluginVersion` changes nothing of a harness's plugins. Codex's list can fetch its catalog and keep a copy in Codex's home. [harness.go:call]
 - `Install` changes the harness's own settings: its marketplaces and its installed plugins or packages. The harness clones gadfly's repository from GitHub to do so. A session that is running keeps the plugin that it loaded. [harness.go:Install]
 
 ## Verification

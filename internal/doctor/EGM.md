@@ -40,7 +40,7 @@ This package checks what a machine is missing for gadfly. [checks.go](./checks.g
 
 ## Side Effects
 
-- **Processes.** Each probe starts the program that it names with a version flag, or `gh auth status`, `orca status`, `orca agent-context`, or a harness's plugin list. All of them only read. The `settings` row starts none: it reads the settings file. The `sweep-lock` row starts none either: it asks the system whether a folder can be written. [checks.go:Checks]
+- **Processes.** Each probe starts the program that it names with a version flag, or `gh auth status`, `orca status`, `orca agent-context`, or a harness's plugin list. None of them changes what it reads. Codex's plugin list can fetch its catalog and keep a copy in Codex's home. The `settings` row starts none: it reads the settings file. The `sweep-lock` row starts none either: it asks the system whether a folder can be written. [checks.go:Checks]
 - **`Fix`.** It downloads `install.sh` and `checksums.txt` of loupe's latest release into a temporary folder with `gh release download`, runs `sh` on the installer with this process's input and output, and removes the folder. The installer writes the loupe binary and sets up loupe's plugin in each harness. [fix.go:Fix]
 - **Output.** The rows go to the writer that the caller gives, which is stdout for the command. [doctor.go:run]
 

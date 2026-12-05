@@ -5,6 +5,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/secondshift-labs/gadfly/internal/proc"
 	"github.com/secondshift-labs/gadfly/internal/testutil/standin"
@@ -185,6 +186,63 @@ func TestInstallDoesNothingAtTheSameVersion(t *testing.T) {
 	}
 	if calls := d.Calls("claude"); len(calls) != 2 {
 		t.Errorf("calls = %q, want the two that read", calls)
+	}
+}
+
+// limits is a Runner that starts real processes and records the time limit that each command was given.
+type limits struct {
+	proc.OS
+	seen map[string]time.Duration
+}
+
+func (l *limits) Capture(ctx context.Context, c proc.Cmd) (proc.Result, error) {
+	l.seen[c.Name+" "+strings.Join(c.Args, " ")] = c.Limit
+	return l.OS.Capture(ctx, c)
+}
+
+// Codex can fetch its catalog of remote plugins before it lists them. That took 68 seconds where it was
+// measured, and gadfly had stopped the list before that one at the default limit of 30.
+func TestAListOfPluginsHasMoreTimeThanTheDefault(t *testing.T) {
+	d := standin.Only(t)
+	d.Add("claude",
+		standin.Answer{When: []string{"plugin", "marketplace", "list"}, Stdout: `[{"name":"gadfly","source":"github","repo":"secondshift-labs/gadfly"}]`},
+		standin.Answer{When: []string{"plugin", "list"}, Stdout: `[{"id":"gadfly@gadfly","version":"3.2.0","scope":"user"}]`},
+	)
+	d.Add("codex",
+		standin.Answer{When: []string{"plugin", "marketplace", "list"}, Stdout: `{"marketplaces":[]}`},
+		standin.Answer{When: []string{"plugin", "list"}, Stdout: `{"installed":[{"pluginId":"gadfly@gadfly","version":"3.2.0"}]}`},
+	)
+	d.Add("pi", standin.Answer{When: []string{"list"}, Stdout: "User packages:\n  npm:pi-subagents\n  git:github.com/secondshift-labs/gadfly@v3.2.0\n"})
+
+	// The plugin is at the wanted version in each harness, so an install only reads.
+	read, installing := &limits{seen: map[string]time.Duration{}}, &limits{seen: map[string]time.Duration{}}
+	for _, h := range All {
+		if got, err := h.PluginVersion(context.Background(), read); err != nil || got != "3.2.0" {
+			t.Fatalf("%s: version %q, err %v", h.Name, got, err)
+		}
+		if got, err := h.Install(context.Background(), installing, "3.2.0"); err != nil || !got.Already {
+			t.Fatalf("%s: outcome %+v, err %v", h.Name, got, err)
+		}
+	}
+	if listLimit < 2*time.Minute {
+		t.Errorf("a list has %v, and Codex's took 68 seconds where it was measured", listLimit)
+	}
+	lists := []string{"claude plugin list --json", "codex plugin list --json", "pi list"}
+	for _, command := range lists {
+		for name, run := range map[string]*limits{"PluginVersion": read, "Install": installing} {
+			if got := run.seen[command]; got != listLimit {
+				t.Errorf("%s gave `%s` %v, want a list's %v", name, command, got, listLimit)
+			}
+		}
+	}
+	if len(read.seen) != len(lists) {
+		t.Errorf("PluginVersion ran %d commands, want the %d lists: %v", len(read.seen), len(lists), read.seen)
+	}
+	// The list of the marketplaces keeps the default. It was not stopped where the list of the plugins was.
+	for _, command := range []string{"claude plugin marketplace list --json", "codex plugin marketplace list --json"} {
+		if got, ran := installing.seen[command]; !ran || got != proc.DefaultLimit {
+			t.Errorf("Install gave `%s` %v (ran: %v), want the default %v", command, got, ran, proc.DefaultLimit)
+		}
 	}
 }
 
