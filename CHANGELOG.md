@@ -1,5 +1,13 @@
 # Changelog
 
+## [4.0.2](https://github.com/secondshift-labs/gadfly/compare/v4.0.1...v4.0.2) (2026-12-05)
+
+
+### Bug Fixes
+
+* **harness:** keep what a failed command printed after its first line ([cb296b7](https://github.com/secondshift-labs/gadfly/commit/cb296b70f922403f0fde8ae8e1b98e89ae10cf95))
+* **update:** say which harness a background update left behind ([eff9816](https://github.com/secondshift-labs/gadfly/commit/eff98164388c8e5dc1e77f20cd1d756263c95921))
+
 ## [4.0.1](https://github.com/secondshift-labs/gadfly/compare/v4.0.0...v4.0.1) (2026-12-05)
 
 

@@ -1,6 +1,6 @@
 ---
 name: gadfly-review-pr
-version: 4.0.1 # x-release-please-version
+version: 4.0.2 # x-release-please-version
 description: >-
   Review a pull request, fanning out to a team of role-lensed reviewers when the user asks or the diff warrants it, and prepare the verified findings as a local loupe draft that the user reviews and publishes from their own terminal — this skill never posts to GitHub itself. Trigger on: "review pr 123", "gadfly-review-pr 456", "check pr 789", "review the PR with multiple agents", "in-depth PR review", "answer the loupe feedback on pr 123", or any variant. For uncommitted or unpushed changes use gadfly-review-local; for a whole codebase use gadfly-review-repo — this skill targets a PR. To review several PRs at once, one agent each, use gadfly-review-batch, which drives this skill per PR. Also trigger when a spawned PR-reviewer agent finishes and its findings still need verifying and reporting — never hand reviewer findings to GitHub or loupe without this skill in context.
 argument-hint: "<PR number or URL — run from inside a local clone> [--force]"
