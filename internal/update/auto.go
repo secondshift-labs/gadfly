@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/secondshift-labs/gadfly/internal/lock"
@@ -276,12 +277,33 @@ func (e Env) start(tag string) int {
 
 // ended says how the update that a command started came out, and whether it is over. The binary that runs
 // is the evidence: the release that the update was to install, the one that started it, or another.
+//
+// A binary that is in its place is not the end of an update: the plugin step follows, and takes minutes
+// where a harness is slow. Until that step has said how it ended, the update is not over. A step that never
+// says it, because it was killed or could not write the state, is waited for as long as an update that did
+// not go through. The line then says that the step did not say how it ended: a harness may be behind.
 func (e Env) ended(st State) (line string, over bool) {
 	a := *st.Auto
 	version := versionOf(a.Tag)
+	atWork := func() bool {
+		at, err := time.Parse(time.RFC3339, a.StartedAt)
+		return err == nil && e.now().Sub(at) < autoFlight
+	}
 	switch {
 	case e.Version == version:
-		return "gadfly updated itself from " + a.From + " to " + version, true
+		line = "gadfly updated itself from " + a.From + " to " + version
+		mend := "; run `gadfly update --plugins`, which says why, or read " + LogPath(e.Settings)
+		switch step := a.Plugins; {
+		case step == nil && atWork():
+			return "", false
+		case step == nil:
+			return line + ", but its plugin step did not say how it ended; run `gadfly update --plugins`, which does that step again, or read " + LogPath(e.Settings), true
+		case step.Stopped:
+			return line + ", but did not install the plugin" + mend, true
+		case len(step.Behind) > 0:
+			return line + ", but the plugin was not installed in " + strings.Join(step.Behind, ", ") + mend, true
+		}
+		return line, true
 	case e.Version != a.From:
 		// A person or the daily automation installed another release since. Nothing is left to say.
 		return "", true
@@ -290,8 +312,69 @@ func (e Env) ended(st State) (line string, over bool) {
 		// there is nothing to install, so the log is the one place that says why.
 		return "gadfly could not update itself to " + version + ": that release failed where it was installed, and is skipped from now on; read " + LogPath(e.Settings), true
 	}
-	if at, err := time.Parse(time.RFC3339, a.StartedAt); err == nil && e.now().Sub(at) < autoFlight {
+	if atWork() {
 		return "", false
 	}
 	return "gadfly could not update itself to " + version + "; run `gadfly update`, which says why, or read " + LogPath(e.Settings), true
+}
+
+// lookTries is how often the plugin step tries for the look's lock, and lookTryEvery is how long it rests
+// between two tries where the environment names no time. A command holds that lock for one read and one
+// write of the state.
+const (
+	lookTries    = 10
+	lookTryEvery = 200 * time.Millisecond
+)
+
+// pluginsEnded records how the plugin step ended, for the update that a command started in the background.
+// A later command reads the record, and says which harness was left behind. The step's own lines went to
+// update.log, where nobody looks unless a line says to.
+//
+// It records nothing where no update to this version is on record: the step then ran for a person, who read
+// its lines. It is silent on every failure, as the look is. The update is then waited for as one whose step
+// never ended.
+//
+// It tries again only for a lock that another command holds or is taking over, which a rest can outlast. A
+// state folder that cannot be written stays so, and is given up at once.
+func (e Env) pluginsEnded(ctx context.Context, behind []string, stopped bool) {
+	mine := func(st State) bool { return st.Auto != nil && versionOf(st.Auto.Tag) == e.Version }
+	if st, err := ReadState(e.Settings); err != nil || !mine(st) {
+		return
+	}
+	every := e.LockEvery
+	if every == 0 {
+		every = lookTryEvery
+	}
+	path := filepath.Join(settings.StateDir(e.Settings), lookLock)
+	held, err := takeLook(path, e.Lock)
+	for try := 1; try < lookTries && passes(err); try++ {
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(every):
+		}
+		held, err = takeLook(path, e.Lock)
+	}
+	if err != nil {
+		return
+	}
+	defer func() { _ = held.Release() }()
+	// What was read without the lock may be old by now.
+	st, err := ReadState(e.Settings)
+	if err != nil || !mine(st) {
+		return
+	}
+	if behind == nil {
+		behind = []string{}
+	}
+	st.Auto.Plugins = &PluginStep{Behind: behind, Stopped: stopped}
+	_ = WriteState(e.Settings, st)
+}
+
+// passes reports whether a lock that was not taken can be free after a rest: another process holds it, or is
+// taking it over.
+func passes(err error) bool {
+	var held *lock.Held
+	var busy *lock.Busy
+	return errors.As(err, &held) || errors.As(err, &busy)
 }

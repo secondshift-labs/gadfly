@@ -8,8 +8,10 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strconv"
 	"strings"
 	"sync"
@@ -1475,16 +1477,64 @@ func TestALaterCommandSaysHowTheUpdateEnded(t *testing.T) {
 		return st.Auto != nil
 	}
 
-	// The new release runs: the update went through. It is said once.
+	// step records how the update's plugin step ended.
+	step := func(m *machine, how PluginStep) *machine {
+		st, err := ReadState(m.env.Settings)
+		if err != nil {
+			t.Fatal(err)
+		}
+		st.Auto.Plugins = &how
+		if err := WriteState(m.env.Settings, st); err != nil {
+			t.Fatal(err)
+		}
+		return m
+	}
+
+	// The new release runs, and its plugin step left no harness behind: the update went through. It is
+	// said once.
 	m, _ := scene("3.5.0", time.Minute)
+	step(m, PluginStep{})
 	if got := after(m); got != "gadfly updated itself from 3.4.0 to 3.5.0" || pending(m) {
 		t.Errorf("after the update: %q, still on record: %v", got, pending(m))
 	}
 	if got := after(m); got != "" {
 		t.Errorf("a second time: %q", got)
 	}
+	// The new release runs, and its plugin step has not said how it ended. It can be at work still, on a
+	// harness that is slow, so nothing is said yet, and the word is not spent.
+	m, _ = scene("3.5.0", time.Minute)
+	if got := after(m); got != "" || !pending(m) {
+		t.Errorf("while the plugin step may be at work: %q, still on record: %v", got, pending(m))
+	}
+	// A step that left a harness behind is said with the update, with what mends it and where its lines are.
+	mend := "; run `gadfly update --plugins`, which says why, or read " + LogPath(m.env.Settings)
+	step(m, PluginStep{Behind: []string{"pi"}})
+	if got := after(m); got != "gadfly updated itself from 3.4.0 to 3.5.0, but the plugin was not installed in pi"+mend || pending(m) {
+		t.Errorf("after a step that left pi behind: %q, still on record: %v", got, pending(m))
+	}
+	m, _ = scene("3.5.0", time.Minute)
+	mend = "; run `gadfly update --plugins`, which says why, or read " + LogPath(m.env.Settings)
+	step(m, PluginStep{Behind: []string{"codex", "pi"}})
+	if got := after(m); got != "gadfly updated itself from 3.4.0 to 3.5.0, but the plugin was not installed in codex, pi"+mend {
+		t.Errorf("after a step that left two behind: %q", got)
+	}
+	// A step that ended before it came to the harnesses installed the plugin in none.
+	m, _ = scene("3.5.0", time.Minute)
+	mend = "; run `gadfly update --plugins`, which says why, or read " + LogPath(m.env.Settings)
+	step(m, PluginStep{Stopped: true})
+	if got := after(m); got != "gadfly updated itself from 3.4.0 to 3.5.0, but did not install the plugin"+mend || pending(m) {
+		t.Errorf("after a step that was stopped: %q, still on record: %v", got, pending(m))
+	}
+	// A step that never says how it ended is waited for as long as an update is, and no longer. The binary
+	// is in its place, so the update is said, and so is that a harness may be behind.
+	m, _ = scene("3.5.0", 31*time.Minute)
+	want := "gadfly updated itself from 3.4.0 to 3.5.0, but its plugin step did not say how it ended; run `gadfly update --plugins`, which does that step again, or read " + LogPath(m.env.Settings)
+	if got := after(m); got != want || pending(m) {
+		t.Errorf("after a step that never said how it ended: %q, still on record: %v", got, pending(m))
+	}
 	// With nobody to read it, the word waits for a command that can say it.
 	m, _ = scene("3.5.0", time.Minute)
+	step(m, PluginStep{})
 	if got := AfterCommand(context.Background(), m.env, false); len(got) != 0 || !pending(m) {
 		t.Errorf("with no terminal: %q, still on record: %v", got, pending(m))
 	}
@@ -1499,7 +1549,7 @@ func TestALaterCommandSaysHowTheUpdateEnded(t *testing.T) {
 	}
 	// After that, it did not go through. The line names the command that says why, and the log.
 	m, back := scene("3.4.0", 31*time.Minute)
-	want := "gadfly could not update itself to 3.5.0; run `gadfly update`, which says why, or read " + LogPath(m.env.Settings)
+	want = "gadfly could not update itself to 3.5.0; run `gadfly update`, which says why, or read " + LogPath(m.env.Settings)
 	if got := after(m); got != want || pending(m) {
 		t.Errorf("after an update that did not finish: %q, still on record: %v", got, pending(m))
 	}
@@ -1532,6 +1582,124 @@ func TestALaterCommandSaysHowTheUpdateEnded(t *testing.T) {
 	m, _ = scene("3.6.0", time.Minute)
 	if got := after(m); got != "" || pending(m) {
 		t.Errorf("after another release was installed: %q, still on record: %v", got, pending(m))
+	}
+}
+
+// The lines of an update in the background go to update.log, where nobody looks. So the plugin step records
+// how it ended, and the command that says that gadfly updated itself says what was left behind.
+func TestThePluginStepRecordsHowItEndedForAnUpdateInTheBackground(t *testing.T) {
+	// The new release runs its plugin step. recorded says that a command started an update to it.
+	scene := func(recorded *Auto) *machine {
+		m := newMachine(t, "3.5.0")
+		m.gh.Add("claude",
+			standin.Answer{When: []string{"plugin", "marketplace", "list"}, Stdout: `[{"name":"gadfly","source":"github","repo":"secondshift-labs/gadfly"}]`},
+			standin.Answer{When: []string{"plugin", "list"}, Stdout: `[{"id":"gadfly@gadfly","version":"3.5.0","scope":"user"}]`},
+		)
+		if recorded != nil {
+			at := m.env.Now().Add(-time.Minute).UTC().Format(time.RFC3339)
+			recorded.StartedAt = at
+			if err := WriteState(m.env.Settings, State{CheckedAt: at, Latest: "v3.5.0", Auto: recorded}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return m
+	}
+	state := func(m *machine) State {
+		st, err := ReadState(m.env.Settings)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return st
+	}
+	dies := standin.Answer{When: []string{"list"}, Stderr: "file:///opt/pi/chunk.js:47\n\nError: the registry answered 503\n", Status: 1}
+
+	// One harness fails. The record names it, and the later command says it.
+	m := scene(&Auto{From: "3.4.0", Tag: "v3.5.0"})
+	m.gh.Add("pi", dies)
+	if failed, err := Plugins(context.Background(), m.env); err != nil || failed != 1 {
+		t.Fatalf("failed %d, err %v", failed, err)
+	}
+	if got := state(m).Auto.Plugins; got == nil || !reflect.DeepEqual(got.Behind, []string{"pi"}) || got.Stopped {
+		t.Fatalf("the record of the step = %+v, want pi behind", got)
+	}
+	want := "gadfly updated itself from 3.4.0 to 3.5.0, but the plugin was not installed in pi; run `gadfly update --plugins`, which says why, or read " + LogPath(m.env.Settings)
+	if got := after(m); got != want {
+		t.Errorf("the later command: %q, want %q", got, want)
+	}
+
+	// No harness fails. The record says that the step ended, so the later command need not wait.
+	m = scene(&Auto{From: "3.4.0", Tag: "v3.5.0"})
+	if failed, err := Plugins(context.Background(), m.env); err != nil || failed != 0 {
+		t.Fatalf("failed %d, err %v", failed, err)
+	}
+	if got := state(m).Auto.Plugins; got == nil || len(got.Behind) != 0 || got.Stopped {
+		t.Fatalf("the record of the step = %+v, want none behind", got)
+	}
+	if got := after(m); got != "gadfly updated itself from 3.4.0 to 3.5.0" {
+		t.Errorf("the later command: %q", got)
+	}
+
+	// The step ends before it comes to a harness: the settings cannot be read. The record says so.
+	m = scene(&Auto{From: "3.4.0", Tag: "v3.5.0"})
+	m.settings(`{"update": {"harnesses": 7}}`)
+	if _, err := Plugins(context.Background(), m.env); err == nil {
+		t.Fatal("the step went through with settings that it cannot read")
+	}
+	if got := state(m).Auto.Plugins; got == nil || !got.Stopped || len(got.Behind) != 0 {
+		t.Fatalf("the record of the step = %+v, want stopped", got)
+	}
+
+	// A person runs the step, with no update on record. They read its lines, and nothing is recorded:
+	// not even the file of the state is made.
+	m = scene(nil)
+	m.gh.Add("pi", dies)
+	if failed, err := Plugins(context.Background(), m.env); err != nil || failed != 1 {
+		t.Fatalf("failed %d, err %v", failed, err)
+	}
+	if _, err := os.Stat(statePath(m.env.Settings)); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("the step of a person wrote the state: %v", err)
+	}
+
+	// An update to another release is on record. This step is not that update's, and leaves it alone.
+	m = scene(&Auto{From: "3.5.0", Tag: "v3.6.0"})
+	m.gh.Add("pi", dies)
+	if _, err := Plugins(context.Background(), m.env); err != nil {
+		t.Fatal(err)
+	}
+	if got := state(m).Auto; got == nil || got.Plugins != nil || got.Tag != "v3.6.0" {
+		t.Errorf("the record of another update = %+v, want it as it was", got)
+	}
+
+	// Another command holds the look's lock, which guards the state. The step tries again, and records
+	// once that command has let go: here its process ends after the second question about it.
+	holder := func(m *machine, alive func() bool) {
+		path := filepath.Join(settings.StateDir(m.env.Settings), lookLock)
+		if _, err := lock.Take(path, lock.Options{Pid: 4242}); err != nil {
+			t.Fatal(err)
+		}
+		m.env.Lock.Alive = func(pid int) bool { return pid == 4242 && alive() }
+	}
+	m = scene(&Auto{From: "3.4.0", Tag: "v3.5.0"})
+	asked := 0
+	holder(m, func() bool { asked++; return asked <= 2 })
+	if _, err := Plugins(context.Background(), m.env); err != nil {
+		t.Fatal(err)
+	}
+	if got := state(m).Auto.Plugins; got == nil || asked <= 2 {
+		t.Errorf("the record of the step = %+v after %d questions, want it written once the lock was free", got, asked)
+	}
+	// A command that holds the lock for all of the step's tries keeps the state to itself: the step
+	// writes nothing, and the update is waited for as one whose step never ended.
+	m = scene(&Auto{From: "3.4.0", Tag: "v3.5.0"})
+	holder(m, func() bool { return true })
+	if _, err := Plugins(context.Background(), m.env); err != nil {
+		t.Fatal(err)
+	}
+	if got := state(m).Auto; got == nil || got.Plugins != nil {
+		t.Errorf("the record = %+v, want no word of the step under another command's lock", got)
+	}
+	if got := after(m); got != "" {
+		t.Errorf("the later command: %q, want nothing while the update may be at work", got)
 	}
 }
 

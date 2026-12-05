@@ -308,8 +308,17 @@ func TestACommandStartsTheUpdateAndALaterOneSaysHowItEnded(t *testing.T) {
 	if _, errOut, _ = gadfly(t, deps, "settings", "--format", "json"); errOut != "" || len(back.started) != 1 {
 		t.Errorf("a second command: stderr %q, %d updates started", errOut, len(back.started))
 	}
-	// Once the new release runs, the next command at a terminal says so, and one time only.
+	// The new release runs. Its plugin step has not said how it ended, so the update is not over, and
+	// nothing is said.
 	deps.Version = "3.5.0"
+	if _, errOut, _ = gadfly(t, deps, "settings", "--format", "json"); errOut != "" {
+		t.Errorf("before the plugin step has ended: stderr %q", errOut)
+	}
+	// The step ends. This machine has no harness, so none is left behind.
+	if out, errOut, status := gadfly(t, deps, "update", "--plugins"); status != 0 || out != "no harness to install the plugin into\n" || errOut != "" {
+		t.Fatalf("the plugin step: out %q, stderr %q, status %d", out, errOut, status)
+	}
+	// The next command at a terminal says that gadfly updated itself, and one time only.
 	if _, errOut, _ = gadfly(t, deps, "settings", "--format", "json"); errOut != "notice: gadfly updated itself from 3.4.0 to 3.5.0\n" {
 		t.Errorf("after the update: stderr %q", errOut)
 	}
