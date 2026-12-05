@@ -131,6 +131,8 @@ L90 — `userId` and `user_id` name the same value. A reader who searches for on
 
 Every label takes that shape — a short title, then the line reference and the body.
 
+**Under a lens directive, end each finding with a line `Lens: <tag>`**, the lens tag that the directive gives. The merge keeps it, so the reader sees which lens found what. Without a lens directive, MUST NOT add the line: a review with no lens MUST NOT claim one.
+
 ### Writing
 
 A person reads every finding, and nothing checks these caps for you. Write within them the first time.

@@ -272,7 +272,7 @@ A finding already sitting in an open thread of yours is posted; one sitting in a
 
 ## Step 10 — Report into loupe
 
-Every finding that survived Steps 8–9 goes into the draft, withdrawn ones included; nothing else does. Fill each one's fields per [finding-fields.md](references/finding-fields.md), which maps a gadfly finding onto label, blocking, location, title, body, impact, severity, verified, suggestedFix, references and confidence, and says which of them you judge rather than translate.
+Every finding that survived Steps 8–9 goes into the draft, withdrawn ones included; nothing else does. Fill each one's fields per [finding-fields.md](references/finding-fields.md), which maps a gadfly finding onto label, blocking, location, title, body, impact, severity, verified, suggestedFix, references, confidence and lenses, and says which of them you judge rather than translate.
 
 **Blocking is decided by the cost of merging as written, never by the label.** Blocking means merging causes an unintended production change, data loss, a security hole or a broken build for someone else — what costs a revert rather than a follow-up commit. A `suggestion` or `question` meeting that test is blocking too; a stale comment or drifted doc never is. Gating the cheap finding while the expensive one merges is the failure this rule prevents.
 

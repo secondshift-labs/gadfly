@@ -66,7 +66,7 @@ Route the change per `<core>/references/routing.md`.
 
 ## Step 6 — Present findings
 
-First run `<core>/references/compression.md`, then `<core>/references/selection.md`, over the whole list. Group what stays by file, ordered by severity. For a parallel review this is the merged, deduped list — mark corroborated vs. solo only where the lenses shared scope; where the diff was split by file set the distinction is unavailable rather than unfavorable (see `<core>/references/parallel-review.md`).
+First run `<core>/references/compression.md`, then `<core>/references/selection.md`, over the whole list. Group what stays by file, ordered by severity. For a parallel review this is the merged, deduped list: end each finding with its `Lenses:` tags, and mark corroborated vs. solo only where the lenses shared scope; where the diff was split by file set the distinction is unavailable rather than unfavorable.
 
 MUST include three sections above the **Next:** line:
 
