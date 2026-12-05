@@ -97,5 +97,43 @@ jobs:
           MACOS_NOTARY_ISSUER_ID: ${{ secrets.MACOS_NOTARY_ISSUER_ID }}
           MACOS_NOTARY_KEY_ID: ${{ secrets.MACOS_NOTARY_KEY_ID }}
           MACOS_NOTARY_KEY: ${{ secrets.MACOS_NOTARY_KEY }}
-      # No attestation step: GitHub does not offer attestations to this repository while it is private. Add one when
-      # the repository becomes public.
+
+  # Attests each archive of the release, once goreleaser has published it. `gadfly update` asks GitHub whether an
+  # archive's digest has an attestation, and then runs `gh attestation verify` on the archive, which wants build
+  # provenance that a workflow of this repository signed. GitHub offers attestations to a public repository.
+  #
+  # It is a job of its own. It holds no signing key and reads no secret of the release environment. And when it
+  # fails, it can be run again by itself: goreleaser cannot run a second time on a release that is published.
+  attest:
+    needs: [release-please, goreleaser]
+    # GitHub refuses an attestation from a private repository on this plan. A release that is cut before the
+    # repository is public gets none, and the job says so by being skipped, and not by failing on a release that
+    # is already published.
+    if: needs.release-please.outputs.release_created == 'true' && !github.event.repository.private
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      # The archives come from the release, so what is attested is what a machine downloads. Each one is checked
+      # against the release's own checksums.txt first. That file also lists install.sh, so the archives' lines are
+      # taken out of it, and every archive that was downloaded MUST be one of them.
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.release-please.outputs.tag_name }}
+        run: |
+          set -euo pipefail
+          mkdir dist
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir dist --pattern '*.tar.gz' --pattern checksums.txt
+          cd dist
+          grep -E '\.tar\.gz$' checksums.txt > archives.txt || { echo "::error::checksums.txt of $TAG lists no archive"; exit 1; }
+          sha256sum --check --strict archives.txt
+          listed="$(wc -l < archives.txt | tr -d ' ')"
+          found="$(find . -maxdepth 1 -name '*.tar.gz' | wc -l | tr -d ' ')"
+          [ "$found" = "$listed" ] || { echo "::error::$TAG holds $found archives, and checksums.txt lists $listed"; ls -l; exit 1; }
+      # With a path as its subject and no predicate, the action writes SLSA build provenance for each file. It makes
+      # no storage record for a file, so it needs no artifact-metadata permission.
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: dist/*.tar.gz

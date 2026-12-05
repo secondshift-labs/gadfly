@@ -275,7 +275,7 @@ func TestUpdateRefusesABuildFromAClone(t *testing.T) {
 	for _, args := range [][]string{{"update"}, {"update", "--plugins"}} {
 		out, errOut, status := gadfly(t, deps, args...)
 		if status != 1 || out != "" || !strings.Contains(errOut, "is a build from a clone") ||
-			!strings.Contains(errOut, "fix: gh release download --repo github.com/secondshift-labs/gadfly --pattern install.sh --output - | sh\n") {
+			!strings.Contains(errOut, "fix: curl -fsSL https://secondshift-labs.github.io/gadfly/install.sh | sh\n") {
 			t.Errorf("gadfly %s: out %q, stderr %q, status %d", strings.Join(args, " "), out, errOut, status)
 		}
 	}

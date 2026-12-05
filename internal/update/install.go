@@ -18,8 +18,9 @@ import (
 	"github.com/secondshift-labs/gadfly/internal/settings"
 )
 
-// installCommand is how gadfly is installed from a release, which is what a refusal prints.
-const installCommand = "gh release download --repo " + Repo + " --pattern install.sh --output - | sh"
+// installCommand is how gadfly is installed from a release, which is what a refusal prints. GitHub Pages
+// serves the installer of the main branch there, as it does loupe's.
+const installCommand = "curl -fsSL https://secondshift-labs.github.io/gadfly/install.sh | sh"
 
 // Env is what an update needs from the process. A test supplies its own.
 type Env struct {
