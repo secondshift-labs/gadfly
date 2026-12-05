@@ -11,6 +11,7 @@ This package holds what gadfly knows about how each harness keeps the gadfly plu
 - `(Harness).PluginVersion(ctx, run)` returns the version of the plugin that the user installed, or no text when the harness does not have it. It runs `claude plugin list --json`, `codex plugin list --json` or `pi list`. [harness.go:PluginVersion]
 - `(Harness).Install(ctx, run, want)` puts the plugin at the version `want` into the harness and returns an `Outcome`. [harness.go:Install]
 - `Outcome{Installed, Already, LeftAlone}` says what an install did: it installed, the plugin was at that version before, or nothing was changed, with the reason. [harness.go:Outcome]
+- `*Failure` is the error of a harness's command that ended with a status other than 0. Its text is one line, and `More()` returns the lines that the command printed after its first. [harness.go:Failure]
 
 ## Invariants
 
@@ -26,6 +27,7 @@ This package holds what gadfly knows about how each harness keeps the gadfly plu
 - **The older plugin is told by the plugin, and not by its marketplace.** The marketplace `gadfly-bench` with no plugin from it is a leftover, and the install goes on. [harness.go:installFrom] [harness_test.go:TestALeftoverOlderMarketplaceDoesNotStopAnInstall]
 - **A marketplace is gadfly's by its repository.** The short form `secondshift-labs/gadfly` and a URL of GitHub's over HTTPS or SSH count, and a repository whose name only starts with gadfly's does not. Claude Code's field for a marketplace that was added by a URL is read as `url`, which was not measured: when the field has another name, such a marketplace is left alone. [harness.go:repoURL] [harness.go:installClaude]
 - **An error names the command that failed,** with its status and the first line that it printed on stderr. [harness.go:call] [harness_test.go:TestAnInstallThatFailsNamesItsCommand]
+- **A failure keeps the lines after the first, for a log.** A program of Node that dies prints the place in its code first, then that line of code, and only then the error. So a `*Failure` holds the first thirteen lines that the command printed on stderr, with no empty line and none that is only space up to the cut, each cut at 200 characters. The one line of its text is the first of them. [harness.go:said] [harness_test.go:TestAFailureKeepsTheLinesAfterTheFirst]
 - **A list of the plugins may take five minutes, as a command that installs may.** An install clones a repository. Codex can fetch its catalog of remote plugins before it lists. Measured once, with Codex 0.171.0: one list took 68 seconds and left Codex a copy of 125 MB, and the lists after it took 1 second. The list before that one was stopped at 30 seconds and left no copy, so under a limit that is shorter than the fetch, running the command again does not help. The list of the marketplaces has the default time limit of `proc`. [harness.go:listLimit] [harness.go:installLimit] [harness_test.go:TestAListOfPluginsHasMoreTimeThanTheDefault]
 - An install is not undone when a later command of it fails. The marketplace can then be gone, and the next `Install` adds it again. [harness.go:installFrom]
 

@@ -83,8 +83,8 @@ func (h Harness) PluginVersion(ctx context.Context, run proc.Runner) (string, er
 	return version, nil
 }
 
-// call runs one command of the harness and returns what it printed. A status other than 0 is an error that
-// names the command.
+// call runs one command of the harness and returns what it printed. A status other than 0 is a *Failure,
+// which names the command.
 func (h Harness) call(ctx context.Context, run proc.Runner, limit time.Duration, args ...string) ([]byte, error) {
 	command := h.Name + " " + strings.Join(args, " ")
 	res, err := run.Capture(ctx, proc.Cmd{Name: h.Name, Args: args, Limit: limit})
@@ -92,16 +92,66 @@ func (h Harness) call(ctx context.Context, run proc.Runner, limit time.Duration,
 		return nil, fmt.Errorf("`%s` failed: %w", command, err)
 	}
 	if res.Status != 0 {
-		detail := strings.TrimSpace(string(res.Stderr))
-		if i := strings.IndexByte(detail, '\n'); i >= 0 {
-			detail = detail[:i]
-		}
-		if detail != "" {
-			return nil, fmt.Errorf("`%s` exited with status %d: %s", command, res.Status, detail)
-		}
-		return nil, fmt.Errorf("`%s` exited with status %d", command, res.Status)
+		return nil, &Failure{Command: command, Status: res.Status, Stderr: said(res.Stderr)}
 	}
 	return res.Stdout, nil
+}
+
+const (
+	// failureLines is how many lines of what a command printed on stderr a Failure keeps, and failureWidth is
+	// where it cuts each. A program of Node that dies prints the place in its code first, then that line of
+	// code, which can be one line of 100,000 characters, and only then the error and where it came from.
+	failureLines = 13
+	failureWidth = 200
+)
+
+// Failure is a command of a harness that ended with a status other than 0.
+type Failure struct {
+	// Command is the command as a person would type it.
+	Command string
+	Status  int
+	// Stderr holds the first lines that the command printed on stderr: no empty line, each cut at
+	// failureWidth, and failureLines of them at most.
+	Stderr []string
+}
+
+// Error is one line: the command, its status, and the first line that it printed on stderr.
+func (f *Failure) Error() string {
+	if len(f.Stderr) == 0 {
+		return fmt.Sprintf("`%s` exited with status %d", f.Command, f.Status)
+	}
+	return fmt.Sprintf("`%s` exited with status %d: %s", f.Command, f.Status, strings.TrimSpace(f.Stderr[0]))
+}
+
+// More returns the lines that the command printed after the first, for a log. The first line of a program
+// that died is often only a place in its code, and the lines after it say what went wrong.
+func (f *Failure) More() []string {
+	if len(f.Stderr) < 2 {
+		return nil
+	}
+	return f.Stderr[1:]
+}
+
+// said returns the first lines of what a command printed: no empty line, each without the space at its end
+// and cut at failureWidth characters, and failureLines of them at most.
+func said(output []byte) []string {
+	var lines []string
+	for _, line := range strings.Split(string(output), "\n") {
+		cut := []rune(line)
+		if len(cut) > failureWidth {
+			cut = append(cut[:failureWidth], '…')
+		}
+		line = strings.TrimRight(string(cut), " \t\r")
+		// A line of nothing but space up to the cut is a line that points at a column far to the right.
+		if strings.TrimSpace(strings.TrimSuffix(line, "…")) == "" {
+			continue
+		}
+		lines = append(lines, line)
+		if len(lines) == failureLines {
+			break
+		}
+	}
+	return lines
 }
 
 func claudeVersion(stdout []byte) (string, error) {

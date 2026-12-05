@@ -2,6 +2,7 @@ package harness
 
 import (
 	"context"
+	"errors"
 	"reflect"
 	"strings"
 	"testing"
@@ -445,6 +446,48 @@ func TestInstallIntoPi(t *testing.T) {
 	d.Add("pi", standin.Answer{When: []string{"list"}, Stdout: "  npm:pi-subagents\n  git:github.com/secondshift-labs/gadfly@v3.2.0\n"})
 	if got, err := install(t, "pi", "3.2.0"); err != nil || !got.Already {
 		t.Fatalf("outcome %+v, err %v", got, err)
+	}
+}
+
+// A program of Node that dies prints the place in its code first, then that line of code, then a line that
+// points at the column, and only then the error. The first line alone says nothing of what went wrong.
+func TestAFailureKeepsTheLinesAfterTheFirst(t *testing.T) {
+	stderr := "\nfile:///opt/pi/chunk.js:47\n" +
+		strings.Repeat("x", 500) + "\n" +
+		strings.Repeat(" ", 400) + "^\n" +
+		"\n" +
+		"Error: the registry answered 503  \n" +
+		"    at list (file:///opt/pi/chunk.js:47:9)\n" +
+		strings.Repeat("    at another place\n", 20)
+	d := standin.Only(t)
+	d.Add("pi", standin.Answer{When: []string{"list"}, Stderr: stderr, Status: 1})
+	_, err := install(t, "pi", "3.2.0")
+	if err == nil || err.Error() != "`pi list` exited with status 1: file:///opt/pi/chunk.js:47" {
+		t.Fatalf("err = %v", err)
+	}
+	var failure *Failure
+	if !errors.As(err, &failure) {
+		t.Fatalf("the error is a %T, and not a *Failure", err)
+	}
+	more := failure.More()
+	// The line of code is cut, the line that points at a column far to the right is left out, and so is
+	// each empty line. A line keeps the space that it starts with, and loses the space at its end.
+	want := []string{strings.Repeat("x", 200) + "…", "Error: the registry answered 503", "    at list (file:///opt/pi/chunk.js:47:9)", "    at another place"}
+	if len(more) < len(want) || !reflect.DeepEqual(more[:len(want)], want) {
+		t.Errorf("the lines after the first = %q, want them to start with %q", more, want)
+	}
+	if len(more) != failureLines-1 {
+		t.Errorf("%d lines after the first, want %d", len(more), failureLines-1)
+	}
+
+	// A command that printed one line, or none, has no more to give.
+	for _, quiet := range []*Failure{{Command: "pi list", Status: 2}, {Command: "pi list", Status: 2, Stderr: said([]byte("no such package\n"))}} {
+		if got := quiet.More(); got != nil {
+			t.Errorf("more of %q = %q, want none", quiet.Stderr, got)
+		}
+	}
+	if got := (&Failure{Command: "pi list", Status: 2}).Error(); got != "`pi list` exited with status 2" {
+		t.Errorf("a failure that printed nothing reads %q", got)
 	}
 }
 

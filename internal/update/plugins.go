@@ -2,6 +2,7 @@ package update
 
 import (
 	"context"
+	"errors"
 	"strings"
 
 	"github.com/secondshift-labs/gadfly/internal/harness"
@@ -65,6 +66,14 @@ func Plugins(ctx context.Context, e Env) (failed int, err error) {
 		switch {
 		case err != nil:
 			e.say("%s: the plugin was not installed: %v", name, err)
+			// The rest of what the command printed goes below its line. In the background this log is
+			// the one place that keeps it.
+			var failure *harness.Failure
+			if errors.As(err, &failure) {
+				for _, line := range failure.More() {
+					e.say("  %s", line)
+				}
+			}
 			failed++
 		case outcome.LeftAlone != "":
 			e.say("%s: left alone: %s", name, outcome.LeftAlone)

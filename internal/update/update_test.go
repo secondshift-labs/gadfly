@@ -877,6 +877,23 @@ func TestPlugins(t *testing.T) {
 			t.Errorf("output:\n%s\nwant:\n%s", m.out, want)
 		}
 	})
+	t.Run("what a failed command printed after its first line goes below the harness's line", func(t *testing.T) {
+		// A program that died prints the place in its code first. In the background the log is the one
+		// place that keeps the rest.
+		m := newMachine(t, "3.5.0")
+		m.gh.Add("pi", standin.Answer{When: []string{"list"}, Status: 1,
+			Stderr: "file:///opt/pi/chunk.js:47\n\nError: the registry answered 503\n    at list (file:///opt/pi/chunk.js:47:9)\n"})
+		failed, err := Plugins(context.Background(), m.env)
+		if err != nil || failed != 1 {
+			t.Fatalf("failed %d, err %v", failed, err)
+		}
+		want := "pi: the plugin was not installed: `pi list` exited with status 1: file:///opt/pi/chunk.js:47\n" +
+			"  Error: the registry answered 503\n" +
+			"      at list (file:///opt/pi/chunk.js:47:9)\n"
+		if m.out.String() != want {
+			t.Errorf("output:\n%s\nwant:\n%s", m.out, want)
+		}
+	})
 	t.Run("the setting names the harnesses", func(t *testing.T) {
 		m := newMachine(t, "3.5.0")
 		m.settings(`{"update": {"harnesses": ["pi", "codex"]}}`)
