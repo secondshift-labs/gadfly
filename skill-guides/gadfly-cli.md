@@ -153,7 +153,7 @@ A file can hold a key that this `gadfly` does not know, such as one that a newer
 
 ### The editor
 
-`gadfly settings edit` fills the terminal with a menu of nine groups of keys. A group shows each key with its value and its source, and what the selected key is for, what it takes, its default and its variable. `Enter` changes a key, `x` removes it from the file, `/` searches every key, and `Esc` goes back. Each change is written at once, and a value that fails its check is not saved. It needs a terminal: a script or an agent uses `set` and `unset`.
+`gadfly settings edit` fills the terminal with a menu of ten groups of keys. A group shows each key with its value and its source, and what the selected key is for, what it takes, its default and its variable. `Enter` changes a key, `x` removes it from the file, `/` searches every key, and `Esc` goes back. Each change is written at once, and a value that fails its check is not saved. It needs a terminal: a script or an agent uses `set` and `unset`.
 
 ### Exit statuses
 
@@ -196,12 +196,13 @@ A review skill runs it once, at its first step, with the plugin's folder as `--r
 flavor: acme on default
 core: /home/user/.local/state/gadfly/resolved/3f2a9c81b04e/core
 model.second-opinion: <a model>
+routing.dispatchOn: pr
 coverage: flavor: acme on default
 coverage: override: core/lenses/security.md by acme (current)
 coverage: gadfly: 4.1.0
 ```
 
-`core:` names the folder that the review reads its material from. With the default flavor alone it is `<root>/core`, and nothing is written. With a flavor on top it is a folder of the files in effect, with a `manifest.json` beside it that lists each slot's files. A `model.<tier>` line appears only for a tier whose model is set for that harness. A `riskRulesDir:` line appears only where the settings or a flavor set that key, and the review passes it to the routing script. The review copies each `coverage:` line.
+`core:` names the folder that the review reads its material from. With the default flavor alone it is `<root>/core`, and nothing is written. With a flavor on top it is a folder of the files in effect, with a `manifest.json` beside it that lists each slot's files. A `model.<tier>` line appears only for a tier set for that harness. A `riskRulesDir:` line, only where something sets it, goes to the routing script. `routing.dispatchOn:` names the reviews that run routed lenses. The review copies each `coverage:` line.
 
 It exits `0` when done, `1` when the plugin and gadfly are two major versions, and `3` for a fault in a flavor or a folder that cannot be written.
 

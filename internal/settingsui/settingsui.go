@@ -72,6 +72,7 @@ var groups = []group{
 	{id: "update", name: "Update", about: "A release to hold this machine at, the notice of a newer one, and what an update installs."},
 	{id: "flavors", name: "Flavors", about: "How long a resolved flavor folder is kept."},
 	{id: "extensions", name: "Extensions", about: "When an extension's flavor is refreshed, and the time limits of an extension's calls."},
+	{id: "routing", name: "Routing", about: "The reviews that run each lens that routing selects."},
 }
 
 // The three lists that the editor shows.

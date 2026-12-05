@@ -225,6 +225,15 @@ class TestLine(unittest.TestCase):
         self.assertIn("212 meaningful lines in 2 systems", line)
         self.assertIn("wide reach=unknown", line)
 
+    def test_dispatched_line_says_so_and_keeps_the_rest(self):
+        facts = {"files": [{"path": "src/auth/session.ts", "additions": 12, "deletions": 0,
+                            "kind": "source", "system": "app"}], "signals": []}
+        result = R.route(facts, LENSES, CFG)
+        report = R.format_line(result)
+        result["dispatch"] = True
+        line = R.format_line(result)
+        self.assertEqual(line, report.replace("routing (report only): ", "routing (dispatch): ", 1))
+
 
 # ── extraction ────────────────────────────────────────────────────────────────
 
@@ -597,6 +606,14 @@ class TestExtraction(unittest.TestCase):
                          "lenses=correctness (required), security (path, signal auth); "
                          "signals=auth; 6 meaningful lines in 1 system; "
                          "wide reach=unknown; risk=high (auth); risk rules=none")
+
+    def test_cli_dispatch(self):
+        root = repo_with({}, {"src/auth/session.ts": lines(6)})
+        run = lambda *a: subprocess.run([sys.executable, str(SCRIPT), "--base", "main", *a],
+                                        cwd=root, check=True, capture_output=True, text=True).stdout
+        self.assertTrue(run("--dispatch", "--line").startswith("routing (dispatch): depth=standard; "))
+        self.assertIs(json.loads(run("--dispatch"))["dispatch"], True)
+        self.assertIs(json.loads(run())["dispatch"], False)
 
     def test_cli_facts_json(self):
         fx = fixtures()[0]
