@@ -96,6 +96,8 @@ To move to a new tag, run `/plugin marketplace remove gadfly`, then add and inst
 
 To try a local checkout, run `/plugin marketplace add /path/to/gadfly`, then `/plugin install gadfly@gadfly`.
 
+The plugin gives Claude Code two hooks, which run before each call of the Bash tool. The first keeps gadfly's agents from writing to GitHub, and is always on. The second, off by default, asks for a review before a branch's first pull request: the first `gh pr create` from a branch is stopped once, with a message that tells the agent to run `gadfly-review-local` on the branch and fix what it finds, and the next one passes. To turn it on, run `gadfly settings set hooks.prNudge true`, or set the key in a flavor's `defaults.json`. It needs `jq`. Codex and Pi load neither hook.
+
 ## Codex
 
 ```
@@ -215,6 +217,7 @@ A value that fails its check is an error that names the key and where the value 
 | `extensions.describeSeconds` | whole number, at least 1 | none | `5` |
 | `extensions.checksSeconds` | whole number, at least 1 | none | `30` |
 | `extensions.flavorSeconds` | whole number, at least 1 | none | `120` |
+| `hooks.prNudge` | true or false | none | `false` |
 
 A leading `~` in a folder's value is the home folder. A folder that `gadfly settings set` is given from the working folder is stored as its full path, because the file is read from every folder. An empty item of a list is dropped.
 

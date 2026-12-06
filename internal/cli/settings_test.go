@@ -88,6 +88,7 @@ extensions.syncWarnDays       7                                                 
 extensions.describeSeconds    5                                                 built-in
 extensions.checksSeconds      30                                                built-in
 extensions.flavorSeconds      120                                               built-in
+hooks.prNudge                 false                                             built-in
 `
 
 func exampleMachine(t *testing.T) Deps {
