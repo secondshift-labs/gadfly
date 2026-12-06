@@ -176,6 +176,8 @@ var Keys = []Key{
 	{Path: "extensions.describeSeconds", Kind: Whole, Default: 5, check: atLeast(1)},
 	{Path: "extensions.checksSeconds", Kind: Whole, Default: 30, check: atLeast(1)},
 	{Path: "extensions.flavorSeconds", Kind: Whole, Default: 120, check: atLeast(1)},
+
+	{Path: "hooks.prNudge", Kind: Bool, Default: false},
 }
 
 // help says in one sentence what each key is for. `gadfly settings edit` shows it.
@@ -227,6 +229,7 @@ var help = map[string]string{
 	"extensions.describeSeconds":   "How long an extension's describe call may take.",
 	"extensions.checksSeconds":     "How long an extension's checks call may take.",
 	"extensions.flavorSeconds":     "How long an extension's flavor call may take.",
+	"hooks.prNudge":                "Whether Claude Code asks for a review of a branch before the first pull request from it.",
 }
 
 func init() {

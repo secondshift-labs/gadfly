@@ -2,7 +2,9 @@
 
 ## Overview
 
-This folder holds the hooks that the plugin gives Claude Code. There is one: [deny-github-writes.sh](./deny-github-writes.sh), which keeps gadfly's agents from writing to GitHub. [hooks.json](./hooks.json) tells Claude Code to run it before each call of the Bash tool. Pi and Codex load no hook from here.
+This folder holds the hooks that the plugin gives Claude Code. There are two: [deny-github-writes.sh](./deny-github-writes.sh), which keeps gadfly's agents from writing to GitHub, and [pr-nudge.sh](./pr-nudge.sh), which asks for a review before a branch's first pull request. [hooks.json](./hooks.json) tells Claude Code to run both before each call of the Bash tool. Pi and Codex load no hook from here.
+
+The sections below describe `deny-github-writes.sh`. `pr-nudge.sh` has its own section, [The pre-PR review nudge](#the-pre-pr-review-nudge), at the end.
 
 A reviewer finds problems and reports them. The skill files the findings into loupe from the main session, and the person publishes. An agent that posts a comment, merges, pushes or publishes has left that order, so the hook refuses the commands that would do so. It is a second guard: each agent's contract already forbids them.
 
@@ -55,3 +57,26 @@ A reviewer finds problems and reports them. The skill files the findings into lo
 
 - Run: `mise run check` from the repository root, or `python3 -m unittest tests/deny_github_writes_test.py`. The check also runs `shellcheck` on the script.
 - The tests start the script as Claude Code does, with its input on stdin. It was also watched once inside a real agent's run of this plugin, on 2026-11-22, in a headless Claude Code 2.1.330: a `reviewer` agent that was told to run `git push --dry-run origin HEAD` got the hook's reason back, and git never ran.
+
+## The pre-PR review nudge
+
+`pr-nudge.sh` stops the first `gh pr create`, or its alias `gh pr new`, from each branch once, with a message on stderr and the exit status 2, which Claude Code hands to the agent. The message asks the agent to commit, run `<plugin>:gadfly-review-local` with the argument `branch`, fix its blocking and issue findings, list the rest in the pull request's body, and run `gh pr create` again. The next `gh pr create` from that branch passes.
+
+- **It is off unless the setting `hooks.prNudge` is true.** The setting is read with `gadfly settings --format json`, only after the command holds a `gh pr create` in command position, so every other Bash call starts no gadfly. A `gadfly` that is not on `PATH` or in `~/.local/bin`, that fails, or that prints no JSON turns the nudge off for that call, with a notice on stderr that holds gadfly's `error:` line, or its last line when it printed none. A `gadfly` that does not know the key leaves it off. gadfly's stderr is kept apart from its answer, so a notice of a newer release does not spoil the JSON. `[tests/pr_nudge_test.py:TheSetting]`
+- **The branch is the one that the pull request is opened from:** `--head` or `-H` when given, then the branch that a `git checkout -b|-B` or `git switch -c|-C` earlier in the command makes, otherwise `HEAD` of the folder that the command's `cd` steps lead to, from the input's `cwd`. `[tests/pr_nudge_test.py:TheBranch]`
+- **Only a `gh pr create` in command position counts:** at the start of the command or a line, or after `&&`, `||`, `;`, `|`, `(` or `$(`, past `VAR=value` prefixes, shell keywords, and the wrappers `command`, `exec`, `nohup`, `builtin`, `env` and `timeout`. Here-document bodies, quoted and backticked text, arithmetic and comments are dropped first. A `$( )` inside double quotes runs, so it is read as commands. `[tests/pr_nudge_test.py:TheCommand]`
+- **The branches that were asked are listed one to a line in `gadfly-pr-nudged`**, at `git rev-parse --git-path gadfly-pr-nudged` in the repository. A copy of the hook from another plugin that keeps the same file asks no branch a second time.
+- **When it cannot tell the folder or the branch, it says so on stderr and allows the call:** a `cd` to a variable, `-` or a `$( )`; a `pushd` or a `popd`; a checkout or switch whose branch it cannot read; a `--head` with no plain value; a folder that is not a git checkout; a list that cannot be written; input that is not JSON; and a missing `jq`. `[tests/pr_nudge_test.py:FailsOpen]`
+- **The skill's name carries the plugin's name**, read from `.claude-plugin/plugin.json` under `CLAUDE_PLUGIN_ROOT`, and `gadfly` when that cannot be read.
+
+### Known limits
+
+- `gadfly settings --format json` fails when any key's value fails its check, or when the flavor cannot be used, such as one that names an extension that is not registered. A fault in any setting, not only in `hooks.prNudge`, so turns the nudge off for the call. Its notice goes to stderr with the exit status 0, which Claude Code does not hand to the agent, so nobody may see it. `gadfly doctor` reports the fault.
+
+### Side effects
+
+- It starts `jq` and `awk` on each Bash call. After a match it starts `gadfly settings`, which can look for a newer release as any gadfly command does, and `git`, and appends one line to the list.
+
+### Verification
+
+- Run: `python3 -m unittest tests/pr_nudge_test.py`. The tests start the script as Claude Code does, with a stand-in `gadfly` on `PATH`. `mise run check` runs them and `shellcheck` on the script.

@@ -581,9 +581,8 @@ class TheManifestOfTheHooks(unittest.TestCase):
         self.assertEqual(list(hooks), ["PreToolUse"])
         (entry,) = hooks["PreToolUse"]
         self.assertEqual(entry["matcher"], "Bash")
-        (hook,) = entry["hooks"]
+        (hook,) = [h for h in entry["hooks"] if h.get("command", "").endswith("/hooks/deny-github-writes.sh")]
         self.assertEqual(hook["type"], "command")
-        self.assertTrue(hook["command"].endswith("/hooks/deny-github-writes.sh"), hook)
         self.assertTrue(os.access(HOOK, os.X_OK), "the hook is not executable")
 
 

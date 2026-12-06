@@ -60,10 +60,10 @@ type group struct {
 	rows  []int
 }
 
-// groups is the first menu, in order. A key belongs to the group whose id starts its path, and a key with no
-// dot belongs to the first.
+// groups is the first menu, in order. A key belongs to the group whose id starts its path, and any other key,
+// such as one with no dot or hooks.prNudge, belongs to the first.
 var groups = []group{
-	{id: "", name: "General", about: "The flavor, the folders that hold local clones, and the organizations that the queue searches."},
+	{id: "", name: "General", about: "The flavor, local clone folders, the queue's organizations, and the pre-PR review nudge."},
 	{id: "lensModels", name: "Lens models", about: "The model that a lens tier runs on, for each harness."},
 	{id: "queue", name: "Queue", about: "The pull requests that the queue leaves out."},
 	{id: "batch", name: "Batch", about: "How many reviews run at once, the review command, and the batch's time limits."},
@@ -187,8 +187,8 @@ func (m *model) reload() error {
 	return nil
 }
 
-// groupOf returns the index of the group that a key belongs to. A key with no dot belongs to the first group,
-// unless it is itself a group's name, as the lensModels object is.
+// groupOf returns the index of the group that a key belongs to. A key whose first name is no group's id belongs
+// to the first group. The lensModels object is a group of its own.
 func groupOf(path string) int {
 	first, _, _ := strings.Cut(path, ".")
 	if i := slices.IndexFunc(groups, func(g group) bool { return g.id == first }); i > 0 {
