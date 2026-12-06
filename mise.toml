@@ -27,7 +27,7 @@ run = [
   "go vet ./...",
   "golangci-lint run",
   "go test ./...",
-  "shellcheck install.sh hooks/deny-github-writes.sh",
+  "shellcheck install.sh hooks/deny-github-writes.sh hooks/pr-nudge.sh",
   "actionlint",
   "goreleaser check --quiet",
 ]

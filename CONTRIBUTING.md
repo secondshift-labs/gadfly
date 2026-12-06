@@ -20,7 +20,7 @@ mise exec -- lefthook install
 - `core/` holds the shared method: `references/` for the flow steps, `scripts/` for routing, and the slot folders `lenses/`, `checklists/`, and `recon/`. A slot is a folder that a review loads files from by their frontmatter.
 - `agents/` holds the agent contracts. Claude Code loads them as agents. Pi and Codex read them by path.
 - `harnesses/<name>/runtime.md` maps the skills' Claude Code mechanics onto one harness. Each guide reads it at its first step.
-- `hooks/` holds the plugin's hook for Claude Code, which keeps gadfly's agents from writing to GitHub.
+- `hooks/` holds the plugin's hooks for Claude Code: one keeps gadfly's agents from writing to GitHub, and one, when the setting `hooks.prNudge` is on, asks for a review before a branch's first pull request.
 - `.claude-plugin/`, `.codex-plugin/`, `.agents/plugins/`, and `package.json` are the manifests for Claude Code, Codex, and Pi.
 - `scripts/check_package.py` checks the package. `scripts/skill_stubs.py` writes the skills' stubs with `--write`, and checks them with no option. `scripts/release_gate.py` and `scripts/release.sh` run the release. `scripts/check_commit_msg.py` is the commit-msg hook.
 - `bench/` runs the regression check, and `bench/passes.txt` records each pass. `bench/results.jsonl` is the results ledger, one row per recorded run, and `bench/RESULTS.md` is its generated view. `bench/experiments/` records one-off measurements of the method, with their result.
