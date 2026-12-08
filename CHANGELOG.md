@@ -1,5 +1,12 @@
 # Changelog
 
+## [4.1.0](https://github.com/secondshift-labs/gadfly/compare/v4.0.3...v4.1.0) (2026-12-08)
+
+
+### Features
+
+* **hooks:** ask for a review before a branch's first pull request ([1913ca1](https://github.com/secondshift-labs/gadfly/commit/1913ca11d083789c174d6bcd0fb582bc88dd857a))
+
 ## [4.0.3](https://github.com/secondshift-labs/gadfly/compare/v4.0.2...v4.0.3) (2026-12-05)
 
 
