@@ -6,6 +6,7 @@ build small repositories and prove where the rules are read from and which lines
 """
 import importlib.util
 import json
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -440,9 +441,16 @@ def write(root, tree):
         p.write_text(text, encoding="utf-8")
 
 
+def scratch_dir():
+    """A temporary folder that is removed when the module's tests end."""
+    root = Path(tempfile.mkdtemp(prefix="risk-"))
+    unittest.addModuleCleanup(shutil.rmtree, root)
+    return root
+
+
 def repo_with(base_files, change_files):
     """Make a repo whose `main` holds base_files and whose HEAD on `change` writes change_files."""
-    root = Path(tempfile.mkdtemp(prefix="risk-"))
+    root = scratch_dir()
     git(root, "init", "-q", "-b", "main")
     git(root, "config", "user.email", "t@example.com")
     git(root, "config", "user.name", "t")
@@ -454,6 +462,15 @@ def repo_with(base_files, change_files):
     write(root, change_files)
     git(root, "add", "-A")
     git(root, "commit", "-q", "--allow-empty", "-m", "change")
+    return root
+
+
+def unborn_repo(staged_files):
+    """Make a repo with no commit yet, whose index holds staged_files."""
+    root = scratch_dir()
+    git(root, "init", "-q", "-b", "main")
+    write(root, staged_files)
+    git(root, "add", "-A")
     return root
 
 
@@ -470,6 +487,25 @@ def risk_of(root, *args, stdin=None):
 
 
 POLICY = {"docs/policy/risk-rules.yml": RULES, "docs/policy/risk.md": RUBRIC}
+
+
+class TestFixture(unittest.TestCase):
+    def test_a_test_repo_is_removed_when_its_tests_end(self):
+        probe = (
+            "import sys, unittest\n"
+            "sys.path.insert(0, sys.argv[1])\n"
+            "from risk_test import repo_with\n"
+            "made = []\n"
+            "class Probe(unittest.TestCase):\n"
+            "    def test(self):\n"
+            "        made.append(repo_with({}, {}))\n"
+            "result = unittest.TestResult()\n"
+            "unittest.defaultTestLoader.loadTestsFromTestCase(Probe).run(result)\n"
+            "assert result.wasSuccessful(), result.errors + result.failures\n"
+            "print(made[0])\n")
+        out = subprocess.run([sys.executable, "-B", "-c", probe, str(REPO / "tests")], capture_output=True, text=True)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertFalse(Path(out.stdout.strip()).exists())
 
 
 class TestRouteRisk(unittest.TestCase):
@@ -498,6 +534,14 @@ class TestRouteRisk(unittest.TestCase):
         risk = risk_of(root, "--base", "main")
         self.assertEqual([r["id"] for r in risk["reasons"]], ["risk-rules"])
         self.assertEqual(risk["rules"]["status"], "none")
+
+    def test_an_unreadable_rules_folder_is_unknown(self):
+        root = repo_with(POLICY, {"src/a.ts": "a\n"})
+        tree = git(root, "rev-parse", "main:docs/policy").strip()
+        (root / ".git" / "objects" / tree[:2] / tree[2:]).unlink()
+        risk = risk_of(root, "--base", "main")
+        self.assertEqual((risk["tier"], risk["rules"]["status"]), ("unknown", "failed"))
+        self.assertIn("risk-rules.yml", risk["rules"]["error"])
 
     def test_invalid_rules_are_unknown(self):
         root = repo_with({"docs/policy/risk-rules.yml": "schema: 2\n"}, {"src/a.ts": "a\n"})
@@ -543,6 +587,14 @@ class TestRouteRisk(unittest.TestCase):
         git(root, "add", "-A")
         self.assertEqual(risk_of(root, "--staged")["reasons"][0]["id"], "R1")
 
+    def test_staged_before_the_first_commit_has_no_repo_rules(self):
+        plain = risk_of(unborn_repo({**POLICY, "src/a.ts": "a\n"}), "--staged")
+        self.assertEqual((plain["tier"], plain["rules"]["status"]), ("high", "none"))
+        self.assertEqual([r["id"] for r in plain["reasons"]], ["risk-rules"])
+        sql = risk_of(unborn_repo({"db/new.sql": "TRUNCATE orders;\n"}), "--staged")
+        self.assertEqual((sql["tier"], sql["reasons"][0]["evidence"]), ("high", ["TRUNCATE orders;"]))
+        self.assertEqual(risk_of(unborn_repo({"src/a.ts": "a\n"}), "--staged")["tier"], "not-high")
+
     def test_numstat_needs_a_base_rev(self):
         root = repo_with(POLICY, {"app/security/a.kt": "a\n"})
         tsv = "1\t0\tsrc/a.ts\n"
@@ -554,6 +606,11 @@ class TestRouteRisk(unittest.TestCase):
         tsv = "1\t0\tdb/2.sql\n1\t0\tapp/security/a.kt\n"
         risk = risk_of(root, "--numstat", "-", "--rev", "change", "--base-rev", "main", stdin=tsv)
         self.assertEqual([r["id"] for r in risk["reasons"]], ["destructive-sql", "R1"])
+
+    def test_numstat_reads_the_change_from_git_not_the_file_list(self):
+        root = repo_with(POLICY, {"app/security/a.kt": "a\n"})
+        risk = risk_of(root, "--numstat", "-", "--rev", "change", "--base-rev", "main", stdin="")
+        self.assertEqual([r["id"] for r in risk["reasons"]], ["R1"])
 
     def test_numstat_rename_away_from_the_rules_is_high(self):
         root = repo_with(POLICY, {"docs/policy/risk-rules.yml": None, "archive/rules.yml": RULES})

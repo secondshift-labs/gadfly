@@ -492,7 +492,21 @@ def facts_from_numstat(cwd, text, cfg, rev="HEAD"):
     return build_facts(trees, parse_tsv(text), cfg)
 
 
-def facts_from_git(cwd, mode, base, cfg, pathspec=()):
+def facts_from_pr(cwd, text, cfg, rev, base_rev):
+    """Facts for --numstat, and git's error when it could not diff the two commits.
+
+    A PR's file list can be cut short and holds no old paths, so the diff `base_rev...rev` wins over it.
+    """
+    error = None
+    if base_rev:
+        try:
+            return facts_from_git(cwd, "base", base_rev, cfg, head=rev), None
+        except RouteError as e:
+            error = str(e)
+    return facts_from_numstat(cwd, text, cfg, rev), error
+
+
+def facts_from_git(cwd, mode, base, cfg, pathspec=(), head="HEAD"):
     """Facts from a git diff. A pathspec limits the change to the paths a scoped review reads."""
     repo = Path(git_out(cwd, "rev-parse", "--show-toplevel").strip())
     # --no-relative: a diff.relative setting would drop paths outside the caller's folder.
@@ -501,9 +515,10 @@ def facts_from_git(cwd, mode, base, cfg, pathspec=()):
     spec = ["--", *pathspec] if pathspec else []
     if mode == "base":
         git_out(repo, "rev-parse", "--verify", "--quiet", f"{base}^{{commit}}")
-        entries = parse_numstat(git_out(cwd, *diff, f"{base}...HEAD", *spec))
-        before = git_out(repo, "merge-base", base, "HEAD").strip()
-        trees = [Tree(repo, before), Tree(repo, "HEAD")]
+        git_out(repo, "rev-parse", "--verify", "--quiet", f"{head}^{{commit}}")
+        entries = parse_numstat(git_out(cwd, *diff, f"{base}...{head}", *spec))
+        before = git_out(repo, "merge-base", base, head).strip()
+        trees = [Tree(repo, before), Tree(repo, head)]
     elif mode == "staged":
         entries = parse_numstat(git_out(cwd, *diff, "--cached", *spec))
         trees = [Tree(repo, "HEAD"), Tree(repo, ":")]
@@ -626,8 +641,8 @@ class RiskSource:
         if mode == "base":
             return cls(repo, commit_of(repo, base), [f"{base}...HEAD"])
         if mode == "staged":
-            return cls(repo, commit_of(repo, "HEAD"), ["--cached"])
-        return cls(repo, commit_of(repo, "HEAD"), ["HEAD"], untracked=True)
+            return cls(repo, head_commit(repo), ["--cached"])
+        return cls(repo, head_commit(repo), ["HEAD"], untracked=True)
 
     @classmethod
     def for_numstat(cls, cwd, rev, base_rev):
@@ -644,13 +659,21 @@ class RiskSource:
 
     def read(self, path):
         """The file at the rules commit as text, or None when the commit has no such file."""
-        spec = f"{self.rules_rev}:{path}"
-        kind = subprocess.run(["git", "cat-file", "-t", spec], cwd=self.repo, capture_output=True, text=True)
-        if kind.returncode != 0:
+        if self.rules_rev is None:
+            # HEAD has no commit yet, so no rules were ever committed. The ceiling alone decides.
             return None
-        if kind.stdout.strip() != "blob":
-            raise risk.RiskError(f"{path} is a {kind.stdout.strip()}, not a file")
-        proc = subprocess.run(["git", "cat-file", "blob", spec], cwd=self.repo, capture_output=True)
+        # ls-tree prints nothing for a missing path but fails for an unreadable tree, so the two stay apart.
+        entry = subprocess.run(["git", "ls-tree", "-z", "--full-tree", self.rules_rev, "--", path], cwd=self.repo,
+                               capture_output=True, text=True)
+        if entry.returncode != 0:
+            raise risk.RiskError(f"cannot read {path}: {entry.stderr.strip()}")
+        if not entry.stdout:
+            return None
+        kind = entry.stdout.split(" ", 2)[1]
+        if kind != "blob":
+            raise risk.RiskError(f"{path} is a {kind}, not a file")
+        proc = subprocess.run(["git", "cat-file", "blob", f"{self.rules_rev}:{path}"], cwd=self.repo,
+                              capture_output=True)
         if proc.returncode != 0:
             raise risk.RiskError(f"cannot read {path}: {proc.stderr.decode(errors='replace').strip()}")
         try:
@@ -702,31 +725,21 @@ class RiskSource:
             # --no-index exits 1 when the two files differ.
             return self._diff_lines("--no-index", "--", before.name, str(disk), ok=(0, 1))
 
-    def renames(self):
-        """Map each renamed path of the change to its old path, from git, for a file list that has none.
-
-        A failure leaves the verdict unknown, because the risk rules then cannot see a move. The rules are still
-        read, so a path rule that fires keeps the verdict high.
-        """
-        if self.missing:
-            return {}
-        try:
-            out = git_out(self.repo, "diff", "--no-relative", "-M", "--name-status", "-z", *self.diff)
-        except RouteError as e:
-            self.diff_error = str(e)
-            return {}
-        tokens, found, i = out.split("\0"), {}, 0
-        while i < len(tokens) and tokens[i]:
-            if tokens[i].startswith("R"):
-                found[tokens[i + 2]] = tokens[i + 1]
-                i += 3
-            else:
-                i += 2
-        return found
-
 
 def commit_of(repo, ref):
     return git_out(repo, "rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}").strip()
+
+
+def head_commit(repo):
+    """HEAD's commit, or None when HEAD is unborn: its branch has no commit yet."""
+    proc = subprocess.run(["git", "rev-parse", "--verify", "--quiet", "HEAD^{commit}"], cwd=repo,
+                          capture_output=True, text=True)
+    if proc.returncode == 0:
+        return proc.stdout.strip()
+    branch = git_out(repo, "symbolic-ref", "--quiet", "HEAD").strip()
+    if subprocess.run(["git", "show-ref", "--verify", "--quiet", branch], cwd=repo).returncode == 1:
+        return None
+    raise RouteError(f"HEAD names {branch}, which does not resolve to a commit")
 
 
 def check_rules_dir(value):
@@ -874,13 +887,10 @@ def main(argv=None):
             source = RiskSource(missing="labeled facts carry no repository")
         elif args.numstat:
             text = sys.stdin.read() if args.numstat == "-" else Path(args.numstat).read_text(encoding="utf-8")
-            facts = facts_from_numstat(Path.cwd(), text, cfg, args.rev)
+            facts, diff_error = facts_from_pr(Path.cwd(), text, cfg, args.rev, args.base_rev)
             source = RiskSource.for_numstat(Path.cwd(), args.rev, args.base_rev)
-            # A PR's file list has no old paths. A move out of a guarded path still counts, as it does locally.
-            moved = source.renames()
-            for f in facts["files"]:
-                if f["path"] in moved and not f.get("oldPath"):
-                    f["oldPath"] = moved[f["path"]]
+            if not source.missing:
+                source.diff_error = diff_error
         else:
             mode = "base" if args.base else "staged" if args.staged else "working-tree"
             facts = facts_from_git(Path.cwd(), mode, args.base, cfg, args.pathspec)
