@@ -5,14 +5,18 @@ The unit tests prove the rule-file reader, the glob matcher and the verdict. The
 build small repositories and prove where the rules are read from and which lines count.
 """
 import importlib.util
+import io
 import json
+import os
 import shutil
 import subprocess
 import sys
 import tempfile
 import time
 import unittest
+from contextlib import redirect_stdout
 from pathlib import Path
+from unittest import mock
 
 REPO = Path(__file__).resolve().parent.parent
 SCRIPTS = REPO / "core" / "scripts"
@@ -757,6 +761,17 @@ class TestLine(unittest.TestCase):
         self.assertTrue(line.endswith("; wide reach=unknown"), line)
         self.assertNotIn("risk", json.loads(run(root, "--base", "main", "--no-risk")))
 
+    def test_no_risk_resolves_no_risk_source(self):
+        root = repo_with({}, {"src/a.ts": "a\n"})
+        cwd, out = os.getcwd(), io.StringIO()
+        os.chdir(root)
+        self.addCleanup(os.chdir, cwd)
+        boom = R.RouteError("the risk source was resolved")
+        with mock.patch.object(R.RiskSource, "for_git", side_effect=boom), redirect_stdout(out):
+            code = R.main(["--lenses", str(REPO / "core" / "lenses"), "--staged", "--no-risk", "--line"])
+        self.assertEqual(code, 0)
+        self.assertNotIn("risk=", out.getvalue())
+
     def test_no_risk_refuses_risk_out(self):
         root = repo_with({}, {})
         proc = subprocess.run([sys.executable, str(ROUTE), "--base", "main", "--no-risk", "--risk-out", str(root / "r.json")],
@@ -776,6 +791,15 @@ class TestLine(unittest.TestCase):
         line = run(root, "--base", "main", "--line").strip()
         found = export.ROUTING_LINE.search(f"- Routing: `{line}`\n").group(0)
         self.assertEqual(found, line)
+
+
+class TestSummaryGuide(unittest.TestCase):
+    def test_a_later_summary_call_keeps_the_drafts_risk(self):
+        text = (REPO / "skills" / "gadfly-review-pr" / "references" / "summary.md").read_text(encoding="utf-8")
+        para = next(line for line in text.splitlines() if line.startswith("**The risk field.**"))
+        later = next(s for s in para.split(". ") if s.startswith("Every later call"))
+        self.assertIn('MUST send the draft\'s current `risk` from `loupe show --run "$RUN" --json`', later)
+        self.assertNotIn("without the scratch file", para)
 
 
 if __name__ == "__main__":

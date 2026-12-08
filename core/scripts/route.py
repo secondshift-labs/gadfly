@@ -884,19 +884,23 @@ def main(argv=None):
         if args.facts:
             raw = sys.stdin.read() if args.facts == "-" else Path(args.facts).read_text(encoding="utf-8")
             facts = json.loads(raw)
-            source = RiskSource(missing="labeled facts carry no repository")
         elif args.numstat:
             text = sys.stdin.read() if args.numstat == "-" else Path(args.numstat).read_text(encoding="utf-8")
             facts, diff_error = facts_from_pr(Path.cwd(), text, cfg, args.rev, args.base_rev)
-            source = RiskSource.for_numstat(Path.cwd(), args.rev, args.base_rev)
-            if not source.missing:
-                source.diff_error = diff_error
         else:
             mode = "base" if args.base else "staged" if args.staged else "working-tree"
             facts = facts_from_git(Path.cwd(), mode, args.base, cfg, args.pathspec)
-            source = RiskSource.for_git(Path.cwd(), mode, args.base)
         result = route(facts, lenses, cfg)
+        # The risk source is resolved only for a verdict, so that --no-risk needs nothing that only the verdict reads.
         if not args.no_risk:
+            if args.facts:
+                source = RiskSource(missing="labeled facts carry no repository")
+            elif args.numstat:
+                source = RiskSource.for_numstat(Path.cwd(), args.rev, args.base_rev)
+                if not source.missing:
+                    source.diff_error = diff_error
+            else:
+                source = RiskSource.for_git(Path.cwd(), mode, args.base)
             result["risk"] = assess_risk(source, result, cfg, rules_dir)
         if args.risk_out:
             Path(args.risk_out).write_text(json.dumps(risk.loupe_risk(result["risk"])) + "\n", encoding="utf-8")
