@@ -1,6 +1,6 @@
 # The summary, the headline, and Coverage
 
-Read this at SKILL.md Step 10, before writing `summary.json`, again at Step 10.9's hand-off, and before any later `summary` call. Loupe composes the published review around the summary — a blocking-count callout, count chips, one block per finding, footer and markers — so this file governs only what the run authors: the summary text and the chat hand-off.
+Read this at SKILL.md Step 10, before writing `summary.json`, again at Step 10.9's hand-off, and before any later `summary` call. Loupe composes the published review — a blocking-count callout, count chips, one block per finding, footer and markers, opened by the summary only on an unattended publish — so this file governs only what the run authors: the summary text and the chat hand-off.
 
 ## The loupe summary
 
