@@ -385,19 +385,19 @@ def glob_match(glob, path):
 # Repo rules match the raw lines, not sql_code's text, because another classifier reads the same rule files.
 SQL_RULES = ("destructive-sql",)
 # An unclosed /* runs to the end and is kept, so a comment that closes outside the hunk hides nothing.
-SQL_NOISE = re.compile(r"/\*.*?(?:\*/|\Z)|--[^\n]*|'(?:[^'\n]|'')*'", re.S)
+SQL_NOISE = re.compile(r"/\*.*?(?:\*/|\Z)|--[^\n]*|'(?:[^'\n]|'')*'" r'|"(?:[^"\n]|"")*"', re.S)
 
 
 def sql_code(lines):
-    """One hunk's lines with SQL comments dropped and string literals emptied, so that neither fires nor clears a
-    rule.
+    """One hunk's lines with SQL comments dropped and quoted strings and identifiers emptied, so that none of them
+    fires or clears a rule.
 
-    A /* */ comment may span the hunk's lines. A string ends on its own line.
+    A /* */ comment may span the hunk's lines. A quoted string or identifier ends on its own line.
     """
     def blank(m):
         s = m.group()
-        if s.startswith("'"):
-            return "''"
+        if s[0] in "'\"":
+            return s[0] * 2
         if s.startswith("/*") and not s.endswith("*/"):
             return s
         return " " + "\n" * s.count("\n")
