@@ -22,11 +22,12 @@ The summary MUST NOT exceed 5 sentences and follows `<core>/references/review-pr
 
 `verdict` is loupe's field for the publish action this run recommends. It sets only where `loupe review` starts its publish step, and the summary text never names it.
 
-**Step 10 sends `approve` only when all five hold:** it is not your own PR, the draft carries no blocking finding, the judgment block is empty, the PR is open, and its head is still the captured one (`publish` refuses `approve` at a moved head). Otherwise it sends `comment`. `publish` itself refuses `approve` while any included finding is blocking. Never send `request-changes`. On a coworker's PR the user MAY choose it.
+**Step 10 sends `approve` only when all five hold:** it is not your own PR, the draft carries no blocking finding, the judgment block is empty, the PR is open, and its head is still the captured one (`publish` refuses `approve` at a moved head). The last two need a PR lookup that succeeded: a failed read sends `comment`. Otherwise it sends `comment`. `publish` itself refuses `approve` while any included finding is blocking. Never send `request-changes`. On a coworker's PR the user MAY choose it.
 
 - **Every `summary` call MUST carry `verdict`.** loupe clears the verdict on a call without one.
-- **After Step 10 the verdict is only kept or lowered to `comment`, never raised.** A later session cannot see the judgment block. A stored verdict that is absent counts as `comment`.
-- **A call that changes only the verdict** resends `.summary` from `loupe show --run "$RUN" --json`, with `--expect-findings` set to its included count. Step 10.9 makes this call when its reconcile rules out `approve`.
+- **After Step 10 the verdict is only kept or lowered to `comment`, never raised.** A later session cannot see the judgment block. A stored verdict that is absent or `request-changes` counts as `comment`.
+- **Every later call keeps what loupe stores.** Read `loupe show --run "$RUN" --json` first, resend its `lenses` and `risk` where present, and pass `--expect-version` with its `version`, so a human's edit in between refuses the call instead of being lost.
+- **A call that changes only the verdict** also resends `.summary` from that read, with `--expect-findings` set to its included count. Step 10.9 makes this call when its reconcile rules out `approve`.
 
 ## The headline
 
