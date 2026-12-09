@@ -11,8 +11,8 @@ NEWEST=$(loupe list --json | jq -r --arg p "$(printf '%s#%s@' "$PR_REPO" "$PR_NU
   '[.runs[] | select(.ref | ascii_downcase | startswith($p))] | sort_by(.round) | last // empty | "\(.ref)\t\(.state)"')
 RUN=${NEWEST%%$'\t'*}; STATE=${NEWEST#*$'\t'}
 # A note needs an answer while it is open with no reply; `open` alone also matches a note already answered.
-[ -n "$RUN" ] && IFS=$'\t' read -r RUN_HEAD SUMMARY_SET FINDINGS INCLUDED AWAITING <<<"$(loupe show --run "$RUN" --json | jq -r '
-  [.target.headSha, (.summary != ""), (.findings | length), ([.findings[] | select(.included)] | length),
+[ -n "$RUN" ] && IFS=$'\t' read -r RUN_HEAD RUN_BASE SUMMARY_SET FINDINGS INCLUDED AWAITING <<<"$(loupe show --run "$RUN" --json | jq -r '
+  [.target.headSha, .target.baseSha, (.summary != ""), (.findings | length), ([.findings[] | select(.included)] | length),
    (([.notes[] | select(.status == "open") | .id] - [.replies[].noteId]) | join(","))] | @tsv')"
 ```
 
@@ -25,8 +25,8 @@ No round, or an empty `$RUN_HEAD`, continues to Step 3.6.
 | round | route |
 |---|---|
 | same head, `$STATE` `published` | Skip with Step 3.5's report. `--force` continues to Step 3.6, where capture starts a new round. |
-| same head, `$SUMMARY_SET` false, `$FINDINGS` 0 | The run died before reporting. Bind `RUN`, `HEAD_FULL`, `CUR` and `BASE_FULL` from the read's `target`, as Step 3.6 does, and continue at Step 4. |
-| same head, `$SUMMARY_SET` false, findings present | The run died partway through Step 10. MUST NOT re-run the fan-out. Bind as above, write the summary per summary.md from the draft's findings, run Step 10's `summary` with `--expect-findings "$INCLUDED"`, then Steps 10.5 and 10.9. Say at the hand-off that withdrawals may be incomplete. |
+| same head, `$SUMMARY_SET` false, `$FINDINGS` 0 | The run died before reporting. Bind `HEAD_FULL=$RUN_HEAD`, `CUR=${HEAD_FULL:0:7}` and `BASE_FULL=$RUN_BASE`, as Step 3.6 does, and continue at Step 4. |
+| same head, `$SUMMARY_SET` false, findings present | The run died partway through Step 10. MUST NOT re-run the fan-out. Bind as above. When Step 6's `…-risk.json` for `$CUR` is not in the scratchpad, run Step 6's stat and routing to write it again, unless the resolve command printed `risk.verdict: off`: Step 10 sends it. Then write the summary per summary.md from the draft's findings, run Step 10's `summary` with `--expect-findings "$INCLUDED"`, then Steps 10.5 and 10.9. Say at the hand-off that withdrawals may be incomplete. |
 | same head, `$AWAITING` non-empty | SKILL.md's Answer mode on `$RUN`, running no reviewer. |
 | same head, summary set, nothing awaiting | The draft waits on the human. Capture nothing, run no reviewer, and hand off again at Step 10.9. |
 | older head, `$AWAITING` non-empty | Run the older-head compare below. `ahead` → Answer mode on `$RUN`: `publish` still sends that round at its captured commit. Any other status, or a 404 → say those notes can no longer publish, name the ref, and continue to Step 3.6. |

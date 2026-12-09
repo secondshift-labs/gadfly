@@ -865,6 +865,13 @@ class TestSummaryGuide(unittest.TestCase):
         self.assertNotIn("skip the rest of this paragraph", text)
         self.assertNotIn("without the scratch file", para)
 
+    def test_a_resumed_draft_rebuilds_its_risk_from_the_capture(self):
+        text = (REPO / "skills" / "gadfly-review-pr" / "references" / "open-round.md").read_text(encoding="utf-8")
+        self.assertIn(".target.baseSha", text)
+        row = next(line for line in text.splitlines() if "findings present" in line and "`$SUMMARY_SET` false" in line)
+        self.assertIn("`…-risk.json`", row)
+        self.assertIn("Step 6's stat and routing", row)
+
 
 if __name__ == "__main__":
     unittest.main()
