@@ -497,13 +497,17 @@ def facts_from_pr(cwd, text, cfg, rev, base_rev):
 
     A PR's file list can be cut short and holds no old paths, so the diff `base_rev...rev` wins over it.
     """
-    error = None
-    if base_rev:
-        try:
-            return facts_from_git(cwd, "base", base_rev, cfg, head=rev), None
-        except RouteError as e:
-            error = str(e)
-    return facts_from_numstat(cwd, text, cfg, rev), error
+    if not base_rev:
+        return facts_from_numstat(cwd, text, cfg, rev), None
+    try:
+        return facts_from_git(cwd, "base", base_rev, cfg, head=rev), None
+    except RouteError as e:
+        error = str(e)
+    try:
+        return facts_from_numstat(cwd, text, cfg, rev), error
+    except RouteError as e:
+        # An unreadable head gives no workspace manifests either. The file list alone still routes the change.
+        return build_facts([], parse_tsv(text), cfg), f"{error}; {e}"
 
 
 def facts_from_git(cwd, mode, base, cfg, pathspec=(), head="HEAD"):

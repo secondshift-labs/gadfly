@@ -666,6 +666,12 @@ class TestRouteRisk(unittest.TestCase):
         risk = risk_of(root, "--numstat", "-", "--rev", "change", "--base-rev", "main", stdin="")
         self.assertEqual([r["id"] for r in risk["reasons"]], ["R1"])
 
+    def test_numstat_with_an_unreadable_head_is_unknown(self):
+        root = repo_with(POLICY, {})
+        risk = risk_of(root, "--numstat", "-", "--rev", "0" * 40, "--base-rev", "main", stdin="1\t0\tsrc/a.ts\n")
+        self.assertEqual(risk["tier"], "unknown")
+        self.assertTrue(risk["failures"], risk)
+
     def test_numstat_rename_away_from_the_rules_is_high(self):
         root = repo_with(POLICY, {"docs/policy/risk-rules.yml": None, "archive/rules.yml": RULES})
         risk = risk_of(root, "--numstat", "-", "--rev", "change", "--base-rev", "main",
