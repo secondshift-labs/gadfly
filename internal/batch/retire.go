@@ -83,16 +83,17 @@ func tabKeepReason(agent orcaAgent, loupe string, nowMs, minIdleMs float64) stri
 }
 
 // loupeHandoff matches a line of `ps xeww -o pid=,ppid=,command=` for `loupe review <run>` of one round of a
-// pull request, as loupe handoff starts it: the pid, the parent's pid, and the run. The executable's path can
-// hold spaces.
-var loupeHandoff = regexp.MustCompile(`^\s*(\d+)\s+(\d+)\s+(?:\S.*/)?loupe review ([^/\s]+/[^#\s]+#\d+@\d+) `)
+// pull request, as loupe handoff starts it: by the executable's full path, which can hold spaces. The groups
+// are the pid, the parent's pid, and the run.
+var loupeHandoff = regexp.MustCompile(`^\s*(\d+)\s+(\d+)\s+/(?:\S.*/)?loupe review ([^/\s]+/[^#\s]+#\d+@\d+) `)
 
 var orcaHandle = regexp.MustCompile(` ORCA_TERMINAL_HANDLE=(\S+)`)
 
 // loupeReviewsIn maps the ORCA_TERMINAL_HANDLE of each loupe review in the listing to its run. loupe handoff
-// sets LOUPE_HOME on review's command line alone, so a review counts only when it has LOUPE_HOME=root and
-// its parent shell does not. One started by hand in a person's own shell is left alone, and so is one of
-// another store, whose round the sweep has not read.
+// types `LOUPE_HOME=<root> <full path of loupe> review <run>` into a new shell, so a review counts only when
+// it was started by its full path with LOUPE_HOME=root, and its parent shell has no such LOUPE_HOME. A review
+// started by hand in a person's own shell is left alone, and so is one of another store, whose round the
+// sweep has not read.
 func loupeReviewsIn(listing, root string) map[string]string {
 	lines := strings.Split(listing, "\n")
 	byPid := map[string]string{}
@@ -101,11 +102,12 @@ func loupeReviewsIn(listing, root string) map[string]string {
 			byPid[fields[0]] = line
 		}
 	}
-	store := " LOUPE_HOME=" + root + " "
+	// The value ends where the next variable starts, since a root can hold spaces.
+	store := regexp.MustCompile(` LOUPE_HOME=` + regexp.QuoteMeta(root) + `( [A-Za-z_][A-Za-z0-9_]*=|$)`)
 	reviews := map[string]string{}
 	for _, line := range lines {
 		review, handle := loupeHandoff.FindStringSubmatch(line), orcaHandle.FindStringSubmatch(line)
-		if review == nil || handle == nil || !strings.Contains(line+" ", store) || strings.Contains(byPid[review[2]]+" ", store) {
+		if review == nil || handle == nil || !store.MatchString(line) || store.MatchString(byPid[review[2]]) {
 			continue
 		}
 		reviews[handle[1]] = review[3]
