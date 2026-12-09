@@ -1211,7 +1211,8 @@ func (r *run) closeFinishedTabs(worktrees []orcaWorktree, loupe sweepLoupe, woke
 		closed := map[string]bool{}
 		closeTerminal := func(what string, terminal orcaTerminal, among []orcaTerminal) error {
 			// Orca closes the recorded tab of an orphaned pane, so --tab is judged by that tab.
-			tabID, _, _ := terminal.pane()
+			panes, _ := livePanes(among, truncated)
+			tabID, _, _ := strings.Cut(panes[terminal.Handle], ":")
 			command, flags := fromArgs(closeArgs(among, terminal.Handle, tabID, truncated))
 			_, refused, err := r.orcaCall(true, command, flags...)
 			if err != nil {
@@ -1246,25 +1247,21 @@ func (r *run) closeFinishedTabs(worktrees []orcaWorktree, loupe sweepLoupe, woke
 				out.Failed = append(out.Failed, houseItem{What: what, Error: "orca terminal list failed: " + listFailure})
 				continue
 			}
-			// As Orca does, a terminal shown in the pane wins, and a pane that it only recorded names a terminal
-			// when one terminal recorded it.
 			var terminal *orcaTerminal
-			recorded := []int{}
+			panes, unplaced := livePanes(terminals, truncated)
 			for i, t := range terminals {
-				if tab, leaf, live := t.pane(); live && tab == tabID && leaf == leafID {
-					if !t.Orphaned {
-						terminal = &terminals[i]
-						break
-					}
-					recorded = append(recorded, i)
+				if panes[t.Handle] == tabID+":"+leafID {
+					terminal = &terminals[i]
+					break
 				}
 			}
-			if terminal == nil && len(recorded) > 1 {
-				out.Kept = append(out.Kept, houseItem{What: what, Reason: "Orca lists more than one terminal in its pane"})
-				continue
+			unclear := false
+			for _, pane := range unplaced {
+				unclear = unclear || pane == tabID+":"+leafID
 			}
-			if terminal == nil && len(recorded) == 1 {
-				terminal = &terminals[recorded[0]]
+			if terminal == nil && unclear {
+				out.Kept = append(out.Kept, houseItem{What: what, Reason: "Orca cannot tell which terminal is in its pane"})
+				continue
 			}
 			if terminal == nil {
 				continue
@@ -1321,13 +1318,20 @@ func (r *run) closeFinishedTabs(worktrees []orcaWorktree, loupe sweepLoupe, woke
 				left = append(left, t)
 			}
 		}
+		panes, unplaced := livePanes(left, truncated)
 		for _, t := range left {
 			round, found := reviews[t.Handle]
-			tab, leaf, live := t.pane()
-			if !found || !live || agentPanes[tab+":"+leaf] || !strings.HasPrefix(strings.ToLower(round), prefix) {
+			if !found || !strings.HasPrefix(strings.ToLower(round), prefix) {
 				continue
 			}
 			what := round + where
+			if _, unclear := unplaced[t.Handle]; unclear {
+				out.Kept = append(out.Kept, houseItem{What: what, Reason: "Orca cannot tell which pane it is in"})
+				continue
+			}
+			if pane := panes[t.Handle]; pane == "" || agentPanes[pane] {
+				continue
+			}
 			if reason := roundKeepReason(loupe.runs, round); reason != "" {
 				out.Kept = append(out.Kept, houseItem{What: what, Reason: reason})
 				continue

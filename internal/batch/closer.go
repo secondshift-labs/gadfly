@@ -88,18 +88,45 @@ type orcaTerminal struct {
 	RecordedPaneKey string `json:"recordedPaneKey"`
 }
 
-// pane returns the tab and leaf of a live terminal's pane, or ok false for a terminal with no live pane. An
-// orphaned terminal that is still connected is live in the pane that Orca recorded for it, because Orca can list
-// a pane that is open on the screen as orphaned.
-func (t orcaTerminal) pane() (tabID, leafID string, ok bool) {
-	if !t.Orphaned {
-		return t.TabID, t.LeafID, true
+// livePanes maps the handle of each live terminal to its pane, as `<tabId>:<leafId>`. An orphaned terminal that
+// is still connected is in the pane that Orca recorded for it, because Orca can list an open pane as orphaned.
+// As Orca does, a recorded pane counts only when no shown terminal is in it and no other terminal recorded it,
+// which a list that was cut short cannot prove. unplaced maps each terminal that fails that test to its pane.
+func livePanes(terminals []orcaTerminal, truncated bool) (panes, unplaced map[string]string) {
+	panes, unplaced = map[string]string{}, map[string]string{}
+	shown, recorded := map[string]bool{}, map[string]int{}
+	for _, t := range terminals {
+		if !t.Orphaned {
+			shown[t.TabID+":"+t.LeafID] = true
+			panes[t.Handle] = t.TabID + ":" + t.LeafID
+		} else if key := t.recordedPane(); key != "" {
+			recorded[key]++
+		}
 	}
-	if !t.Connected {
-		return "", "", false
+	for _, t := range terminals {
+		if key := t.recordedPane(); key != "" {
+			if truncated || shown[key] || recorded[key] > 1 {
+				unplaced[t.Handle] = key
+			} else {
+				panes[t.Handle] = key
+			}
+		}
 	}
-	tabID, leafID, _ = strings.Cut(t.RecordedPaneKey, ":")
-	return tabID, leafID, tabID != "" && leafID != ""
+	return panes, unplaced
+}
+
+// recordedPane returns the pane that Orca recorded for a connected orphaned terminal, as `<tabId>:<leafId>`, or
+// no text.
+func (t orcaTerminal) recordedPane() string {
+	if !t.Orphaned || !t.Connected {
+		return ""
+	}
+	tabID, rest, _ := strings.Cut(t.RecordedPaneKey, ":")
+	leafID, _, _ := strings.Cut(rest, ":")
+	if tabID == "" || leafID == "" {
+		return ""
+	}
+	return tabID + ":" + leafID
 }
 
 // closeArgs returns the arguments of the `orca terminal close` that closes one terminal. --tab closes every
@@ -107,10 +134,11 @@ func (t orcaTerminal) pane() (tabID, leafID string, ok bool) {
 // that does not show this pane, proves nothing about the other panes, so it gets the close of the pane alone.
 func closeArgs(terminals []orcaTerminal, terminal, tabID string, truncated bool) []string {
 	seen, shared := false, false
+	panes, _ := livePanes(terminals, truncated)
 	for _, t := range terminals {
 		if t.Handle == terminal {
 			seen = true
-		} else if other, _, live := t.pane(); live && other == tabID {
+		} else if other, _, _ := strings.Cut(panes[t.Handle], ":"); other != "" && other == tabID {
 			shared = true
 		}
 	}

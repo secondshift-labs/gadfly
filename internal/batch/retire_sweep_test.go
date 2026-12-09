@@ -356,9 +356,15 @@ func sweepOrphanedLoupeScene(t *testing.T, pr sweepCase, ps standin.Answer, conn
 
 func sweepLoupeSceneOf(t *testing.T, pr sweepCase, ps standin.Answer, terminals string) *sweepScene {
 	t.Helper()
+	return sweepLoupeSceneListing(t, pr, ps, `{"terminals":[`+terminals+`]}`)
+}
+
+// sweepLoupeSceneListing is the scenario of sweepLoupeScene with listing as Orca's whole terminal list.
+func sweepLoupeSceneListing(t *testing.T, pr sweepCase, ps standin.Answer, listing string) *sweepScene {
+	t.Helper()
 	return sweepScenarioWith(t, map[int]sweepCase{7: pr}, sweepSetup{ps: &ps, vars: map[string]string{"LOUPE_HOME": sweepLoupeHome}, extra: []standin.Answer{{
 		When:   []string{"terminal", "list"},
-		Stdout: orcaOK(`{"terminals":[` + terminals + `]}`),
+		Stdout: orcaOK(listing),
 	}}})
 }
 
@@ -461,7 +467,27 @@ func TestAnAgentPaneThatTwoOrphanedTerminalsRecordIsKept(t *testing.T) {
 		`{"handle":"term-other","tabId":"pty:o7","leafId":"pty:o7","orphaned":true,"connected":true,"recordedPaneKey":"tab7:leaf7"},`+
 			`{"handle":"term-tab7:leaf7","tabId":"pty:p7","leafId":"pty:p7","orphaned":true,"connected":true,"recordedPaneKey":"tab7:leaf7"}`)
 	s.sweep()
-	sweepMatch(t, "stdout", s.Out.String(), `(?m)^- kept acme/widget#7 review tab \(review-wi-7\) — Orca lists more than one terminal in its pane$`)
+	sweepMatch(t, "stdout", s.Out.String(), `(?m)^- kept acme/widget#7 review tab \(review-wi-7\) — Orca cannot tell which terminal is in its pane$`)
+	sweepNoMatch(t, "the orca log", s.orcaLog(), `terminal close`)
+}
+
+// A list that was cut short can hide a second terminal that recorded the same pane.
+func TestAnAgentPaneThatAnOrphanedTerminalRecordsInAShortListIsKept(t *testing.T) {
+	s := sweepLoupeSceneListing(t, sweepCase{state: "OPEN", runs: []string{"published"}}, sweepPS(),
+		`{"terminals":[{"handle":"term-tab7:leaf7","tabId":"pty:p7","leafId":"pty:p7","orphaned":true,"connected":true,"recordedPaneKey":"tab7:leaf7"}],"truncated":true}`)
+	s.sweep()
+	sweepMatch(t, "stdout", s.Out.String(), `(?m)^- kept acme/widget#7 review tab \(review-wi-7\) — Orca cannot tell which terminal is in its pane$`)
+	sweepNoMatch(t, "the orca log", s.orcaLog(), `terminal close`)
+}
+
+// Orca takes a recorded pane only while no shown terminal is in it, so the close could reach the shell there.
+func TestAnOrphanedLoupePaneWhoseRecordedPaneHoldsAShownTerminalIsKept(t *testing.T) {
+	s := sweepLoupeSceneOf(t, sweepCase{state: "OPEN", runs: []string{"published"}, agentState: "working"}, sweepPS("acme/widget#7@1"),
+		`{"handle":"term-tab7:leaf7","tabId":"tab7","leafId":"leaf7","orphaned":false},`+
+			`{"handle":"term-shell7","tabId":"tab7","leafId":"loupe7","orphaned":false},`+
+			`{"handle":"term-loupe7","tabId":"pty:l7","leafId":"pty:l7","orphaned":true,"connected":true,"recordedPaneKey":"tab7:loupe7"}`)
+	s.sweep()
+	sweepMatch(t, "stdout", s.Out.String(), `(?m)^- kept acme/widget#7@1 loupe tab \(review-wi-7\) — Orca cannot tell which pane it is in$`)
 	sweepNoMatch(t, "the orca log", s.orcaLog(), `terminal close`)
 }
 
