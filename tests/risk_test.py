@@ -223,6 +223,9 @@ class TestVerdict(unittest.TestCase):
         cases = {
             "DROP TABLE users;": True,
             "truncate orders": True,
+            "TRUNCATE TABLE orders;": True,
+            "SELECT TRUNCATE(total / 100, 2) FROM ledger;": False,
+            "SELECT truncate (total, 2) FROM ledger;": False,
             "DELETE FROM sessions;": True,
             "ALTER TABLE t DROP c;": True,
             "ALTER TABLE t DROP CONSTRAINT k;": False,
