@@ -1,4 +1,4 @@
-# The summary, the verdict, and Coverage
+# The summary, the headline, and Coverage
 
 Read this at SKILL.md Step 10, before writing `summary.json`, and again at Step 10.9's hand-off. Loupe composes the published review around the summary — a blocking-count callout, count chips, one block per finding, footer and markers — so this file governs only what the run authors: the summary text and the chat hand-off.
 
@@ -16,13 +16,13 @@ Written to the scratch `…-summary.json` as `{"summary": "…"}` with the file 
 
 The round's first call is the one made while the draft's summary is still empty and the draft has no `risk`. Empty text alone does not show it, because a human MAY set the risk beside an empty summary, and a call MUST NOT replace a `risk` that the draft holds. The first call also reads `show` first and passes its `version` as `--expect-version`. When the resolve command printed `risk.verdict: off`, or routing failed, it leaves the field out. Otherwise check once, at Step 10, that `loupe summary --help | grep -q '"risk"'` succeeds. When it does, add `"risk"` beside `"summary"`: the object that Step 6's routing wrote to `…-risk.json`, read whole. Where the review raised the risk per `<core>/references/routing.md`, write the raise into that file before Step 10's `add`, so a run that stops after filing still sends it: set `tier` to `high` and add one reason, `model: <the evidence>`. It is one line of at most 200 characters, with no finding id, and it takes the last script reason's place when the list already holds 10. MUST NOT lower the tier or drop a reason for any other cause. When the check fails, leave the field out, because an older loupe refuses it, and add `risk: not sent, loupe too old` to Coverage.
 
-The summary MUST NOT exceed 5 sentences and follows `<core>/references/review-prose.md`. It MUST NOT restate or count findings, list files, give a verdict, name a publish action, or add a footer. Loupe renders the counts, findings and footer, and a copy here disagrees with them the moment a finding is excluded. A verdict or action named here can contradict the action the human publishes with. Keep it about the change, never the process: no "this is a draft", no mention of loupe, gadfly or how the review was produced. Only `<details>`/`<summary>` HTML is accepted, and no HTML comments.
+The summary MUST NOT exceed 5 sentences and follows `<core>/references/review-prose.md`. It MUST NOT restate or count findings, list files, give the headline, name a publish action, or add a footer. Loupe renders the counts, findings and footer, and a copy here disagrees with them the moment a finding is excluded. A headline or action named here can contradict the action the human publishes with. Keep it about the change, never the process: no "this is a draft", no mention of loupe, gadfly or how the review was produced. Only `<details>`/`<summary>` HTML is accepted, and no HTML comments.
 
-## The verdict
+## The headline
 
-Derived, not composed, so two runs holding the same findings produce the same verdict. It goes to chat at Step 10.9 only; the published review carries loupe's blocking count, never a verdict. **Take the first row that matches:**
+The chat hand-off's one-line read. It is not loupe's `verdict` field. Derived, not composed, so two runs holding the same findings produce the same headline. It goes to chat at Step 10.9 only; the published review carries loupe's blocking count, never the headline. **Take the first row that matches:**
 
-| # | condition | verdict |
+| # | condition | headline |
 | --- | --- | --- |
 | 1 | one or more blocking findings in the draft, of any label | `Changes needed` |
 | 2 | Needs human judgment is non-empty | `No blockers found, Y calls are yours`, `Y` being Step 10.9's still-open count |
@@ -30,7 +30,7 @@ Derived, not composed, so two runs holding the same findings produce the same ve
 
 There is deliberately no "checks are red" row: this skill never reads CI state, so such a row would be a condition the reviewer must invent an answer for.
 
-**It MUST NOT imply completeness.** "Nothing blocking found" is a claim about what was reviewed; "looks good", "LGTM" and "approved" are claims about the change, which the review cannot support. Add a parenthetical only where a gap changes how the verdict reads — `Nothing blocking found (browser paths not exercised)` — naming the gap, never its consequence, in four words at most. MUST NOT attach one to `Changes needed`. Row 2's count MUST NOT be zero.
+**It MUST NOT imply completeness.** "Nothing blocking found" is a claim about what was reviewed; "looks good", "LGTM" and "approved" are claims about the change, which the review cannot support. Add a parenthetical only where a gap changes how the headline reads — `Nothing blocking found (browser paths not exercised)` — naming the gap, never its consequence, in four words at most. MUST NOT attach one to `Changes needed`. Row 2's count MUST NOT be zero.
 
 ## The inline mode
 
@@ -48,4 +48,4 @@ Coverage is the audit trail Steps 3–8 record into. It is chat-only; its conseq
 
 - **Open with a sentence, not bullets.** What ran, over how much: `Four lenses — correctness, security, CI/release, conventions — over 38 of the 41 changed files.`
 - **The gaps get the bullets**, under a `Not exercised:` lead, and **every gap names its cost** — "the composite actions were never run, so every claim about them is read from source".
-- **Cap it at eight lines.** Past the cap keep the gaps and the caveat the verdict depends on, and let the sentence carry the rest at a coarser grain.
+- **Cap it at eight lines.** Past the cap keep the gaps and the caveat the headline depends on, and let the sentence carry the rest at a coarser grain.

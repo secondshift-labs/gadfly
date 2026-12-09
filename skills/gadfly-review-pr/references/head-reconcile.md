@@ -74,7 +74,7 @@ Rebind `$RUN`, `$HEAD_FULL`, `$CUR` and `$BASE_FULL` from the new result wheneve
 
 ## If the PR closed or merged mid-run
 
-A closed PR changes the recommendation, not the findings. With no merge left to gate, a "Changes needed" verdict and blocking inline threads are the wrong shape. When `$STATE` is not `OPEN`, reframe rather than abort — the findings are still true and still worth reading.
+A closed PR changes the recommendation, not the findings. With no merge left to gate, a "Changes needed" headline and blocking inline threads are the wrong shape. When `$STATE` is not `OPEN`, reframe rather than abort — the findings are still true and still worth reading.
 
 - **Cap every survivor at non-blocking** before Step 10 reports it.
 - **Recommend `--action comment --inline none`** at Step 10.9. Loupe's capture refuses a PR that is not open; whether its publish accepts one that closed after capture is loupe's decision, so say that the command may refuse.
