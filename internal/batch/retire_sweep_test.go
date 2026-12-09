@@ -52,6 +52,8 @@ type sweepSetup struct {
 	extra []standin.Answer
 	// ps is the answer of the stand-in ps, which lists no process when it is not given.
 	ps *standin.Answer
+	// vars holds variables that the sweep sees.
+	vars map[string]string
 }
 
 // sweepScene is the machine of a scenario: the box, the clone of acme/widget, and the folder that holds the
@@ -147,6 +149,9 @@ func sweepScenarioWith(t *testing.T, prs map[int]sweepCase, setup sweepSetup) *s
 		t.Fatal(err)
 	}
 	b.Env.Queue = func(context.Context) ([]byte, error) { return []byte(`{"reviews":[]}`), nil }
+	for name, value := range setup.vars {
+		b.Vars[name] = value
+	}
 	if len(setup.extra) > 0 {
 		b.Stand.Add("orca", setup.extra...)
 	}
@@ -335,22 +340,25 @@ func TestAWorkingAgentKeepsItsTabOpen(t *testing.T) {
 // opens one, and the stand-in ps that answers with ps.
 func sweepLoupeScene(t *testing.T, pr sweepCase, ps standin.Answer) *sweepScene {
 	t.Helper()
-	return sweepScenarioWith(t, map[int]sweepCase{7: pr}, sweepSetup{ps: &ps, extra: []standin.Answer{{
+	return sweepScenarioWith(t, map[int]sweepCase{7: pr}, sweepSetup{ps: &ps, vars: map[string]string{"LOUPE_HOME": sweepLoupeHome}, extra: []standin.Answer{{
 		When: []string{"terminal", "list"},
 		Stdout: orcaOK(`{"terminals":[{"handle":"term-tab7:leaf7","tabId":"tab7","leafId":"leaf7","orphaned":false},` +
 			`{"handle":"term-loupe7","tabId":"tab7","leafId":"loupe7","orphaned":false}]}`),
 	}}})
 }
 
+// sweepLoupeHome is the loupe store of sweepLoupeScene.
+const sweepLoupeHome = "/home/me/.local/share/loupe"
+
 // sweepPS is the answer of a ps that lists what runs in the panes of sweepLoupeScene: the agent, the loupe
-// pane's shell, and the loupe review of each round given, in the loupe pane.
+// pane's shell, and the loupe review of each round given, as loupe handoff starts it in the loupe pane.
 func sweepPS(runs ...string) standin.Answer {
 	lines := []string{
-		"claude --model opus PATH=/usr/bin ORCA_TERMINAL_HANDLE=term-tab7:leaf7",
-		"-zsh PATH=/usr/bin ORCA_TERMINAL_HANDLE=term-loupe7",
+		"10 1 claude --model opus PATH=/usr/bin ORCA_TERMINAL_HANDLE=term-tab7:leaf7",
+		"20 1 -zsh PATH=/usr/bin ORCA_TERMINAL_HANDLE=term-loupe7",
 	}
 	for _, run := range runs {
-		lines = append(lines, "/home/me/.local/bin/loupe review "+run+" PATH=/usr/bin LOUPE_HOME=/home/me/.local/share/loupe ORCA_TERMINAL_HANDLE=term-loupe7")
+		lines = append(lines, "21 20 /home/me/.local/bin/loupe review "+run+" PATH=/usr/bin LOUPE_HOME="+sweepLoupeHome+" ORCA_TERMINAL_HANDLE=term-loupe7")
 	}
 	return standin.Answer{Stdout: strings.Join(lines, "\n") + "\n"}
 }
@@ -363,7 +371,7 @@ func TestAPublishedRoundHasItsLoupeTabClosed(t *testing.T) {
 	// The agent's pane goes alone, since the loupe pane shares its tab, and the loupe pane then takes the tab.
 	sweepMatch(t, "the orca log", s.orcaLog(), `terminal close --terminal term-tab7:leaf7 --json\n`)
 	sweepMatch(t, "the orca log", s.orcaLog(), `terminal close --terminal term-loupe7 --tab --json\n`)
-	if calls := s.Stand.Calls("ps"); len(calls) != 1 || !reflect.DeepEqual(calls[0], []string{"xeww", "-o", "command="}) {
+	if calls := s.Stand.Calls("ps"); len(calls) != 1 || !reflect.DeepEqual(calls[0], []string{"xeww", "-o", "pid=,ppid=,command="}) {
 		t.Errorf("the calls to ps = %q", calls)
 	}
 }

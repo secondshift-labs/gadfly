@@ -82,23 +82,33 @@ func tabKeepReason(agent orcaAgent, loupe string, nowMs, minIdleMs float64) stri
 	return ""
 }
 
-// loupeRound is the run that `loupe review` takes for one round of a pull request: owner/name#number@round.
-var loupeRound = regexp.MustCompile(`^[^/\s]+/[^#\s]+#\d+@\d+$`)
+// loupeHandoff matches a line of `ps xeww -o pid=,ppid=,command=` for `loupe review <run>` of one round of a
+// pull request, as loupe handoff starts it: the pid, the parent's pid, and the run. The executable's path can
+// hold spaces.
+var loupeHandoff = regexp.MustCompile(`^\s*(\d+)\s+(\d+)\s+(?:\S.*/)?loupe review ([^/\s]+/[^#\s]+#\d+@\d+) `)
 
-// loupeReviewsIn reads the listing of `ps xeww -o command=`, each process's arguments and then its environment,
-// and maps the ORCA_TERMINAL_HANDLE of each `loupe review <run>` to its run.
-func loupeReviewsIn(listing string) map[string]string {
+var orcaHandle = regexp.MustCompile(` ORCA_TERMINAL_HANDLE=(\S+)`)
+
+// loupeReviewsIn maps the ORCA_TERMINAL_HANDLE of each loupe review in the listing to its run. loupe handoff
+// sets LOUPE_HOME on review's command line alone, so a review counts only when it has LOUPE_HOME=root and
+// its parent shell does not. One started by hand in a person's own shell is left alone, and so is one of
+// another store, whose round the sweep has not read.
+func loupeReviewsIn(listing, root string) map[string]string {
+	lines := strings.Split(listing, "\n")
+	byPid := map[string]string{}
+	for _, line := range lines {
+		if fields := strings.Fields(line); len(fields) > 0 {
+			byPid[fields[0]] = line
+		}
+	}
+	store := " LOUPE_HOME=" + root + " "
 	reviews := map[string]string{}
-	for _, line := range strings.Split(listing, "\n") {
-		fields := strings.Fields(line)
-		if len(fields) < 3 || basename(fields[0]) != "loupe" || fields[1] != "review" || !loupeRound.MatchString(fields[2]) {
+	for _, line := range lines {
+		review, handle := loupeHandoff.FindStringSubmatch(line), orcaHandle.FindStringSubmatch(line)
+		if review == nil || handle == nil || !strings.Contains(line+" ", store) || strings.Contains(byPid[review[2]]+" ", store) {
 			continue
 		}
-		for _, field := range fields[3:] {
-			if handle, found := strings.CutPrefix(field, "ORCA_TERMINAL_HANDLE="); found && handle != "" {
-				reviews[handle] = fields[2]
-			}
-		}
+		reviews[handle[1]] = review[3]
 	}
 	return reviews
 }

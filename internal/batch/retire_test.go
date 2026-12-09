@@ -194,21 +194,29 @@ func TestAReviewBranchGoesOnlyWhenItsCommitsAreKeptElsewhere(t *testing.T) {
 	}
 }
 
-func TestLoupeReviewsInMapsEachReviewPaneToItsRound(t *testing.T) {
+func TestLoupeReviewsInMapsEachHandoffPaneToItsRound(t *testing.T) {
+	const root = "/home/me/.local/share/loupe"
 	listing := strings.Join([]string{
-		"/opt/bin/loupe review acme/widget#7@2 PATH=/usr/bin ORCA_TERMINAL_HANDLE=term-a",
-		"loupe review acme/widget#8@1 ORCA_TERMINAL_HANDLE=term-b",
-		// A local run, a flag in place of the run, another verb, another program, and no handle.
-		"loupe review local#3 ORCA_TERMINAL_HANDLE=term-c",
-		"loupe review --help ORCA_TERMINAL_HANDLE=term-d",
-		"loupe wait acme/widget#7@2 ORCA_TERMINAL_HANDLE=term-e",
-		"/bin/notloupe review acme/widget#7@2 ORCA_TERMINAL_HANDLE=term-f",
-		"loupe review acme/widget#9@1 PATH=/usr/bin",
-		"-zsh ORCA_TERMINAL_HANDLE=term-a",
+		"  10     1 -zsh PATH=/usr/bin ORCA_TERMINAL_HANDLE=term-a",
+		"  11    10 /opt/bin/loupe review acme/widget#7@2 PATH=/usr/bin LOUPE_HOME=" + root + " ORCA_TERMINAL_HANDLE=term-a",
+		"  20     1 -zsh ORCA_TERMINAL_HANDLE=term-b",
+		"  21    20 /Users/me/My Tools/loupe review acme/widget#8@1 LOUPE_HOME=" + root + " ORCA_TERMINAL_HANDLE=term-b",
+		// Started by hand: no LOUPE_HOME, or one that the shell exported as well.
+		"  30     1 -zsh ORCA_TERMINAL_HANDLE=term-c",
+		"  31    30 loupe review acme/widget#9@1 ORCA_TERMINAL_HANDLE=term-c",
+		"  40     1 -zsh LOUPE_HOME=" + root + " ORCA_TERMINAL_HANDLE=term-d",
+		"  41    40 loupe review acme/widget#9@1 LOUPE_HOME=" + root + " ORCA_TERMINAL_HANDLE=term-d",
+		// Another store, a local run, a flag in place of the run, another verb, another program, and no handle.
+		"  51    10 loupe review acme/widget#7@2 LOUPE_HOME=/tmp/other ORCA_TERMINAL_HANDLE=term-e",
+		"  52    10 loupe review local#3 LOUPE_HOME=" + root + " ORCA_TERMINAL_HANDLE=term-f",
+		"  53    10 loupe review --help LOUPE_HOME=" + root + " ORCA_TERMINAL_HANDLE=term-g",
+		"  54    10 loupe wait acme/widget#7@2 LOUPE_HOME=" + root + " ORCA_TERMINAL_HANDLE=term-h",
+		"  55    10 /bin/notloupe review acme/widget#7@2 LOUPE_HOME=" + root + " ORCA_TERMINAL_HANDLE=term-i",
+		"  56    10 loupe review acme/widget#7@2 LOUPE_HOME=" + root,
 		"",
 	}, "\n")
 	want := map[string]string{"term-a": "acme/widget#7@2", "term-b": "acme/widget#8@1"}
-	if got := loupeReviewsIn(listing); !reflect.DeepEqual(got, want) {
+	if got := loupeReviewsIn(listing, root); !reflect.DeepEqual(got, want) {
 		t.Errorf("loupeReviewsIn = %v, want %v", got, want)
 	}
 }

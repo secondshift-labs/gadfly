@@ -1332,7 +1332,7 @@ func (r *run) closeFinishedTabs(worktrees []orcaWorktree, loupe sweepLoupe, woke
 // could not. loupe handoff starts review in a split of the agent's pane, and the process inherits that split's
 // ORCA_TERMINAL_HANDLE. Orca's own list cannot tell that pane from a shell.
 func (r *run) loupeReviewPanes() (map[string]string, string) {
-	res, err := r.e.Run.Capture(r.ctx, proc.Cmd{Name: "ps", Args: []string{"xeww", "-o", "command="}, Limit: lsofLimit})
+	res, err := r.e.Run.Capture(r.ctx, proc.Cmd{Name: "ps", Args: []string{"xeww", "-o", "pid=,ppid=,command="}, Limit: lsofLimit})
 	if err != nil {
 		return nil, "ps failed: " + err.Error()
 	}
@@ -1343,7 +1343,18 @@ func (r *run) loupeReviewPanes() (map[string]string, string) {
 		}
 		return nil, "ps failed: " + detail
 	}
-	return loupeReviewsIn(string(res.Stdout)), ""
+	return loupeReviewsIn(string(res.Stdout), r.loupeRoot()), ""
+}
+
+// loupeRoot is the store that the sweep's `loupe list` reads, found as loupe finds it.
+func (r *run) loupeRoot() string {
+	if root, _ := r.e.variable("LOUPE_HOME"); root != "" {
+		return filepath.Clean(root)
+	}
+	if data, _ := r.e.variable("XDG_DATA_HOME"); data != "" {
+		return filepath.Join(data, "loupe")
+	}
+	return filepath.Join(r.e.Settings.Home, ".local", "share", "loupe")
 }
 
 var sweepReviewRef = regexp.MustCompile(`^refs/review-batch/pr(\d+)$`)
@@ -1360,7 +1371,11 @@ func (r *run) retireClosedReviews(worktrees []orcaWorktree, loupe sweepLoupe, wo
 	// A tab that this sweep closed leaves a process that is on its way out.
 	closedHere := map[string]bool{}
 	for _, tab := range closed.Done {
-		closedHere[tab.What] = true
+		closedHere[strings.ToLower(tab.What)] = true
+		if round, where, found := strings.Cut(tab.What, " loupe tab ("); found {
+			pr, _, _ := strings.Cut(round, "@")
+			closedHere[strings.ToLower(pr+" review tab ("+where)] = true
+		}
 	}
 	nowMs := r.e.nowMs()
 	lsof := r.cwdListing()
@@ -1460,7 +1475,7 @@ func (r *run) retireClosedReviews(worktrees []orcaWorktree, loupe sweepLoupe, wo
 			case reason == "locked" && check.Facts.Locked, reason == "uncommitted changes" && check.Facts.Dirty:
 				inside = true
 			case check.Facts.InUse != "" && strings.HasPrefix(reason, "a process has its cwd inside it"):
-				inside = !closedHere[ref+" review tab ("+basename(item.tree.Path)+")"]
+				inside = !closedHere[strings.ToLower(ref+" review tab ("+basename(item.tree.Path)+")")]
 			}
 		}
 		if reason != "" {
