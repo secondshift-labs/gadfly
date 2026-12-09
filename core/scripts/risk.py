@@ -6,6 +6,7 @@ rule files. A reviewed repository MAY add its own rules in `risk-rules.yml`, sch
 only make a change high. A failure makes the verdict `unknown`, never `not-high`, unless a rule
 already fired.
 """
+import bisect
 import functools
 import re
 
@@ -389,29 +390,45 @@ SQL_NOISE = re.compile(r"/\*.*?(?:\*/|\Z)|--[^\n]*|'(?:[^'\n]|'')*'" r'|"(?:[^"\
 
 
 def sql_code(lines):
-    """One hunk's lines with SQL comments dropped and quoted strings and identifiers emptied, so that none of them
-    fires or clears a rule.
+    """For each of one hunk's lines, the texts that the patterns see: the line with SQL comments dropped and quoted
+    strings and identifiers emptied, so that none of them fires or clears a rule.
 
-    A /* */ comment may span the hunk's lines. A quoted string or identifier ends on its own line.
+    A /* */ comment may span the hunk's lines. A quoted string or identifier ends on its own line. MySQL reads a
+    backslash in a quote as an escape and this pass does not, so a line whose quoted span holds one is also
+    matched raw, and so is each line of a comment that opens on that line.
     """
+    text = "\n".join(lines)
+    breaks = [i for i, c in enumerate(text) if c == "\n"]
+    raw = set()
+
     def blank(m):
-        s = m.group()
+        s, first = m.group(), bisect.bisect(breaks, m.start())
         if s[0] in "'\"":
+            if "\\" in s:
+                raw.add(first)
             return s[0] * 2
         if s.startswith("/*") and not s.endswith("*/"):
             return s
+        if first in raw:
+            raw.update(range(first, first + s.count("\n") + 1))
         return " " + "\n" * s.count("\n")
-    return SQL_NOISE.sub(blank, "\n".join(lines)).split("\n")
+    code = SQL_NOISE.sub(blank, text).split("\n")
+    return [(c, line) if i in raw else (c,) for i, (c, line) in enumerate(zip(code, lines))]
+
+
+def _as_is(lines):
+    return [(line,) for line in lines]
 
 
 def _names(f):
     return [f["path"]] + ([f["oldPath"]] if f.get("oldPath") else [])
 
 
-def _fire(rule, files, added_hunks, code=None):
+def _fire(rule, files, added_hunks, code=_as_is):
     """Return the paths that fire a rule, its evidence (up to five paths, or up to three added lines), and the
     errors of the files whose added lines could not be read. One such file does not hide another file's hit.
-    `code` maps one hunk's added lines to the text that the patterns see, one line for each."""
+    `code` maps one hunk's added lines to the texts that the patterns see for each line. A line fires when any of
+    its texts matches."""
     fold = str.lower if rule.get("ignoreCase") else str
     globs = [fold(g) for g in rule["paths"]]
 
@@ -429,8 +446,8 @@ def _fire(rule, files, added_hunks, code=None):
             # A file moved in from outside the rule's paths brings every line in, not only its edits.
             f = {k: v for k, v in f.items() if k != "oldPath"}
         try:
-            found = [line for hunk in added_hunks(f) for line, text in zip(hunk, code(hunk) if code else hunk)
-                     if any(rx.search(text) for rx in patterns)]
+            found = [line for hunk in added_hunks(f) for line, texts in zip(hunk, code(hunk))
+                     if any(rx.search(t) for t in texts for rx in patterns)]
         except RiskError as e:
             errors.append(str(e))
             continue
@@ -460,7 +477,7 @@ def verdict(files, signals, added_hunks, cfg, rules_dir, repo, status, failure, 
                    "addedLinePatterns": []}, "ceiling"))
     rules += [(r, "repo") for r in (repo["rules"] if repo else [])]
     for rule, source in rules:
-        code = sql_code if source == "ceiling" and rule["id"] in SQL_RULES else None
+        code = sql_code if source == "ceiling" and rule["id"] in SQL_RULES else _as_is
         paths, evidence, errors = _fire(rule, files, added_hunks, code)
         failures += [f"rule {rule['id']}: {e}" for e in dict.fromkeys(errors)]
         if evidence:

@@ -251,6 +251,9 @@ class TestVerdict(unittest.TestCase):
             'SELECT 1 AS "truncate";': False,
             'SELECT 1 AS "a""truncate";': False,
             'DROP TABLE "invoices";': True,
+            'SELECT "\\""; DROP TABLE t; SELECT "x";': True,
+            "SELECT '\\''; DROP TABLE t; SELECT 'x';": True,
+            "SELECT 'a\\'b' FROM t;": False,
             "DELETE orders FROM orders JOIN carts ON orders.cart_id = carts.id;": True,
             "DELETE o FROM orders o JOIN carts c ON o.cart_id = c.id WHERE c.stale = 1;": False,
             "DELETE orders, carts FROM orders INNER JOIN carts ON orders.cart_id = carts.id;": True,
@@ -277,6 +280,7 @@ class TestVerdict(unittest.TestCase):
             ("/*", "DROP TABLE users;", "*/"): False,
             ("/* the close never comes", "DROP TABLE users;"): True,
             ("SELECT 'it", "DROP TABLE users; -- '"): True,
+            ("SELECT '\\' /*';", "DROP TABLE users;", "*/"): True,
         }
         for lines, want in cases.items():
             with self.subTest(lines=lines):
@@ -294,7 +298,7 @@ class TestVerdict(unittest.TestCase):
     def test_ceiling_patterns_stay_linear(self):
         for line in ("alter table x " * 40000, "delete from x " * 40000 + "where", "delete a," * 100000,
                      "delete a " * 100000 + "from x where", "/* " * 100000, "'" * 100001,
-                     '"' * 100001, "' -- " * 100000):
+                     '"' * 100001, "' -- " * 100000, "'\\'" * 100000):
             start = time.monotonic()
             self.verdict(files(("db/1.sql", 1, 0)), added={"db/1.sql": [line]})
             self.assertLess(time.monotonic() - start, 5, line[:20])
