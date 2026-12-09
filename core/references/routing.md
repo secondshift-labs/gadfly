@@ -41,16 +41,14 @@ The script reads only the YAML that a rule file needs: mappings, lists, one-line
 1. Run the script on the same change the review reads. Each call names the lens folder with `--lenses <core>/lenses`, so that the script reads the lenses in effect, with a flavor's among them:
    - Local, pre-commit: `python3 <root>/core/scripts/route.py --lenses <core>/lenses --working-tree --line`, or `--staged` when the review covers staged changes only. When the review is scoped to a file, append `-- <path>`.
    - Local, pre-push: `python3 <root>/core/scripts/route.py --lenses <core>/lenses --base <base> --line`, with the base that Step 1 resolved.
-   - Pull request: bind the PR's base commit and fetch it, then pipe the file list from the PR's stat step into the script, run from the local clone:
+   - Pull request: pipe the file list from the PR's stat step into the script, run from the local clone:
 
      ```bash
-     BASE=$(gh pr view "$PR_REF" --json baseRefOid --jq .baseRefOid)
-     git fetch origin "$BASE"
-     python3 <root>/core/scripts/route.py --lenses <core>/lenses --numstat - --rev "$CUR" --base-rev "$BASE" \
+     python3 <root>/core/scripts/route.py --lenses <core>/lenses --numstat - --rev "$HEAD_FULL" --base-rev "$BASE_FULL" \
        --risk-out "<scratchpad>/gadfly-review-pr-<pr>-<headsha7>-risk.json" --line
      ```
 
-     `$CUR` is the PR head that the PR skill already fetched. `--rev` makes the workspace manifests come from the PR head, not from the clone's checkout. `--base-rev` is where the risk rules and the diff's base come from. With both commits, the script reads the change from git, because the PR's file list can be cut short. It uses the file list only when git cannot give the diff. A failed fetch MUST NOT stop the review: the script then reports `risk=unknown`. `--risk-out` writes the `risk` object that the PR skill sends to loupe.
+     `$BASE_FULL` and `$HEAD_FULL` are the `baseSha` and `headSha` of the PR skill's newest loupe capture, which fetched both commits. The risk MUST NOT read the live PR base or head: either can move after the capture, and the verdict would then describe another revision than the draft. `--rev` makes the workspace manifests come from the PR head, not from the clone's checkout. `--base-rev` is where the risk rules and the diff's base come from. With both commits, the script reads the change from git, because the PR's file list can be cut short. It uses the file list only when git cannot give the diff. A commit that git cannot read MUST NOT stop the review: the script then reports `risk=unknown`. `--risk-out` writes the `risk` object that the PR skill sends to loupe.
 
    Where the resolve command printed a `riskRulesDir:` line, add `--risk-rules <that folder>` to the command, before any `-- <path>`: what follows `--` is read as paths. Where it printed `risk.verdict: off`, add `--no-risk` in the same place, and leave out `--risk-out`. The line then has no risk fields, and steps 4 and 5 skip the risk.
 2. Copy the printed line into Coverage whole, in a code span. MUST NOT shorten or reword it: the bench reads it as written. It names the depth, each lens with the kind of reason that selected it, the signals, the meaningful lines, the systems, wide reach, the risk verdict with the ids of the rules that fired, and where the repo rules came from. The JSON output, without `--line`, holds the paths behind each reason and the names of the systems. A script error MUST NOT block the review: record `routing: failed`, with the error, in Coverage.

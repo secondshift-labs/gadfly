@@ -145,7 +145,7 @@ loupe capture "$PR_URL" --repo "$(git rev-parse --show-toplevel)" \
 
 Check first that `loupe --version` is 0.26.0 or later, this skill's minimum. An older loupe MAY also return a `usage` refusal naming `unknown flag: --source` or `unknown flag: --model`. In either case, stop and tell the user to reinstall loupe with `curl -fsSL https://secondshift-labs.github.io/loupe/install.sh | sh`, after `mise unuse -g github:eriksaulnier/loupe` if mise installed it. MUST NOT follow that refusal's printed fix, and MUST NOT drop the flag to get past it. This step is where an old loupe stops the run — at Step 10 the review is already paid for.
 
-Bind `run` from that JSON to `RUN`, `target.headSha` to `HEAD_FULL` and `CUR=${HEAD_FULL:0:7}`, all from the one result. `$CUR` anchors the worktree checkout, the reviewer prompts, every loupe location and loupe's footer. MUST NOT re-read the head later and use that instead; moves belong to [head-reconcile.md](references/head-reconcile.md). Run its check once now, before Step 4.
+Bind `run` from that JSON to `RUN`, `target.headSha` to `HEAD_FULL`, `CUR=${HEAD_FULL:0:7}` and `target.baseSha` to `BASE_FULL`, all from the one result. `$CUR` anchors the worktree checkout, the reviewer prompts, every loupe location and loupe's footer. MUST NOT re-read the head later and use that instead; moves belong to [head-reconcile.md](references/head-reconcile.md). Run its check once now, before Step 4.
 
 **A later round.** When `target.round` is above 1, run `loupe show --previous --run "$RUN" --json`: its `findings` are the last published round's, which Step 7 hands to the reviewer. A `not-found` refusal means none was published: a first review for Step 7.
 
