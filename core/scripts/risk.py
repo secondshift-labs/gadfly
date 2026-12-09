@@ -386,7 +386,8 @@ def glob_match(glob, path):
 # Repo rules match the raw lines, not sql_code's text, because another classifier reads the same rule files.
 SQL_RULES = ("destructive-sql",)
 # An unclosed /* runs to the end and is kept, so a comment that closes outside the hunk hides nothing.
-SQL_NOISE = re.compile(r"/\*.*?(?:\*/|\Z)|--[^\n]*|'(?:[^'\n]|'')*'" r'|"(?:[^"\n]|"")*"', re.S)
+# MySQL runs the body of /*! */, and /*+ */ is a hint, so neither is a comment.
+SQL_NOISE = re.compile(r"/\*(?![!+]).*?(?:\*/|\Z)|--[^\n]*|'(?:[^'\n]|'')*'" r'|"(?:[^"\n]|"")*"', re.S)
 
 
 def sql_code(lines):
