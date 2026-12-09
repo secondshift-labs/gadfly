@@ -382,13 +382,36 @@ def glob_match(glob, path):
 
 # ── the verdict ───────────────────────────────────────────────────────────────
 
+# Repo rules match the raw lines, not sql_code's text, because another classifier reads the same rule files.
+SQL_RULES = ("destructive-sql",)
+# An unclosed /* runs to the end and is kept, so a comment that closes outside the added lines hides nothing.
+SQL_NOISE = re.compile(r"/\*.*?(?:\*/|\Z)|--[^\n]*|'(?:[^'\n]|'')*'", re.S)
+
+
+def sql_code(lines):
+    """The lines with SQL comments dropped and string literals emptied, so that neither fires nor clears a rule.
+
+    The added lines are read as one text, so a /* */ comment may span them, even across two hunks. A string
+    ends on its own line.
+    """
+    def blank(m):
+        s = m.group()
+        if s.startswith("'"):
+            return "''"
+        if s.startswith("/*") and not s.endswith("*/"):
+            return s
+        return " " + "\n" * s.count("\n")
+    return SQL_NOISE.sub(blank, "\n".join(lines)).split("\n")
+
+
 def _names(f):
     return [f["path"]] + ([f["oldPath"]] if f.get("oldPath") else [])
 
 
-def _fire(rule, files, added_lines):
+def _fire(rule, files, added_lines, code=None):
     """Return the paths that fire a rule, its evidence (up to five paths, or up to three added lines), and the
-    errors of the files whose added lines could not be read. One such file does not hide another file's hit."""
+    errors of the files whose added lines could not be read. One such file does not hide another file's hit.
+    `code` maps the added lines to the text that the patterns see, one line for each."""
     fold = str.lower if rule.get("ignoreCase") else str
     globs = [fold(g) for g in rule["paths"]]
 
@@ -406,7 +429,9 @@ def _fire(rule, files, added_lines):
             # A file moved in from outside the rule's paths brings every line in, not only its edits.
             f = {k: v for k, v in f.items() if k != "oldPath"}
         try:
-            found = [line for line in added_lines(f) if any(rx.search(line) for rx in patterns)]
+            added = added_lines(f)
+            seen = code(added) if code else added
+            found = [line for line, text in zip(added, seen) if any(rx.search(text) for rx in patterns)]
         except RiskError as e:
             errors.append(str(e))
             continue
@@ -436,7 +461,8 @@ def verdict(files, signals, added_lines, cfg, rules_dir, repo, status, failure, 
                    "addedLinePatterns": []}, "ceiling"))
     rules += [(r, "repo") for r in (repo["rules"] if repo else [])]
     for rule, source in rules:
-        paths, evidence, errors = _fire(rule, files, added_lines)
+        code = sql_code if source == "ceiling" and rule["id"] in SQL_RULES else None
+        paths, evidence, errors = _fire(rule, files, added_lines, code)
         failures += [f"rule {rule['id']}: {e}" for e in dict.fromkeys(errors)]
         if evidence:
             reasons.append({"id": rule["id"], "source": source, "reason": rule["reason"], "paths": paths,

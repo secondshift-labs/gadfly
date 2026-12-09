@@ -237,7 +237,17 @@ class TestVerdict(unittest.TestCase):
             "DELETE FROM sessions -- every row": True,
             "DELETE FROM sessions": True,
             "delete from t\twhere id = 1": False,
-            "DELETE FROM t /*" + "x" * 250 + "*/ WHERE id = 1;": True,
+            "DELETE FROM t" + " " * 250 + "WHERE id = 1;": True,
+            "DELETE FROM t /*" + "x" * 250 + "*/ WHERE id = 1;": False,
+            "DELETE /* maintenance */ FROM staging;": True,
+            "SELECT 1; -- DROP TABLE staging": False,
+            "SELECT 'DROP TABLE staging';": False,
+            "SELECT 'it''s a DROP TABLE staging';": False,
+            "SELECT 'TRUNCATE' -- DROP TABLE staging": False,
+            "DELETE FROM t -- where id = 1": True,
+            "DELETE FROM t /* where id = 1 */;": True,
+            "DELETE FROM t; SELECT 'where';": True,
+            "DELETE FROM t WHERE note = '--';": False,
             "DELETE orders FROM orders JOIN carts ON orders.cart_id = carts.id;": True,
             "DELETE o FROM orders o JOIN carts c ON o.cart_id = c.id WHERE c.stale = 1;": False,
             "DELETE orders, carts FROM orders INNER JOIN carts ON orders.cart_id = carts.id;": True,
@@ -259,9 +269,28 @@ class TestVerdict(unittest.TestCase):
                 v = self.verdict(files(("db/1.sql", 1, 0)), added={"db/1.sql": [line]})
                 self.assertEqual(v["tier"], "high" if want else "not-high")
 
+    def test_sql_block_comment_over_several_lines(self):
+        cases = {
+            ("/*", "DROP TABLE users;", "*/"): False,
+            ("/* the close never comes", "DROP TABLE users;"): True,
+            ("SELECT 'it", "DROP TABLE users; -- '"): True,
+        }
+        for lines, want in cases.items():
+            with self.subTest(lines=lines):
+                v = self.verdict(files(("db/1.sql", 1, 0)), added={"db/1.sql": list(lines)})
+                self.assertEqual(v["tier"], "high" if want else "not-high")
+
+    def test_repo_sql_rules_see_comments(self):
+        repo = K.load_repo_rules("schema: 1\nrules:\n  - id: R1\n    tier: high\n    axis: consequence\n"
+                                 "    reason: r\n    paths: ['**/*.sql']\n    added_line_patterns: ['nolock']\n",
+                                 None)
+        v = self.verdict(files(("db/1.sql", 1, 0)), added={"db/1.sql": ["SELECT 1 -- nolock"]}, repo=repo,
+                         status="found")
+        self.assertEqual([r["id"] for r in v["reasons"]], ["R1"])
+
     def test_ceiling_patterns_stay_linear(self):
         for line in ("alter table x " * 40000, "delete from x " * 40000 + "where", "delete a," * 100000,
-                     "delete a " * 100000 + "from x where"):
+                     "delete a " * 100000 + "from x where", "/* " * 100000, "'" * 100001, "' -- " * 100000):
             start = time.monotonic()
             self.verdict(files(("db/1.sql", 1, 0)), added={"db/1.sql": [line]})
             self.assertLess(time.monotonic() - start, 5, line[:20])
