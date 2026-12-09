@@ -198,7 +198,7 @@ def files(*specs):
 class TestVerdict(unittest.TestCase):
     def verdict(self, fs, signals=None, added=None, repo=None, status="none", fail=None):
         lines = added or {}
-        return K.verdict(fs, signals or {}, lambda f: lines.get(f["path"], []), CFG,
+        return K.verdict(fs, signals or {}, lambda f: [lines.get(f["path"], [])], CFG,
                          "docs/policy", repo, status, fail)
 
     def test_no_hit_is_not_high(self):
@@ -215,7 +215,7 @@ class TestVerdict(unittest.TestCase):
 
     def test_turned_off_entries_do_not_fire(self):
         v = K.verdict(files(("src/auth/a.ts", 1, 0), ("db/1.sql", 1, 0)), {"auth": ["src/auth/a.ts"]},
-                      lambda f: ["DROP TABLE users;"], CFG, "docs/policy", None, "found", None,
+                      lambda f: [["DROP TABLE users;"]], CFG, "docs/policy", None, "found", None,
                       off=["auth", "destructive-sql"])
         self.assertEqual(v["tier"], "not-high")
 
@@ -376,7 +376,7 @@ class TestVerdict(unittest.TestCase):
         def lines(f):
             if f["path"] == "db/b.sql":
                 raise K.RiskError("a binary diff shows no added lines")
-            return ["DROP TABLE users;"]
+            return [["DROP TABLE users;"]]
         v = K.verdict(files(("db/a.sql", 1, 0), ("db/b.sql", 1, 0)), {}, lines, CFG, "docs/policy", None, "none", None)
         self.assertEqual(v["tier"], "high")
         self.assertEqual(v["reasons"][0]["paths"], ["db/a.sql"])
@@ -589,6 +589,13 @@ class TestRouteRisk(unittest.TestCase):
         self.assertEqual(risk_of(added, "--base", "main")["reasons"][0]["evidence"], ["drop table users;"])
         removed = repo_with(base, {"db/1.sql": "CREATE TABLE a (id int);\n"})
         self.assertEqual(risk_of(removed, "--base", "main")["tier"], "not-high")
+
+    def test_sql_comment_does_not_join_hunks(self):
+        base = {"db/1.sql": "/* header\nnote */\nSELECT 1;\nSELECT 2;\n/* footer\nend */\n"}
+        root = repo_with(base, {"db/1.sql": "/* header v2\nnote */\nSELECT 1;\nDROP TABLE invoices;\nSELECT 2;\n"
+                                            "/* footer\nend v2 */\n"})
+        risk = risk_of(root, "--base", "main")
+        self.assertEqual((risk["tier"], risk["reasons"][0]["evidence"]), ("high", ["DROP TABLE invoices;"]))
 
     def test_renamed_sql_counts_only_its_edits(self):
         body = "".join(f"-- line {i}\n" for i in range(20)) + "DROP TABLE old;\n"

@@ -384,15 +384,15 @@ def glob_match(glob, path):
 
 # Repo rules match the raw lines, not sql_code's text, because another classifier reads the same rule files.
 SQL_RULES = ("destructive-sql",)
-# An unclosed /* runs to the end and is kept, so a comment that closes outside the added lines hides nothing.
+# An unclosed /* runs to the end and is kept, so a comment that closes outside the hunk hides nothing.
 SQL_NOISE = re.compile(r"/\*.*?(?:\*/|\Z)|--[^\n]*|'(?:[^'\n]|'')*'", re.S)
 
 
 def sql_code(lines):
-    """The lines with SQL comments dropped and string literals emptied, so that neither fires nor clears a rule.
+    """One hunk's lines with SQL comments dropped and string literals emptied, so that neither fires nor clears a
+    rule.
 
-    The added lines are read as one text, so a /* */ comment may span them, even across two hunks. A string
-    ends on its own line.
+    A /* */ comment may span the hunk's lines. A string ends on its own line.
     """
     def blank(m):
         s = m.group()
@@ -408,10 +408,10 @@ def _names(f):
     return [f["path"]] + ([f["oldPath"]] if f.get("oldPath") else [])
 
 
-def _fire(rule, files, added_lines, code=None):
+def _fire(rule, files, added_hunks, code=None):
     """Return the paths that fire a rule, its evidence (up to five paths, or up to three added lines), and the
     errors of the files whose added lines could not be read. One such file does not hide another file's hit.
-    `code` maps the added lines to the text that the patterns see, one line for each."""
+    `code` maps one hunk's added lines to the text that the patterns see, one line for each."""
     fold = str.lower if rule.get("ignoreCase") else str
     globs = [fold(g) for g in rule["paths"]]
 
@@ -429,9 +429,8 @@ def _fire(rule, files, added_lines, code=None):
             # A file moved in from outside the rule's paths brings every line in, not only its edits.
             f = {k: v for k, v in f.items() if k != "oldPath"}
         try:
-            added = added_lines(f)
-            seen = code(added) if code else added
-            found = [line for line, text in zip(added, seen) if any(rx.search(text) for rx in patterns)]
+            found = [line for hunk in added_hunks(f) for line, text in zip(hunk, code(hunk) if code else hunk)
+                     if any(rx.search(text) for rx in patterns)]
         except RiskError as e:
             errors.append(str(e))
             continue
@@ -441,11 +440,11 @@ def _fire(rule, files, added_lines, code=None):
     return paths, lines[:3], errors
 
 
-def verdict(files, signals, added_lines, cfg, rules_dir, repo, status, failure, off=()):
+def verdict(files, signals, added_hunks, cfg, rules_dir, repo, status, failure, off=()):
     """Apply the ceiling and the repo rules.
 
-    `signals` maps each risk signal that fired to its paths. `added_lines(file)` returns the file's
-    added lines, or raises RiskError. `repo` is the result of load_repo_rules, or None. `failure`
+    `signals` maps each risk signal that fired to its paths. `added_hunks(file)` returns the file's added lines, one
+    list for each hunk, or raises RiskError. `repo` is the result of load_repo_rules, or None. `failure`
     says why the repo rules could not be read, when they could not. `off` names the built-in entries that
     the repo turned off.
     """
@@ -462,7 +461,7 @@ def verdict(files, signals, added_lines, cfg, rules_dir, repo, status, failure, 
     rules += [(r, "repo") for r in (repo["rules"] if repo else [])]
     for rule, source in rules:
         code = sql_code if source == "ceiling" and rule["id"] in SQL_RULES else None
-        paths, evidence, errors = _fire(rule, files, added_lines, code)
+        paths, evidence, errors = _fire(rule, files, added_hunks, code)
         failures += [f"rule {rule['id']}: {e}" for e in dict.fromkeys(errors)]
         if evidence:
             reasons.append({"id": rule["id"], "source": source, "reason": rule["reason"], "paths": paths,

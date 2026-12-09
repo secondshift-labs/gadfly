@@ -681,8 +681,8 @@ class RiskSource:
         except UnicodeDecodeError as e:
             raise risk.RiskError(f"{path} is not UTF-8: {e}") from e
 
-    def added_lines(self, f):
-        """The lines that the change adds to a file, a rename counted by its edits alone."""
+    def added_hunks(self, f):
+        """The lines that the change adds to a file, one list for each hunk, a rename counted by its edits alone."""
         if self.missing or self.diff_error:
             raise risk.RiskError(f"cannot read the added lines: {self.missing or self.diff_error}")
         disk = self.repo / f["path"]
@@ -696,18 +696,19 @@ class RiskSource:
                                "--no-ext-diff", "--no-textconv", "-U0", "-M", *args], cwd=self.repo, capture_output=True)
         if proc.returncode not in ok:
             raise risk.RiskError(f"git diff failed: {proc.stderr.decode(errors='replace').strip()}")
-        added, in_hunk = [], False
+        hunks, in_hunk = [], False
         for line in proc.stdout.decode("utf-8", errors="replace").split("\n"):
             if line.startswith("diff --git "):
                 in_hunk = False
             elif line.startswith("@@"):
                 in_hunk = True
+                hunks.append([])
             elif in_hunk and line.startswith("+"):
-                added.append(line[1:])
+                hunks[-1].append(line[1:])
             elif not in_hunk and line.startswith("Binary files "):
                 # A file that git reads as binary, such as UTF-16 text, shows no lines, so a rule cannot clear it.
                 raise risk.RiskError("a binary diff shows no added lines")
-        return added
+        return hunks
 
     def _untracked_lines(self, f, disk):
         """An untracked file adds every line, unless it is the new name of a moved file: then only its edits."""
@@ -715,7 +716,7 @@ class RiskSource:
         if b"\0" in data:
             raise risk.RiskError(f"{f['path']} is binary, so it shows no added lines")
         if not f.get("oldPath"):
-            return data.decode("utf-8", errors="replace").splitlines()
+            return [data.decode("utf-8", errors="replace").splitlines()]
         old = subprocess.run(["git", "cat-file", "blob", f"HEAD:{f['oldPath']}"], cwd=self.repo, capture_output=True)
         if old.returncode != 0:
             raise risk.RiskError(f"cannot read {f['oldPath']} at HEAD: {old.stderr.decode(errors='replace').strip()}")
@@ -786,7 +787,7 @@ def assess_risk(source, result, cfg, rules_dir):
                 rules["offError"] = str(e)
             if (rules["off"] or rules["offError"]) and rules["status"] == "none":
                 rules["status"] = "found"
-    out = risk.verdict(result["files"], result["signals"], source.added_lines, cfg, rules_dir, repo_rules,
+    out = risk.verdict(result["files"], result["signals"], source.added_hunks, cfg, rules_dir, repo_rules,
                        rules["status"], rules["error"], rules["off"])
     for extra in (rules["offError"], source.diff_error and f"cannot read the change's renames: {source.diff_error}"):
         if extra:
