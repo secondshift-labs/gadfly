@@ -1,0 +1,44 @@
+name: review
+
+# Reviews a pull request with Claude and publishes the findings as one GitHub review, through
+# secondshift-labs/ai-review-workflows. Before the first round:
+#
+# 1. Add the CLAUDE_CODE_OAUTH_TOKEN repository secret, from `claude setup-token`.
+# 2. Set the REVIEW_MODEL repository variable, for example claude-opus-5-5.
+# 3. Set the REVIEW_ENABLED repository variable to "true".
+
+# A pull request opened ready, or marked ready later, gets a round unasked unless a bot opened it,
+# its branch is a release-please one, or its head was already reviewed. To ask for another round,
+# put the ai-review label back on or dispatch this workflow. A fork's pull request is never reviewed.
+on:
+  workflow_dispatch:
+    inputs:
+      pull_request:
+        description: Pull request number to review
+        required: true
+        type: number
+  pull_request:
+    types: [opened, ready_for_review, labeled]
+
+jobs:
+  review:
+    if: vars.REVIEW_ENABLED == 'true'
+    # A called workflow's job permissions are capped by this job's. The publishing job needs
+    # pull-requests: write, or it gets a read-only token and fails at the send.
+    permissions:
+      contents: read
+      pull-requests: write
+      checks: read
+      actions: read
+    uses: secondshift-labs/ai-review-workflows/.github/workflows/review.yml@7555c6d3a60770f51675129936ccff7e8677a83c # v3.0.0
+    with:
+      pull_request: ${{ inputs.pull_request || github.event.pull_request.number }}
+      model: ${{ vars.REVIEW_MODEL }}
+      # A sticky round finds its review by this name, so it MUST NOT change once reviews exist.
+      source: gadfly-review
+      # One review per pull request, edited in place each round, so the newest round is the one on top.
+      sticky: true
+      provider: anthropic
+      debug: ${{ vars.REVIEW_DEBUG == 'true' }}
+    secrets:
+      claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
