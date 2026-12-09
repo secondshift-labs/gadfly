@@ -134,11 +134,16 @@ func (t orcaTerminal) recordedPane() string {
 // that does not show this pane, proves nothing about the other panes, so it gets the close of the pane alone.
 func closeArgs(terminals []orcaTerminal, terminal, tabID string, truncated bool) []string {
 	seen, shared := false, false
-	panes, _ := livePanes(terminals, truncated)
+	// A terminal that cannot be placed is still in the tab that it recorded.
+	panes, unplaced := livePanes(terminals, truncated)
 	for _, t := range terminals {
+		pane, found := panes[t.Handle]
+		if !found {
+			pane = unplaced[t.Handle]
+		}
 		if t.Handle == terminal {
 			seen = true
-		} else if other, _, _ := strings.Cut(panes[t.Handle], ":"); other != "" && other == tabID {
+		} else if other, _, _ := strings.Cut(pane, ":"); other != "" && other == tabID {
 			shared = true
 		}
 	}

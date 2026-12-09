@@ -471,6 +471,18 @@ func TestAnAgentPaneThatTwoOrphanedTerminalsRecordIsKept(t *testing.T) {
 	sweepNoMatch(t, "the orca log", s.orcaLog(), `terminal close`)
 }
 
+// A terminal that the sweep cannot place still has a pane in the tab that it recorded, so --tab would close it.
+func TestALoupePaneIsClosedAloneBesideTerminalsThatCannotBePlaced(t *testing.T) {
+	s := sweepLoupeSceneOf(t, sweepCase{state: "OPEN", runs: []string{"published"}}, sweepPS("acme/widget#7@1"),
+		`{"handle":"term-other","tabId":"pty:o7","leafId":"pty:o7","orphaned":true,"connected":true,"recordedPaneKey":"tab7:leaf7"},`+
+			`{"handle":"term-tab7:leaf7","tabId":"pty:p7","leafId":"pty:p7","orphaned":true,"connected":true,"recordedPaneKey":"tab7:leaf7"},`+
+			`{"handle":"term-loupe7","tabId":"pty:l7","leafId":"pty:l7","orphaned":true,"connected":true,"recordedPaneKey":"tab7:loupe7"}`)
+	s.sweep()
+	sweepMatch(t, "stdout", s.Out.String(), `(?m)^- closed acme/widget#7@1 loupe tab \(review-wi-7\)$`)
+	sweepMatch(t, "the orca log", s.orcaLog(), `terminal close --terminal term-loupe7 --json\n`)
+	sweepNoMatch(t, "the orca log", s.orcaLog(), `--tab`)
+}
+
 // A list that was cut short can hide a second terminal that recorded the same pane.
 func TestAnAgentPaneThatAnOrphanedTerminalRecordsInAShortListIsKept(t *testing.T) {
 	s := sweepLoupeSceneListing(t, sweepCase{state: "OPEN", runs: []string{"published"}}, sweepPS(),
