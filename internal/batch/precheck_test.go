@@ -102,6 +102,11 @@ func TestTheCheckEndsWithOneWhenNothingWaitsAndNothingIsDue(t *testing.T) {
 			t.Errorf("the worktree of pull request %d is gone", n)
 		}
 	}
+	// A loupe tab whose round is not published is no housekeeping either.
+	s = sweepLoupeScene(t, sweepCase{state: "OPEN", runs: []string{"published", "ready"}}, sweepPS("acme/widget#7@2"))
+	if status, out, errOut := checkRun(s.box); status != 1 || out != "" || errOut != "" {
+		t.Errorf("an unpublished round's loupe tab: status %d, stdout %q, stderr %q, want 1 and nothing", status, out, errOut)
+	}
 }
 
 func TestTheCheckEndsWithZeroForHousekeepingThatIsDue(t *testing.T) {
@@ -140,6 +145,15 @@ func TestTheCheckEndsWithZeroForHousekeepingThatIsDue(t *testing.T) {
 		// The first work that is found ends the check: GitHub and the queue are not asked.
 		if calls := s.Stand.Calls("gh"); len(calls) != 0 || asked != 0 {
 			t.Errorf("gh was asked %q, and the queue %d times", calls, asked)
+		}
+		same(t, s, 7)
+	})
+
+	t.Run("a published round's loupe tab to close", func(t *testing.T) {
+		s := sweepLoupeScene(t, sweepCase{state: "OPEN", runs: []string{"published"}, agentState: "working"}, sweepPS("acme/widget#7@1"))
+		queue(s)
+		if status, out, errOut := checkRun(s.box); status != 0 || out != "" || errOut != "" {
+			t.Errorf("status %d, stdout %q, stderr %q, want 0 and nothing", status, out, errOut)
 		}
 		same(t, s, 7)
 	})

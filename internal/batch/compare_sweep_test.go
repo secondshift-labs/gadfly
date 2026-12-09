@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/secondshift-labs/gadfly/internal/testutil/standin"
 )
 
 // The recorded comparison of the sweep. testdata/sweep holds what the batch script printed for four sweeps
@@ -121,6 +123,8 @@ func sweepRecorded(t *testing.T, queue string) *sweepScene {
 			t.Fatal(err)
 		}
 	}
+	// The script read no process list, and no loupe review runs on the recording's machine.
+	b.Stand.Add("ps", standin.Answer{})
 	t.Setenv("SWEEP_ROOT", root)
 	t.Setenv("SWEEP_CALLS", filepath.Join(root, "calls"))
 	// What the script had in its environment and as its working folder.

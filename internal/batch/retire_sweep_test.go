@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"sort"
 	"strconv"
@@ -49,6 +50,8 @@ type sweepSetup struct {
 	rm string
 	// extra holds answers that come before the scenario's own.
 	extra []standin.Answer
+	// ps is the answer of the stand-in ps, which lists no process when it is not given.
+	ps *standin.Answer
 }
 
 // sweepScene is the machine of a scenario: the box, the clone of acme/widget, and the folder that holds the
@@ -213,6 +216,11 @@ func sweepScenarioWith(t *testing.T, prs map[int]sweepCase, setup sweepSetup) *s
 		standin.Answer{When: []string{"worktree", "rm"}, Run: rm},
 		standin.Answer{When: []string{"terminal", "close"}, Stdout: orcaOK(`{}`)},
 	)
+	ps := standin.Answer{}
+	if setup.ps != nil {
+		ps = *setup.ps
+	}
+	b.Stand.Add("ps", ps)
 	b.Stand.Add("loupe", standin.Answer{Run: `
 if [ -e ` + sweepQuoted(filepath.Join(root, "loupe-fails")) + ` ]; then printf '{"runs":[]}'; exit 1; fi
 if [ "$1" = list ]; then /bin/cat ` + sweepQuoted(filepath.Join(root, "runs.json")) + `; else echo "unexpected loupe $*" >&2; exit 1; fi
@@ -320,6 +328,88 @@ func TestAWorkingAgentKeepsItsTabOpen(t *testing.T) {
 	s := sweepScenario(t, map[int]sweepCase{7: {state: "OPEN", runs: []string{"published"}, agentState: "working"}})
 	s.sweep()
 	sweepMatch(t, "stdout", s.Out.String(), `kept acme/widget#7 review tab \(review-wi-7\) — the agent is working`)
+	sweepNoMatch(t, "the orca log", s.orcaLog(), `terminal close`)
+}
+
+// sweepLoupeScene makes the scenario of pull request 7 with a second pane in the agent's tab, as loupe handoff
+// opens one, and the stand-in ps that answers with ps.
+func sweepLoupeScene(t *testing.T, pr sweepCase, ps standin.Answer) *sweepScene {
+	t.Helper()
+	return sweepScenarioWith(t, map[int]sweepCase{7: pr}, sweepSetup{ps: &ps, extra: []standin.Answer{{
+		When: []string{"terminal", "list"},
+		Stdout: orcaOK(`{"terminals":[{"handle":"term-tab7:leaf7","tabId":"tab7","leafId":"leaf7","orphaned":false},` +
+			`{"handle":"term-loupe7","tabId":"tab7","leafId":"loupe7","orphaned":false}]}`),
+	}}})
+}
+
+// sweepPS is the answer of a ps that lists what runs in the panes of sweepLoupeScene: the agent, the loupe
+// pane's shell, and the loupe review of each round given, in the loupe pane.
+func sweepPS(runs ...string) standin.Answer {
+	lines := []string{
+		"claude --model opus PATH=/usr/bin ORCA_TERMINAL_HANDLE=term-tab7:leaf7",
+		"-zsh PATH=/usr/bin ORCA_TERMINAL_HANDLE=term-loupe7",
+	}
+	for _, run := range runs {
+		lines = append(lines, "/home/me/.local/bin/loupe review "+run+" PATH=/usr/bin LOUPE_HOME=/home/me/.local/share/loupe ORCA_TERMINAL_HANDLE=term-loupe7")
+	}
+	return standin.Answer{Stdout: strings.Join(lines, "\n") + "\n"}
+}
+
+func TestAPublishedRoundHasItsLoupeTabClosed(t *testing.T) {
+	s := sweepLoupeScene(t, sweepCase{state: "OPEN", runs: []string{"published"}}, sweepPS("acme/widget#7@1"))
+	s.sweep()
+	sweepMatch(t, "stdout", s.Out.String(), `## Closed finished review tabs — 2 closed, 0 kept\n\n`+
+		`- closed acme/widget#7 review tab \(review-wi-7\)\n- closed acme/widget#7@1 loupe tab \(review-wi-7\)\n`)
+	// The agent's pane goes alone, since the loupe pane shares its tab, and the loupe pane then takes the tab.
+	sweepMatch(t, "the orca log", s.orcaLog(), `terminal close --terminal term-tab7:leaf7 --json\n`)
+	sweepMatch(t, "the orca log", s.orcaLog(), `terminal close --terminal term-loupe7 --tab --json\n`)
+	if calls := s.Stand.Calls("ps"); len(calls) != 1 || !reflect.DeepEqual(calls[0], []string{"xeww", "-o", "command="}) {
+		t.Errorf("the calls to ps = %q", calls)
+	}
+}
+
+func TestALoupeTabOfAPublishedRoundClosesWhileItsAgentIsKept(t *testing.T) {
+	s := sweepLoupeScene(t, sweepCase{state: "OPEN", runs: []string{"published"}, agentState: "working"}, sweepPS("acme/widget#7@1"))
+	s.sweep()
+	sweepMatch(t, "stdout", s.Out.String(), `## Closed finished review tabs — 1 closed, 1 kept\n\n`+
+		`- closed acme/widget#7@1 loupe tab \(review-wi-7\)\n- kept acme/widget#7 review tab \(review-wi-7\) — the agent is working\n`)
+	sweepMatch(t, "the orca log", s.orcaLog(), `terminal close --terminal term-loupe7 --json\n`)
+	sweepNoMatch(t, "the orca log", s.orcaLog(), `terminal close --terminal term-tab7`)
+}
+
+func TestALoupeTabOfAnUnpublishedRoundStaysOpen(t *testing.T) {
+	for _, state := range []string{"captured", "ready", "returned"} {
+		s := sweepLoupeScene(t, sweepCase{state: "OPEN", runs: []string{"published", state}}, sweepPS("acme/widget#7@2"))
+		s.sweep()
+		sweepMatch(t, "stdout", s.Out.String(), `(?m)^- kept acme/widget#7@2 loupe tab \(review-wi-7\) — its loupe round is `+state+`$`)
+		sweepNoMatch(t, "the orca log", s.orcaLog(), `terminal close`)
+	}
+	// A round that loupe does not list is not known to be published.
+	s := sweepLoupeScene(t, sweepCase{state: "OPEN", runs: []string{"published"}, agentState: "working"}, sweepPS("acme/widget#7@3"))
+	s.sweep()
+	sweepMatch(t, "stdout", s.Out.String(), `(?m)^- kept acme/widget#7@3 loupe tab \(review-wi-7\) — loupe lists no such round$`)
+	sweepNoMatch(t, "the orca log", s.orcaLog(), `terminal close`)
+}
+
+func TestADryRunSaysWhichLoupeTabItWouldClose(t *testing.T) {
+	s := sweepLoupeScene(t, sweepCase{state: "OPEN", runs: []string{"published"}, agentState: "working"}, sweepPS("acme/widget#7@1"))
+	s.sweep("--dry-run")
+	sweepMatch(t, "stdout", s.Out.String(), `(?m)^- would close acme/widget#7@1 loupe tab \(review-wi-7\)$`)
+	sweepNoMatch(t, "the orca log", s.orcaLog(), `terminal close`)
+}
+
+func TestAPaneThatRunsNoLoupeReviewIsLeftAlone(t *testing.T) {
+	s := sweepLoupeScene(t, sweepCase{state: "OPEN", runs: []string{"published"}}, sweepPS())
+	s.sweep()
+	sweepMatch(t, "stdout", s.Out.String(), `## Closed finished review tabs — 1 closed, 0 kept`)
+	sweepNoMatch(t, "stdout", s.Out.String(), `loupe tab`)
+	sweepNoMatch(t, "the orca log", s.orcaLog(), `term-loupe7`)
+}
+
+func TestAFailedListOfProcessesKeepsTheLoupeTabAndSaysWhy(t *testing.T) {
+	s := sweepLoupeScene(t, sweepCase{state: "OPEN", runs: []string{"published"}, agentState: "working"}, standin.Answer{Stderr: "ps: no access\n", Status: 1})
+	s.sweep()
+	sweepMatch(t, "stdout", s.Out.String(), `(?m)^- FAILED acme/widget#7 loupe tab \(review-wi-7\) — ps failed: ps: no access$`)
 	sweepNoMatch(t, "the orca log", s.orcaLog(), `terminal close`)
 }
 

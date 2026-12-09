@@ -82,6 +82,41 @@ func tabKeepReason(agent orcaAgent, loupe string, nowMs, minIdleMs float64) stri
 	return ""
 }
 
+// loupeRound is the run that `loupe review` takes for one round of a pull request: owner/name#number@round.
+var loupeRound = regexp.MustCompile(`^[^/\s]+/[^#\s]+#\d+@\d+$`)
+
+// loupeReviewsIn reads the listing of `ps xeww -o command=`, each process's arguments and then its environment,
+// and maps the ORCA_TERMINAL_HANDLE of each `loupe review <run>` to its run.
+func loupeReviewsIn(listing string) map[string]string {
+	reviews := map[string]string{}
+	for _, line := range strings.Split(listing, "\n") {
+		fields := strings.Fields(line)
+		if len(fields) < 3 || basename(fields[0]) != "loupe" || fields[1] != "review" || !loupeRound.MatchString(fields[2]) {
+			continue
+		}
+		for _, field := range fields[3:] {
+			if handle, found := strings.CutPrefix(field, "ORCA_TERMINAL_HANDLE="); found && handle != "" {
+				reviews[handle] = fields[2]
+			}
+		}
+	}
+	return reviews
+}
+
+// roundKeepReason says why the loupe tab of one round stays open, or returns no text once the round is
+// published.
+func roundKeepReason(runs []loupeRun, round string) string {
+	for _, r := range runs {
+		if strings.EqualFold(r.Ref, round) {
+			if r.State == "published" {
+				return ""
+			}
+			return "its loupe round is " + r.State
+		}
+	}
+	return "loupe lists no such round"
+}
+
 // retireCheck is what the sweep knows about the review worktree of one pull request.
 type retireCheck struct {
 	// PRState is the pull request's state: OPEN, MERGED or CLOSED.

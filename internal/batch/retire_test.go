@@ -1,6 +1,7 @@
 package batch
 
 import (
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -190,5 +191,38 @@ func TestAReviewBranchGoesOnlyWhenItsCommitsAreKeptElsewhere(t *testing.T) {
 	}
 	if got := branchKeepReason(false, false); !strings.Contains(got, "commits found on no other ref") {
 		t.Errorf("on no ref: %q", got)
+	}
+}
+
+func TestLoupeReviewsInMapsEachReviewPaneToItsRound(t *testing.T) {
+	listing := strings.Join([]string{
+		"/opt/bin/loupe review acme/widget#7@2 PATH=/usr/bin ORCA_TERMINAL_HANDLE=term-a",
+		"loupe review acme/widget#8@1 ORCA_TERMINAL_HANDLE=term-b",
+		// A local run, a flag in place of the run, another verb, another program, and no handle.
+		"loupe review local#3 ORCA_TERMINAL_HANDLE=term-c",
+		"loupe review --help ORCA_TERMINAL_HANDLE=term-d",
+		"loupe wait acme/widget#7@2 ORCA_TERMINAL_HANDLE=term-e",
+		"/bin/notloupe review acme/widget#7@2 ORCA_TERMINAL_HANDLE=term-f",
+		"loupe review acme/widget#9@1 PATH=/usr/bin",
+		"-zsh ORCA_TERMINAL_HANDLE=term-a",
+		"",
+	}, "\n")
+	want := map[string]string{"term-a": "acme/widget#7@2", "term-b": "acme/widget#8@1"}
+	if got := loupeReviewsIn(listing); !reflect.DeepEqual(got, want) {
+		t.Errorf("loupeReviewsIn = %v, want %v", got, want)
+	}
+}
+
+func TestRoundKeepReasonClosesOnlyAPublishedRound(t *testing.T) {
+	runs := []loupeRun{{Ref: "acme/widget#7@1", State: "published"}, {Ref: "acme/widget#7@2", State: "ready"}}
+	for round, want := range map[string]string{
+		"acme/widget#7@1": "",
+		"ACME/Widget#7@1": "",
+		"acme/widget#7@2": "its loupe round is ready",
+		"acme/widget#7@3": "loupe lists no such round",
+	} {
+		if got := roundKeepReason(runs, round); got != want {
+			t.Errorf("roundKeepReason(%s) = %q, want %q", round, got, want)
+		}
 	}
 }
