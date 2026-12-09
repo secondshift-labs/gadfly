@@ -855,8 +855,11 @@ class TestSummaryGuide(unittest.TestCase):
     def test_a_later_summary_call_keeps_the_drafts_risk(self):
         text = (REPO / "skills" / "gadfly-review-pr" / "references" / "summary.md").read_text(encoding="utf-8")
         para = next(line for line in text.splitlines() if line.startswith("**The risk field.**"))
-        later = next(s for s in para.split(". ") if s.startswith("Every later call"))
+        later = next(s for s in para.split(". ") if "every call after the round's first" in s)
+        self.assertIn("whatever the risk setting or the routing outcome", later)
         self.assertIn('MUST send the draft\'s current `risk` from `loupe show --run "$RUN" --json`', later)
+        self.assertIn("`--expect-version`", later)
+        self.assertNotIn("skip the rest of this paragraph", text)
         self.assertNotIn("without the scratch file", para)
 
 
