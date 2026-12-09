@@ -340,10 +340,25 @@ func TestAWorkingAgentKeepsItsTabOpen(t *testing.T) {
 // opens one, and the stand-in ps that answers with ps.
 func sweepLoupeScene(t *testing.T, pr sweepCase, ps standin.Answer) *sweepScene {
 	t.Helper()
+	return sweepLoupeSceneOf(t, pr, ps, `{"handle":"term-tab7:leaf7","tabId":"tab7","leafId":"leaf7","orphaned":false},`+
+		`{"handle":"term-loupe7","tabId":"tab7","leafId":"loupe7","orphaned":false}`)
+}
+
+// sweepOrphanedLoupeScene is sweepLoupeScene with both panes orphaned, as Orca lists the terminals of a
+// worktree that it has not shown since it started.
+func sweepOrphanedLoupeScene(t *testing.T, pr sweepCase, ps standin.Answer, connected bool) *sweepScene {
+	t.Helper()
+	live := strconv.FormatBool(connected)
+	return sweepLoupeSceneOf(t, pr, ps,
+		`{"handle":"term-tab7:leaf7","tabId":"pty:p7","leafId":"pty:p7","orphaned":true,"connected":`+live+`,"recordedPaneKey":"tab7:leaf7"},`+
+			`{"handle":"term-loupe7","tabId":"pty:l7","leafId":"pty:l7","orphaned":true,"connected":`+live+`,"recordedPaneKey":"tab7:loupe7"}`)
+}
+
+func sweepLoupeSceneOf(t *testing.T, pr sweepCase, ps standin.Answer, terminals string) *sweepScene {
+	t.Helper()
 	return sweepScenarioWith(t, map[int]sweepCase{7: pr}, sweepSetup{ps: &ps, vars: map[string]string{"LOUPE_HOME": sweepLoupeHome}, extra: []standin.Answer{{
-		When: []string{"terminal", "list"},
-		Stdout: orcaOK(`{"terminals":[{"handle":"term-tab7:leaf7","tabId":"tab7","leafId":"leaf7","orphaned":false},` +
-			`{"handle":"term-loupe7","tabId":"tab7","leafId":"loupe7","orphaned":false}]}`),
+		When:   []string{"terminal", "list"},
+		Stdout: orcaOK(`{"terminals":[` + terminals + `]}`),
 	}}})
 }
 
@@ -412,6 +427,39 @@ func TestAPaneThatRunsNoLoupeReviewIsLeftAlone(t *testing.T) {
 	sweepMatch(t, "stdout", s.Out.String(), `## Closed finished review tabs — 1 closed, 0 kept`)
 	sweepNoMatch(t, "stdout", s.Out.String(), `loupe tab`)
 	sweepNoMatch(t, "the orca log", s.orcaLog(), `term-loupe7`)
+}
+
+func TestAnOrphanedPaneThatIsStillConnectedIsClosedLikeALiveOne(t *testing.T) {
+	s := sweepOrphanedLoupeScene(t, sweepCase{state: "OPEN", runs: []string{"published"}}, sweepPS("acme/widget#7@1"), true)
+	s.sweep()
+	sweepMatch(t, "stdout", s.Out.String(), `## Closed finished review tabs — 2 closed, 0 kept\n\n`+
+		`- closed acme/widget#7 review tab \(review-wi-7\)\n- closed acme/widget#7@1 loupe tab \(review-wi-7\)\n`)
+	sweepMatch(t, "the orca log", s.orcaLog(), `terminal close --terminal term-tab7:leaf7 --json\n`)
+	sweepMatch(t, "the orca log", s.orcaLog(), `terminal close --terminal term-loupe7 --tab --json\n`)
+}
+
+// Orca closes the tab that it recorded for an orphaned pane, so a kept agent in that tab keeps the loupe pane
+// from taking the tab.
+func TestAnOrphanedLoupePaneIsClosedAloneWhileItsAgentIsKept(t *testing.T) {
+	s := sweepOrphanedLoupeScene(t, sweepCase{state: "OPEN", runs: []string{"published"}, agentState: "working"}, sweepPS("acme/widget#7@1"), true)
+	s.sweep()
+	sweepMatch(t, "stdout", s.Out.String(), `(?m)^- closed acme/widget#7@1 loupe tab \(review-wi-7\)$`)
+	sweepMatch(t, "the orca log", s.orcaLog(), `terminal close --terminal term-loupe7 --json\n`)
+	sweepNoMatch(t, "the orca log", s.orcaLog(), `terminal close --terminal term-tab7`)
+}
+
+func TestAnOrphanedLoupePaneOfAnUnpublishedRoundIsReportedKept(t *testing.T) {
+	s := sweepOrphanedLoupeScene(t, sweepCase{state: "OPEN", runs: []string{"published", "captured"}}, sweepPS("acme/widget#7@2"), true)
+	s.sweep()
+	sweepMatch(t, "stdout", s.Out.String(), `(?m)^- kept acme/widget#7@2 loupe tab \(review-wi-7\) — its loupe round is captured$`)
+	sweepNoMatch(t, "the orca log", s.orcaLog(), `terminal close`)
+}
+
+func TestAnOrphanedPaneThatIsNotConnectedIsLeftAlone(t *testing.T) {
+	s := sweepOrphanedLoupeScene(t, sweepCase{state: "OPEN", runs: []string{"published"}}, sweepPS("acme/widget#7@1"), false)
+	s.sweep()
+	sweepNoMatch(t, "stdout", s.Out.String(), `loupe tab`)
+	sweepNoMatch(t, "the orca log", s.orcaLog(), `terminal close`)
 }
 
 func TestAFailedListOfProcessesKeepsTheLoupeTabAndSaysWhy(t *testing.T) {

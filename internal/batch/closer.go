@@ -5,6 +5,8 @@ package batch
 // pane is closed only once its turn has ended and stayed ended, so that the report it printed is on the screen
 // before the tab goes.
 
+import "strings"
+
 // The three things that closeStep can say.
 const (
 	closeAbort = "abort"
@@ -79,8 +81,25 @@ type orcaTerminal struct {
 	// TabID and LeafID are the two halves of a pane's key.
 	TabID  string `json:"tabId"`
 	LeafID string `json:"leafId"`
-	// Orphaned marks a terminal whose pane is gone.
-	Orphaned bool `json:"orphaned"`
+	// Orphaned marks a terminal whose pane Orca does not show. Its TabID and LeafID are then a pty stand-in, and
+	// RecordedPaneKey holds the pane that Orca recorded for it, when Orca has one.
+	Orphaned        bool   `json:"orphaned"`
+	Connected       bool   `json:"connected"`
+	RecordedPaneKey string `json:"recordedPaneKey"`
+}
+
+// pane returns the tab and leaf of a live terminal's pane, or ok false for a terminal with no live pane. An
+// orphaned terminal that is still connected is live in the pane that Orca recorded for it, because Orca can list
+// a pane that is open on the screen as orphaned.
+func (t orcaTerminal) pane() (tabID, leafID string, ok bool) {
+	if !t.Orphaned {
+		return t.TabID, t.LeafID, true
+	}
+	if !t.Connected {
+		return "", "", false
+	}
+	tabID, leafID, _ = strings.Cut(t.RecordedPaneKey, ":")
+	return tabID, leafID, tabID != "" && leafID != ""
 }
 
 // closeArgs returns the arguments of the `orca terminal close` that closes one terminal. --tab closes every
@@ -91,7 +110,7 @@ func closeArgs(terminals []orcaTerminal, terminal, tabID string, truncated bool)
 	for _, t := range terminals {
 		if t.Handle == terminal {
 			seen = true
-		} else if t.TabID == tabID && !t.Orphaned {
+		} else if other, _, live := t.pane(); live && other == tabID {
 			shared = true
 		}
 	}

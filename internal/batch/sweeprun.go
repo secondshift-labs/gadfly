@@ -1210,7 +1210,9 @@ func (r *run) closeFinishedTabs(worktrees []orcaWorktree, loupe sweepLoupe, woke
 		}
 		closed := map[string]bool{}
 		closeTerminal := func(what string, terminal orcaTerminal, among []orcaTerminal) error {
-			command, flags := fromArgs(closeArgs(among, terminal.Handle, terminal.TabID, truncated))
+			// Orca closes the recorded tab of an orphaned pane, so --tab is judged by that tab.
+			tabID, _, _ := terminal.pane()
+			command, flags := fromArgs(closeArgs(among, terminal.Handle, tabID, truncated))
 			_, refused, err := r.orcaCall(true, command, flags...)
 			if err != nil {
 				return err
@@ -1246,7 +1248,7 @@ func (r *run) closeFinishedTabs(worktrees []orcaWorktree, loupe sweepLoupe, woke
 			}
 			var terminal *orcaTerminal
 			for i, t := range terminals {
-				if t.TabID == tabID && t.LeafID == leafID && !t.Orphaned {
+				if tab, leaf, live := t.pane(); live && tab == tabID && leaf == leafID {
 					terminal = &terminals[i]
 					break
 				}
@@ -1308,7 +1310,8 @@ func (r *run) closeFinishedTabs(worktrees []orcaWorktree, loupe sweepLoupe, woke
 		}
 		for _, t := range left {
 			round, found := reviews[t.Handle]
-			if !found || t.Orphaned || agentPanes[t.TabID+":"+t.LeafID] || !strings.HasPrefix(strings.ToLower(round), prefix) {
+			tab, leaf, live := t.pane()
+			if !found || !live || agentPanes[tab+":"+leaf] || !strings.HasPrefix(strings.ToLower(round), prefix) {
 				continue
 			}
 			what := round + where
