@@ -1,10 +1,10 @@
 # The summary, the headline, and Coverage
 
-Read this at SKILL.md Step 10, before writing `summary.json`, and again at Step 10.9's hand-off. Loupe composes the published review around the summary — a blocking-count callout, count chips, one block per finding, footer and markers — so this file governs only what the run authors: the summary text and the chat hand-off.
+Read this at SKILL.md Step 10, before writing `summary.json`, again at Step 10.9's hand-off, and before any later `summary` call. Loupe composes the published review around the summary — a blocking-count callout, count chips, one block per finding, footer and markers — so this file governs only what the run authors: the summary text and the chat hand-off.
 
 ## The loupe summary
 
-Written to the scratch `…-summary.json` as `{"summary": "…"}` with the file tool, then set by Step 10's `summary`. It is public once the user publishes.
+Written to the scratch `…-summary.json` as `{"summary": "…", "verdict": "…"}` with the file tool, then set by Step 10's `summary`. It is public once the user publishes.
 
 - **One short assessment paragraph**: the overall read and the principal risk, without repeating any finding's diagnosis. At most one sentence of read on the PR, and that sentence is one clause. It MUST NOT open by describing what the change does — the author wrote it, and every reader has the title and the diff. It MUST NOT diagnose a finding: name the principal risk by its mechanism in a clause, and let the finding carry the argument, or the reader reads the same case twice.
 - **One sentence of consequential verification limits**, taken from Coverage: tests not run, a browser path not exercised, an external dependency not verified. Only limits that change how the findings read.
@@ -17,6 +17,16 @@ Written to the scratch `…-summary.json` as `{"summary": "…"}` with the file 
 The round's first call is the one made while the draft's summary is still empty and the draft has no `risk`. Empty text alone does not show it, because a human MAY set the risk beside an empty summary, and a call MUST NOT replace a `risk` that the draft holds. The first call also reads `show` first and passes its `version` as `--expect-version`. When the resolve command printed `risk.verdict: off`, or routing failed, it leaves the field out. Otherwise check once, at Step 10, that `loupe summary --help | grep -q '"risk"'` succeeds. When it does, add `"risk"` beside `"summary"`: the object that Step 6's routing wrote to `…-risk.json`, read whole. Where the review raised the risk per `<core>/references/routing.md`, write the raise into that file before Step 10's `add`, so a run that stops after filing still sends it: set `tier` to `high` and add one reason, `model: <the evidence>`. It is one line of at most 200 characters, with no finding id, and it takes the last script reason's place when the list already holds 10. MUST NOT lower the tier or drop a reason for any other cause. When the check fails, leave the field out, because an older loupe refuses it, and add `risk: not sent, loupe too old` to Coverage.
 
 The summary MUST NOT exceed 5 sentences and follows `<core>/references/review-prose.md`. It MUST NOT restate or count findings, list files, give the headline, name a publish action, or add a footer. Loupe renders the counts, findings and footer, and a copy here disagrees with them the moment a finding is excluded. A headline or action named here can contradict the action the human publishes with. Keep it about the change, never the process: no "this is a draft", no mention of loupe, gadfly or how the review was produced. Only `<details>`/`<summary>` HTML is accepted, and no HTML comments.
+
+## The verdict field
+
+`verdict` is loupe's field for the publish action this run recommends. It sets only where `loupe review` starts its publish step, and the summary text never names it.
+
+**Step 10 sends `approve` only when all five hold:** it is not your own PR, the draft carries no blocking finding, the judgment block is empty, the PR is open, and its head is still the captured one (`publish` refuses `approve` at a moved head). Otherwise it sends `comment`. `publish` itself refuses `approve` while any included finding is blocking. Never send `request-changes`. On a coworker's PR the user MAY choose it.
+
+- **Every `summary` call MUST carry `verdict`.** loupe clears the verdict on a call without one.
+- **After Step 10 the verdict is only kept or lowered to `comment`, never raised.** A later session cannot see the judgment block. A stored verdict that is absent counts as `comment`.
+- **A call that changes only the verdict** resends `.summary` from `loupe show --run "$RUN" --json`, with `--expect-findings` set to its included count. Step 10.9 makes this call when its reconcile rules out `approve`.
 
 ## The headline
 

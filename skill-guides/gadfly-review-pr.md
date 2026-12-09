@@ -55,7 +55,7 @@ gh api user --jq '.login'
 
 Bind `url` to `PR_URL` and your login to `ME`. Compare `author.login` against `$ME`:
 
-- **Own PR** (author matches you) → standard behavior downstream. Loupe permits only the `comment` action on your own PR, so Step 10.9 recommends nothing else.
+- **Own PR** (author matches you) → standard behavior downstream. Loupe permits only the `comment` action on your own PR, so Step 10 recommends nothing else.
 - **Coworker's PR** (author differs) → in Step 8, `unverified`-confidence findings are not reported into the draft and route to Needs human judgment instead. A located blocking finding becomes an inline thread in someone else's notifications once the user publishes; the bar is higher.
 
 ## Step 3 — Verify the target repo is local
@@ -278,7 +278,7 @@ Every finding that survived Steps 8–9 goes into the draft, withdrawn ones incl
 
 **Coverage** is not a draft field: its consequential limits go into the summary per [summary.md](references/summary.md), the rest to chat at Step 10.9.
 
-**Write the inputs with the file tool, never a shell heredoc.** Put them in the session scratchpad as `gadfly-review-pr-<pr>-<headsha7>-findings.json` (one array) and `…-summary.json` (`{"summary": "…"}`, written per summary.md). Then run:
+**Write the inputs with the file tool, never a shell heredoc.** Put them in the session scratchpad as `gadfly-review-pr-<pr>-<headsha7>-findings.json` (one array) and `…-summary.json` (`{"summary": "…", "verdict": "…"}`, both written per summary.md). Then run:
 
 ```bash
 loupe add --run "$RUN" --from "$FINDINGS_FILE" --json
@@ -316,7 +316,7 @@ loupe review <ref>
 loupe publish <ref> --action <comment|approve|request-changes> [--inline blocking|all|none]
 ```
 
-**Recommend one action, and say why.** Recommend `approve` only when all five hold: it is not your own PR, the draft carries no blocking finding, the judgment block is empty, the PR is open, and its head is still the captured one (`publish` refuses `approve` at a moved head). Otherwise recommend `comment`. `publish` itself refuses `approve` while any included finding is blocking. Never recommend `request-changes`; on a coworker's PR the user MAY choose it. Recommend the inline mode per summary.md.
+**Recommend the draft's `verdict`, and say why.** When this step's reconcile rules out `approve`, lower it per summary.md first. Recommend the inline mode per summary.md.
 
 The user runs both in their own terminal: `review` records their accept, exclude or send-back per finding (`p` inside it publishes without leaving), and `publish` shows the whole envelope and asks y/N. This skill MUST NOT run either, apart from opening review with `loupe handoff` below. A send-back arrives as a note.
 
@@ -345,7 +345,7 @@ loupe feedback --run "$RUN" --json
 
 Act only on awaiting notes, `open` with an empty `replies`: an open note you already answered waits on the human. For each one, investigate against the captured head (`git show "$HEAD_FULL:<path>"`); revise the finding if the note calls for it — write the edit object with the file tool and run `loupe edit <finding-id> --run "$RUN" --from <edit-file> --json`, or pass `--exclude` instead of `--from` to withdraw it; then answer it — write `{"body": "…"}` with the file tool and run `loupe reply <note-id> --run "$RUN" --from <reply-file> --json`. Each MUST return `"ok": true`; a refusal follows Step 10's repair rule.
 
-A reply MUST NOT claim to resolve its note, and this skill MUST NOT accept, exclude in review, resolve or dismiss anything: those are the human's decisions. `loupe edit --help` says what an edit or withdrawal does to the human's decision. When an edit or withdrawal changed the included count or the summary's claims, rerun `summary` with the new `--expect-findings`. The rerun MUST carry the stored `lenses` and `risk` from `loupe show`, or loupe clears them.
+A reply MUST NOT claim to resolve its note, and this skill MUST NOT accept, exclude in review, resolve or dismiss anything: those are the human's decisions. `loupe edit --help` says what an edit or withdrawal does to the human's decision. When an edit or withdrawal changed the included count, the blocking set or the summary's claims, rerun `summary` with the new `--expect-findings` and a `verdict` per summary.md. The rerun MUST carry the stored `lenses` and `risk` from `loupe show`, or loupe clears them.
 
 If the PR head moved past the captured one, loupe MUST NOT remap findings. Run the compare in [references/head-reconcile.md](references/head-reconcile.md) ("If the head moved"). When it reports `ahead`, answer as usual: `publish` still sends the review at the captured commit, refusing only `approve`, and lists the new commits and the findings on files they changed. Say at the handoff that an inline comment on a line those commits changed shows beside the new code without GitHub marking it outdated, so the human can exclude it, publish with `--inline none`, or ask for a fresh review, then hand off again (Step 10.9). Otherwise `publish` refuses `head-moved`: say so, offer a fresh review — a new capture starts the next round — instead of answering, and stop. Open no review pane and arm no wait: the notes stay unanswered, and a restarted `loupe wait` returns at once while any is.
 
