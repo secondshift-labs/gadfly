@@ -289,6 +289,9 @@ class TestVerdict(unittest.TestCase):
             ("/* the close never comes", "DROP TABLE users;"): True,
             ("SELECT 'it", "DROP TABLE users; -- '"): True,
             ("SELECT '\\' /*';", "DROP TABLE users;", "*/"): True,
+            ("/*!50001 --", "DROP TABLE t;", "*/"): True,
+            ("/*!50001 SELECT 1", "-- x */ DROP TABLE t;", "*/"): True,
+            ("/*+ SET_VAR(a=1)", "-- */ DROP TABLE t;", "*/"): True,
         }
         for lines, want in cases.items():
             with self.subTest(lines=lines):

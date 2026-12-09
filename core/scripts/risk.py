@@ -396,12 +396,12 @@ def sql_code(lines):
 
     A /* */ comment may span the hunk's lines. A quoted string or identifier ends on its own line. MySQL reads a
     backslash in a quote as an escape and this pass does not, so a line whose quoted span holds one is also
-    matched raw, and so is each line of a comment that opens on that line. So is a line that holds /*! or /*+,
-    because a -- or a quote in their body, which stays code, can reach past their */.
+    matched raw, and so is each line of a comment that opens on that line. So is every line of the hunk when one line
+    holds /*! or /*+, because a -- or a quote in their body, which stays code, can reach past their */.
     """
     text = "\n".join(lines)
     breaks = [i for i, c in enumerate(text) if c == "\n"]
-    raw = {i for i, line in enumerate(lines) if "/*!" in line or "/*+" in line}
+    raw = set(range(len(lines))) if any("/*!" in line or "/*+" in line for line in lines) else set()
 
     def blank(m):
         s, first = m.group(), bisect.bisect(breaks, m.start())
