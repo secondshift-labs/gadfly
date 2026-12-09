@@ -27,7 +27,7 @@ The summary MUST NOT exceed 5 sentences and follows `<core>/references/review-pr
 - **Every `summary` call MUST carry `verdict`.** loupe clears the verdict on a call without one.
 - **After Step 10 the verdict is only kept or lowered to `comment`, never raised.** A later session cannot see the judgment block. A stored verdict that is absent or `request-changes` counts as `comment`.
 - **Every later call keeps what loupe stores.** Read `loupe show --run "$RUN" --json` first, resend its `lenses` and `risk` where present, and pass `--expect-version` with its `version`, so a human's edit in between refuses the call instead of being lost.
-- **A call that changes only the verdict** also resends `.summary` from that read, with `--expect-findings` set to its included count. Step 10.9 makes this call before the hand-off when its reconcile rules out `approve`, or when the stored verdict is `request-changes`, so loupe and the chat recommend the same action. Skip the call when the stored verdict already matches: every call bumps the draft's version, and that refuses a publish confirmation the human has open.
+- **A call that changes only the verdict** also resends `.summary` from that read, with `--expect-findings` set to its included count. Step 10.9 makes this call before the hand-off when its reconcile or an included blocking finding rules out `approve`, or when the stored verdict is `request-changes`, so loupe and the chat recommend the same action. Skip the call when the stored verdict already matches: every call bumps the draft's version, and that refuses a publish confirmation the human has open.
 
 ## The headline
 

@@ -316,7 +316,7 @@ loupe review <ref>
 loupe publish <ref> --action <comment|approve|request-changes> [--inline blocking|all|none]
 ```
 
-**Recommend the draft's `verdict`, and say why.** When this step's reconcile rules out `approve`, lower it per summary.md first. Recommend the inline mode per summary.md.
+**Recommend the draft's `verdict`, and say why.** When this step's reconcile or an included blocking finding rules out `approve`, lower it per summary.md first. Recommend the inline mode per summary.md.
 
 The user runs both in their own terminal: `review` records their accept, exclude or send-back per finding (`p` inside it publishes without leaving), and `publish` shows the whole envelope and asks y/N. This skill MUST NOT run either, apart from opening review with `loupe handoff` below. A send-back arrives as a note.
 
@@ -337,7 +337,7 @@ Say at the hand-off that the run is waiting. Whenever no wait is armed, re-invok
 
 ## Answer mode — an open loupe run on this PR
 
-Entered from Step 3.5's open-round routing, Step 10.9's wait, a `same-head` capture refusal, or the user saying they sent findings back. Bind `RUN` to that round's ref and `HEAD_FULL` to `target.headSha` from `loupe show --run "$RUN" --json`; no reviewer runs.
+Entered from Step 3.5's open-round routing, Step 10.9's wait, a `same-head` capture refusal, or the user saying they sent findings back. Bind `RUN` to that round's ref, `HEAD_FULL` to `target.headSha` from `loupe show --run "$RUN" --json`, and `CUR=${HEAD_FULL:0:7}`; no reviewer runs.
 
 ```bash
 loupe feedback --run "$RUN" --json
