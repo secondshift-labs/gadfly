@@ -1246,12 +1246,25 @@ func (r *run) closeFinishedTabs(worktrees []orcaWorktree, loupe sweepLoupe, woke
 				out.Failed = append(out.Failed, houseItem{What: what, Error: "orca terminal list failed: " + listFailure})
 				continue
 			}
+			// As Orca does, a terminal shown in the pane wins, and a pane that it only recorded names a terminal
+			// when one terminal recorded it.
 			var terminal *orcaTerminal
+			recorded := []int{}
 			for i, t := range terminals {
 				if tab, leaf, live := t.pane(); live && tab == tabID && leaf == leafID {
-					terminal = &terminals[i]
-					break
+					if !t.Orphaned {
+						terminal = &terminals[i]
+						break
+					}
+					recorded = append(recorded, i)
 				}
+			}
+			if terminal == nil && len(recorded) > 1 {
+				out.Kept = append(out.Kept, houseItem{What: what, Reason: "Orca lists more than one terminal in its pane"})
+				continue
+			}
+			if terminal == nil && len(recorded) == 1 {
+				terminal = &terminals[recorded[0]]
 			}
 			if terminal == nil {
 				continue

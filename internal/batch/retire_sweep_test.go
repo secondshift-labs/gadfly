@@ -455,6 +455,16 @@ func TestAnOrphanedLoupePaneOfAnUnpublishedRoundIsReportedKept(t *testing.T) {
 	sweepNoMatch(t, "the orca log", s.orcaLog(), `terminal close`)
 }
 
+// Orca takes a recorded pane as a terminal's only when one terminal has it, and so does the sweep.
+func TestAnAgentPaneThatTwoOrphanedTerminalsRecordIsKept(t *testing.T) {
+	s := sweepLoupeSceneOf(t, sweepCase{state: "OPEN", runs: []string{"published"}}, sweepPS(),
+		`{"handle":"term-other","tabId":"pty:o7","leafId":"pty:o7","orphaned":true,"connected":true,"recordedPaneKey":"tab7:leaf7"},`+
+			`{"handle":"term-tab7:leaf7","tabId":"pty:p7","leafId":"pty:p7","orphaned":true,"connected":true,"recordedPaneKey":"tab7:leaf7"}`)
+	s.sweep()
+	sweepMatch(t, "stdout", s.Out.String(), `(?m)^- kept acme/widget#7 review tab \(review-wi-7\) — Orca lists more than one terminal in its pane$`)
+	sweepNoMatch(t, "the orca log", s.orcaLog(), `terminal close`)
+}
+
 func TestAnOrphanedPaneThatIsNotConnectedIsLeftAlone(t *testing.T) {
 	s := sweepOrphanedLoupeScene(t, sweepCase{state: "OPEN", runs: []string{"published"}}, sweepPS("acme/widget#7@1"), false)
 	s.sweep()
