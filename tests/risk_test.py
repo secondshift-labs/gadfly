@@ -899,6 +899,14 @@ class TestSummaryGuide(unittest.TestCase):
         self.assertIn("the draft has no `risk`", first)
         self.assertIn("`--expect-version`", first)
 
+    def test_a_raised_risk_is_saved_before_findings_are_filed(self):
+        text = (REPO / "skills" / "gadfly-review-pr" / "references" / "summary.md").read_text(encoding="utf-8")
+        first = next(line for line in text.splitlines() if line.startswith("The round's first call"))
+        self.assertIn("before Step 10's `add`", first)
+        rows = (REPO / "skills" / "gadfly-review-pr" / "references" / "open-round.md").read_text(encoding="utf-8")
+        row = next(line for line in rows.splitlines() if "findings present" in line and "`$SUMMARY_SET` false" in line)
+        self.assertIn("raise", row)
+
     def test_a_resumed_draft_rebuilds_its_risk_from_the_capture(self):
         text = (REPO / "skills" / "gadfly-review-pr" / "references" / "open-round.md").read_text(encoding="utf-8")
         self.assertIn(".target.baseSha", text)
