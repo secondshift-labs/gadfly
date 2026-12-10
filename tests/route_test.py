@@ -703,13 +703,14 @@ class TestGlobLimits(unittest.TestCase):
                 self.assertFalse(R.glob_matcher(glob).match(path))
                 self.assertLess(time.perf_counter() - start, 2)
 
-    def test_cli_names_the_bad_glob(self):
+    def test_cli_names_the_bad_glob_and_still_routes(self):
         manifest = json.dumps({"workspaces": ["packages/[z-a]"]})
         root = repo_with({"package.json": manifest}, {"a.ts": lines(1)})
         proc = subprocess.run([sys.executable, str(SCRIPT), "--base", "main", "--line"],
                               cwd=root, capture_output=True, text=True)
-        self.assertEqual(proc.returncode, 2, proc.stderr)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
         self.assertIn("packages/[z-a]", proc.stderr)
+        self.assertIn("routing (report only)", proc.stdout)
 
 
 if __name__ == "__main__":

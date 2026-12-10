@@ -730,6 +730,15 @@ class TestRouteRisk(unittest.TestCase):
         self.assertEqual((risk["tier"], risk["reasons"], risk["rules"]["status"]), ("unknown", [], "found"))
         self.assertTrue(any("merge base" in f for f in risk["failures"]), risk["failures"])
 
+    def test_a_broken_manifest_keeps_the_diff(self):
+        change = {f"src/f{i}.ts": "a\n" for i in range(28)}
+        change.update({"package.json": "{not json", "db/1.sql": "DROP TABLE users;\n"})
+        root = repo_with(POLICY, change)
+        out = json.loads(run(root, "--numstat", "-", "--rev", "change", "--base-rev", "main", stdin="1\t0\tsrc/f0.ts\n"))
+        self.assertEqual(len(out["files"]), 30)
+        self.assertEqual((out["risk"]["tier"], out["risk"]["reasons"][0]["id"]), ("high", "destructive-sql"))
+        self.assertTrue(any("package.json" in f for f in out["failures"]), out.get("failures"))
+
     def test_an_unreadable_base_lets_no_file_list_decide_the_risk(self):
         root = repo_with(POLICY, {})
         risk = risk_of(root, "--numstat", "-", "--rev", "change", "--base-rev", "0" * 40,

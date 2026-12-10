@@ -471,7 +471,12 @@ def parse_tsv(text):
 
 
 def build_facts(trees, entries, cfg):
-    roots = workspace_roots(*trees)
+    failures = []
+    try:
+        roots = workspace_roots(*trees)
+    except RouteError as e:
+        # A manifest feeds only the systems, so a broken one MUST NOT discard the diff's paths.
+        roots, failures = [], [f"workspace systems unknown: {e}"]
     files = []
     for p, a, d, old in sorted(entries, key=lambda e: e[0]):
         f = {"path": p, "additions": a, "deletions": d,
@@ -479,7 +484,7 @@ def build_facts(trees, entries, cfg):
         if old:
             f["oldPath"] = old
         files.append(f)
-    return {"files": files, "signals": [], "wideReach": "unknown"}
+    return {"files": files, "signals": [], "wideReach": "unknown", "failures": failures}
 
 
 def facts_from_numstat(cwd, text, cfg, rev="HEAD"):
@@ -628,6 +633,7 @@ def route(facts, lenses, cfg, added_lenses=()):
         "systems": systems,
         "wideReach": wide,
         "files": files,
+        "failures": list(facts.get("failures", [])),
     }
 
 
@@ -918,6 +924,8 @@ def main(argv=None):
     except (RouteError, OSError, json.JSONDecodeError, KeyError) as e:
         print(f"route.py: {e}", file=sys.stderr)
         return 2
+    for failure in result["failures"]:
+        print(f"route.py: warning: {failure}", file=sys.stderr)
     if args.line:
         print(format_line(result))
     else:
