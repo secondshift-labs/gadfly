@@ -378,12 +378,15 @@ class TestVerdict(unittest.TestCase):
         self.assertEqual(big["reasons"][0]["id"], "size")
         many = self.verdict(files(*[(f"f{i}", 0, 0) for i in range(4)]), repo=repo, status="found")
         self.assertEqual(many["reasons"][0]["id"], "size")
+        self.assertEqual(big["reasons"][0]["reason"], "The change is larger than the size limit, which docs/policy/risk-rules.yml can set")
 
     def test_default_size_limit_without_repo_rules(self):
         self.assertEqual(self.verdict(files(("a.ts", 1500, 0)))["tier"], "not-high")
         v = self.verdict(files(("a.ts", 1501, 0)))
         self.assertEqual([(r["id"], r["source"]) for r in v["reasons"]], [("size", "ceiling")])
         self.assertEqual(v["reasons"][0]["evidence"], ["1501 changed lines (total) exceed 1500"])
+        # A reader of the published reason has no rule file to find the limit in, so the reason says where it is set.
+        self.assertIn("which docs/policy/risk-rules.yml can set", v["reasons"][0]["reason"])
 
     def test_failure_without_hit_is_unknown(self):
         v = self.verdict(files(("a.ts", 1, 0)), status="failed", fail="risk-rules.yml: bad")
@@ -452,7 +455,18 @@ class TestLoupeRisk(unittest.TestCase):
     def test_finding_id_shape_is_left_out(self):
         v = self.verdict([self.reason("R1", ["db/f-001.sql"], text="Migration"),
                           self.reason("R2", ["a.ts"], text="See f-1234")])
-        self.assertEqual(K.loupe_risk(v)["reasons"], ["R1: Migration", "R2"])
+        self.assertEqual(K.loupe_risk(v)["reasons"], ["R1: Migration", "R2 (`a.ts`)"])
+
+    def test_long_reason_without_paths_keeps_its_evidence(self):
+        v = self.verdict([{"id": "size", "source": "ceiling", "paths": [], "reason": "Too big " + "x" * 170,
+                           "evidence": ["1501 changed lines (total) exceed 1500"]}])
+        self.assertEqual(K.loupe_risk(v)["reasons"], ["size (1501 changed lines (total) exceed 1500)"])
+
+    def test_reason_that_cannot_publish_keeps_its_evidence(self):
+        v = self.verdict([{"id": "size", "source": "ceiling", "paths": [],
+                           "reason": "The change is larger than the size limit, which policy/f-123/risk-rules.yml can set",
+                           "evidence": ["1501 changed lines (total) exceed 1500"]}])
+        self.assertEqual(K.loupe_risk(v)["reasons"], ["size (1501 changed lines (total) exceed 1500)"])
 
     def test_html_is_escaped(self):
         v = self.verdict([self.reason("R1", ["a.ts"], text="Changes <tenant> auth, a\\<b>")])

@@ -7,6 +7,7 @@ argument-hint: "<PR number or URL — run from inside a local clone> [--force]"
 allowed-tools:
   - Bash(gadfly skills get gadfly-review-pr)
   - Bash(gadfly method resolve *)
+  - Bash(gadfly --version)
   - Read(~/.local/state/gadfly/resolved/**)
 ---
 
