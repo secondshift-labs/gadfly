@@ -192,13 +192,13 @@ A value that fails its check is an error that names the key and where the value 
 | `sweep.checkLightQuery` | true or false | none | `false` |
 | `bot.name` | text | none | `Gadfly Reviewer` |
 | `bot.project` | text | none | `code-reviews` |
-| `bot.projectFolder` | text: a folder | none | `~/orca/projects` |
+| `bot.projectFolder` | text: a folder, which gadfly does not look for | none | `~/orca/projects` |
 | `bot.sweepName` | text | none | `gadfly review sweep` |
 | `bot.dailyName` | text | none | `gadfly daily update` |
 | `bot.sweepSchedule` | text: five cron fields | none | `0 9-17 * * 1-5` |
 | `bot.dailySchedule` | text: five cron fields | none | `30 8 * * 1-5` |
 | `bot.precheckSeconds` | whole number, from 1 to 600, above `sweep.checkSeconds` and `update.checkSeconds` | none | `60` |
-| `bot.precheckPath` | list of text: folders | none | none |
+| `bot.precheckPath` | list of text: folders, which gadfly does not look for | none | none |
 | `bot.statusRuns` | whole number, at least 1 | none | `50` |
 | `update.version` | text: `X.Y.Z`, with or without a leading `v` | none | none: the latest release |
 | `update.auto` | true or false | none | `true` |

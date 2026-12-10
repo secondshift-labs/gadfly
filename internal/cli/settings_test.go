@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -329,5 +330,31 @@ func TestSettingsEditNeedsATerminal(t *testing.T) {
 	}
 	if _, errOut, status = gadfly(t, deps, "settings", "edit"); status != 3 || errOut != "error: the settings file is not one JSON object\n" {
 		t.Errorf("stderr %q, status %d", errOut, status)
+	}
+}
+
+func TestSettingsAnswerWithAFlavorsBotFolderThatThisMachineLacks(t *testing.T) {
+	// orca-bots reads a flavor's defaults for its gadfly review bot through `gadfly settings --format json`,
+	// and stops the bot's commands when the command fails. gadfly reads neither folder of the bot, so a
+	// flavor's folder that this machine lacks is reported as the flavor gives it.
+	chosen := flavorFolder(t, "acme", map[string]string{
+		"defaults.json": `{"bot": {"projectFolder": "/a/folder/that/is/not/there", "precheckPath": ["~/not/there"]}}`,
+	})
+	out, errOut, status := gadfly(t, flavorDeps(t, chosen), "settings", "--format", "json")
+	if status != 0 || errOut != "" {
+		t.Fatalf("status %d, stderr %q", status, errOut)
+	}
+	var got map[string]struct {
+		Value  any    `json:"value"`
+		Source string `json:"source"`
+	}
+	if err := json.Unmarshal([]byte(out), &got); err != nil {
+		t.Fatal(err)
+	}
+	if v := got["bot.projectFolder"]; v.Value != "/a/folder/that/is/not/there" || v.Source != "flavor acme" {
+		t.Errorf("bot.projectFolder = %+v", v)
+	}
+	if v := got["bot.precheckPath"]; !reflect.DeepEqual(v.Value, []any{"~/not/there"}) || v.Source != "flavor acme" {
+		t.Errorf("bot.precheckPath = %+v", v)
 	}
 }

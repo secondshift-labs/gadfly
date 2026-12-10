@@ -735,35 +735,23 @@ func TestTheFlavorRow(t *testing.T) {
 	if err != nil || gaps != 0 || !strings.Contains(out, "note  flavor    the flavor in effect can be used (acme on default; 1 override is behind, and `gadfly flavor check` shows each)\n") {
 		t.Errorf("an override that is behind: gaps %d, err %v\n%s", gaps, err, out)
 	}
-	// What a shared flavor gives that this machine or this gadfly does not take is this row's to say, and no
-	// gap of the settings row: `gadfly settings unset` removes nothing that a flavor gives. A word that
-	// only a newer gadfly knows is a note. A folder that the machine lacks is a note for a target that
-	// does not read that setting: no skill reads the bot's folder, which orca-bots reads.
+	// What a shared flavor gives that this gadfly does not take is this row's to say, and no gap of the
+	// settings row: `gadfly settings unset` removes nothing that a flavor gives. A word that only a newer
+	// gadfly knows is a note. A folder of the bot's that the machine lacks is nothing to say: gadfly does
+	// not look for it, and orca-bots, which reads it, does.
 	e, dir = flavorMachine(t, map[string]string{"gadfly-flavor.md": top,
 		"defaults.json": `{"bot": {"projectFolder": "/a/folder/that/is/not/there"}, "update": {"attestation": "a-later-word"}, "lensModels": {"a-later-harness": {"default": "m"}, "claude": {"default": "acme-model"}}}`})
 	file := filepath.Join(dir, "defaults.json")
-	refused := "the setting bot.projectFolder from the flavor acme is not valid: \"/a/folder/that/is/not/there\" is not a folder"
 	out, gaps, err = doctor(t, e, Local, rows)
 	wantNote := "note  flavor    the flavor in effect can be used (acme on default; " +
 		file + " gives lensModels the harness a-later-harness, which this gadfly does not know; " +
-		file + " gives update.attestation \"a-later-word\", which this gadfly does not know; " +
-		refused + ", and `gadfly settings set bot.projectFolder <value>` gives this machine a value of its own)\n"
+		file + " gives update.attestation \"a-later-word\", which this gadfly does not know)\n"
 	if err != nil || gaps != 0 || !strings.HasPrefix(out, "ok    settings  ") || !strings.Contains(out, wantNote) {
 		t.Errorf("defaults that this machine does not take: gaps %d, err %v\n%s\nwant the line\n%s", gaps, err, out, wantNote)
 	}
-	// For a run of every row, it is a gap: `gadfly settings` stops on it. The fix is a value of the
-	// machine's own.
-	wantGap := "gap   flavor    the flavor in effect can be used\nerror: " + refused +
-		"\nfix: gadfly settings set bot.projectFolder <value>, which gives this machine a value of its own, or mend the flavor's defaults.json\n"
-	if out, gaps, err = doctor(t, e, "", rows); err != nil || gaps == 0 || !strings.Contains(out, wantGap) {
-		t.Errorf("for every row: gaps %d, err %v\n%s\nwant\n%s", gaps, err, out, wantGap)
-	}
-	// A value of the machine's own goes before the flavor's, and then nothing is said of that key.
-	if _, _, err := settings.Set(e.Settings, "bot.projectFolder", []string{e.Settings.Home}); err != nil {
-		t.Fatal(err)
-	}
-	if out, _, err = doctor(t, e, "", rows); err != nil || strings.Contains(out, "bot.projectFolder") || !strings.Contains(out, "note  flavor    ") {
-		t.Errorf("with the machine's own folder: err %v\n%s", err, out)
+	// A run of every row says nothing of the bot's folder either: its flavor row is the same note.
+	if out, _, err = doctor(t, e, "", rows); err != nil || strings.Contains(out, "bot.projectFolder") || !strings.Contains(out, wantNote) {
+		t.Errorf("for every row: err %v\n%s", err, out)
 	}
 	// A flavor's value that puts settings in the wrong order is said once, though it breaks two pairs and
 	// each setting of a pair fails. The fix names the setting that the error names.

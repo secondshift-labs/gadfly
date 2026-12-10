@@ -149,14 +149,17 @@ var Keys = []Key{
 
 	{Path: "bot.name", Kind: Text, Default: "Gadfly Reviewer", check: notEmpty},
 	{Path: "bot.project", Kind: Text, Default: "code-reviews", check: notEmpty},
-	{Path: "bot.projectFolder", Kind: Text, Default: "~/orca/projects", Folder: true, check: folder},
+	// gadfly reads neither folder of the bot: orca-bots reads both, and looks for each on its own machine. So
+	// a flavor's folder that this machine lacks does not stop `gadfly settings`, which orca-bots asks for the
+	// flavor's defaults.
+	{Path: "bot.projectFolder", Kind: Text, Default: "~/orca/projects", Folder: true},
 	{Path: "bot.sweepName", Kind: Text, Default: "gadfly review sweep", check: notEmpty},
 	{Path: "bot.dailyName", Kind: Text, Default: "gadfly daily update", check: notEmpty},
 	{Path: "bot.sweepSchedule", Kind: Text, Default: "0 9-17 * * 1-5", check: cron},
 	{Path: "bot.dailySchedule", Kind: Text, Default: "30 8 * * 1-5", check: cron},
 	// Orca takes a precheck's time limit from 1 to 600 seconds, and refuses any other.
 	{Path: "bot.precheckSeconds", Kind: Whole, Default: 60, check: between(1, 600)},
-	{Path: "bot.precheckPath", Kind: List, Folder: true, check: each(folder)},
+	{Path: "bot.precheckPath", Kind: List, Folder: true},
 	{Path: "bot.statusRuns", Kind: Whole, Default: 50, check: atLeast(1)},
 
 	{Path: "update.version", Kind: Text, NoFlavor: true, check: matches(release, "X.Y.Z, with or without a leading v")},
