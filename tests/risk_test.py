@@ -76,6 +76,30 @@ RUBRIC = """\
 """
 
 
+RULES_2 = """\
+schema: 2
+size:
+  max_lines: 800
+rules:
+  - id: R1
+    tier: high
+    axis: consequence
+    reason: Changes authentication or authorization code
+    paths: ["**/security/**"]
+  - id: M4
+    tier: medium
+    axis: consequence
+    reason: Changes production config
+    paths: ["config/prd/**"]
+judgement_lines:
+  - id: H3
+    axis: consequence
+  - id: M1
+    tier: medium
+    axis: proneness
+"""
+
+
 class TestYaml(unittest.TestCase):
     def test_schema_one_example(self):
         data = K.parse_yaml(RULES)
@@ -116,6 +140,12 @@ class TestLoadRules(unittest.TestCase):
         self.assertEqual(rules["judgementLines"], ["H3"])
         self.assertEqual(rules["size"], {"maxLines": 1500, "maxFiles": 40, "basis": "total"})
 
+    def test_schema_two(self):
+        rules = K.load_repo_rules(RULES_2, RUBRIC)
+        self.assertEqual([(r["id"], r["tier"]) for r in rules["rules"]], [("R1", "high"), ("M4", "medium")])
+        self.assertEqual(rules["size"], {"maxLines": 800, "maxFiles": 40, "basis": "excl_generated"})
+        self.assertEqual(rules["judgementLines"], ["H3", "M1"])
+
     def test_defaults(self):
         rules = K.load_repo_rules("schema: 1\n", None)
         self.assertEqual(rules["rules"], [])
@@ -125,9 +155,13 @@ class TestLoadRules(unittest.TestCase):
         rule = "rules:\n  - id: R1\n    tier: high\n    axis: consequence\n    reason: r\n    paths: [a]\n"
         cases = {
             "unknown top-level key": "schema: 1\nextra: 1\n",
-            "unsupported schema": "schema: 2\n",
+            "unsupported schema": "schema: 3\n",
             "unsupported schema true": "schema: true\n",
             "must have tier high": "schema: 1\n" + rule.replace("tier: high", "tier: low"),
+            "schema 1 must have tier high": "schema: 1\n" + rule.replace("tier: high", "tier: medium"),
+            "schema 2 must have tier medium or high": "schema: 2\n" + rule.replace("tier: high", "tier: low"),
+            "schema 2 judgement tier": "schema: 2\njudgement_lines:\n  - id: H3\n    axis: proneness\n    tier: low\n",
+            "schema 2 basis": "schema: 2\nsize:\n  basis: some\n",
             "axis": "schema: 1\n" + rule.replace("consequence", "speed"),
             "non-empty paths": "schema: 1\n" + rule.replace("paths: [a]", "paths: []"),
             "mapping in paths": "schema: 1\n" + rule.replace("paths: [a]", "paths: [include: src/**]"),
@@ -401,6 +435,13 @@ class TestVerdict(unittest.TestCase):
         self.assertEqual([(r["id"], r["source"], r["tier"]) for r in v["reasons"]],
                          [("R1", "repo", "high"), ("R2", "repo", "high")])
         self.assertEqual(v["reasons"][1]["evidence"], ["alter table t add c int;"])
+
+    def test_schema_two_medium_rule(self):
+        repo = K.load_repo_rules(RULES_2, RUBRIC)
+        v = self.verdict(files(("config/prd/app.yml", 1, 0)), repo=repo, status="found")
+        self.assertEqual((v["tier"], v["reasons"][0]["id"], v["reasons"][0]["tier"]), ("medium", "M4", "medium"))
+        v = self.verdict(files(("config/prd/app.yml", 1, 0), ("a/security/x.kt", 1, 0)), repo=repo, status="found")
+        self.assertEqual(v["tier"], "high")
 
     def test_size_limit(self):
         repo = K.load_repo_rules("schema: 1\ntest_paths: ['**/test/**']\nsize:\n  max_lines: 10\n"
@@ -682,7 +723,7 @@ class TestRouteRisk(unittest.TestCase):
         self.assertIn("risk-rules.yml", risk["rules"]["error"])
 
     def test_invalid_rules_are_unknown(self):
-        root = repo_with({"docs/policy/risk-rules.yml": "schema: 2\n"}, {"src/a.ts": "a\n"})
+        root = repo_with({"docs/policy/risk-rules.yml": "schema: 3\n"}, {"src/a.ts": "a\n"})
         risk = risk_of(root, "--base", "main")
         self.assertEqual(risk["tier"], "unknown")
         self.assertEqual(risk["rules"]["status"], "failed")
@@ -854,7 +895,7 @@ class TestRouteRisk(unittest.TestCase):
         self.assertIn(f"; risk=unknown; risk rules=docs/policy at {sha} (off failed: docs/policy/risk-ceiling.yml: turn_off names 'nope'", line)
 
     def test_failed_repo_rules_void_the_off_list(self):
-        root = repo_with({"docs/policy/risk-rules.yml": "schema: 2\n",
+        root = repo_with({"docs/policy/risk-rules.yml": "schema: 3\n",
                           "docs/policy/risk-ceiling.yml": "schema: 1\nturn_off: [auth]\n"}, {"src/auth/a.ts": "a\n"})
         risk = risk_of(root, "--base", "main")
         self.assertEqual(([r["id"] for r in risk["reasons"]], risk["rules"]["off"]), (["auth"], []))
@@ -906,10 +947,10 @@ class TestLine(unittest.TestCase):
         self.assertTrue(line.endswith("; risk=low; risk rules=none"), line)
 
     def test_unknown_names_the_failure(self):
-        root = repo_with({"docs/policy/risk-rules.yml": "schema: 2\n"}, {"src/a.ts": "a\n"})
+        root = repo_with({"docs/policy/risk-rules.yml": "schema: 3\n"}, {"src/a.ts": "a\n"})
         line = run(root, "--base", "main", "--line").strip()
         self.assertTrue(line.endswith("; risk=unknown; risk rules=failed "
-                                      "(docs/policy/risk-rules.yml: unsupported schema 2, expected 1)"), line)
+                                      "(docs/policy/risk-rules.yml: unsupported schema 3, expected 1 or 2)"), line)
 
     def test_a_failure_keeps_the_line_one_code_span(self):
         root = repo_with({"docs/policy/risk-rules.yml": "schema: 1\n- x\n"}, {"src/a.ts": "a\n"})

@@ -19,7 +19,27 @@ Wide reach means a changed shared boundary affects consumers beyond the changed 
 The verdict is `low`, `medium`, `high`, or `unknown`, with the id, the tier and the reason of each rule that fired. Each rule has a tier, `medium` or `high`, and the verdict is the highest tier of a rule that fired. When none fired, it is `low`. `high` is kept for a change that can do harm that is hard to undo, and `medium` marks a change that a reviewer SHOULD read with care. It is made before the review, so that a later step can pick reviewers and approvals from it. For now it changes nothing in the review: it is reported like the rest of the line.
 
 - **The ceiling** is gadfly's own rules, in `routing.json`, which gives each its tier. Each of the seven risk signals is a `medium` rule, with the signal's name as its id: a path says where a change is, not what it does. `destructive-sql`, which is `high`, fires on an added line of a `.sql` file, in any case of the extension, that drops a table, a column, a schema, a database or a view, truncates (not the numeric `TRUNCATE(x, d)`), or deletes with no `WHERE` within 200 characters in its statement, MySQL's multi-table `DELETE t1, t2 FROM …` among them. It reads each hunk's added lines as one text, split on `;` into statements, with SQL comments dropped and quoted strings and identifiers emptied, so `DELETE /* x */ FROM t` fires and `SELECT 'DROP TABLE t'` does not. A `/* */` comment that does not close inside its hunk stays code, and so do MySQL's `/*! */` and `/*+ */`. Every added line of a hunk that holds one of them is also matched as written. The rule is a regex risk signal, not a SQL parser, so SQL written to evade it can. A line whose quoted span holds a backslash, which MySQL reads as an escape, is also matched as written. A plain `CREATE TABLE` or `ADD COLUMN` does not fire. `risk-rules`, which is `high`, fires on a change to the repo's rule files, so that a change cannot lower its own bar. `size`, which is `medium`, fires on a change of more than 1500 lines or more than 40 files, and a repo's rule file MAY set other limits. By default it leaves out lockfiles, generated files and vendored files, the kinds that `routing.json` names in `risk.sizeExcludeKinds`, and it counts tests. A large change is hard to review, but its size says nothing of the harm it can do.
-- **The repo rules** are optional. A repository writes them as `risk-rules.yml`, schema 1, beside an optional rubric `risk.md`, in its rules folder. The folder is `docs/policy` unless `--risk-rules` names another. Each rule has an `id`, `tier: high`, an `axis` (`consequence` or `proneness`), a `reason`, a list of path globs, and optional `added_line_patterns`, regular expressions over added lines. `size` sets a limit on changed lines and files, and `judgement_lines` lists the rubric's High lines that the model judges. The format is shared with other risk classifiers, so one file serves both.
+- **The repo rules** are optional. A repository writes them as `risk-rules.yml`, schema 1 or 2, beside an optional rubric `risk.md`, in its rules folder. The folder is `docs/policy` unless `--risk-rules` names another. Each rule has an `id`, a `tier`, an `axis` (`consequence` or `proneness`), a `reason`, a list of path globs, and optional `added_line_patterns`, regular expressions over added lines. `size` sets a limit on changed lines and files, and `judgement_lines` lists the rubric's lines that the model judges, each with an `id` and an `axis`. The format is shared with other risk classifiers, so one file serves both.
+  - **Schema 1** allows only `tier: high`, and each judgement line is a High line. Its `size.basis` is `total`, the default, which counts every line, or `excl_tests`, which leaves out the lines of the files that `test_paths` match. A schema 1 file keeps working as it did, except that its size limit fires at the tier of `size`, `medium`.
+  - **Schema 2** also allows `tier: medium` on a rule and on a judgement line. A judgement line's `tier` is optional, and it defaults to `high`. `size.basis` also takes `excl_generated`, the default, which leaves out lockfiles, generated files and vendored files, from both counts, and counts tests.
+
+  ```yaml
+  schema: 2
+  size:
+    max_lines: 1500
+  rules:
+    - id: M4
+      tier: medium
+      axis: consequence
+      reason: Changes production config
+      paths: ["config/prd/**"]
+  judgement_lines:
+    - id: H3
+      axis: consequence
+    - id: M3
+      tier: medium
+      axis: consequence
+  ```
 - **Turning a built-in entry off.** A repository whose rubric grades a ceiling risk more finely MAY turn that entry off in `risk-ceiling.yml`, in the same folder. The file is gadfly's own, apart from `risk-rules.yml`, because another classifier reads that file and refuses a key it does not know:
 
   ```yaml

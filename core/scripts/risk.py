@@ -3,7 +3,7 @@
 route.py gathers the facts and calls `verdict`. The rules come from two places. gadfly's own
 ceiling is in routing.json: each risk signal, destructive SQL on added lines, an edit of the
 rule files, and the size limit, each with its tier. A reviewed repository MAY add its own rules in
-`risk-rules.yml`, schema 1. The verdict is the highest tier of a rule that fired, else `low`. A
+`risk-rules.yml`, schema 1, where every rule is high, or schema 2, where a rule MAY be medium. The verdict is the highest tier of a rule that fired, else `low`. A
 failure makes the verdict `unknown`, unless a high rule fired, because the failure can hide one.
 """
 import bisect
@@ -247,19 +247,25 @@ def check_rule(rule, where, tiers=("high",)):
 
 
 def load_repo_rules(rules_text, rubric_text):
-    """Check `risk-rules.yml` and `risk.md` against schema 1. Raise RiskError on the first fault."""
+    """Check `risk-rules.yml` and `risk.md` against schema 1 or 2. Raise RiskError on the first fault.
+
+    Schema 2 adds `tier: medium` beside `tier: high` on a rule and on a judgement line, and the `excl_generated`
+    size basis, its default. Schema 1 reads as it always has: every rule and judgement line is high.
+    """
     data = parse_yaml(rules_text)
     if not isinstance(data, dict):
         raise RiskError("risk-rules.yml must be a mapping")
     unknown = [k for k in data if k not in SCHEMA_KEYS]
     if unknown:
         raise RiskError(f"unknown top-level key(s): {', '.join(unknown)}")
-    if type(data.get("schema")) is not int or data["schema"] != 1:
-        raise RiskError(f"unsupported schema {data.get('schema')!r}, expected 1")
+    schema = data.get("schema")
+    if type(schema) is not int or schema not in (1, 2):
+        raise RiskError(f"unsupported schema {schema!r}, expected 1 or 2")
+    tiers = ("high",) if schema == 1 else RULE_TIERS
     raw = data.get("rules", [])
     if not isinstance(raw, list):
         raise RiskError("rules must be a list")
-    rules = [check_rule(r, "repo rule") for r in raw]
+    rules = [check_rule(r, "repo rule", tiers) for r in raw]
     ids = [r["id"] for r in rules]
     if len(ids) != len(set(ids)):
         raise RiskError("repo rule ids must be unique")
@@ -274,12 +280,18 @@ def load_repo_rules(rules_text, rubric_text):
     for key in ("max_lines", "max_files"):
         if not _pos_int(size.get(key, 1)):
             raise RiskError(f"size.{key} must be a positive integer")
-    if size.get("basis", "total") not in ("total", "excl_tests"):
-        raise RiskError("size.basis must be total or excl_tests")
+    bases = ("total", "excl_tests") if schema == 1 else ("total", "excl_tests", "excl_generated")
+    basis = size.get("basis", "total" if schema == 1 else DEFAULT_SIZE["basis"])
+    if basis not in bases:
+        raise RiskError(f"size.basis must be {', '.join(bases[:-1])} or {bases[-1]}")
     judgement = data.get("judgement_lines", [])
     if not (isinstance(judgement, list)
             and all(isinstance(j, dict) and _text(j.get("id")) and j.get("axis") in AXES for j in judgement)):
         raise RiskError("judgement_lines must be a list of {id, axis}")
+    if schema == 2:
+        for j in judgement:
+            if j.get("tier", "high") not in RULE_TIERS:
+                raise RiskError(f"judgement line {j['id']} tier must be medium or high, got {j['tier']!r}")
     judged = [j["id"] for j in judgement]
     clash = [i for i in ids if i in judged]
     if clash:
@@ -295,7 +307,7 @@ def load_repo_rules(rules_text, rubric_text):
         "testPaths": tests,
         "size": {"maxLines": size.get("max_lines", DEFAULT_SIZE["maxLines"]),
                  "maxFiles": size.get("max_files", DEFAULT_SIZE["maxFiles"]),
-                 "basis": size.get("basis", "total")},
+                 "basis": basis},
         "judgementLines": judged,
     }
 
