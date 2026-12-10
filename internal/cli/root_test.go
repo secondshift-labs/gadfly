@@ -9,7 +9,9 @@ import (
 	"github.com/spf13/cobra"
 
 	shipped "github.com/secondshift-labs/gadfly"
+	"github.com/secondshift-labs/gadfly/internal/doctor"
 	"github.com/secondshift-labs/gadfly/internal/proc"
+	"github.com/secondshift-labs/gadfly/internal/testutil/standin"
 )
 
 // gadfly runs the command line in a test and returns what it printed and its status.
@@ -84,6 +86,26 @@ func TestWrongArgumentsExitTwo(t *testing.T) {
 		if status != 2 || errOut != want || out != "" {
 			t.Errorf("gadfly %s: out %q, stderr %q, status %d", args, out, errOut, status)
 		}
+	}
+}
+
+func TestGadflyBotIsACommandThatGadflyDoesNotKnow(t *testing.T) {
+	// The Orca bot moved to orca-bots, and gadfly keeps no `gadfly bot`. Before orca-bots takes the bot over on a
+	// machine, it runs `gadfly bot print sweep`, and it goes on only on this answer: status 2, nothing on
+	// stdout, and this one line on stderr, which names the first word alone, whatever words follow it. A change
+	// to the answer stops every takeover.
+	standin.Only(t)
+	const want = `error: unknown command "bot" for "gadfly"` + "\n"
+	for _, args := range []string{"bot print sweep", "bot print daily", "bot status", "bot"} {
+		out, errOut, status := gadfly(t, Deps{}, strings.Fields(args)...)
+		if status != 2 || errOut != want || out != "" {
+			t.Errorf("gadfly %s: out %q, stderr %q, status %d; want status 2 and %q", args, out, errOut, status, want)
+		}
+	}
+	// doctor no longer takes bot, and names the names that it takes.
+	_, errOut, status := gadfly(t, Deps{}, "doctor", "--for", "bot")
+	if want := `error: unknown name "bot" for --for; it takes ` + strings.Join(doctor.Targets, ", ") + "\n"; status != 2 || errOut != want {
+		t.Errorf("doctor --for bot: stderr %q, status %d; want status 2 and %q", errOut, status, want)
 	}
 }
 

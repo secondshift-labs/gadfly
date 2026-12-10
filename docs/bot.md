@@ -8,7 +8,7 @@ Install orca-bots:
 curl -fsSL https://secondshift-labs.github.io/orca-bots/install.sh | sh
 ```
 
-Then run `orca-bots gadfly-review update` once. It takes over what `gadfly bot` recorded and the `bot.*` settings that you set in gadfly, and rewrites each automation's prompt and precheck to orca-bots' own. The skill `orca-bots-gadfly-review`, which orca-bots installs, describes the bot at length.
+Then run `orca-bots gadfly-review update` right away, as soon as gadfly is updated. It takes over what `gadfly bot` recorded and the `bot.*` settings that you set in gadfly, and rewrites each automation's prompt and precheck to orca-bots' own. Until it runs, each automation that still holds gadfly's prompt fails at every run: gadfly 5 has no `gadfly bot`, and answers `gadfly bot print sweep` with `error: unknown command "bot" for "gadfly"` and status 2. The skill `orca-bots-gadfly-review`, which orca-bots installs, describes the bot at length.
 
 ## What moved where
 
@@ -30,5 +30,5 @@ Then run `orca-bots gadfly-review update` once. It takes over what `gadfly bot` 
 ## What gadfly still does for the bot
 
 - `gadfly sweep --check` and `gadfly update --check` are still the checks that the bot's two prechecks run. They exit `0` when there is work and `1` when there is none, and `0` on any fault.
-- `gadfly update` no longer touches the bot's automations. Each automation still holds gadfly's prompt, "Run `<path>/gadfly bot print <kind>` and follow what it prints.", until `orca-bots gadfly-review update` rewrites it.
+- `gadfly update` no longer touches the bot's automations. Each automation still holds gadfly's prompt, "Run `<path>/gadfly bot print <kind>` and follow what it prints.", until `orca-bots gadfly-review update` rewrites it, and each of its runs fails until then.
 - Each automation's precheck loses the folders that `gadfly bot setup` put on its `PATH`. A check that then cannot start `orca` or `loupe` counts as a fault, and the run goes ahead.
