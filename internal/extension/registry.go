@@ -162,12 +162,21 @@ func Find(env settings.Env, name string) (Entry, bool, error) {
 	return Entry{}, false, nil
 }
 
-// CheckName refuses a name that is no extension's name, and one that a built-in command has: the shortcut
-// `gadfly <name>` would never reach such an extension.
+// Retired lists the names of gadfly commands that are gone, which another program still asks gadfly for. No
+// extension can have one, so that gadfly answers it as a command that it does not know. bot was `gadfly bot`,
+// which moved to orca-bots: orca-bots runs `gadfly bot print sweep`, and takes the Orca bot over only when gadfly
+// does not know the command.
+var Retired = []string{"bot"}
+
+// CheckName refuses a name that is no extension's name, one that a built-in command has, because the shortcut
+// `gadfly <name>` would never reach such an extension, and a retired one.
 func CheckName(name string, builtins []string) error {
 	if !namePattern.MatchString(name) {
 		return &Refusal{Msg: fmt.Sprintf("%q is no name for an extension", name),
 			Fix: "a name is a lower-case letter, and up to 31 lower-case letters, digits or hyphens after it"}
+	}
+	if slices.Contains(Retired, name) {
+		return &Refusal{Msg: "gadfly keeps the name " + name + " free, because another program asks gadfly for its old command", Fix: "register it under another name"}
 	}
 	if slices.Contains(builtins, name) {
 		return &Refusal{Msg: "gadfly has a command named " + name + ", so no extension can have that name", Fix: "register it under another name"}

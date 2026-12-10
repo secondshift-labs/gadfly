@@ -11,7 +11,7 @@ gadfly extension add acme -- acme-cli gadfly-extension
 gadfly settings set flavor extension:acme
 ```
 
-`add` takes a name, then `--`, then the program with the arguments that come before each call's name. A name is a lower-case letter, and up to 31 lower-case letters, digits or hyphens after it. A name that a gadfly command has is refused.
+`add` takes a name, then `--`, then the program with the arguments that come before each call's name. A name is a lower-case letter, and up to 31 lower-case letters, digits or hyphens after it. A name that a gadfly command has is refused, and so is `bot`, the name of the command that moved to orca-bots: orca-bots asks gadfly for it, and has to get the answer for a command that gadfly does not know.
 
 gadfly records the program's full path. It looks a bare name such as `acme-cli` up on `PATH` once, at `add`, and makes a path from the working folder a full one. Every later call starts that one file, whatever the `PATH` and the working folder of the caller are. So a tool whose program moves, for example with a new version of its runtime, runs `gadfly extension add` again. Until it does, every call fails, and `gadfly doctor` and `gadfly extension sync` name that command as the fix. `add` with the same name replaces the program and its arguments, and keeps the flavor's folder of the last sync.
 

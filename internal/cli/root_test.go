@@ -3,6 +3,8 @@ package cli
 import (
 	"bytes"
 	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -11,6 +13,7 @@ import (
 	shipped "github.com/secondshift-labs/gadfly"
 	"github.com/secondshift-labs/gadfly/internal/doctor"
 	"github.com/secondshift-labs/gadfly/internal/proc"
+	"github.com/secondshift-labs/gadfly/internal/settings"
 	"github.com/secondshift-labs/gadfly/internal/testutil/standin"
 )
 
@@ -94,13 +97,27 @@ func TestGadflyBotIsACommandThatGadflyDoesNotKnow(t *testing.T) {
 	// machine, it runs `gadfly bot print sweep`, and it goes on only on this answer: status 2, nothing on
 	// stdout, and this one line on stderr, which names the first word alone, whatever words follow it. A change
 	// to the answer stops every takeover.
-	standin.Only(t)
+	// An extension of that name, which `gadfly extension add` refuses, is no shortcut either, should a registry
+	// written by hand hold one.
+	d := standin.Only(t)
+	d.Add("bot-cli", standin.Answer{Stdout: "an extension's answer\n"})
+	deps := settingsMachine(t, "", nil)
+	registry := filepath.Join(settings.ConfigDir(deps.settingsEnv()), "extensions.json")
+	if err := os.MkdirAll(filepath.Dir(registry), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(registry, []byte(`{"version": 1, "extensions": [{"name": "bot", "program": "`+filepath.Join(d.Path(), "bot-cli")+`", "args": []}]}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	const want = `error: unknown command "bot" for "gadfly"` + "\n"
 	for _, args := range []string{"bot print sweep", "bot print daily", "bot status", "bot"} {
-		out, errOut, status := gadfly(t, Deps{}, strings.Fields(args)...)
+		out, errOut, status := gadfly(t, deps, strings.Fields(args)...)
 		if status != 2 || errOut != want || out != "" {
 			t.Errorf("gadfly %s: out %q, stderr %q, status %d; want status 2 and %q", args, out, errOut, status, want)
 		}
+	}
+	if calls := d.Calls("bot-cli"); len(calls) != 0 {
+		t.Errorf("the extension named bot was run: %q", calls)
 	}
 	// doctor no longer takes bot, and names the names that it takes.
 	_, errOut, status := gadfly(t, Deps{}, "doctor", "--for", "bot")
