@@ -25,13 +25,17 @@ const orcaBotsInstall = "curl -fsSL https://secondshift-labs.github.io/orca-bots
 
 // BotHandover says what to run on a machine where `gadfly bot` set up the Orca bot and orca-bots has not taken it
 // over yet. It returns no text for every other machine, and for one whose files cannot be looked at.
+//
+// `gadfly bot setup` made the automations turned off, and their owner may have deleted the bot since. So the text
+// says what fails only while an automation is on, and names the record to remove where no such bot is left: the
+// warning and the note would else come back at every update.
 func BotHandover(env settings.Env) string {
-	if !exists(filepath.Join(settings.StateDir(env), "bot.json")) ||
-		exists(filepath.Join(settings.StateHome(env), "orca-bots", "gadfly-review.json")) {
+	record := filepath.Join(settings.StateDir(env), "bot.json")
+	if !exists(record) || exists(filepath.Join(settings.StateHome(env), "orca-bots", "gadfly-review.json")) {
 		return ""
 	}
-	return "the automations that gadfly bot set up on this machine fail at every run until orca-bots takes them over: install orca-bots with `" +
-		orcaBotsInstall + "`, then run `orca-bots gadfly-review update`"
+	return "each automation that gadfly bot set up on this machine fails at every run while it is turned on, until orca-bots takes it over: install orca-bots with `" +
+		orcaBotsInstall + "`, then run `orca-bots gadfly-review update`; with no such bot left in Orca, remove " + record + " instead"
 }
 
 // exists reports whether a file is there. A file that cannot be looked at counts as not there.
