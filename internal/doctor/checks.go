@@ -439,20 +439,6 @@ func probeFlavor(ctx context.Context, env Env) (Result, error) {
 	// and it is a word of a later gadfly or a typing mistake, which `gadfly flavor check` tells the flavor's
 	// maintainer.
 	notes := slices.Clone(report.Unknown)
-	// A default that fails its check on this machine stops the commands that read that setting. It is a gap
-	// for the target that reads it, and a note for every other: a machine that only reviews has no gap for
-	// a setting of the batch skill.
-	for _, refused := range refusedDefaults(env.Settings) {
-		invalid := refused.invalid
-		own := "gadfly settings set " + invalid.Key + " <value>"
-		if invalid.Key == "lensModels" {
-			own = "gadfly settings set lensModels.<harness>.<tier> <model>"
-		}
-		if slices.ContainsFunc(refused.reads, func(key string) bool { return readBy(key, env.Target) }) {
-			return Result{Outcome: Gap, Error: invalid.Error(), Fix: own + ", which gives this machine a value of its own, or mend the flavor's defaults.json"}, nil
-		}
-		notes = append(notes, invalid.Error()+", and `"+own+"` gives this machine a value of its own")
-	}
 	if report.Behind > 0 {
 		behind := "1 override is"
 		if report.Behind > 1 {
@@ -464,73 +450,6 @@ func probeFlavor(ctx context.Context, env Env) (Result, error) {
 		return Result{Outcome: Note, Detail: report.Chain.String() + "; " + strings.Join(notes, "; ")}, nil
 	}
 	return Result{Outcome: OK, Detail: report.Chain.String()}, nil
-}
-
-// refusedDefault is a setting to mend, with each setting whose read fails until it is mended.
-type refusedDefault struct {
-	invalid *settings.Invalid
-	reads   []string
-}
-
-// refusedDefaults returns each value that the flavor's defaults give and that fails its check on this
-// machine, once for each setting to mend: a pair of settings that the flavor's value puts in the wrong order. A value of the machine's own goes before the flavor's, and then
-// nothing is returned for that key. A value that is not valid without the flavor either is the settings
-// row's to report.
-//
-// Each holds every setting whose read fails. The error of a pair in the wrong order names the setting to
-// mend, which can be another than the one that a command reads: a flavor's bot.precheckSeconds stops the
-// batch's read of sweep.checkSeconds. So a target is judged by the reads, and not by the name in the error.
-func refusedDefaults(env settings.Env) []refusedDefault {
-	with, err := settings.Load(env)
-	if err != nil {
-		return nil
-	}
-	plain := env
-	plain.Flavor = nil
-	without, err := settings.Load(plain)
-	if err != nil {
-		return nil
-	}
-	var out []refusedDefault
-	at := map[string]int{}
-	for _, key := range settings.Keys {
-		_, err := with.Resolve(key.Path)
-		var invalid *settings.Invalid
-		if !errors.As(err, &invalid) {
-			continue
-		}
-		if _, plainErr := without.Resolve(key.Path); plainErr != nil {
-			continue
-		}
-		// Each key of a pair in the wrong order gives an error that names the key to mend, and one key
-		// can be in more than one pair. One value of the machine's own mends them all, so it is said once.
-		i, said := at[invalid.Key]
-		if !said {
-			i = len(out)
-			at[invalid.Key] = i
-			out = append(out, refusedDefault{invalid: invalid})
-		}
-		out[i].reads = append(out[i].reads, key.Path)
-	}
-	return out
-}
-
-// readBy reports whether a target's commands read a setting, by the setting's group. A run of every row
-// reads each one. No skill reads the settings of an update, which `gadfly update` reads, or the bot's, which
-// orca-bots reads through `gadfly settings`.
-func readBy(key, target string) bool {
-	group, _, _ := strings.Cut(key, ".")
-	switch {
-	case target == "":
-		return true
-	case group == "bot" || group == "update":
-		return false
-	case group == "sweep" || group == "batch":
-		return target == Batch
-	case group == "queue" || group == "orgs":
-		return target == Queue || target == Batch
-	}
-	return true
 }
 
 // The settings row judges the file and the variables. What a flavor gives is the flavor row's to report, so
@@ -556,8 +475,13 @@ func probeSettings(_ context.Context, env Env) (Result, error) {
 				return Result{}, &Fault{Msg: err.Error()}
 			}
 			fix := "gadfly settings set " + invalid.Key + " <value>, or gadfly settings unset " + invalid.Key
-			if strings.HasPrefix(invalid.From, "the variable ") {
+			switch {
+			case strings.HasPrefix(invalid.From, "the variable "):
 				fix = "give " + invalid.From + " a valid value, or unset it"
+			case key.Moved != "":
+				// gadfly refuses to set a key that moved to orca-bots. The value in its file only waits for
+				// orca-bots to copy it.
+				fix = "gadfly settings unset " + invalid.Key + ", and set it where orca-bots reads it: orca-bots settings set " + key.Moved + " <value>"
 			}
 			return Result{Outcome: Gap, Error: err.Error(), Fix: fix}, nil
 		}

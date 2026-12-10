@@ -144,8 +144,10 @@ batch.max                     2                                                 
 | `init --force` | Replace a file that exists. Every key that was set by hand goes. |
 | `set <key> <value>` | Replace the key's whole value, and create the file when it is missing. A list key takes one argument for each item, and no argument gives an empty list. |
 | `set lensModels.<harness>.<tier> <model>` | Set one model of the `lensModels` object. |
-| `unset <key>` | Remove the key from the file. It also removes a key that this `gadfly` does not know. It refuses the name of a group, such as `bot`, and a removal that would leave `sweep.checkSeconds` or `update.checkSeconds` not below `bot.precheckSeconds`. |
+| `unset <key>` | Remove the key from the file. It also removes a key that this `gadfly` does not know. It refuses the name of a group, such as `batch`. |
 | `edit` | Open an interactive editor that fills the terminal. |
+
+The ten keys under `bot.` are the Orca bot's, which moved to orca-bots. No gadfly command reads them. `gadfly settings` still shows each with its source, because orca-bots takes a flavor's defaults for its gadfly review bot from `gadfly settings --format json`. `set` refuses such a key, and its `fix:` line is `orca-bots settings set gadfly-review.<name> <value>`. `unset` still removes one from gadfly's file, and `gadfly settings edit` shows none of them.
 
 `set` prints the key and the value that it wrote. When a variable is set and gives the key its value, `set` also prints a `warning:` line, because the variable wins over the file for as long as it stays set.
 

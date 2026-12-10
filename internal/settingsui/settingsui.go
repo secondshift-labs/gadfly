@@ -68,7 +68,6 @@ var groups = []group{
 	{id: "queue", name: "Queue", about: "The pull requests that the queue leaves out."},
 	{id: "batch", name: "Batch", about: "How many reviews run at once, the review command, and the batch's time limits."},
 	{id: "sweep", name: "Sweep", about: "When the hourly precheck gives up, and how it looks for work."},
-	{id: "bot", name: "Bot", about: "The Orca bot's name, its project, its two schedules, and what a precheck gets."},
 	{id: "update", name: "Update", about: "A release to hold this machine at, whether a newer one installs itself, and what an update installs."},
 	{id: "flavors", name: "Flavors", about: "How long a resolved flavor folder is kept."},
 	{id: "risk", name: "Risk", about: "Whether a review gives the change a risk verdict."},
@@ -140,6 +139,10 @@ func (m *model) reload() error {
 	m.path = s.Path
 	m.rows = m.rows[:0]
 	for _, key := range settings.Keys {
+		// A key that moved to orca-bots is set there, and has no row here.
+		if key.Moved != "" {
+			continue
+		}
 		if key.Kind == settings.Models {
 			m.rows = append(m.rows, modelRows(s, key)...)
 			continue
@@ -161,11 +164,6 @@ func (m *model) reload() error {
 				r.source = settings.FromFile
 			default:
 				r.source = settings.FromBuiltIn
-			}
-			// A key can fail because of the key that it is held against, while its own value is sound. Then
-			// the row shows that value, and an edit starts from it.
-			if own, ownErr := s.Own(key.Path); ownErr == nil {
-				r.value, r.typed, r.source = settings.Format(own.V), own.V, own.Source
 			}
 		} else {
 			r.value, r.typed, r.source = settings.Format(value.V), value.V, value.Source

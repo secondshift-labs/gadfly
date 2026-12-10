@@ -111,12 +111,16 @@ func skillNames(_ *cobra.Command, args []string, typed string) ([]string, cobra.
 
 // settingKeys offers each setting's path for a command's first word, with what the setting is. The words
 // after the key are its value, which can be a folder, so the shell offers files there.
-func settingKeys(_ *cobra.Command, args []string, typed string) ([]string, cobra.ShellCompDirective) {
+func settingKeys(cmd *cobra.Command, args []string, typed string) ([]string, cobra.ShellCompDirective) {
 	if len(args) > 0 {
 		return nil, cobra.ShellCompDirectiveDefault
 	}
 	keys := make([]string, 0, len(settings.Keys))
 	for _, k := range settings.Keys {
+		// set refuses a key that moved to orca-bots, and unset still removes one.
+		if k.Moved != "" && cmd.Name() == "set" {
+			continue
+		}
 		keys = append(keys, k.Path+"\t"+k.Help)
 	}
 	return starting(keys, typed), cobra.ShellCompDirectiveNoFileComp

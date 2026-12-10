@@ -233,6 +233,12 @@ func Set(env Env, path string, words []string) (written any, overriddenBy string
 	if key.Kind == Models {
 		return nil, "", &Refused{Msg: path + " is set one value at a time", Fix: "gadfly settings set " + path + ".<harness>.<tier> <model>"}
 	}
+	// A value in gadfly's file would take no effect: orca-bots reads its own file first, and takes only a
+	// flavor's default from gadfly.
+	if key.Moved != "" {
+		return nil, "", &Refused{Msg: path + " moved to orca-bots, which reads it as " + key.Moved,
+			Fix: "orca-bots settings set " + key.Moved + " <value>"}
+	}
 	if key.Kind != List && len(words) != 1 {
 		return nil, "", &BadUse{Msg: fmt.Sprintf("%s takes one value, and got %d", path, len(words))}
 	}
@@ -242,13 +248,6 @@ func Set(env Env, path string, words []string) (written any, overriddenBy string
 	}
 	if err != nil {
 		return nil, "", &Refused{Msg: "the value for " + path + " is not valid: " + err.Error()}
-	}
-	if err := s.checkOrder(key, value, "the command line"); err != nil {
-		var invalid *Invalid
-		if errors.As(err, &invalid) && invalid.Key == path {
-			return nil, "", &Refused{Msg: "the value for " + path + " is not valid: " + invalid.Reason}
-		}
-		return nil, "", err
 	}
 	if err := s.change(func(raw map[string]any) (bool, error) { return true, put(raw, path, value) }); err != nil {
 		return nil, "", err
@@ -303,32 +302,10 @@ func Unset(env Env, path string) (removed bool, err error) {
 		return false, &Refused{Msg: path + " is a group of keys, and unset removes one key", Fix: "run `gadfly settings` for the keys"}
 	}
 	err = s.change(func(raw map[string]any) (bool, error) {
-		if !remove(raw, path) {
-			return false, nil
-		}
-		if err := s.orderWithout(raw, path); err != nil {
-			return false, err
-		}
-		removed = true
-		return true, nil
+		removed = remove(raw, path)
+		return removed, nil
 	})
 	return removed, err
-}
-
-// orderWithout refuses the removal of a key that would leave a pair of the order table out of order: the key
-// would fall back to a value that the other key's value does not allow. raw is the file after the removal.
-func (s *Settings) orderWithout(raw map[string]any, path string) error {
-	if !slices.ContainsFunc(below, func(pair [2]string) bool { return pair[0] == path || pair[1] == path }) {
-		return nil
-	}
-	known, _ := flatten(raw)
-	after := &Settings{env: s.env, Path: s.Path, file: known, world: s.world, FlavorDefaults: s.FlavorDefaults}
-	_, err := after.Resolve(path)
-	var invalid *Invalid
-	if errors.As(err, &invalid) {
-		return &Refused{Msg: path + " cannot be removed: " + invalid.Reason, Fix: "gadfly settings set " + invalid.Key + " <value>"}
-	}
-	return err
 }
 
 // change reads the file as it is written, applies edit, and writes the file back when edit says that it
@@ -395,7 +372,7 @@ func ParseDefaults(path string, b []byte) (map[string]any, error) {
 
 // CheckDefault reports why a raw value, as a flavor's defaults.json holds it, is no value of a key on any
 // machine: it has the wrong kind, or it fails a check whose answer is the same wherever the file is read. A
-// flavor is shared, so three things are no fault of the file:
+// flavor is shared, so two things are no fault of the file:
 //
 //   - a folder that is not there, which depends on the machine. The read of the key judges it, names the
 //     flavor when it refuses the value, and takes a value of the machine's own before it. A folder has to be
@@ -405,7 +382,6 @@ func ParseDefaults(path string, b []byte) (map[string]any, error) {
 //     that this one lacks. The read of the key takes such a word out, and what is left of the value is
 //     judged here like any other, so a model with no text is a fault whatever the release. Unknown gives
 //     each such word, for the commands that say it.
-//   - the order that two keys are held in, which depends on what the other key's source gives.
 //
 // A path that is no key of the table gives nil, because such a member is passed over.
 func CheckDefault(path string, raw any) error {

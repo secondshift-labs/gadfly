@@ -565,8 +565,9 @@ func TestTheSettingsRow(t *testing.T) {
 		"a value that fails its check": {`{"batch": {"max": 0}}`, nil,
 			"error: the setting batch.max from the settings file @FILE@ is not valid: must be at least 1\nfix: gadfly settings set batch.max <value>, or gadfly settings unset batch.max\n"},
 		// The key to mend is the one that was set, and the fix names it.
-		"a limit that is too low for the built-in values": {`{"bot": {"precheckSeconds": 30}}`, nil,
-			"error: the setting bot.precheckSeconds from the settings file @FILE@ is not valid: sweep.checkSeconds (45) must be below bot.precheckSeconds (30)\nfix: gadfly settings set bot.precheckSeconds <value>, or gadfly settings unset bot.precheckSeconds\n"},
+		// gadfly refuses to set a key of the bot, which moved to orca-bots, so the fix names both programs.
+		"a key of the bot": {`{"bot": {"statusRuns": 0}}`, nil,
+			"error: the setting bot.statusRuns from the settings file @FILE@ is not valid: must be at least 1\nfix: gadfly settings unset bot.statusRuns, and set it where orca-bots reads it: orca-bots settings set gadfly-review.statusRuns <value>\n"},
 		"a variable that fails its check": {"", map[string]string{"GITHUB_ORGS": "bad/org"},
 			"error: the setting orgs from the variable GITHUB_ORGS is not valid: \"bad/org\" is not letters, digits and dashes only\nfix: give the variable GITHUB_ORGS a valid value, or unset it\n"},
 	} {
@@ -752,24 +753,6 @@ func TestTheFlavorRow(t *testing.T) {
 	// A run of every row says nothing of the bot's folder either: its flavor row is the same note.
 	if out, _, err = doctor(t, e, "", rows); err != nil || strings.Contains(out, "bot.projectFolder") || !strings.Contains(out, wantNote) {
 		t.Errorf("for every row: err %v\n%s", err, out)
-	}
-	// A flavor's value that puts settings in the wrong order is said once, though it breaks two pairs and
-	// each setting of a pair fails. The fix names the setting that the error names.
-	e, _ = flavorMachine(t, map[string]string{"gadfly-flavor.md": top, "defaults.json": `{"bot": {"precheckSeconds": 40}}`})
-	out, gaps, err = doctor(t, e, "", rows)
-	order := "error: the setting bot.precheckSeconds from the flavor acme is not valid: sweep.checkSeconds (45) must be below bot.precheckSeconds (40)\n" +
-		"fix: gadfly settings set bot.precheckSeconds <value>, which gives this machine a value of its own, or mend the flavor's defaults.json\n"
-	if err != nil || !strings.Contains(out, "gap   flavor    the flavor in effect can be used\n"+order) || strings.Count(out, "must be below") != 1 {
-		t.Errorf("two settings in the wrong order: gaps %d, err %v\n%s", gaps, err, out)
-	}
-	if out, gaps, err = doctor(t, e, Local, rows); err != nil || gaps != 0 || strings.Count(out, "must be below") != 1 || !strings.Contains(out, "`gadfly settings set bot.precheckSeconds <value>` gives this machine") {
-		t.Errorf("two settings in the wrong order, for a review: gaps %d, err %v\n%s", gaps, err, out)
-	}
-	// The batch skill reads sweep.checkSeconds, and that read fails on the flavor's value, though the
-	// error names the bot's setting as the one to mend. So it is a gap for the batch skill too: its
-	// commands stop on it.
-	if out, _, err = doctor(t, e, Batch, rows); err != nil || !strings.Contains(out, "gap   flavor    the flavor in effect can be used\n"+order) {
-		t.Errorf("two settings in the wrong order, for the batch skill: err %v\n%s", err, out)
 	}
 	// With no flavor chosen the row says so.
 	if out, gaps, err = doctor(t, env(), Local, rows); err != nil || gaps != 0 || !strings.Contains(out, "ok    flavor    the flavor in effect can be used (default)\n") {

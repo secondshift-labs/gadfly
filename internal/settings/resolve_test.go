@@ -281,42 +281,6 @@ func TestAValueThatFailsItsCheckNamesTheKeyAndTheSource(t *testing.T) {
 	}
 }
 
-func TestAPrecheckEndsBeforeOrcasLimit(t *testing.T) {
-	// Each of the two keys that end a precheck MUST be below the limit that Orca gives it.
-	for name, file := range map[string]string{
-		"the sweep's equals the limit": `{"sweep": {"checkSeconds": 60}}`,
-		"the sweep's is above it":      `{"sweep": {"checkSeconds": 90}}`,
-		"the limit is lowered":         `{"bot": {"precheckSeconds": 45}}`,
-	} {
-		t.Run(name, func(t *testing.T) {
-			s := load(t, machine(t, file, nil))
-			for _, path := range []string{"sweep.checkSeconds", "bot.precheckSeconds"} {
-				_, err := s.Resolve(path)
-				var invalid *Invalid
-				if !errors.As(err, &invalid) || !strings.Contains(invalid.Reason, "must be below bot.precheckSeconds") {
-					t.Errorf("%s: err = %v, want the order to be refused", path, err)
-				}
-			}
-		})
-	}
-	s := load(t, machine(t, `{"update": {"checkSeconds": 61}}`, nil))
-	if _, err := s.Resolve("update.checkSeconds"); err == nil {
-		t.Error("update.checkSeconds above the limit was accepted")
-	}
-	// Raised together, they pass. A key outside the pairs is not touched by a bad pair.
-	s = load(t, machine(t, `{"sweep": {"checkSeconds": 100}, "bot": {"precheckSeconds": 120}}`, nil))
-	if got := resolve(t, s, "sweep.checkSeconds"); got.V != 100 {
-		t.Errorf("sweep.checkSeconds = %+v", got)
-	}
-	if got := resolve(t, s, "bot.precheckSeconds"); got.V != 120 {
-		t.Errorf("bot.precheckSeconds = %+v", got)
-	}
-	s = load(t, machine(t, `{"sweep": {"checkSeconds": 90}}`, nil))
-	if got := resolve(t, s, "batch.max"); got.V != 4 {
-		t.Errorf("batch.max = %+v", got)
-	}
-}
-
 func TestAKeyThatTheTableLacksIsIgnoredAndReported(t *testing.T) {
 	file := `{"batch": {"max": 2, "futureKey": true}, "another": {"deep": 1}, "lensModels": {"claude": {"default": "opus"}}}`
 	s := load(t, machine(t, file, nil))
@@ -538,34 +502,12 @@ func TestAFlavorsDefaultIsJudgedByWhatIsTheSameOnEveryMachine(t *testing.T) {
 	}
 }
 
-func TestTheOrderIsBlamedOnTheKeyThatWasSet(t *testing.T) {
-	// The limit was lowered in the file. Both keys of the pair are not valid, and both name the one to mend.
-	env := machine(t, `{"bot": {"precheckSeconds": 30}}`, nil)
-	s := load(t, env)
-	for _, path := range []string{"sweep.checkSeconds", "bot.precheckSeconds", "update.checkSeconds"} {
-		_, err := s.Resolve(path)
-		var invalid *Invalid
-		if !errors.As(err, &invalid) {
-			t.Fatalf("%s: err = %v", path, err)
-		}
-		if invalid.Key != "bot.precheckSeconds" || invalid.From != "the settings file "+FilePath(env) {
-			t.Errorf("%s blames %s from %s, want bot.precheckSeconds from the file", path, invalid.Key, invalid.From)
-		}
-	}
-	// With both set, each is named for itself.
-	s = load(t, machine(t, `{"sweep": {"checkSeconds": 90}, "bot": {"precheckSeconds": 80}}`, nil))
-	for _, path := range []string{"sweep.checkSeconds", "bot.precheckSeconds"} {
-		_, err := s.Resolve(path)
-		var invalid *Invalid
-		if !errors.As(err, &invalid) || invalid.Key != path {
-			t.Errorf("%s: err = %v, want it to name itself", path, err)
-		}
-	}
+func TestInFileSaysWhatTheFileHolds(t *testing.T) {
+	s := load(t, machine(t, `{"sweep": {"checkSeconds": 90}}`, nil))
 	if !s.InFile("sweep.checkSeconds") || s.InFile("batch.max") {
 		t.Error("InFile is wrong about what the file holds")
 	}
 }
-
 func TestTheTypedReaders(t *testing.T) {
 	s := load(t, machine(t, `{"update": {"version": "v3.2.0", "harnesses": [], "notice": false}, "batch": {"max": 2}}`, nil))
 	if got, err := s.Text("update.version"); err != nil || got != "v3.2.0" {

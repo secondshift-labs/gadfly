@@ -55,6 +55,10 @@ type Key struct {
 	NoFlavor bool
 	// Folder says that the value names a folder, or that each item of a list does.
 	Folder bool
+	// Moved names the key that orca-bots reads in its own settings file, for a key of the Orca bot that moved
+	// there. No gadfly command reads such a key, and `gadfly settings set` refuses it. `gadfly settings` still
+	// shows it with its source, so that a flavor's default for it reaches orca-bots.
+	Moved string
 	// strictest is, for a text key with named values, the value that stands for a word of a flavor which
 	// this release does not know. A flavor that asks for a word of a later release, or for a word with a
 	// typing mistake, then gets the value that asks the most, and never a weaker one than it meant.
@@ -147,20 +151,20 @@ var Keys = []Key{
 	{Path: "sweep.checkChangedOnly", Kind: Bool, Default: false},
 	{Path: "sweep.checkLightQuery", Kind: Bool, Default: false},
 
-	{Path: "bot.name", Kind: Text, Default: "Gadfly Reviewer", check: notEmpty},
-	{Path: "bot.project", Kind: Text, Default: "code-reviews", check: notEmpty},
-	// gadfly reads neither folder of the bot: orca-bots reads both, and looks for each on its own machine. So
-	// a flavor's folder that this machine lacks does not stop `gadfly settings`, which orca-bots asks for the
-	// flavor's defaults.
-	{Path: "bot.projectFolder", Kind: Text, Default: "~/orca/projects", Folder: true},
-	{Path: "bot.sweepName", Kind: Text, Default: "gadfly review sweep", check: notEmpty},
-	{Path: "bot.dailyName", Kind: Text, Default: "gadfly daily update", check: notEmpty},
-	{Path: "bot.sweepSchedule", Kind: Text, Default: "0 9-17 * * 1-5", check: cron},
-	{Path: "bot.dailySchedule", Kind: Text, Default: "30 8 * * 1-5", check: cron},
+	{Path: "bot.name", Kind: Text, Default: "Gadfly Reviewer", check: notEmpty, Moved: "gadfly-review.name"},
+	{Path: "bot.project", Kind: Text, Default: "code-reviews", check: notEmpty, Moved: "gadfly-review.project"},
+	// The Orca bot's settings. orca-bots reads them, under gadfly-review., and takes a flavor's defaults for
+	// them from `gadfly settings --format json`. No gadfly command reads them. gadfly reads neither folder,
+	// so a flavor's folder that this machine lacks does not stop that command.
+	{Path: "bot.projectFolder", Kind: Text, Default: "~/orca/projects", Folder: true, Moved: "gadfly-review.projectFolder"},
+	{Path: "bot.sweepName", Kind: Text, Default: "gadfly review sweep", check: notEmpty, Moved: "gadfly-review.sweepName"},
+	{Path: "bot.dailyName", Kind: Text, Default: "gadfly daily update", check: notEmpty, Moved: "gadfly-review.dailyName"},
+	{Path: "bot.sweepSchedule", Kind: Text, Default: "0 9-17 * * 1-5", check: cron, Moved: "gadfly-review.sweepSchedule"},
+	{Path: "bot.dailySchedule", Kind: Text, Default: "30 8 * * 1-5", check: cron, Moved: "gadfly-review.dailySchedule"},
 	// Orca takes a precheck's time limit from 1 to 600 seconds, and refuses any other.
-	{Path: "bot.precheckSeconds", Kind: Whole, Default: 60, check: between(1, 600)},
-	{Path: "bot.precheckPath", Kind: List, Folder: true},
-	{Path: "bot.statusRuns", Kind: Whole, Default: 50, check: atLeast(1)},
+	{Path: "bot.precheckSeconds", Kind: Whole, Default: 60, check: between(1, 600), Moved: "gadfly-review.precheckSeconds"},
+	{Path: "bot.precheckPath", Kind: List, Folder: true, Moved: "gadfly-review.precheckPath"},
+	{Path: "bot.statusRuns", Kind: Whole, Default: 50, check: atLeast(1), Moved: "gadfly-review.statusRuns"},
 
 	{Path: "update.version", Kind: Text, NoFlavor: true, check: matches(release, "X.Y.Z, with or without a leading v")},
 	{Path: "update.auto", Kind: Bool, Default: true},
@@ -214,16 +218,16 @@ var help = map[string]string{
 	"sweep.checkParallel":          "How many pull requests the precheck looks up at once.",
 	"sweep.checkChangedOnly":       "Whether the precheck first asks GitHub if anything changed since the last sweep.",
 	"sweep.checkLightQuery":        "Whether the precheck reads the queue with a smaller query.",
-	"bot.name":                     "The name of the Orca bot that runs the sweep.",
-	"bot.project":                  "The Orca project that the reviews' worktrees nest under.",
-	"bot.projectFolder":            "The folder in which that Orca project is created.",
-	"bot.sweepName":                "The name of the automation that runs the sweep.",
-	"bot.dailyName":                "The name of the automation that runs the daily update.",
-	"bot.sweepSchedule":            "When the sweep runs, as five cron fields.",
-	"bot.dailySchedule":            "When the daily update runs, as five cron fields.",
-	"bot.precheckSeconds":          "The time that Orca gives a precheck before it stops it.",
-	"bot.precheckPath":             "The folders where a precheck looks for programs, after its own PATH.",
-	"bot.statusRuns":               "How many past runs the bot's status counts.",
+	"bot.name":                     "For orca-bots, which reads it from a flavor: the name of the Orca bot that runs the sweep.",
+	"bot.project":                  "For orca-bots, which reads it from a flavor: the Orca project that the reviews' worktrees nest under.",
+	"bot.projectFolder":            "For orca-bots, which reads it from a flavor: the folder in which that Orca project is created.",
+	"bot.sweepName":                "For orca-bots, which reads it from a flavor: the name of the automation that runs the sweep.",
+	"bot.dailyName":                "For orca-bots, which reads it from a flavor: the name of the automation that runs the daily update.",
+	"bot.sweepSchedule":            "For orca-bots, which reads it from a flavor: when the sweep runs, as five cron fields.",
+	"bot.dailySchedule":            "For orca-bots, which reads it from a flavor: when the daily update runs, as five cron fields.",
+	"bot.precheckSeconds":          "For orca-bots, which reads it from a flavor: the time that Orca gives a precheck before it stops it.",
+	"bot.precheckPath":             "For orca-bots, which reads it from a flavor: the folders where a precheck looks for programs, after its own PATH.",
+	"bot.statusRuns":               "For orca-bots, which reads it from a flavor: how many past runs the bot's status counts.",
 	"update.version":               "A release to hold this machine at.",
 	"update.auto":                  "Whether a command installs a newer release in the background.",
 	"update.notice":                "Whether a command says that a newer release exists.",
@@ -247,13 +251,6 @@ func init() {
 	for i := range Keys {
 		Keys[i].Help = help[Keys[i].Path]
 	}
-}
-
-// below lists the pairs of keys whose values are held in order: the first MUST be below the second. A precheck
-// that gadfly ends itself has to end before the limit that Orca gives it.
-var below = [][2]string{
-	{"sweep.checkSeconds", "bot.precheckSeconds"},
-	{"update.checkSeconds", "bot.precheckSeconds"},
 }
 
 // Find returns the row for a key's path.
