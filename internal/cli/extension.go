@@ -501,7 +501,8 @@ func extensionNames(deps Deps) func(*cobra.Command, []string, string) ([]string,
 	}
 }
 
-// shortcuts returns one command for each registered extension whose name no gadfly command has:
+// shortcuts returns one command for each registered extension whose name no gadfly command has, and that is
+// not retired:
 // `gadfly <name> <command>` is `gadfly extension run <name> <command>`. A registry that cannot be read
 // gives no shortcut and its error, which is said as a warning, so that one bad file does not stop every
 // command.
@@ -512,7 +513,7 @@ func (d Deps) shortcuts(builtins []string) ([]*cobra.Command, error) {
 	}
 	var out []*cobra.Command
 	for _, e := range entries {
-		if slices.Contains(builtins, e.Name) {
+		if slices.Contains(builtins, e.Name) || slices.Contains(extension.Retired, e.Name) {
 			continue
 		}
 		name := e.Name

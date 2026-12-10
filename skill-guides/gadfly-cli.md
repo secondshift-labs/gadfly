@@ -221,7 +221,7 @@ An extension is a program that a person registered on this machine. It can suppl
 
 | Command | What it does |
 |---|---|
-| `add` | Asks the program to describe itself, records its full path in `extensions.json` beside the settings file, and asks for its flavor's folder. The same name again replaces the program. A name that a gadfly command has is refused. |
+| `add` | Asks the program to describe itself, records its full path in `extensions.json` beside the settings file, and asks for its flavor's folder. The same name again replaces the program. A name that a gadfly command has is refused, and so is `bot`: orca-bots asks gadfly for its old bot command, and has to get the answer for a command that gadfly does not know. |
 | `remove` | Takes it out of the registry, with the record of its last sync. |
 | `list` | Prints each extension, its program and its flavor's last sync. It starts no program. |
 | `sync` | Asks each extension for its flavor's folder and records the answer. One that does not answer keeps the folder of its last answer, and the command exits `1`. |

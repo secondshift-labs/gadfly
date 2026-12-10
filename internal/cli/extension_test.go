@@ -114,7 +114,7 @@ func TestExtensionAddRefusesWhatItCannotRegister(t *testing.T) {
 		return len(entries)
 	}
 	// A name that a command of gadfly has, and a name that is none. The program is not asked.
-	for name, want := range map[string]string{"doctor": "gadfly has a command named doctor", "extension": "gadfly has a command named extension", "help": "gadfly has a command named help", "Acme": "is no name for an extension"} {
+	for name, want := range map[string]string{"doctor": "gadfly has a command named doctor", "extension": "gadfly has a command named extension", "help": "gadfly has a command named help", "bot": "gadfly keeps the name bot free", "Acme": "is no name for an extension"} {
 		if _, errOut, status := gadfly(t, deps, "extension", "add", name, "--", "acme-cli"); status != 1 || !strings.Contains(errOut, want) {
 			t.Errorf("add %s: status %d, stderr %q", name, status, errOut)
 		}
