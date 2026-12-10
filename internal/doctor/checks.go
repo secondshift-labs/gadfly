@@ -473,8 +473,7 @@ type refusedDefault struct {
 }
 
 // refusedDefaults returns each value that the flavor's defaults give and that fails its check on this
-// machine, once for each setting to mend: a folder that the machine lacks, and a pair of settings that the
-// flavor's value puts in the wrong order. A value of the machine's own goes before the flavor's, and then
+// machine, once for each setting to mend: a pair of settings that the flavor's value puts in the wrong order. A value of the machine's own goes before the flavor's, and then
 // nothing is returned for that key. A value that is not valid without the flavor either is the settings
 // row's to report.
 //

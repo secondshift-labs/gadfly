@@ -23,13 +23,12 @@ func TestEveryKeyIsWhole(t *testing.T) {
 		if k.Default == nil {
 			continue
 		}
-		// The built-in value has the key's kind and passes the key's own check, except for a folder that this
-		// machine may not have.
+		// The built-in value has the key's kind and passes the key's own check.
 		want := map[Kind]string{Text: "string", List: "[]string", Whole: "int", Number: "float64", Bool: "bool"}[k.Kind]
 		if got := reflect.TypeOf(k.Default).String(); got != want {
 			t.Errorf("the default of %s is a %s, want a %s", k.Path, got, want)
 		}
-		if k.check != nil && k.Path != "bot.projectFolder" {
+		if k.check != nil {
 			if err := k.check(world{isDir: func(string) bool { return true }}, k.Default); err != nil {
 				t.Errorf("the default of %s fails its check: %v", k.Path, err)
 			}
@@ -208,15 +207,11 @@ func TestTheChecks(t *testing.T) {
 		{"bot.precheckSeconds", 600, true},
 		{"bot.precheckSeconds", 601, false},
 		{"bot.precheckSeconds", 0, false},
-		{"bot.projectFolder", "/there", true},
-		{"bot.projectFolder", "/absent", false},
 		{"bot.sweepSchedule", "0 9-17 * * 1-5", true},
 		{"bot.sweepSchedule", "*/5 * * * MON-FRI", true},
 		{"bot.sweepSchedule", "0 9 * *", false},
 		{"bot.sweepSchedule", "0 9 * * 1 2", false},
 		{"bot.sweepSchedule", "0 9 * * $(id)", false},
-		{"bot.precheckPath", []string{"/there", "~/there"}, true},
-		{"bot.precheckPath", []string{"/there", "/absent"}, false},
 		{"update.version", "3.2.0", true},
 		{"update.version", "v3.2.0", true},
 		{"update.version", "3.2", false},
@@ -301,5 +296,16 @@ func TestTheChoicesAreWhatTheCheckTakes(t *testing.T) {
 	}
 	if want := []string{"update.harnesses", "update.attestation", "extensions.syncOn", "risk.verdict"}; !slices.Equal(withChoices, want) {
 		t.Errorf("the keys with choices are %q, want %q", withChoices, want)
+	}
+}
+
+func TestTheBotsFoldersAreNotLookedFor(t *testing.T) {
+	// orca-bots reads both, and looks for each on its own machine. A check here would stop `gadfly settings`,
+	// which orca-bots asks for a flavor's defaults, on a machine that lacks a flavor's folder.
+	for _, path := range []string{"bot.projectFolder", "bot.precheckPath"} {
+		k, ok := Find(path)
+		if !ok || k.check != nil || !k.Folder {
+			t.Errorf("%s: found %v, a check %v, a folder %v; want a folder with no check", path, ok, k.check != nil, k.Folder)
+		}
 	}
 }

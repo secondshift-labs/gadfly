@@ -529,22 +529,12 @@ func TestAFlavorsDefaultIsJudgedByWhatIsTheSameOnEveryMachine(t *testing.T) {
 		t.Errorf("lensModels with the machine's own model = %+v, %v, want %+v", got.V, err, wantModels)
 	}
 
-	// The read of the key still refuses what the file's check left to it, and names the flavor.
+	// gadfly does not look for the bot's folders, which orca-bots reads: a flavor's folder that this machine
+	// lacks is read as the flavor gives it.
 	s := load(t, machine(t, "", nil))
 	s.FlavorDefaults = func(key string) (any, string, bool) { return "/not/there", "acme", key == "bot.projectFolder" }
-	_, err := s.Resolve("bot.projectFolder")
-	if want := `the setting bot.projectFolder from the flavor acme is not valid: "/not/there" is not a folder`; err == nil || err.Error() != want {
-		t.Errorf("the read = %v, want %q", err, want)
-	}
-	// A value of the machine's own goes before it.
-	env = machine(t, "", nil)
-	if _, _, err := Set(env, "bot.projectFolder", []string{env.Home}); err != nil {
-		t.Fatal(err)
-	}
-	s = load(t, env)
-	s.FlavorDefaults = func(key string) (any, string, bool) { return "/not/there", "acme", key == "bot.projectFolder" }
-	if v, err := s.Resolve("bot.projectFolder"); err != nil || v.V != env.Home {
-		t.Errorf("with the machine's own value: %v, %v", v, err)
+	if v, err := s.Resolve("bot.projectFolder"); err != nil || v.V != "/not/there" || v.Source != "flavor acme" {
+		t.Errorf("the read = %+v, %v, want the flavor's folder", v, err)
 	}
 }
 
