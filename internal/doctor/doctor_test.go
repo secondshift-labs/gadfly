@@ -175,7 +175,7 @@ func TestAMissingBashIsANoteForAReviewSkillAndAGapForABatch(t *testing.T) {
 		}
 	}
 	// The batch skill's terminal runs a repository's setup with bash: a gap there, and in a run of every row.
-	for _, target := range []string{Batch, Bot, ""} {
+	for _, target := range []string{Batch, ""} {
 		machine(t, "bash")
 		out, gaps, err := doctor(t, env(), target, row)
 		if err != nil || gaps != 1 || out != "gap   bash  bash runs\nerror: bash is not on PATH\nfix: install bash\n" {
@@ -217,8 +217,6 @@ func TestForKeepsOnlyOneSkillsRows(t *testing.T) {
 		Queue:       {"gh", "gh-login", "plugin-version", "settings", "flavor", "orgs"},
 		Feedback:    {"gh", "gh-login", "plugin-version", "settings", "flavor"},
 		Description: {"gh", "gh-login", "plugin-version", "settings", "flavor"},
-		// The bot runs the batch skill's sweep, so it gets each of that skill's rows.
-		Bot: {"bash", "gh", "gh-login", "loupe", "lsof", "mise", "claude", "orca", "orca-runtime", "orca-schema", "plugin-version", "settings", "flavor", "orgs", "clone-roots", "sweep-lock"},
 	} {
 		out, _, err := doctor(t, env(), target, withoutGit())
 		if err != nil {
@@ -323,7 +321,7 @@ func TestTheLoupeRow(t *testing.T) {
 	}
 }
 
-// orcaRows returns the three rows about Orca. A run for the bot holds the batch skill's rows too, and a test
+// orcaRows returns the three rows about Orca. A run for the batch skill holds its other rows too, and a test
 // of the Orca rows has no stand-in for their programs.
 func orcaRows() []Check {
 	var rows []Check
@@ -341,7 +339,7 @@ func TestTheOrcaRows(t *testing.T) {
 		standin.Answer{When: []string{"status"}, Stdout: `{"result":{"runtime":{"state":"stopped","reachable":false}}}`},
 		standin.Answer{When: []string{"agent-context"}, Stdout: `{"commands":[{"command":"status","flags":["help"]}]}`},
 	)
-	out, gaps, err := doctor(t, env(), Bot, orcaRows())
+	out, gaps, err := doctor(t, env(), Batch, orcaRows())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -352,7 +350,7 @@ func TestTheOrcaRows(t *testing.T) {
 		"error: Orca's runtime is stopped\nfix: orca open\n",
 		// Every use that this Orca lacks is named, in the table's order.
 		"error: this Orca no longer has orca status --json, orca agent-context, orca repo list, ",
-		", orca orchestration worker-start\nfix: update gadfly\n",
+		", orca terminal close\nfix: update gadfly\n",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("output lacks %q:\n%s", want, out)
@@ -365,7 +363,7 @@ func TestTheOrcaRows(t *testing.T) {
 		standin.Answer{When: []string{"status"}, Stdout: `{"ok":false,"error":{"code":"x","message":"no runtime is running"}}`, Status: 1},
 		standin.Answer{When: []string{"agent-context"}, Stdout: orcaSchema},
 	)
-	out, gaps, err = doctor(t, env(), Bot, orcaRows())
+	out, gaps, err = doctor(t, env(), Batch, orcaRows())
 	if err != nil || gaps != 1 {
 		t.Fatalf("gaps %d, err %v", gaps, err)
 	}
@@ -379,33 +377,31 @@ func TestTheOrcaRows(t *testing.T) {
 
 	d = standin.Only(t)
 	d.Add("orca", standin.Answer{Stdout: `{"result":{}}`})
-	_, _, err = doctor(t, env(), Bot, orcaRows())
+	_, _, err = doctor(t, env(), Batch, orcaRows())
 	var fault *Fault
 	if !errors.As(err, &fault) || !strings.Contains(fault.Msg, "has no field result.runtime") {
 		t.Errorf("err = %v, want a fault that names the field", err)
 	}
 }
 
-func TestAnOrcaFromBeforeBotsIsAGapForTheBotAlone(t *testing.T) {
-	// This Orca has each command that a batch uses, and none that only the bot uses.
+func TestAnOrcaThatLacksACommandOfTheBatchIsAGap(t *testing.T) {
+	// This Orca has each command that a batch uses.
 	var schema struct {
 		Commands []orca.Command `json:"commands"`
 	}
 	for _, u := range orca.Uses {
-		if !u.Bot {
-			schema.Commands = append(schema.Commands, orca.Command{Command: u.Command, Flags: u.Flags})
-		}
+		schema.Commands = append(schema.Commands, orca.Command(u))
 	}
 	text, err := json.Marshal(schema)
 	if err != nil {
 		t.Fatal(err)
 	}
-	row := func(target string) (string, int) {
+	row := func(target, answer string) (string, int) {
 		t.Helper()
 		d := standin.Only(t)
 		d.Add("orca",
 			standin.Answer{When: []string{"status"}, Stdout: orcaReady},
-			standin.Answer{When: []string{"agent-context"}, Stdout: string(text)},
+			standin.Answer{When: []string{"agent-context"}, Stdout: answer},
 		)
 		out, gaps, err := doctor(t, env(), target, orcaRows())
 		if err != nil {
@@ -413,34 +409,16 @@ func TestAnOrcaFromBeforeBotsIsAGapForTheBotAlone(t *testing.T) {
 		}
 		return out, gaps
 	}
-	// The batch skill loses nothing.
-	if out, gaps := row(Batch); gaps != 0 || !strings.Contains(out, "ok    orca-schema") {
-		t.Errorf("for the batch skill: %d gaps\n%s", gaps, out)
-	}
-	// The bot cannot work with it, and the fix names Orca.
-	out, gaps := row(Bot)
-	if gaps != 1 || !strings.Contains(out, "error: this Orca does not have orca bot list, orca repo add, ") ||
-		!strings.Contains(out, ", which the bot uses\nfix: update Orca, and update gadfly where Orca is current\n") {
-		t.Errorf("for the bot: %d gaps\n%s", gaps, out)
-	}
-	// A run of every row says so, and counts no gap: a machine with no bot loses nothing.
-	out, gaps = row("")
-	if gaps != 0 || !strings.Contains(out, "note  orca-schema") || !strings.Contains(out, "only `gadfly bot` uses them") {
-		t.Errorf("for every row: %d gaps\n%s", gaps, out)
+	// The batch skill loses nothing, and neither does a run of every row.
+	for _, target := range []string{Batch, ""} {
+		if out, gaps := row(target, string(text)); gaps != 0 || !strings.Contains(out, "ok    orca-schema") {
+			t.Errorf("--for %q: %d gaps\n%s", target, gaps, out)
+		}
 	}
 
-	// An Orca that lacks a command of the batch is a gap for the batch skill, which is told of that command
-	// alone, and for the bot, which is told of every one.
-	d := standin.Only(t)
-	d.Add("orca",
-		standin.Answer{When: []string{"status"}, Stdout: orcaReady},
-		standin.Answer{When: []string{"agent-context"}, Stdout: `{"commands":[{"command":"status","flags":["json"]},{"command":"agent-context","flags":["json"]}]}`},
-	)
-	out, gaps, err = doctor(t, env(), Batch, orcaRows())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if gaps != 1 || !strings.Contains(out, "error: this Orca no longer has orca repo list, ") || strings.Contains(out, "orca bot list") ||
+	// An Orca that lacks a command of the batch is a gap, which names each command that it lacks.
+	out, gaps := row(Batch, `{"commands":[{"command":"status","flags":["json"]},{"command":"agent-context","flags":["json"]}]}`)
+	if gaps != 1 || !strings.Contains(out, "error: this Orca no longer has orca repo list, ") ||
 		!strings.Contains(out, "orca terminal close\nfix: update gadfly\n") {
 		t.Errorf("for the batch skill, with a batch command gone: %d gaps\n%s", gaps, out)
 	}
@@ -619,10 +597,10 @@ func TestTheOrgsRow(t *testing.T) {
 	if err != nil || gaps != 0 || out != "ok    orgs  the queue has organizations to search (acme)\n" {
 		t.Errorf("out %q, gaps %d, err %v", out, gaps, err)
 	}
-	// With none, the queue cannot search: a gap for the queue skill, for the bot, and for a run of every row.
+	// With none, the queue cannot search: a gap for the queue skill, and for a run of every row.
 	none := env()
 	none.Settings = noSettings
-	for _, target := range []string{"", Queue, Bot} {
+	for _, target := range []string{"", Queue} {
 		out, gaps, err = doctor(t, none, target, orgs)
 		want := "gap   orgs  the queue has organizations to search\nerror: the setting orgs has no value, so the queue has no organization to search\nfix: gadfly settings set orgs <org>...\n"
 		if err != nil || gaps != 1 || out != want {
@@ -649,13 +627,13 @@ func TestTheOrgsRow(t *testing.T) {
 	if err := os.WriteFile(path, []byte(`{"orgs": ["acme", "acme-internal"]}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	for _, target := range []string{Bot, Batch, Queue, ""} {
+	for _, target := range []string{Batch, Queue, ""} {
 		if out, gaps, err = doctor(t, filed, target, orgs); err != nil || gaps != 0 || out != "ok    orgs  the queue has organizations to search (acme, acme-internal)\n" {
 			t.Errorf("from the file, --for %q: out %q, gaps %d, err %v", target, out, gaps, err)
 		}
 	}
 	// From the variable, the list is there for every reader.
-	for _, target := range []string{Bot, Batch, Queue, ""} {
+	for _, target := range []string{Batch, Queue, ""} {
 		if out, gaps, err = doctor(t, env(), target, orgs); err != nil || gaps != 0 || out != "ok    orgs  the queue has organizations to search (acme)\n" {
 			t.Errorf("from the variable, --for %q: out %q, gaps %d, err %v", target, out, gaps, err)
 		}
@@ -760,7 +738,7 @@ func TestTheFlavorRow(t *testing.T) {
 	// What a shared flavor gives that this machine or this gadfly does not take is this row's to say, and no
 	// gap of the settings row: `gadfly settings unset` removes nothing that a flavor gives. A word that
 	// only a newer gadfly knows is a note. A folder that the machine lacks is a note for a target that
-	// does not read that setting: a machine that only reviews has no gap for the bot's folder.
+	// does not read that setting: no skill reads the bot's folder, which orca-bots reads.
 	e, dir = flavorMachine(t, map[string]string{"gadfly-flavor.md": top,
 		"defaults.json": `{"bot": {"projectFolder": "/a/folder/that/is/not/there"}, "update": {"attestation": "a-later-word"}, "lensModels": {"a-later-harness": {"default": "m"}, "claude": {"default": "acme-model"}}}`})
 	file := filepath.Join(dir, "defaults.json")
@@ -773,26 +751,24 @@ func TestTheFlavorRow(t *testing.T) {
 	if err != nil || gaps != 0 || !strings.HasPrefix(out, "ok    settings  ") || !strings.Contains(out, wantNote) {
 		t.Errorf("defaults that this machine does not take: gaps %d, err %v\n%s\nwant the line\n%s", gaps, err, out, wantNote)
 	}
-	// For the bot, which reads that setting, and for a run of every row, it is a gap: the bot's commands
-	// stop on it. The fix is a value of the machine's own.
+	// For a run of every row, it is a gap: `gadfly settings` stops on it. The fix is a value of the
+	// machine's own.
 	wantGap := "gap   flavor    the flavor in effect can be used\nerror: " + refused +
 		"\nfix: gadfly settings set bot.projectFolder <value>, which gives this machine a value of its own, or mend the flavor's defaults.json\n"
-	for _, target := range []string{Bot, ""} {
-		if out, gaps, err = doctor(t, e, target, rows); err != nil || gaps == 0 || !strings.Contains(out, wantGap) {
-			t.Errorf("for the target %q: gaps %d, err %v\n%s\nwant\n%s", target, gaps, err, out, wantGap)
-		}
+	if out, gaps, err = doctor(t, e, "", rows); err != nil || gaps == 0 || !strings.Contains(out, wantGap) {
+		t.Errorf("for every row: gaps %d, err %v\n%s\nwant\n%s", gaps, err, out, wantGap)
 	}
 	// A value of the machine's own goes before the flavor's, and then nothing is said of that key.
 	if _, _, err := settings.Set(e.Settings, "bot.projectFolder", []string{e.Settings.Home}); err != nil {
 		t.Fatal(err)
 	}
-	if out, _, err = doctor(t, e, Bot, rows); err != nil || strings.Contains(out, "bot.projectFolder") || !strings.Contains(out, "note  flavor    ") {
+	if out, _, err = doctor(t, e, "", rows); err != nil || strings.Contains(out, "bot.projectFolder") || !strings.Contains(out, "note  flavor    ") {
 		t.Errorf("with the machine's own folder: err %v\n%s", err, out)
 	}
 	// A flavor's value that puts settings in the wrong order is said once, though it breaks two pairs and
 	// each setting of a pair fails. The fix names the setting that the error names.
 	e, _ = flavorMachine(t, map[string]string{"gadfly-flavor.md": top, "defaults.json": `{"bot": {"precheckSeconds": 40}}`})
-	out, gaps, err = doctor(t, e, Bot, rows)
+	out, gaps, err = doctor(t, e, "", rows)
 	order := "error: the setting bot.precheckSeconds from the flavor acme is not valid: sweep.checkSeconds (45) must be below bot.precheckSeconds (40)\n" +
 		"fix: gadfly settings set bot.precheckSeconds <value>, which gives this machine a value of its own, or mend the flavor's defaults.json\n"
 	if err != nil || !strings.Contains(out, "gap   flavor    the flavor in effect can be used\n"+order) || strings.Count(out, "must be below") != 1 {

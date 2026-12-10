@@ -356,7 +356,7 @@ func TestWhichCommandsLookForARelease(t *testing.T) {
 	}
 
 	// These never look. Each is a command that a program runs by a rule of its own: the update itself, the
-	// hourly check, the commands that read the binary alone, a shell's script, and the text of an automation.
+	// hourly check, the commands that read the binary alone, a shell's script, and the closer of a tab.
 	// gadfly with no command is among them: an update runs the binary with --version, the old one too.
 	for _, args := range [][]string{
 		{"--version"},
@@ -367,7 +367,6 @@ func TestWhichCommandsLookForARelease(t *testing.T) {
 		{"skills", "list"},
 		{"skills", "get", "gadfly-cli"},
 		{"completion", "zsh"},
-		{"bot", "print", "sweep"},
 		{"batch", "close-session-worker"},
 	} {
 		deps, d, back := lookMachine(t, "3.4.0", "3.5.0", "")

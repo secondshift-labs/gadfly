@@ -78,14 +78,14 @@ func TestAgentContext(t *testing.T) {
 	d := standin.New(t)
 	d.Add("orca", standin.Answer{When: []string{"agent-context"}, Stdout: `{"schemaVersion":1,"commandCount":2,"commands":[
 		{"command":"status","path":["status"],"flags":["help","json"]},
-		{"command":"automations create","path":["automations","create"],"flags":["bot","name"]}]}`})
+		{"command":"worktree create","path":["worktree","create"],"flags":["repo","name"]}]}`})
 	got, err := client().AgentContext(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
 	want := Schema{Commands: []Command{
 		{Command: "status", Flags: []string{"help", "json"}},
-		{Command: "automations create", Flags: []string{"bot", "name"}},
+		{Command: "worktree create", Flags: []string{"repo", "name"}},
 	}}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("schema = %+v, want %+v", got, want)

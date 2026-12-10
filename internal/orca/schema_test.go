@@ -10,39 +10,16 @@ func TestCompareFindsNothingInASchemaThatHasEveryUse(t *testing.T) {
 	for _, u := range Uses {
 		s.Commands = append(s.Commands, Command{Command: u.Command, Flags: append([]string{"help"}, u.Flags...)})
 	}
-	for _, bot := range []bool{false, true} {
-		if gone := Compare(s, bot); gone != nil {
-			t.Errorf("for the bot %v: gone = %q, want none", bot, gone)
-		}
+	if gone := Compare(s); gone != nil {
+		t.Errorf("gone = %q, want none", gone)
 	}
 }
 
-func TestCompareKeepsWhatOnlyTheBotUsesApart(t *testing.T) {
-	// An Orca from before bots: it has each command that a batch uses, and none that only the bot uses.
-	var s Schema
-	var bots []string
-	for _, u := range Uses {
-		if u.Bot {
-			bots = append(bots, "orca "+u.Command)
-			continue
-		}
-		s.Commands = append(s.Commands, Command{Command: u.Command, Flags: u.Flags})
-	}
-	if gone := Compare(s, false); gone != nil {
-		t.Errorf("of what a batch uses, gone = %q, want none", gone)
-	}
-	if gone := Compare(s, true); !reflect.DeepEqual(gone, bots) || len(bots) == 0 {
-		t.Errorf("of what the bot uses, gone = %q, want %q", gone, bots)
-	}
-	// The bot's own commands are the ones that no batch command calls.
+func TestUsesHoldsNoCommandOfTheBot(t *testing.T) {
+	// The Orca bot that runs the sweep moved to orca-bots, which checks the commands that it uses itself.
 	for _, command := range []string{"bot list", "repo add", "automations list", "automations create", "automations edit", "automations runs", "orchestration worker-start"} {
-		if use, known := find(command); !known || !use.Bot {
-			t.Errorf("%s is not marked as the bot's", command)
-		}
-	}
-	for _, command := range []string{"status", "agent-context", "repo list", "worktree ps", "terminal list"} {
-		if use, known := find(command); !known || use.Bot {
-			t.Errorf("%s is marked as the bot's, and a batch calls it", command)
+		if _, known := find(command); known {
+			t.Errorf("Uses holds %s, which only the bot used", command)
 		}
 	}
 }
@@ -63,11 +40,8 @@ func TestCompareNamesACommandAndAFlagThatAreGone(t *testing.T) {
 		s.Commands = append(s.Commands, Command{Command: u.Command, Flags: flags})
 	}
 	want := []string{"orca status --json", "orca agent-context", "orca worktree rm --force"}
-	if gone := Compare(s, false); !reflect.DeepEqual(gone, want) {
+	if gone := Compare(s); !reflect.DeepEqual(gone, want) {
 		t.Errorf("gone = %q, want %q", gone, want)
-	}
-	if gone := Compare(s, true); gone != nil {
-		t.Errorf("of what the bot uses, gone = %q, want none", gone)
 	}
 }
 

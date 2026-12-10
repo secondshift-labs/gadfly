@@ -48,13 +48,6 @@ Pull requests:
   batch close-session  Close the Orca tab that this command runs in, once the session's turn has ended
   sweep                Tidy up after earlier reviews, and plan what the review queue holds
 
-Bot:
-  bot status  Show the bot, its automations, and how often the precheck skipped a run
-  bot setup   Create the bot's Orca project and its two automations, both turned off
-  bot update  Rewrite an automation's prompt and precheck to what this gadfly writes
-  bot print   Print the steps that an automation follows, or how to make the bot
-  bot image   Write the image of gadfly's bot to a file, to give your bot in Orca
-
 Skills:
   skills list     List the guides that this gadfly carries
   skills get      Print a skill's guide as Markdown
@@ -196,7 +189,7 @@ func TestTheHelpShowsAFlagsValueAndLeavesOutAHiddenFlag(t *testing.T) {
 	for _, want := range []string{
 		"Usage: gadfly doctor [--fix] [--for <skill>]\n",
 		"  --fix          Install loupe when it is missing, then run the checks\n",
-		"  --for <skill>  Run only the checks that one skill needs, or bot\n",
+		"  --for <skill>  Run only the checks that one skill needs\n",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("the help of doctor lacks %q:\n%s", want, out)

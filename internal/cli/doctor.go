@@ -62,7 +62,7 @@ Exits 0 with no gap, 1 with a gap, 2 for wrong arguments, and 3 for a fault.`,
 		}),
 	}
 	cmd.Flags().BoolVar(&fix, "fix", false, "Install loupe when it is missing, then run the checks")
-	cmd.Flags().StringVar(&target, "for", "", "Run only the checks that one skill needs, or bot")
+	cmd.Flags().StringVar(&target, "for", "", "Run only the checks that one skill needs")
 	names(cmd.Flags(), "for", "skill")
 	return cmd
 }
