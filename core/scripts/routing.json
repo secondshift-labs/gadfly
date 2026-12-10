@@ -94,5 +94,26 @@
         "^\\.github/workflows/(deploy|release)[^/]*\\.ya?ml$"
       ]
     }
+  },
+  "risk": {
+    "rulesDir": "docs/policy",
+    "ruleFiles": ["risk-rules.yml", "risk.md", "blast-radius-map.yml", "risk-ceiling.yml"],
+    "ruleFilesReason": "Changes the rules that judge a change's risk",
+    "ceiling": [
+      {
+        "id": "destructive-sql",
+        "tier": "high",
+        "axis": "consequence",
+        "reason": "Adds destructive SQL: a drop, a truncate, or an unbounded delete",
+        "paths": ["**/*.sql"],
+        "ignore_case": true,
+        "added_line_patterns": [
+          "\\bdrop\\s+(table|column|schema|database|view)\\b",
+          "\\btruncate\\b(?!\\s*\\()",
+          "\\bdelete\\s+(?:(?:low_priority|quick|ignore)\\s+)*(?:[^\\s,;()'/]*[^\\s,;()'/$](?:\\s*,\\s*[^\\s,;()'/]*[^\\s,;()'/$])*\\s+)?from\\s+(?=([^\\s;]+))\\1(?![^;]{0,200}\\bwhere\\b)",
+          "alter\\s+table\\b(?:(?!alter\\s+table\\b)[^;])*?\\bdrop(?=(\\s+))\\1(?!constraint\\b|default\\b|not\\s+null\\b|identity\\b|expression\\b)"
+        ]
+      }
+    ]
   }
 }

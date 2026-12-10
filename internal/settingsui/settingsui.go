@@ -63,7 +63,7 @@ type group struct {
 // groups is the first menu, in order. A key belongs to the group whose id starts its path, and any other key,
 // such as one with no dot or hooks.prNudge, belongs to the first.
 var groups = []group{
-	{id: "", name: "General", about: "The flavor, local clone folders, the queue's organizations, and the pre-PR review nudge."},
+	{id: "", name: "General", about: "The flavor, local clone folders, the queue's organizations, the pre-PR review nudge, and where a repository keeps its risk rules."},
 	{id: "lensModels", name: "Lens models", about: "The model that a lens tier runs on, for each harness."},
 	{id: "queue", name: "Queue", about: "The pull requests that the queue leaves out."},
 	{id: "batch", name: "Batch", about: "How many reviews run at once, the review command, and the batch's time limits."},
@@ -71,6 +71,7 @@ var groups = []group{
 	{id: "bot", name: "Bot", about: "The Orca bot's name, its project, its two schedules, and what a precheck gets."},
 	{id: "update", name: "Update", about: "A release to hold this machine at, whether a newer one installs itself, and what an update installs."},
 	{id: "flavors", name: "Flavors", about: "How long a resolved flavor folder is kept."},
+	{id: "risk", name: "Risk", about: "Whether a review gives the change a risk verdict."},
 	{id: "extensions", name: "Extensions", about: "When an extension's flavor is refreshed, and the time limits of an extension's calls."},
 }
 

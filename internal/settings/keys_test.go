@@ -35,8 +35,8 @@ func TestEveryKeyIsWhole(t *testing.T) {
 			}
 		}
 	}
-	if len(Keys) != 48 {
-		t.Errorf("the table has %d keys; the design's table has 48, so change both", len(Keys))
+	if len(Keys) != 50 {
+		t.Errorf("the table has %d keys; the design's table has 50, so change both", len(Keys))
 	}
 }
 
@@ -57,6 +57,8 @@ func TestTheDefaultsAreTheScriptsValues(t *testing.T) {
 		"bot.precheckSeconds":        60,
 		"update.checkSeconds":        45,
 		"extensions.syncOn":          []string{"precheck"},
+		"riskRulesDir":               "docs/policy",
+		"risk.verdict":               "on",
 	} {
 		k, ok := Find(path)
 		if !ok {
@@ -228,6 +230,21 @@ func TestTheChecks(t *testing.T) {
 		{"extensions.syncOn", []string{"precheck", "sweep", "review"}, true},
 		{"extensions.syncOn", []string{"always"}, false},
 		{"extensions.syncOn", []string{}, true},
+		// A folder of the reviewed repository, from its root, that cannot leave it.
+		{"riskRulesDir", "docs/policy", true},
+		{"riskRulesDir", "policy", true},
+		{"riskRulesDir", "", false},
+		{"riskRulesDir", "/docs/policy", false},
+		{"riskRulesDir", "~/policy", false},
+		{"riskRulesDir", "../policy", false},
+		{"riskRulesDir", "docs/../../policy", false},
+		{"riskRulesDir", "./docs", false},
+		{"riskRulesDir", "docs//policy", false},
+		{"riskRulesDir", "docs/policy/", false},
+		{"riskRulesDir", `docs\policy`, false},
+		{"risk.verdict", "on", true},
+		{"risk.verdict", "off", true},
+		{"risk.verdict", "no", false},
 	} {
 		k, ok := Find(c.path)
 		if !ok {
@@ -282,7 +299,7 @@ func TestTheChoicesAreWhatTheCheckTakes(t *testing.T) {
 			}
 		}
 	}
-	if want := []string{"update.harnesses", "update.attestation", "extensions.syncOn"}; !slices.Equal(withChoices, want) {
+	if want := []string{"update.harnesses", "update.attestation", "extensions.syncOn", "risk.verdict"}; !slices.Equal(withChoices, want) {
 		t.Errorf("the keys with choices are %q, want %q", withChoices, want)
 	}
 }

@@ -252,7 +252,8 @@ All of this subsection is **Proposed**.
 *   **Decided.** `gadfly settings edit` is an interactive editor that fills the terminal, built with bubbletea as loupe's interface is. It runs only with a terminal attached. The plain commands stay as they are for a script and an agent, and `gadfly settings` with no verb never waits for a key, because an agent in an Orca terminal runs it too.
 *   **Decided.** A command colors its lines only when its output is a terminal that has color and `NO_COLOR` is not set. The text is the same with and without color. The package `internal/style` decides every color, with loupe's palette and loupe's rule for when color is on.
 *   **Proposed.** The groups of keys. The plan holds the full table, with each key's type, check and default.
-    *   `flavor`, `cloneRoots`, `orgs` and `lensModels`: the flavor, the folders that hold local clones, the organizations that the queue searches, and the model for a lens tier on a harness.
+    *   `risk.verdict`: whether a review gives the change a risk verdict.
+    *   `flavor`, `cloneRoots`, `orgs`, `lensModels` and `riskRulesDir`: the flavor, the folders that hold local clones, the organizations that the queue searches, the model for a lens tier on a harness, and the folder of a reviewed repository's risk rules.
     *   `queue.exclude`: the pull requests that the queue leaves out.
     *   `batch.*`: how many reviews run at once, the review command, and the time limits that the batch script has today.
     *   `sweep.*`: when the hourly precheck gives up, and how it looks for work.
@@ -830,6 +831,8 @@ Each key's default is the value that the design or the script has today.
 | `extensions.checksSeconds` | whole number | at least 1 | none | 30 |
 | `extensions.flavorSeconds` | whole number | at least 1 | none | 120 |
 | `hooks.prNudge` | true or false | none | none | false |
+| `riskRulesDir` | text | a folder from the reviewed repository's root, with no `.` or `..` part | none | `docs/policy` |
+| `risk.verdict` | text | `on` or `off`; an unknown word of a flavor counts as `on` | none | `on` |
 
 A flavor's `defaults.json` can set any key except `flavor` and `update.version`. Stage 2 creates the whole table. A value of the `lensModels` object is set one at a time, as `lensModels.<harness>.<tier>`. `set` and `unset` accept that path, though it is not a row of the table. `set` with a key and no value writes an empty list for a list key. A variable that is set and empty keeps the meaning that the script gives it. For three it is a value, and it wins over the file: the flavor's variable (the flavor is off), `REVIEW_BATCH_LOUPE_CMDS` (an empty list, so no review command counts as writing loupe runs) and `GADFLY_CLONE_ROOT` (no folder comes from the variable, and the older variable is not read). For every other variable it counts as not set, and the next source gives the value.
 

@@ -134,11 +134,11 @@ Exits 0 when done, 1 when the plugin and gadfly are two major versions, and 3 fo
 				return flavorError(err)
 			}
 			lines := []string{"flavor: " + res.Chain.String(), "core: " + res.CoreDir}
-			models, err := deps.lensModels(harnessName, res.Chain)
+			set, err := deps.methodSettings(harnessName, res.Chain)
 			if err != nil {
 				return flavorError(err)
 			}
-			lines = append(lines, models...)
+			lines = append(lines, set...)
 			for _, line := range res.Coverage {
 				lines = append(lines, "coverage: "+line)
 			}
@@ -156,17 +156,16 @@ Exits 0 when done, 1 when the plugin and gadfly are two major versions, and 3 fo
 	return cmd
 }
 
-// lensModels returns one line for each lens tier whose model the settings or a flavor set for a harness, in
-// the order of the tiers. With no harness, and for a harness that takes no model from the settings, it
-// returns none.
+// methodSettings returns the lines of the settings that a review reads. There is one line for each lens tier
+// whose model the settings or a flavor set for a harness, in the order of the tiers. With no harness, and for
+// a harness that takes no model from the settings, there is none. Then riskRulesDir follows where something
+// sets it, and risk.verdict where it is off. Their built-in values are the review script's own defaults, so
+// those lines are left out.
 //
 // chain is the chain that the resolve built, and the flavor's defaults are read from it. The settings would
 // read the chain again on their own, from the records on the machine. Where a review just refreshed an
 // extension's flavor and the record could not be written, that is the folder of an older answer, or none.
-func (d Deps) lensModels(harnessName string, chain flavor.Chain) ([]string, error) {
-	if harnessName == "" {
-		return nil, nil
-	}
+func (d Deps) methodSettings(harnessName string, chain flavor.Chain) ([]string, error) {
 	env := d.settingsEnv()
 	env.Flavor = func(settings.Env, string) (func(string) (any, string, bool), error) { return flavor.Defaults(chain) }
 	s, err := settings.Load(env)
@@ -180,9 +179,23 @@ func (d Deps) lensModels(harnessName string, chain flavor.Chain) ([]string, erro
 	models, _ := value.V.(map[string]map[string]string)
 	var lines []string
 	for _, tier := range settings.LensTiers {
-		if model := models[harnessName][tier]; model != "" {
+		if model := models[harnessName][tier]; harnessName != "" && model != "" {
 			lines = append(lines, "model."+tier+": "+model)
 		}
+	}
+	rules, err := s.Resolve("riskRulesDir")
+	if err != nil {
+		return nil, err
+	}
+	if rules.Source != settings.FromBuiltIn {
+		lines = append(lines, "riskRulesDir: "+rules.V.(string))
+	}
+	verdict, err := s.Resolve("risk.verdict")
+	if err != nil {
+		return nil, err
+	}
+	if verdict.V == "off" {
+		lines = append(lines, "risk.verdict: off")
 	}
 	return lines, nil
 }
@@ -306,7 +319,7 @@ func (d Deps) flavorCheck(ctx context.Context) error {
 		lines = append(lines, "unknown  "+line)
 	}
 	if len(report.Unknown) > 0 {
-		lines = append(lines, "  such a word is left out of the setting's value, and for update.attestation it counts as required.",
+		lines = append(lines, "  such a word is left out of the setting's value, and for update.attestation it counts as required and for risk.verdict as on.",
 			"  mend the word, or leave it for the gadfly that knows it.")
 	}
 	if len(report.Chain) > 0 && len(report.Verdicts) == 0 {

@@ -470,7 +470,7 @@ func TestAFlavorsDefaultIsJudgedByWhatIsTheSameOnEveryMachine(t *testing.T) {
 	// A word that this release does not know is passed over at the read, so that a flavor which was written
 	// for a newer gadfly stops no review and no update here. What is left of the value is the flavor's
 	// value, also when nothing is left: a flavor that names only a time which this gadfly lacks asks for none
-	// of the times that it has. The one text key with named values takes its strictest value for a word
+	// of the times that it has. A text key with named values takes its strictest value for a word
 	// that it does not know, so that a flavor never gets a weaker one than it meant.
 	env := machine(t, "", nil)
 	defaults := map[string]any{

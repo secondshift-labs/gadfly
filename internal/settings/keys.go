@@ -78,6 +78,7 @@ var (
 	LensHarnesses = []string{"claude", "pi"}
 	LensTiers     = []string{"default", "second-opinion"}
 	syncOn        = []string{"precheck", "sweep", "review"}
+	onOff         = []string{"on", "off"}
 	attestations  = []string{"when-present", "required"}
 )
 
@@ -178,6 +179,11 @@ var Keys = []Key{
 	{Path: "extensions.flavorSeconds", Kind: Whole, Default: 120, check: atLeast(1)},
 
 	{Path: "hooks.prNudge", Kind: Bool, Default: false},
+
+	// Last, so that the listing's first lines stay as the guide of gadfly-cli shows them.
+	{Path: "riskRulesDir", Kind: Text, Default: "docs/policy", check: repoFolder},
+	// A word that this release does not know keeps the verdict on: a review that reports less risk is weaker.
+	{Path: "risk.verdict", Kind: Text, Default: "on", Choices: onOff, strictest: "on", check: oneOf(onOff...)},
 }
 
 // help says in one sentence what each key is for. `gadfly settings edit` shows it.
@@ -186,6 +192,8 @@ var help = map[string]string{
 	"cloneRoots":                   "The folders that hold local clones of the repositories under review.",
 	"orgs":                         "The organizations whose pull requests the queue searches.",
 	"lensModels":                   "The model that a lens tier runs on, for each harness.",
+	"riskRulesDir":                 "The folder, from a reviewed repository's root, that holds its risk rules.",
+	"risk.verdict":                 "Whether a review gives the change a risk verdict.",
 	"queue.exclude":                "Search qualifiers for pull requests that the queue leaves out, each with no dash before it.",
 	"batch.max":                    "How many reviews a batch runs at once.",
 	"batch.reviewCommand":          "The command that each review agent is started with.",
@@ -440,6 +448,21 @@ func each(check func(world, any) error) func(world, any) error {
 func folder(w world, v any) error {
 	if path := ExpandHome(v.(string), w.home); !w.isDir(path) {
 		return fmt.Errorf("%q is not a folder", v)
+	}
+	return nil
+}
+
+// repoFolder takes a folder of the reviewed repository, from its root. A review reads the repository's risk
+// rules from there, so the value cannot name a place outside the repository.
+func repoFolder(_ world, v any) error {
+	text := v.(string)
+	if text == "" || strings.HasPrefix(text, "~") || strings.Contains(text, `\`) {
+		return fmt.Errorf("%q is not a folder from the repository's root, such as docs/policy", v)
+	}
+	for _, part := range strings.Split(text, "/") {
+		if part == "" || part == "." || part == ".." {
+			return fmt.Errorf("%q is not a folder from the repository's root, such as docs/policy", v)
+		}
 	}
 	return nil
 }

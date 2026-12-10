@@ -128,6 +128,23 @@ func TestMethodResolveWithTheDefaultFlavorAlonePrintsThePluginsFolderAndWritesNo
 	}
 }
 
+func TestMethodResolvePrintsTheRiskRulesFolderOnlyWhereSomethingSetsIt(t *testing.T) {
+	standin.Only(t)
+	root := repoRoot(t)
+	version := shipped.PluginVersion()
+	chosen := flavorFolder(t, "acme", map[string]string{"defaults.json": `{"riskRulesDir": "policy/risk", "risk": {"verdict": "off"}}`})
+	deps := flavorDeps(t, chosen)
+	out, errOut, status := gadfly(t, deps, "method", "resolve", "--root", root)
+	if status != 0 || errOut != "" || !strings.Contains(out, "\nriskRulesDir: policy/risk\nrisk.verdict: off\ncoverage: ") {
+		t.Errorf("a flavor's folder and verdict: status %d, stderr %q\n%s", status, errOut, out)
+	}
+	plain := settingsMachine(t, "", nil)
+	plain.Version, plain.PluginVersion = version, version
+	if out, _, status := gadfly(t, plain, "method", "resolve", "--root", root); status != 0 || strings.Contains(out, "riskRulesDir") || strings.Contains(out, "risk.verdict") {
+		t.Errorf("the built-in folder is printed: status %d\n%s", status, out)
+	}
+}
+
 func TestMethodResolveWithAFlavorWritesTheFolderThatTheReviewReads(t *testing.T) {
 	standin.Only(t)
 	root := repoRoot(t)
@@ -583,7 +600,7 @@ func TestAFlavorWithAWordOfALaterGadflyStopsNoReview(t *testing.T) {
 	want := "flavor: acme on default\n" +
 		"unknown  " + file + " gives lensModels the harness a-later-harness, which this gadfly does not know\n" +
 		"unknown  " + file + " gives update.attestation \"a-later-word\", which this gadfly does not know\n" +
-		"  such a word is left out of the setting's value, and for update.attestation it counts as required.\n" +
+		"  such a word is left out of the setting's value, and for update.attestation it counts as required and for risk.verdict as on.\n" +
 		"  mend the word, or leave it for the gadfly that knows it.\n" +
 		"it has no override\n"
 	if status != 1 || errOut != "" || out != want {

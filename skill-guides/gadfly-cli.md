@@ -153,7 +153,7 @@ A file can hold a key that this `gadfly` does not know, such as one that a newer
 
 ### The editor
 
-`gadfly settings edit` fills the terminal with a menu of nine groups of keys. A group shows each key with its value and its source, and what the selected key is for, what it takes, its default and its variable. `Enter` changes a key, `x` removes it from the file, `/` searches every key, and `Esc` goes back. Each change is written at once, and a value that fails its check is not saved. It needs a terminal: a script or an agent uses `set` and `unset`.
+`gadfly settings edit` fills the terminal with a menu of ten groups of keys. A group shows each key's value and source, and the selected key's purpose, input, default and variable. `Enter` changes a key, `x` removes it from the file, `/` searches every key, and `Esc` goes back. Each change is written at once, and a value that fails its check is not saved. It needs a terminal: a script or an agent uses `set` and `unset`.
 
 ### Exit statuses
 
@@ -201,7 +201,7 @@ coverage: override: core/lenses/security.md by acme (current)
 coverage: gadfly: 4.1.0
 ```
 
-`core:` names the folder that the review reads its material from. With the default flavor alone it is `<root>/core`, and no folder is written. With a flavor on top it is a folder of the files in effect, with a `manifest.json` beside it that lists each slot's files. A `model.<tier>` line appears only for a tier whose model is set for that harness. The review copies each `coverage:` line.
+`core:` names the folder that the review reads its material from. With the default flavor alone it is `<root>/core`, and no folder is written. With a flavor on top it is a folder of the files in effect, with a `manifest.json` beside it that lists each slot's files. A `model.<tier>` line appears only for a tier whose model is set for that harness. `riskRulesDir:` and `risk.verdict: off` appear only when set, for the routing script. The review copies each `coverage:` line.
 
 It exits `0` when done, `1` when the plugin and gadfly are two major versions, and `3` for a fault in a flavor or a folder that cannot be written.
 
@@ -446,7 +446,7 @@ timing: loupe 0.05s, 1 call
 timing: lookups 0.92s, 4 pull requests
 ```
 
-Two settings make the check ask less, and both are off unless you turn them on. With `sweep.checkChangedOnly`, the check first asks GitHub whether any pull request in the queue's scope was updated since five minutes before the last sweep read its queue. When none was, no tidying is due, and that sweep left no review that can start with no change on GitHub, it answers at once, without reading the queue. Such a review is one that the sweep planned, one past the number that runs at one time, one that an unread draft holds back, one whose agent is still at work, and one whose repository has no clone or no Orca repository on this machine. So this way saves time only while no review is under way and every repository of the queue can be hosted here. With `sweep.checkLightQuery`, the check is to read the queue with a smaller query. That query is not built yet, so the setting changes nothing today. Each way trusts a smaller question than the sweep asks, so it can skip an hour that had work, and each falls back to the full check when its answer is not certain.
+Two settings, both off by default, make the check ask less. With `sweep.checkChangedOnly`, the check first asks GitHub whether any pull request in the queue's scope was updated since five minutes before the last sweep read its queue. When none was, no tidying is due, and that sweep left no review that can start with no change on GitHub, it answers at once, without reading the queue. Such a review is one that the sweep planned, one past the number that runs at one time, one that an unread draft holds back, one whose agent is still at work, and one whose repository has no clone or no Orca repository on this machine. So this way saves time only while no review is under way and every repository of the queue can be hosted here. `sweep.checkLightQuery` is for a smaller query that is not built yet, so it changes nothing today. Each way trusts a smaller question than the sweep asks, so it can skip an hour that had work, and each falls back to the full check when its answer is not certain.
 
 ## `gadfly bot`
 

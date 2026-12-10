@@ -68,7 +68,7 @@ gh api "repos/$PR_REPO/compare/$HEAD_OWNER:$HEAD_REPO:$HEAD_FULL...$HEAD_OWNER:$
 - **Delta touches those files** → read it, and drop findings the new commits fix. Capture again (a new round), then **re-check every surviving finding's anchor against the new round's diff, one at a time.** This is a required step, not a tidy-up: measured, one citation had shifted 11 lines and would have landed on unrelated code. Reporting into the captured run instead is not refused, but an inline comment on a line the new commits changed then shows beside the new code, and GitHub does not mark it outdated.
 - **Delta too large to re-read credibly** → report into the captured run, and say in Coverage and at Step 10.9 that newer commits landed unreviewed. Step 3.5's gate then correctly re-reviews the newer head next run.
 
-Rebind `$RUN` and `$CUR` whenever a branch captures again, and say at Step 10.9 which round is live; the old one stays on disk. At any moved head, Step 10.9 MUST NOT recommend `approve`.
+Rebind `$RUN`, `$HEAD_FULL`, `$CUR` and `$BASE_FULL` from the new result whenever a branch captures again, and say at Step 10.9 which round is live; the old one stays on disk. Then rerun Step 6's routing on the new pair, and replace the Coverage line and the risk file with its output: the old ones describe the old capture. At any moved head, Step 10.9 MUST NOT recommend `approve`.
 
 **What licenses a new capture is having read the delta**, which both capturing branches do. The three captured-run branches keep the head you reviewed: one because nothing was worth reading, one because the delta missed every finding, one because there was too much. MUST NOT report into a run whose head you did not read.
 

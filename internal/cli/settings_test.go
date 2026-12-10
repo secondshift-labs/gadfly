@@ -89,6 +89,8 @@ extensions.describeSeconds    5                                                 
 extensions.checksSeconds      30                                                built-in
 extensions.flavorSeconds      120                                               built-in
 hooks.prNudge                 false                                             built-in
+riskRulesDir                  docs/policy                                       built-in
+risk.verdict                  on                                                built-in
 `
 
 func exampleMachine(t *testing.T) Deps {
