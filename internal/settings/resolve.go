@@ -19,9 +19,6 @@ const (
 	FromBuiltIn  = "built-in"
 )
 
-// builtInFrom is how an error names a value that no source set.
-const builtInFrom = "the built-in value"
-
 // Value is a key's value and where it came from: variable, file, "flavor <name>" or built-in. V is nil for a key
 // that has no value.
 type Value struct {
@@ -95,7 +92,7 @@ func (s *Settings) bindFlavor() {
 		return
 	}
 	key, _ := Find("flavor")
-	value, _, err := s.lookup(key)
+	value, err := s.lookup(key)
 	if err != nil {
 		s.flavorErr = err
 		return
@@ -232,22 +229,15 @@ func (s *Settings) Resolve(path string) (Value, error) {
 	if !ok {
 		return Value{}, fmt.Errorf("%s is not a setting", path)
 	}
-	value, from, err := s.lookup(key)
-	if err != nil {
-		return Value{}, err
-	}
-	if err := s.checkOrder(key, value.V, from); err != nil {
-		return Value{}, err
-	}
-	return value, nil
+	return s.lookup(key)
 }
 
-// lookup finds the value and checks it by its own row. from says where it came from, in words.
-func (s *Settings) lookup(key Key) (value Value, from string, err error) {
-	if v, name, ok, err := s.fromVariable(key); err != nil {
-		return Value{}, "", err
+// lookup finds the value and checks it by its own row.
+func (s *Settings) lookup(key Key) (Value, error) {
+	if v, _, ok, err := s.fromVariable(key); err != nil {
+		return Value{}, err
 	} else if ok {
-		return Value{V: v, Source: FromVariable}, "the variable " + name, nil
+		return Value{V: v, Source: FromVariable}, nil
 	}
 	if raw, ok := s.file[key.Path]; ok {
 		from := "the settings file " + s.Path
@@ -256,29 +246,29 @@ func (s *Settings) lookup(key Key) (value Value, from string, err error) {
 			v, err = s.checked(key, v)
 		}
 		if err != nil {
-			return Value{}, "", &Invalid{Key: key.Path, From: from, Reason: err.Error()}
+			return Value{}, &Invalid{Key: key.Path, From: from, Reason: err.Error()}
 		}
 		if key.Kind == Models {
 			// The models are set one at a time, so the file's models go over the flavor's one by one: a
 			// person who sets one tier's model keeps the flavor's model for another tier.
 			under, _, has, err := s.fromFlavor(key)
 			if err != nil {
-				return Value{}, "", err
+				return Value{}, err
 			}
 			if has {
 				v = mergeModels(under.(map[string]map[string]string), v.(map[string]map[string]string))
 			}
 		}
-		return Value{V: v, Source: FromFile}, from, nil
+		return Value{V: v, Source: FromFile}, nil
 	}
 	v, flavor, ok, err := s.fromFlavor(key)
 	if err != nil {
-		return Value{}, "", err
+		return Value{}, err
 	}
 	if ok {
-		return Value{V: v, Source: "flavor " + flavor, Unknown: s.unknownOf(key)}, "the flavor " + flavor, nil
+		return Value{V: v, Source: "flavor " + flavor, Unknown: s.unknownOf(key)}, nil
 	}
-	return Value{V: key.Default, Source: FromBuiltIn}, builtInFrom, nil
+	return Value{V: key.Default, Source: FromBuiltIn}, nil
 }
 
 // mergeModels returns the models of under with each model of over in its place.
@@ -341,42 +331,6 @@ func (s *Settings) checked(key Key, v any) (any, error) {
 		}
 	}
 	return v, nil
-}
-
-// checkOrder holds the pairs of the below table: the first key's value MUST be below the second's. The other
-// key's value comes from lookup, and not from Resolve, so that the two keys do not check each other for ever.
-func (s *Settings) checkOrder(key Key, v any, from string) error {
-	for _, pair := range below {
-		var other string
-		switch key.Path {
-		case pair[0]:
-			other = pair[1]
-		case pair[1]:
-			other = pair[0]
-		default:
-			continue
-		}
-		otherKey, _ := Find(other)
-		otherValue, otherFrom, err := s.lookup(otherKey)
-		if err != nil {
-			return err
-		}
-		low, high := v.(int), otherValue.V.(int)
-		if key.Path == pair[1] {
-			low, high = high, low
-		}
-		if low >= high {
-			// The key to mend is the one that somebody set. When this key has its built-in value and the other
-			// one does not, the other one is named, with where its value came from.
-			blamed, blamedFrom := key.Path, from
-			if from == builtInFrom && otherFrom != builtInFrom {
-				blamed, blamedFrom = other, otherFrom
-			}
-			return &Invalid{Key: blamed, From: blamedFrom,
-				Reason: fmt.Sprintf("%s (%d) must be below %s (%d)", pair[0], low, pair[1], high)}
-		}
-	}
-	return nil
 }
 
 // fromText reads a value from words, as `gadfly settings set` and a plain variable give it.
@@ -552,17 +506,6 @@ func (s *Settings) List(path string) (items []string, has bool, err error) {
 	}
 	items, _ = v.V.([]string)
 	return items, items != nil, nil
-}
-
-// Own returns a key's value as its own row checks it, without the order that it is held in with another key.
-// It is for showing a key that Resolve refuses because of the other key's value.
-func (s *Settings) Own(path string) (Value, error) {
-	key, ok := Find(path)
-	if !ok {
-		return Value{}, fmt.Errorf("%s is not a setting", path)
-	}
-	value, _, err := s.lookup(key)
-	return value, err
 }
 
 // InFile reports whether the settings file gives a key of the table a value.

@@ -114,6 +114,10 @@ func TestAShellIsOfferedWhatCanFollow(t *testing.T) {
 		if offered, directive = answers(t, "settings", verb, ""); !slices.Contains(offered, "orgs") || !slices.Contains(offered, "sweep.checkSeconds") || directive != offerNothing {
 			t.Errorf("the keys offered to settings %s are %q, with directive %s", verb, offered, directive)
 		}
+		// A key of the bot moved to orca-bots: set refuses it, and unset still removes it.
+		if bot := slices.Contains(offered, "bot.name"); bot != (verb == "unset") {
+			t.Errorf("settings %s offers bot.name: %v", verb, bot)
+		}
 	}
 	// Each word comes with what it means, for a shell that shows it.
 	out, _, _ := gadfly(t, Deps{}, "__complete", "skills", "get", "gadfly-pr-q")

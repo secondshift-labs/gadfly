@@ -73,22 +73,6 @@ func TestTheDefaultsAreTheScriptsValues(t *testing.T) {
 	}
 }
 
-func TestEveryPairOfTheOrderTableNamesWholeNumberKeys(t *testing.T) {
-	for _, pair := range below {
-		for _, path := range pair {
-			k, ok := Find(path)
-			if !ok || k.Kind != Whole {
-				t.Errorf("%s of the order table is not a whole-number key", path)
-			}
-		}
-		low, _ := Find(pair[0])
-		high, _ := Find(pair[1])
-		if low.Default.(int) >= high.Default.(int) {
-			t.Errorf("the defaults of %s and %s are not in order", pair[0], pair[1])
-		}
-	}
-}
-
 func TestOnlyThreeVariablesTakeEmptyAsAValue(t *testing.T) {
 	var got []string
 	for _, k := range Keys {
@@ -307,5 +291,28 @@ func TestTheBotsFoldersAreNotLookedFor(t *testing.T) {
 		if !ok || k.check != nil || !k.Folder {
 			t.Errorf("%s: found %v, a check %v, a folder %v; want a folder with no check", path, ok, k.check != nil, k.Folder)
 		}
+	}
+}
+
+func TestTheBotsSettingsMovedToOrcaBots(t *testing.T) {
+	// The ten keys of the Orca bot stay in the table, so that `gadfly settings --format json` still gives a
+	// flavor's defaults for them to orca-bots. Each names the key that orca-bots reads, and no other key moved.
+	moved := 0
+	for _, k := range Keys {
+		name, isBot := strings.CutPrefix(k.Path, "bot.")
+		switch {
+		case isBot && k.Moved != "gadfly-review."+name:
+			t.Errorf("%s moved to %q, want gadfly-review.%s", k.Path, k.Moved, name)
+		case isBot && !strings.HasPrefix(k.Help, "For orca-bots, which reads it from a flavor: "):
+			t.Errorf("%s does not say that orca-bots reads it: %q", k.Path, k.Help)
+		case !isBot && k.Moved != "":
+			t.Errorf("%s moved to %q, and it is no key of the bot", k.Path, k.Moved)
+		}
+		if isBot {
+			moved++
+		}
+	}
+	if moved != 10 {
+		t.Errorf("%d keys of the bot, want 10", moved)
 	}
 }

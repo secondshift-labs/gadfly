@@ -227,14 +227,13 @@ func TestSettingsSetAndUnset(t *testing.T) {
 		{[]string{"set", "batch.max", "2"}, "batch.max = 2\n", "", 0},
 		{[]string{"set", "orgs", "acme", "other"}, "orgs = [\"acme\",\"other\"]\n", "", 0},
 		{[]string{"set", "orgs"}, "orgs = []\n", "", 0},
-		{[]string{"set", "bot.name", "Two Words"}, "bot.name = Two Words\n", "", 0},
+		{[]string{"set", "bot.name", "Two Words"}, "",
+			"error: bot.name moved to orca-bots, which reads it as gadfly-review.name\nfix: orca-bots settings set gadfly-review.name <value>\n", 1},
 		{[]string{"set", "lensModels.claude.default", "opus"}, "lensModels.claude.default = opus\n", "", 0},
 		{[]string{"set", "batch.reviewCommand", "/from-file"}, "batch.reviewCommand = /from-file\n",
 			"warning: the variable REVIEW_BATCH_REVIEW_CMD is set and wins over the file\n", 0},
 		{[]string{"set", "batch.maximum", "2"}, "", "error: batch.maximum is not a setting\nfix: run `gadfly settings` for the keys\n", 1},
 		{[]string{"set", "batch.max", "0"}, "", "error: the value for batch.max is not valid: must be at least 1\n", 1},
-		{[]string{"set", "sweep.checkSeconds", "60"}, "",
-			"error: the value for sweep.checkSeconds is not valid: sweep.checkSeconds (60) must be below bot.precheckSeconds (60)\n", 1},
 		{[]string{"set", "batch.max"}, "", "error: batch.max takes one value, and got 0\n", 2},
 		{[]string{"set", "batch.max", "1", "2"}, "", "error: batch.max takes one value, and got 2\n", 2},
 		{[]string{"set"}, "", "error: requires at least 1 arg(s), only received 0\n", 2},
@@ -242,12 +241,11 @@ func TestSettingsSetAndUnset(t *testing.T) {
 		{[]string{"unset", "batch.max"}, "batch.max was not set\n", "", 0},
 		{[]string{"unset", "batch.mx"}, "batch.mx was not set, and is not a setting\n", "", 0},
 		{[]string{"unset", "batch"}, "", "error: batch is a group of keys, and unset removes one key\nfix: run `gadfly settings` for the keys\n", 1},
-		{[]string{"set", "bot.precheckSeconds", "100"}, "bot.precheckSeconds = 100\n", "", 0},
+		// No order holds sweep.checkSeconds below the bot's precheck time any longer: orca-bots gives Orca
+		// that time.
 		{[]string{"set", "sweep.checkSeconds", "90"}, "sweep.checkSeconds = 90\n", "", 0},
-		{[]string{"unset", "bot.precheckSeconds"}, "",
-			"error: bot.precheckSeconds cannot be removed: sweep.checkSeconds (90) must be below bot.precheckSeconds (60)\nfix: gadfly settings set sweep.checkSeconds <value>\n", 1},
 		{[]string{"unset", "sweep.checkSeconds"}, "removed sweep.checkSeconds\n", "", 0},
-		{[]string{"unset", "bot.precheckSeconds"}, "removed bot.precheckSeconds\n", "", 0},
+		{[]string{"unset", "bot.precheckSeconds"}, "bot.precheckSeconds was not set\n", "", 0},
 		{[]string{"unset"}, "", "error: accepts 1 arg(s), received 0\n", 2},
 	} {
 		out, errOut, status := gadfly(t, deps, append([]string{"settings"}, c.args...)...)
@@ -257,7 +255,8 @@ func TestSettingsSetAndUnset(t *testing.T) {
 	}
 	out, _, _ := gadfly(t, deps, "settings")
 	for _, want := range []string{
-		"bot.name                      Two Words",
+		// The refused set wrote nothing.
+		"bot.name                      Gadfly Reviewer                                   built-in",
 		"batch.reviewCommand           /from-variable",
 		`lensModels                    {"claude":{"default":"opus"}}`,
 		"orgs                          []",

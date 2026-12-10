@@ -165,6 +165,8 @@ A `GITHUB_ORGS` that holds only spaces is an error, as it is in the queue's scri
 
 A value that fails its check is an error that names the key and where the value came from. `gadfly doctor` reports it too.
 
+The ten keys under `bot.` belong to the Orca bot, which moved to orca-bots. No gadfly command reads them. They stay in the table so that `gadfly settings --format json` gives orca-bots a flavor's defaults for its gadfly review bot. `gadfly settings set` refuses one, and names the key to set in orca-bots, `gadfly-review.<name>`.
+
 ### The keys
 
 | Key | Type | Variable | Default |
@@ -186,7 +188,7 @@ A value that fails its check is an error that names the key and where the value 
 | `batch.deadlineSeconds` | number above 0 | none | `3600` |
 | `batch.cleanupIdleSeconds` | number above 0 | none | `3600` |
 | `batch.limitHoldSeconds` | number above 0 | none | `18000` |
-| `sweep.checkSeconds` | whole number, at least 1 and below `bot.precheckSeconds` | none | `45` |
+| `sweep.checkSeconds` | whole number, at least 1 | none | `45` |
 | `sweep.checkParallel` | whole number, 1 to 16 | none | `6` |
 | `sweep.checkChangedOnly` | true or false | none | `false` |
 | `sweep.checkLightQuery` | true or false | none | `false` |
@@ -197,7 +199,7 @@ A value that fails its check is an error that names the key and where the value 
 | `bot.dailyName` | text | none | `gadfly daily update` |
 | `bot.sweepSchedule` | text: five cron fields | none | `0 9-17 * * 1-5` |
 | `bot.dailySchedule` | text: five cron fields | none | `30 8 * * 1-5` |
-| `bot.precheckSeconds` | whole number, from 1 to 600, above `sweep.checkSeconds` and `update.checkSeconds` | none | `60` |
+| `bot.precheckSeconds` | whole number, from 1 to 600 | none | `60` |
 | `bot.precheckPath` | list of text: folders, which gadfly does not look for | none | none |
 | `bot.statusRuns` | whole number, at least 1 | none | `50` |
 | `update.version` | text: `X.Y.Z`, with or without a leading `v` | none | none: the latest release |
@@ -206,7 +208,7 @@ A value that fails its check is an error that names the key and where the value 
 | `update.noticeHours` | whole number, at least 1 | none | `24` |
 | `update.noticeSeconds` | whole number, at least 1 | none | `2` |
 | `update.lockWaitSeconds` | whole number, 0 or more | none | `60` |
-| `update.checkSeconds` | whole number, at least 1 and below `bot.precheckSeconds` | none | `45` |
+| `update.checkSeconds` | whole number, at least 1 | none | `45` |
 | `update.harnesses` | list of text: `claude`, `codex` or `pi` | none | none: each one on `PATH` |
 | `update.attestation` | text: `when-present` or `required` | none | `when-present` |
 | `flavors.keepDays` | whole number, at least 1 | none | `7` |

@@ -102,8 +102,6 @@ func TestSetRefusesAValueThatFailsItsCheck(t *testing.T) {
 		{"update.attestation", []string{"always"}, `the value for update.attestation is not valid: "always" is not one of when-present, required`},
 		{"orgs", []string{"acme", "bad org"}, `the value for orgs is not valid: "bad org" is not letters, digits and dashes only`},
 		{"flavor", []string{"/no/such/folder"}, `the value for flavor is not valid: "/no/such/folder" is not a folder`},
-		{"sweep.checkSeconds", []string{"60"}, "the value for sweep.checkSeconds is not valid: sweep.checkSeconds (60) must be below bot.precheckSeconds (60)"},
-		{"bot.precheckSeconds", []string{"45"}, "the value for bot.precheckSeconds is not valid: sweep.checkSeconds (45) must be below bot.precheckSeconds (45)"},
 		{"lensModels.codex.default", []string{"x"}, `the value for lensModels.codex.default is not valid: the harness "codex" is not one of claude, pi`},
 		{"lensModels", []string{"x"}, "lensModels is set one value at a time"},
 	} {
@@ -130,7 +128,7 @@ func TestSetAsksForOneValueWhereTheKeyTakesOne(t *testing.T) {
 	}{
 		{"batch.max", nil},
 		{"batch.max", []string{"1", "2"}},
-		{"bot.name", []string{"Two", "Words"}},
+		{"batch.reviewCommand", []string{"Two", "Words"}},
 		{"lensModels.claude.default", nil},
 	} {
 		_, _, err := Set(env, c.path, c.words)
@@ -348,41 +346,28 @@ func TestPutRefusesAMemberThatIsNotAnObject(t *testing.T) {
 	}
 }
 
-func TestUnsetRefusesARemovalThatBreaksTheOrder(t *testing.T) {
-	// Without its own value, a key falls back to one that the other key's value does not allow.
-	for name, c := range map[string]struct{ file, path, msg, fix string }{
-		"the limit": {`{"sweep": {"checkSeconds": 90}, "bot": {"precheckSeconds": 100}}`, "bot.precheckSeconds",
-			"bot.precheckSeconds cannot be removed: sweep.checkSeconds (90) must be below bot.precheckSeconds (60)",
-			"gadfly settings set sweep.checkSeconds <value>"},
-		"the precheck": {`{"sweep": {"checkSeconds": 20}, "bot": {"precheckSeconds": 30}}`, "sweep.checkSeconds",
-			"sweep.checkSeconds cannot be removed: sweep.checkSeconds (45) must be below bot.precheckSeconds (30)",
-			"gadfly settings set bot.precheckSeconds <value>"},
-	} {
-		t.Run(name, func(t *testing.T) {
-			env := machine(t, c.file, nil)
-			before := fileText(t, env)
-			removed, err := Unset(env, c.path)
-			var refused *Refused
-			if !errors.As(err, &refused) || removed {
-				t.Fatalf("removed %v, err %v; want a refusal", removed, err)
-			}
-			if refused.Msg != c.msg || refused.Fix != c.fix {
-				t.Errorf("refusal = %+v, want %q with the fix %q", refused, c.msg, c.fix)
-			}
-			if got := fileText(t, env); got != before {
-				t.Errorf("a refused unset changed the file:\n%s", got)
-			}
-		})
+func TestSetRefusesAKeyOfTheBotAndUnsetRemovesIt(t *testing.T) {
+	// gadfly reads none of the bot's keys. A value in its file would take no effect, so set names the key that
+	// orca-bots reads. A value that an older gadfly wrote can still be removed.
+	env := machine(t, `{"bot": {"name": "Rev", "precheckSeconds": 30}}`, nil)
+	before := fileText(t, env)
+	for path, moved := range map[string]string{"bot.name": "gadfly-review.name", "bot.precheckSeconds": "gadfly-review.precheckSeconds"} {
+		_, _, err := Set(env, path, []string{"90"})
+		var refused *Refused
+		if !errors.As(err, &refused) || refused.Msg != path+" moved to orca-bots, which reads it as "+moved ||
+			refused.Fix != "orca-bots settings set "+moved+" <value>" {
+			t.Errorf("%s: err = %v, want a refusal that names %s", path, err, moved)
+		}
 	}
-	// A removal that leaves the pair in order goes through, and so does one of a key outside every pair.
-	env := machine(t, `{"sweep": {"checkSeconds": 20}, "bot": {"precheckSeconds": 100}, "batch": {"max": 2}}`, nil)
-	for _, path := range []string{"bot.precheckSeconds", "batch.max", "sweep.checkSeconds"} {
+	if got := fileText(t, env); got != before {
+		t.Errorf("a refused set changed the file:\n%s", got)
+	}
+	for _, path := range []string{"bot.precheckSeconds", "bot.name"} {
 		if removed, err := Unset(env, path); err != nil || !removed {
 			t.Errorf("%s: removed %v, err %v", path, removed, err)
 		}
 	}
 }
-
 func TestUnsetRefusesAGroupOfKeys(t *testing.T) {
 	env := machine(t, `{"bot": {"name": "Rev", "statusRuns": 10}}`, nil)
 	before := fileText(t, env)
@@ -516,8 +501,6 @@ func TestAFolderGivenFromTheWorkingFolderIsStoredInFull(t *testing.T) {
 	}{
 		{"flavor", []string{"overlay"}, filepath.Join(real, "overlay")},
 		{"flavor", []string{"."}, real},
-		{"bot.projectFolder", []string{"./projects"}, filepath.Join(real, "projects")},
-		{"bot.precheckPath", []string{"bin", filepath.Join(real, "overlay")}, []string{filepath.Join(real, "bin"), filepath.Join(real, "overlay")}},
 		// These three are not from the working folder, and stay as they are written.
 		{"flavor", []string{"extension:acme"}, "extension:acme"},
 		{"flavor", []string{filepath.Join(real, "overlay")}, filepath.Join(real, "overlay")},
@@ -531,6 +514,11 @@ func TestAFolderGivenFromTheWorkingFolderIsStoredInFull(t *testing.T) {
 		if !reflect.DeepEqual(got, c.want) {
 			t.Errorf("%s %q stored %#v, want %#v", c.path, c.words, got, c.want)
 		}
+	}
+	// No list of folders can be set since the bot's moved to orca-bots, and each of its items would be made
+	// full the same way.
+	if got := absolute(Key{Kind: List, Folder: true}, []string{"bin", filepath.Join(real, "overlay")}); !reflect.DeepEqual(got, []string{filepath.Join(real, "bin"), filepath.Join(real, "overlay")}) {
+		t.Errorf("a list of folders is stored as %#v", got)
 	}
 	// From another folder, the stored value still names the folder.
 	t.Chdir(t.TempDir())
