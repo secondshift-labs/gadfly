@@ -1,10 +1,10 @@
-"""Decide a change's risk verdict: `high`, `not-high` or `unknown`, with the rules that fired.
+"""Decide a change's risk verdict: `low`, `medium`, `high` or `unknown`, with the rules that fired.
 
 route.py gathers the facts and calls `verdict`. The rules come from two places. gadfly's own
-ceiling is in routing.json: each risk signal, destructive SQL on added lines, and an edit of the
-rule files. A reviewed repository MAY add its own rules in `risk-rules.yml`, schema 1. A rule can
-only make a change high. A failure makes the verdict `unknown`, never `not-high`, unless a rule
-already fired.
+ceiling is in routing.json: each risk signal, destructive SQL on added lines, an edit of the
+rule files, and the size limit, each with its tier. A reviewed repository MAY add its own rules in
+`risk-rules.yml`, schema 1. The verdict is the highest tier of a rule that fired, else `low`. A
+failure makes the verdict `unknown`, unless a high rule fired, because the failure can hide one.
 """
 import bisect
 import functools
@@ -13,6 +13,8 @@ import re
 SCHEMA_KEYS = ("schema", "test_paths", "size", "rules", "judgement_lines")
 SIZE_KEYS = ("max_lines", "max_files", "basis")
 AXES = ("consequence", "proneness")
+TIERS = ("low", "medium", "high")
+RULE_TIERS = ("medium", "high")
 DEFAULT_SIZE = {"maxLines": 1500, "maxFiles": 40, "basis": "total"}
 RUBRIC_ID = re.compile(r"^[ \t]*(?:[-*][ \t]+|#+[ \t]+)?(?:\*\*|__)?([HM][0-9]+)(?:[^0-9].*)?$")
 
@@ -220,14 +222,14 @@ def line_pattern(pattern):
         raise RiskError(f"bad pattern {pattern!r}: {e}") from e
 
 
-def check_rule(rule, where):
+def check_rule(rule, where, tiers=("high",)):
     if not isinstance(rule, dict):
         raise RiskError(f"{where} must be a mapping")
     rid = rule.get("id")
     if not _text(rid):
         raise RiskError(f"{where} needs a non-empty string id")
-    if rule.get("tier") != "high":
-        raise RiskError(f"rule {rid} must have tier high, got {rule.get('tier')!r}")
+    if rule.get("tier") not in tiers:
+        raise RiskError(f"rule {rid} must have tier {' or '.join(tiers)}, got {rule.get('tier')!r}")
     if rule.get("axis") not in AXES:
         raise RiskError(f"rule {rid} axis must be consequence or proneness")
     if not _text(rule.get("reason")):
@@ -240,7 +242,8 @@ def check_rule(rule, where):
         raise RiskError(f"rule {rid} added_line_patterns must be a list of strings")
     for p in lines:
         line_pattern(p)
-    return {"id": rid, "axis": rule["axis"], "reason": rule["reason"], "paths": paths, "addedLinePatterns": lines}
+    return {"id": rid, "tier": rule["tier"], "axis": rule["axis"], "reason": rule["reason"], "paths": paths,
+            "addedLinePatterns": lines}
 
 
 def load_repo_rules(rules_text, rubric_text):
@@ -488,12 +491,12 @@ def verdict(files, signals, added_hunks, cfg, rules_dir, repo, status, failure, 
     reasons, failures = [], [failure] if failure else []
     for name, sig in cfg["riskSignals"].items():
         if name in signals and name not in off:
-            reasons.append({"id": name, "source": "ceiling", "reason": sig["description"],
+            reasons.append({"id": name, "tier": sig["tier"], "source": "ceiling", "reason": sig["description"],
                             "paths": list(signals[name]), "evidence": list(signals[name])[:5]})
 
     own = [f"{rules_dir}/{name}" for name in cfg["risk"]["ruleFiles"]]
     rules = [(r, "ceiling") for r in cfg["risk"]["ceiling"] if r["id"] not in off]
-    rules.append(({"id": "risk-rules", "reason": cfg["risk"]["ruleFilesReason"], "paths": own,
+    rules.append(({"id": "risk-rules", "tier": cfg["risk"]["ruleFilesTier"], "reason": cfg["risk"]["ruleFilesReason"], "paths": own,
                    "addedLinePatterns": []}, "ceiling"))
     rules += [(r, "repo") for r in (repo["rules"] if repo else [])]
     for rule, source in rules:
@@ -501,7 +504,7 @@ def verdict(files, signals, added_hunks, cfg, rules_dir, repo, status, failure, 
         paths, evidence, errors = _fire(rule, files, added_hunks, code)
         failures += [f"rule {rule['id']}: {e}" for e in dict.fromkeys(errors)]
         if evidence:
-            reasons.append({"id": rule["id"], "source": source, "reason": rule["reason"], "paths": paths,
+            reasons.append({"id": rule["id"], "tier": rule["tier"], "source": source, "reason": rule["reason"], "paths": paths,
                             "evidence": evidence})
 
     size = repo["size"] if repo else DEFAULT_SIZE
@@ -516,11 +519,13 @@ def verdict(files, signals, added_hunks, cfg, rules_dir, repo, status, failure, 
         evidence.append(f"{len(files)} changed files exceed {size['maxFiles']}")
     if evidence:
         # A rule file can leave either limit at gadfly's default, so the reason names where both are set.
-        reasons.append({"id": "size", "source": "repo" if repo else "ceiling",
+        reasons.append({"id": "size", "tier": cfg["risk"]["sizeTier"], "source": "repo" if repo else "ceiling",
                         "reason": f"The change is larger than the size limit, which {rules_dir}/risk-rules.yml can set",
                         "paths": [], "evidence": evidence})
 
-    tier = "high" if reasons else ("unknown" if failures else "not-high")
+    tier = TIERS[max((TIERS.index(r["tier"]) for r in reasons), default=0)]
+    if failures and tier != "high":
+        tier = "unknown"
     return {"tier": tier, "reasons": reasons, "failures": failures}
 
 
@@ -580,9 +585,10 @@ def _fit(candidates):
 
 
 def loupe_risk(v):
-    """The `risk` object for `loupe summary`: the tier, and one short line per rule that fired or failure."""
+    """The `risk` object for `loupe summary`: the tier, and one short line per rule that fired or failure. The
+    highest tier leads, so that loupe's limit cuts a lower one."""
     reasons = []
-    for r in v["reasons"]:
+    for r in sorted(v["reasons"], key=lambda r: -TIERS.index(r["tier"])):
         head = f"{_md(r['id'])}: {_md(_flat(r['reason']).rstrip('.'))}"
         if r["paths"]:
             where = _code(r["paths"][0]) + (f" and {len(r['paths']) - 1} more" if len(r["paths"]) > 1 else "")

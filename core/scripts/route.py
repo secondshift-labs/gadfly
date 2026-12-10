@@ -68,10 +68,16 @@ def load_config(path=CONFIG_PATH):
                     for name, sig in cfg["riskSignals"].items()}
     try:
         # A ceiling rule MAY match its paths in any case, so that a file named x.sQl cannot pass it.
-        cfg["risk"]["ceiling"] = [{**risk.check_rule(r, f"{path} risk.ceiling"), "ignoreCase": r.get("ignore_case") is True}
+        cfg["risk"]["ceiling"] = [{**risk.check_rule(r, f"{path} risk.ceiling", risk.RULE_TIERS),
+                                   "ignoreCase": r.get("ignore_case") is True}
                                   for r in cfg["risk"]["ceiling"]]
     except risk.RiskError as e:
         raise RouteError(f"{path}: {e}") from e
+    tiers = {f"riskSignals.{name}": sig.get("tier") for name, sig in cfg["riskSignals"].items()}
+    tiers.update({f"risk.{key}": cfg["risk"].get(key) for key in ("ruleFilesTier", "sizeTier")})
+    for where, tier in tiers.items():
+        if tier not in risk.RULE_TIERS:
+            raise RouteError(f"{path}: {where} must have tier medium or high, got {tier!r}")
     return cfg
 
 
@@ -808,7 +814,7 @@ def assess_risk(source, result, cfg, rules_dir):
                            rules["status"], rules["error"], rules["off"])
     if rules["offError"]:
         out["failures"].append(rules["offError"])
-        if out["tier"] == "not-high":
+        if out["tier"] != "high":
             out["tier"] = "unknown"
     out["rules"] = rules
     out["judgementLines"] = repo_rules["judgementLines"] if repo_rules else []
@@ -825,7 +831,7 @@ def risk_part(verdict):
     tier, rules = verdict["tier"], verdict["rules"]
     ids = list(dict.fromkeys(line_text(r["id"]) for r in verdict["reasons"]))
     other = [f for f in verdict["failures"] if f not in (rules["error"], rules.get("offError"))]
-    if tier == "high":
+    if tier in ("medium", "high"):
         tier += f" ({', '.join(ids)})"
     elif tier == "unknown" and other:
         tier += f" ({line_text('; '.join(other))})"

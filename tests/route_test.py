@@ -596,7 +596,7 @@ class TestExtraction(unittest.TestCase):
                          "routing (report only): depth=standard; "
                          "lenses=correctness (required), security (path, signal auth); "
                          "signals=auth; 6 meaningful lines in 1 system; "
-                         "wide reach=unknown; risk=high (auth); risk rules=none")
+                         "wide reach=unknown; risk=medium (auth); risk rules=none")
 
     def test_cli_facts_json(self):
         fx = fixtures()[0]
