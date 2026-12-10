@@ -138,6 +138,7 @@ class TestLoadRules(unittest.TestCase):
             "unique": "schema: 1\n" + rule + rule[len("rules:\n"):],
             "max_lines": "schema: 1\nsize:\n  max_lines: 0\n",
             "basis": "schema: 1\nsize:\n  basis: some\n",
+            "basis excl_generated": "schema: 1\nsize:\n  basis: excl_generated\n",
             "bad pattern": "schema: 1\n" + rule + "    added_line_patterns: ['(']\n",
             "not in risk.md": "schema: 1\njudgement_lines:\n  - id: H7\n    axis: proneness\n",
             "collide": "schema: 1\n" + rule + "judgement_lines:\n  - id: R1\n    axis: proneness\n",
@@ -204,6 +205,7 @@ class TestConfigTiers(unittest.TestCase):
             "destructive-sql must have tier medium or high": lambda c: c["risk"]["ceiling"][0].update(tier="low"),
             "risk.sizeTier": lambda c: c["risk"].update(sizeTier="severe"),
             "risk.ruleFilesTier": lambda c: c["risk"].pop("ruleFilesTier"),
+            "sizeExcludeKinds names locked": lambda c: c["risk"].update(sizeExcludeKinds=["locked"]),
         }
         for where, edit in bad.items():
             with self.subTest(where=where), tempfile.TemporaryDirectory() as tmp:
@@ -216,7 +218,7 @@ class TestConfigTiers(unittest.TestCase):
 
 
 def files(*specs):
-    return [{"path": p, "additions": a, "deletions": d} for p, a, d in specs]
+    return [{"path": p, "additions": a, "deletions": d, "kind": R.classify(p, CFG)} for p, a, d in specs]
 
 
 class TestVerdict(unittest.TestCase):
@@ -388,7 +390,7 @@ class TestVerdict(unittest.TestCase):
 
     def test_rule_file_moved_away_is_high(self):
         fs = [{"path": "old/risk-rules.yml", "oldPath": "docs/policy/risk-rules.yml",
-               "additions": 0, "deletions": 0}]
+               "additions": 0, "deletions": 0, "kind": "source"}]
         self.assertEqual(self.verdict(fs)["tier"], "high")
 
     def test_repo_path_and_line_rules(self):
@@ -416,9 +418,21 @@ class TestVerdict(unittest.TestCase):
         v = self.verdict(files(("a.ts", 1501, 0)))
         self.assertEqual([(r["id"], r["source"], r["tier"]) for r in v["reasons"]], [("size", "ceiling", "medium")])
         self.assertEqual(v["tier"], "medium")
-        self.assertEqual(v["reasons"][0]["evidence"], ["1501 changed lines (total) exceed 1500"])
+        self.assertEqual(v["reasons"][0]["evidence"], ["1501 changed lines (excl_generated) exceed 1500"])
         # A reader of the published reason has no rule file to find the limit in, so the reason says where it is set.
         self.assertIn("which docs/policy/risk-rules.yml can set", v["reasons"][0]["reason"])
+
+    def test_default_size_leaves_out_locks_generated_and_vendored_files(self):
+        left_out = [("pnpm-lock.yaml", 5000, 0), ("vendor/lib.js", 5000, 0), ("gen/api.ts", 5000, 0)]
+        self.assertEqual(self.verdict(files(*left_out, ("src/a.ts", 10, 0)))["tier"], "low")
+        many = [(f"vendor/{i}.js", 1, 0) for i in range(41)] + [(f"x/package-lock.json", 1, 0)]
+        self.assertEqual(self.verdict(files(*many))["tier"], "low")
+
+    def test_default_size_counts_tests(self):
+        v = self.verdict(files(("src/a.test.ts", 1501, 0)))
+        self.assertEqual((v["tier"], v["reasons"][0]["id"]), ("medium", "size"))
+        v = self.verdict(files(*[(f"tests/t{i}.py", 1, 0) for i in range(41)]))
+        self.assertEqual(v["reasons"][0]["evidence"], ["41 changed files exceed 40"])
 
     def test_failure_without_hit_is_unknown(self):
         v = self.verdict(files(("a.ts", 1, 0)), status="failed", fail="risk-rules.yml: bad")

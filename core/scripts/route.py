@@ -78,6 +78,9 @@ def load_config(path=CONFIG_PATH):
     for where, tier in tiers.items():
         if tier not in risk.RULE_TIERS:
             raise RouteError(f"{path}: {where} must have tier medium or high, got {tier!r}")
+    unknown = [k for k in cfg["risk"]["sizeExcludeKinds"] if k not in kinds["order"]]
+    if unknown:
+        raise RouteError(f"{path}: risk.sizeExcludeKinds names {', '.join(unknown)}, which is not a file kind")
     return cfg
 
 

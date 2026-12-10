@@ -15,7 +15,7 @@ SIZE_KEYS = ("max_lines", "max_files", "basis")
 AXES = ("consequence", "proneness")
 TIERS = ("low", "medium", "high")
 RULE_TIERS = ("medium", "high")
-DEFAULT_SIZE = {"maxLines": 1500, "maxFiles": 40, "basis": "total"}
+DEFAULT_SIZE = {"maxLines": 1500, "maxFiles": 40, "basis": "excl_generated"}
 RUBRIC_ID = re.compile(r"^[ \t]*(?:[-*][ \t]+|#+[ \t]+)?(?:\*\*|__)?([HM][0-9]+)(?:[^0-9].*)?$")
 
 
@@ -295,7 +295,7 @@ def load_repo_rules(rules_text, rubric_text):
         "testPaths": tests,
         "size": {"maxLines": size.get("max_lines", DEFAULT_SIZE["maxLines"]),
                  "maxFiles": size.get("max_files", DEFAULT_SIZE["maxFiles"]),
-                 "basis": size.get("basis", DEFAULT_SIZE["basis"])},
+                 "basis": size.get("basis", "total")},
         "judgementLines": judged,
     }
 
@@ -509,14 +509,21 @@ def verdict(files, signals, added_hunks, cfg, rules_dir, repo, status, failure, 
 
     size = repo["size"] if repo else DEFAULT_SIZE
     tests = repo["testPaths"] if repo else []
-    counted = files if size["basis"] == "total" else [
-        f for f in files if not any(glob_match(g, f["path"]) for g in tests)]
+    if size["basis"] == "excl_generated":
+        # A lockfile or a generated file is not read line by line, so it does not make a change harder to review.
+        skip = cfg["risk"]["sizeExcludeKinds"]
+        counted = [f for f in files if f["kind"] not in skip]
+        n_files = len(counted)
+    else:
+        counted = files if size["basis"] == "total" else [
+            f for f in files if not any(glob_match(g, f["path"]) for g in tests)]
+        n_files = len(files)
     n = sum(f["additions"] + f["deletions"] for f in counted)
     evidence = []
     if n > size["maxLines"]:
         evidence.append(f"{n} changed lines ({size['basis']}) exceed {size['maxLines']}")
-    if len(files) > size["maxFiles"]:
-        evidence.append(f"{len(files)} changed files exceed {size['maxFiles']}")
+    if n_files > size["maxFiles"]:
+        evidence.append(f"{n_files} changed files exceed {size['maxFiles']}")
     if evidence:
         # A rule file can leave either limit at gadfly's default, so the reason names where both are set.
         reasons.append({"id": "size", "tier": cfg["risk"]["sizeTier"], "source": "repo" if repo else "ceiling",

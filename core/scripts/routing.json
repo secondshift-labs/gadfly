@@ -108,6 +108,7 @@
     "ruleFilesReason": "Changes the rules that judge a change's risk",
     "ruleFilesTier": "high",
     "sizeTier": "medium",
+    "sizeExcludeKinds": ["vendored", "generated", "locks"],
     "ceiling": [
       {
         "id": "destructive-sql",
