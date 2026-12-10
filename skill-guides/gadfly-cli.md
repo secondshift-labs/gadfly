@@ -94,7 +94,7 @@ ok    flavor          the flavor in effect can be used (default)
 | `--for <name>` | Run only the checks that one skill needs. `<name>` is a skill's name, such as `gadfly-review-local`. Any other name is a usage error. |
 | `--fix` | Install loupe when it is missing, then run the checks. It fixes nothing else. |
 
-On a machine where gadfly's old bot command set up the Orca bot, which `bot.json` in gadfly's state folder records, and orca-bots has not taken it over, which orca-bots records in `gadfly-review.json` in its own state folder, a note `orca-bot` follows gadfly's own rows, with the orca-bots install line and `orca-bots gadfly-review update`. It is no gap. The rows of each registered extension come last: `ext:<name>` for whether it answers, `<name>:<id>` for each check of its own, and `ext:<name>:flavor` when the last sync of its flavor failed or is old.
+On a machine where gadfly's old bot command set up the Orca bot, which `bot.json` in gadfly's state folder records, and orca-bots has not taken it over, which orca-bots records in `gadfly-review.json` in its own state folder, a note `orca-bot` follows gadfly's own rows, with the orca-bots install line and `orca-bots gadfly-review update`, and the path of `bot.json` to remove where no such bot is left in Orca. It is no gap. The rows of each registered extension come last: `ext:<name>` for whether it answers, `<name>:<id>` for each check of its own, and `ext:<name>:flavor` when the last sync of its flavor failed or is old.
 
 `--fix` downloads the installer of loupe's latest release with `gh`, compares it with the release's checksums, and runs it. The installer also sets up loupe's own plugin in each harness. `--fix` refuses in three cases, and prints the command to run instead:
 
@@ -262,7 +262,7 @@ For the plugin, `update` acts on each harness on `PATH`, or on the ones that `up
 
 `update` refuses three things, and prints the command to run instead: a build from a clone, a binary that mise or Homebrew installed, and a folder that it cannot write.
 
-On a machine where gadfly's old bot command set up the Orca bot, which `bot.json` in gadfly's state folder records, and orca-bots has not taken it over, which orca-bots records in `gadfly-review.json` in its own state folder, `update` ends with one `warning:` line that says so, with the orca-bots install line and `orca-bots gadfly-review update`. After a new binary, that binary's `--finish` prints it. `--plugins` and `--check` do not.
+On a machine where gadfly's old bot command set up the Orca bot, which `bot.json` in gadfly's state folder records, and orca-bots has not taken it over, which orca-bots records in `gadfly-review.json` in its own state folder, `update` ends with one `warning:` line that says so, with the orca-bots install line and `orca-bots gadfly-review update`, and the path of `bot.json` to remove where no such bot is left in Orca. After a new binary, that binary's `--finish` prints it. `--plugins` and `--check` do not.
 
 `update` exits:
 

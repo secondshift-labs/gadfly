@@ -42,49 +42,59 @@ func handoverMachine(t *testing.T, stateHome string, gadflys, orcaBots bool) set
 }
 
 func TestBotHandoverWaitsForGadflysRecordAndNoneOfOrcaBots(t *testing.T) {
-	want := "the automations that gadfly bot set up on this machine fail at every run until orca-bots takes them over: " +
-		"install orca-bots with `curl -fsSL https://secondshift-labs.github.io/orca-bots/install.sh | sh`, then run `orca-bots gadfly-review update`"
 	for name, c := range map[string]struct {
-		gadflys, orcaBots bool
-		want              string
+		gadflys, orcaBots, says bool
 	}{
-		"a machine that never had gadfly bot":   {false, false, ""},
-		"a bot that waits for orca-bots":        {true, false, want},
-		"a bot that orca-bots has taken over":   {true, true, ""},
-		"a bot that orca-bots set up by itself": {false, true, ""},
+		"a machine that never had gadfly bot":   {false, false, false},
+		"a bot that waits for orca-bots":        {true, false, true},
+		"a bot that orca-bots has taken over":   {true, true, false},
+		"a bot that orca-bots set up by itself": {false, true, false},
 	} {
 		t.Run(name, func(t *testing.T) {
-			if got := BotHandover(handoverMachine(t, "", c.gadflys, c.orcaBots)); got != c.want {
-				t.Errorf("BotHandover = %q, want %q", got, c.want)
+			env := handoverMachine(t, "", c.gadflys, c.orcaBots)
+			want := ""
+			if c.says {
+				want = handoverText(env)
+			}
+			if got := BotHandover(env); got != want {
+				t.Errorf("BotHandover = %q, want %q", got, want)
 			}
 		})
 	}
 	// The state home is XDG_STATE_HOME when it is a full path, as orca-bots reads it, and ~/.local/state when it
 	// is not: a record under another state home is no record.
 	state := t.TempDir()
-	if got := BotHandover(handoverMachine(t, state, true, false)); got != want {
-		t.Errorf("with XDG_STATE_HOME: %q", got)
+	if env := handoverMachine(t, state, true, false); BotHandover(env) != handoverText(env) || !strings.Contains(BotHandover(env), filepath.Join(state, "gadfly", "bot.json")) {
+		t.Errorf("with XDG_STATE_HOME: %q", BotHandover(env))
 	}
 	if got := BotHandover(handoverMachine(t, state, true, true)); got != "" {
 		t.Errorf("with XDG_STATE_HOME and orca-bots' record: %q", got)
 	}
 	env := handoverMachine(t, "relative/state", true, false)
-	if settings.StateHome(env) != filepath.Join(env.Home, ".local", "state") || BotHandover(env) != want {
+	if settings.StateHome(env) != filepath.Join(env.Home, ".local", "state") || BotHandover(env) != handoverText(env) {
 		t.Errorf("a relative XDG_STATE_HOME: the state home is %s, and the handover %q", settings.StateHome(env), BotHandover(env))
 	}
 }
 
+// handoverText is what BotHandover says on a machine, with the path of its gadfly record.
+func handoverText(env settings.Env) string {
+	return "each automation that gadfly bot set up on this machine fails at every run while it is turned on, until orca-bots takes it over: " +
+		"install orca-bots with `curl -fsSL https://secondshift-labs.github.io/orca-bots/install.sh | sh`, then run `orca-bots gadfly-review update`; " +
+		"with no such bot left in Orca, remove " + filepath.Join(settings.StateDir(env), "bot.json") + " instead"
+}
+
 func TestDoctorNotesABotThatWaitsForOrcaBots(t *testing.T) {
+	var want string
 	row := func(gadflys, orcaBots bool, target string) (string, int) {
 		t.Helper()
 		e := Env{Run: proc.OS{}, Settings: handoverMachine(t, "", gadflys, orcaBots)}
+		want = "note  orca-bot  gadfly bot moved to orca-bots (" + handoverText(e.Settings) + ")\n"
 		out, gaps, err := doctor(t, e, target, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
 		return out, gaps
 	}
-	want := "note  orca-bot  gadfly bot moved to orca-bots (the automations that gadfly bot set up on this machine fail at every run until orca-bots takes them over: install orca-bots with `curl -fsSL https://secondshift-labs.github.io/orca-bots/install.sh | sh`, then run `orca-bots gadfly-review update`)\n"
 	// A note and no gap, in a run of every row and in a run for a skill, such as the batch skill that
 	// orca-bots' own doctor asks about.
 	for _, target := range []string{"", Batch} {

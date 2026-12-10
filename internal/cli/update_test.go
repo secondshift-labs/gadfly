@@ -393,18 +393,21 @@ func TestAnUpdateEndsWithAWarningWhileTheBotWaitsForOrcaBots(t *testing.T) {
 	// `gadfly bot` set up an Orca bot on this machine, and recorded it in bot.json in gadfly's state folder.
 	// Until orca-bots takes the bot over, and records it in its own state folder, each update ends with one
 	// warning that says what to run. doctor's tests hold the rule; these hold where the update says it.
-	warning := "warning: gadfly bot moved to orca-bots, and the automations that gadfly bot set up on this machine fail at every run until orca-bots takes them over: " +
-		"install orca-bots with `curl -fsSL https://secondshift-labs.github.io/orca-bots/install.sh | sh`, then run `orca-bots gadfly-review update`\n"
 	for name, c := range map[string]struct {
-		gadflys, orcaBots bool
-		want              string
+		gadflys, orcaBots, says bool
 	}{
-		"a machine that never had gadfly bot": {false, false, ""},
-		"a bot that waits for orca-bots":      {true, false, warning},
-		"a bot that orca-bots has taken over": {true, true, ""},
+		"a machine that never had gadfly bot": {false, false, false},
+		"a bot that waits for orca-bots":      {true, false, true},
+		"a bot that orca-bots has taken over": {true, true, false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			deps, d, _ := updateMachine(t, "3.5.0", "3.5.0")
+			var want string
+			if c.says {
+				want = "warning: gadfly bot moved to orca-bots, and each automation that gadfly bot set up on this machine fails at every run while it is turned on, until orca-bots takes it over: " +
+					"install orca-bots with `curl -fsSL https://secondshift-labs.github.io/orca-bots/install.sh | sh`, then run `orca-bots gadfly-review update`; " +
+					"with no such bot left in Orca, remove " + filepath.Join(deps.Home, ".local", "state", "gadfly", "bot.json") + " instead\n"
+			}
 			d.Add("pi", standin.Answer{When: []string{"list"}, Stdout: "  npm:pi-subagents\n  git:github.com/secondshift-labs/gadfly@v3.5.0\n"})
 			state := filepath.Join(deps.Home, ".local", "state")
 			for path, there := range map[string]bool{filepath.Join(state, "gadfly", "bot.json"): c.gadflys, filepath.Join(state, "orca-bots", "gadfly-review.json"): c.orcaBots} {
@@ -421,11 +424,11 @@ func TestAnUpdateEndsWithAWarningWhileTheBotWaitsForOrcaBots(t *testing.T) {
 			// With nothing newer the update says it after its last line. After a new binary, that binary's
 			// --finish says it, and the binary that started it does not.
 			out, errOut, status := gadfly(t, deps, "update")
-			if status != 0 || errOut != c.want || !strings.HasSuffix(out, "no binary was installed\n") {
-				t.Errorf("update: status %d, stdout %q, stderr %q; want %q", status, out, errOut, c.want)
+			if status != 0 || errOut != want || !strings.HasSuffix(out, "no binary was installed\n") {
+				t.Errorf("update: status %d, stdout %q, stderr %q; want %q", status, out, errOut, want)
 			}
-			if _, errOut, status = gadfly(t, deps, "update", "--finish"); status != 0 || errOut != c.want {
-				t.Errorf("update --finish: status %d, stderr %q; want %q", status, errOut, c.want)
+			if _, errOut, status = gadfly(t, deps, "update", "--finish"); status != 0 || errOut != want {
+				t.Errorf("update --finish: status %d, stderr %q; want %q", status, errOut, want)
 			}
 			// The plugins alone are no update of gadfly, and say nothing of the bot.
 			if _, errOut, _ = gadfly(t, deps, "update", "--plugins"); errOut != "" {
