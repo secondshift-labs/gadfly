@@ -10,9 +10,8 @@ This package holds every call that gadfly makes to Orca's command-line program. 
 - `Status(ctx)` runs `orca status --json` and returns whether the application runs, whether the runtime is reachable, and the runtime's state. [orca.go:Status]
 - `AgentContext(ctx)` runs `orca agent-context --json` and returns the schema: each command's full name and its flags. Orca answers it without a running application. [orca.go:AgentContext] [orca.go:Schema]
 - `Call(ctx, limit, command, flags...)` runs any command of `Uses`, by its name there, such as `worktree ps`, with `--json` and a time limit. It returns an `Answer{Result, Error, Code, TimedOut}`: the `result` of Orca's answer, or the reason that there is none. `With(name, value)` is a flag that takes a value, and `On(name)` is one that takes none. `Args(command, flags...)` is the call's argument list without `--json`, for a caller's message. The batch commands make their calls through it. [call.go:Call] [call.go:Answer] [call.go:With] [call.go:On] [call.go:Args]
-- `Uses` lists each Orca command that this package calls and the flags that it passes. It also holds `orchestration worker-start`, which gadfly never calls: the steps that `gadfly bot print sweep` prints tell a bot to. An entry with `Bot` is one that only `gadfly bot` and the bot's steps use. [schema.go:Uses] [schema.go:Use]
-- **The bot's calls.** `Bots`, `Repos` and `Automations` list what Orca has, `Runs` lists the last runs of one automation, `AddRepo` adds a folder as a project, `CreateAutomation` creates an automation for a bot, turned off, and `EditAutomation` replaces an automation's prompt and precheck with the precheck's time limit, and passes nothing else. Each goes through `Call`. A call that gave no result is a `*CallError` with Orca's reason. `IsMissing` tells an Orca that is not there to ask from one that refused: the program is not on `PATH`, or Orca's code is `runtime_unavailable`. `IsUnknown` tells an Orca that does not have the command: Orca answers it with the code `invalid_argument` and a message that starts with `Unknown command`. `SkippedPrecheck` is the status of a run that the precheck stopped. [bot.go:Bots] [bot.go:Repos] [bot.go:Automations] [bot.go:Runs] [bot.go:AddRepo] [bot.go:CreateAutomation] [bot.go:EditAutomation] [bot.go:CallError] [bot.go:IsMissing] [bot.go:IsUnknown] [bot_test.go:TestACallThatGaveNoResultSaysWhy]
-- `Compare(schema, bot)` returns each entry of `Uses` that the schema does not have: a command as `orca <command>`, and a flag as `orca <command> --<flag>`. With `bot` it looks at the entries that only the bot uses, and without it at all the others, so that a caller can tell an Orca that cannot run a batch from one that only lacks the bot's commands. [schema.go:Compare] [schema_test.go:TestCompareKeepsWhatOnlyTheBotUsesApart]
+- `Uses` lists each Orca command that this package calls and the flags that it passes. It holds none of the commands that the Orca bot which runs the sweep uses: that bot moved to orca-bots, which checks them itself. [schema.go:Uses] [schema.go:Use] [schema_test.go:TestUsesHoldsNoCommandOfTheBot]
+- `Compare(schema)` returns each entry of `Uses` that the schema does not have: a command as `orca <command>`, and a flag as `orca <command> --<flag>`. [schema.go:Compare] [schema_test.go:TestCompareNamesACommandAndAFlagThatAreGone]
 
 ## Invariants
 
@@ -25,9 +24,9 @@ This package holds every call that gadfly makes to Orca's command-line program. 
 
 ## Side Effects
 
-- Starts `orca`. `Status` and `AgentContext` only read. `Call` runs what its caller names: of the commands in `Uses`, `worktree create`, `worktree set`, `worktree rm`, `terminal create`, `terminal send` and `terminal close` change Orca's state, and so do `repo add`, `automations create` and `automations edit`, which only `gadfly bot` calls. [orca.go:call] [call.go:Call]
+- Starts `orca`. `Status` and `AgentContext` only read. `Call` runs what its caller names: of the commands in `Uses`, `worktree create`, `worktree set`, `worktree rm`, `terminal create`, `terminal send` and `terminal close` change Orca's state. [orca.go:call] [call.go:Call]
 
 ## Verification
 
 - Run: `mise run check` from the repository root, or `go test ./internal/orca/`.
-- The tests use a stand-in `orca`. `gadfly doctor --for bot` runs both calls against the real one.
+- The tests use a stand-in `orca`. `gadfly doctor --for gadfly-review-batch` runs both calls against the real one.

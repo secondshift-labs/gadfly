@@ -10,7 +10,6 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/secondshift-labs/gadfly/internal/bot"
 	"github.com/secondshift-labs/gadfly/internal/extension"
 	"github.com/secondshift-labs/gadfly/internal/settings"
 	"github.com/secondshift-labs/gadfly/internal/update"
@@ -119,11 +118,9 @@ func updateCheck(ctx context.Context, deps Deps, env update.Env) error {
 	}
 	ctx, cancel := context.WithTimeout(ctx, time.Duration(seconds)*time.Second)
 	defer cancel()
-	// Orca gives a precheck a short PATH. The folders that the bot's setup recorded come after it.
-	deps.precheckPath()
 	// With precheck in the setting extensions.syncOn, which is the default, each extension is asked for its
-	// flavor first. On a machine that has the bot, a flavor is then as old as the last day of the daily
-	// schedule. The sync gets two thirds of the check's time at most, so that the decision below keeps
+	// flavor first. On a machine where an automation runs this check every day, a flavor is then as old as
+	// the last day of its schedule. The sync gets two thirds of the check's time at most, so that the decision below keeps
 	// the rest, and a sync that fails or runs out changes nothing of the answer.
 	syncCtx, stop := context.WithTimeout(ctx, time.Duration(seconds)*time.Second*2/3)
 	asked := deps.syncWhen(syncCtx, extension.OnPrecheck)
@@ -135,33 +132,22 @@ func updateCheck(ctx context.Context, deps Deps, env update.Env) error {
 		_, _ = deps.flavorAhead()
 	}
 	due, err := update.Check(ctx, env)
-	// An automation whose prompt, precheck or precheck time limit differs from what this gadfly writes is
-	// a reason to run too: the run ends with the bot's update, which rewrites it.
-	// A build that is no release is left out: `gadfly update` refuses it before it reaches the bot's
-	// update, so the run could only report that refusal, day after day.
-	stale := false
-	if err == nil && !due.Install && update.IsRelease(env.Version) {
-		stale, err = bot.Stale(ctx, deps.botEnv())
-	}
 	if err != nil {
 		stderr, flush := painted(deps.Stderr, deps.styleFor(deps.StderrIsTerminal), paintLabel)
 		_, _ = fmt.Fprintf(stderr, "error: %s\n", err)
 		flush()
 		return nil
 	}
-	if due.Install || stale {
+	if due.Install {
 		return nil
 	}
 	return &Error{Kind: Refused}
 }
 
-// updateFinish does the steps that follow a binary: the plugin in each harness, and then the bot's
-// automations. A harness that failed does not stop the bot's step, and its status is the one that counts.
-// Where both failed, the bot's lines are printed here, because the one error that is returned carries the
-// harness's.
+// updateFinish does the steps that follow a binary: the plugin in each harness, and then the extensions. A
+// harness that failed does not stop the extensions' step, and its status is the one that counts.
 func updateFinish(ctx context.Context, deps Deps, env update.Env) error {
 	plugins := updatePlugins(ctx, env)
-	bots := deps.botUpdate(ctx)
 	// An update always asks each extension for its flavor. One that does not answer is said in a line, and
 	// stops nothing: the folder of its last answer is kept.
 	if lines, _, err := deps.syncExtensions(ctx, false); err != nil {
@@ -174,15 +160,6 @@ func updateFinish(ctx context.Context, deps Deps, env update.Env) error {
 	// The folder that a review of the flavor reads is written now, from this binary's copy of the default
 	// flavor's files, so that the first review after an update finds it there.
 	deps.flavorAheadQuietly()
-	switch {
-	case bots == nil:
-		return plugins
-	case plugins == nil:
-		return bots
-	}
-	stderr, flush := painted(deps.Stderr, deps.styleFor(deps.StderrIsTerminal), paintLabel)
-	report(stderr, bots)
-	flush()
 	return plugins
 }
 

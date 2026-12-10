@@ -4,9 +4,6 @@ package orca
 type Use struct {
 	Command string
 	Flags   []string
-	// Bot says that only `gadfly bot` and the bot's steps use the command. The batch commands do not, so an
-	// Orca that lacks it still runs a batch.
-	Bot bool
 }
 
 // Uses lists every Orca command and flag that this package uses. A function that calls a new command or passes
@@ -30,24 +27,12 @@ var Uses = []Use{
 	{Command: "terminal read", Flags: []string{"terminal", "screen", "json"}},
 	{Command: "terminal send", Flags: []string{"terminal", "text", "enter", "json"}},
 	{Command: "terminal close", Flags: []string{"terminal", "tab", "json"}},
-	// The bot commands: the bots of this machine, the project that the reviews nest under, and a bot's
-	// automations with their runs.
-	{Command: "bot list", Flags: []string{"json"}, Bot: true},
-	{Command: "repo add", Flags: []string{"path", "json"}, Bot: true},
-	{Command: "automations list", Flags: []string{"json"}, Bot: true},
-	{Command: "automations create", Flags: []string{"bot", "name", "prompt", "trigger", "precheck", "precheck-timeout", "disabled", "json"}, Bot: true},
-	{Command: "automations edit", Flags: []string{"id", "prompt", "precheck", "precheck-timeout", "json"}, Bot: true},
-	{Command: "automations runs", Flags: []string{"id", "limit", "json"}, Bot: true},
-	// gadfly never calls this one: the steps that `gadfly bot print sweep` prints tell the bot to. It is
-	// here so that `gadfly doctor` can tell when Orca took the command or one of these flags away.
-	{Command: "orchestration worker-start", Flags: []string{"worktree", "agent", "task-title", "spec-file"}, Bot: true},
 }
 
 // Compare returns each entry of Uses that the schema does not have: a command by its name, and a flag as the
-// command's name followed by the flag. With bot it looks at the entries that only the bot uses, and without
-// it at all the others. The schema lists no output fields, so a field that went away is found when an answer
-// is parsed.
-func Compare(s Schema, bot bool) []string {
+// command's name followed by the flag. The schema lists no output fields, so a field that went away is found
+// when an answer is parsed.
+func Compare(s Schema) []string {
 	flags := make(map[string]map[string]bool, len(s.Commands))
 	for _, c := range s.Commands {
 		set := make(map[string]bool, len(c.Flags))
@@ -58,9 +43,6 @@ func Compare(s Schema, bot bool) []string {
 	}
 	var gone []string
 	for _, u := range Uses {
-		if u.Bot != bot {
-			continue
-		}
 		have, ok := flags[u.Command]
 		if !ok {
 			gone = append(gone, "orca "+u.Command)

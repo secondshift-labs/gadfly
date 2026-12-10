@@ -145,7 +145,7 @@ func TestThePluginNamesOnlyCommandsAndFlagsThatExist(t *testing.T) {
 
 func TestCommandTextsFindsSpansAndFencedLines(t *testing.T) {
 	markdown := strings.Join([]string{
-		"Run `gadfly doctor` first, then `gadfly doctor --for bot`.",
+		"Run `gadfly doctor` first, then `gadfly doctor --for gadfly-review-batch`.",
 		"The skill `gadfly-review-pr` is not a command, and neither is `gadfly`.",
 		"```",
 		"  gadfly doctor --fix",
@@ -164,7 +164,7 @@ func TestCommandTextsFindsSpansAndFencedLines(t *testing.T) {
 		"```",
 		"A line that starts with gadfly doctor outside a block is prose.",
 	}, "\n")
-	want := []string{"gadfly doctor", "gadfly doctor --for bot", "gadfly doctor --fix", "gadfly sweep --check",
+	want := []string{"gadfly doctor", "gadfly doctor --for gadfly-review-batch", "gadfly doctor --fix", "gadfly sweep --check",
 		"gadfly batch plan <refs...> [--max N] [--force]", "gadfly sweep [--max N]", "gadfly queue",
 		`gadfly batch launch "$PLAN" --wave <N> --prompt-dir <dir>`}
 	got := commandTexts(markdown)
@@ -179,7 +179,7 @@ func TestCheckCommandText(t *testing.T) {
 		"gadfly doctor",
 		"gadfly doctor --fix",
 		"gadfly doctor --for <skill>",
-		"gadfly doctor --for=bot --fix",
+		"gadfly doctor --for=gadfly-pr-queue --fix",
 		"gadfly doctor --help",
 		// The first command with a flag of its own, and a usage line with its brackets.
 		"gadfly --help",

@@ -167,7 +167,6 @@ func saysRegistryFault(cmd *cobra.Command, err error, msg string) bool {
 const (
 	setup        = "setup"
 	pullRequests = "pull-requests"
-	orcaBot      = "bot"
 	skillGuides  = "skills"
 	extensions   = "extensions"
 )
@@ -199,10 +198,8 @@ gadfly skills get gadfly-cli prints a guide that describes each command at lengt
 	root.SetErr(deps.Stderr)
 	root.SetVersionTemplate("gadfly {{.Version}}\n")
 	// The first command's help lists every command under the heading of its group.
-	// The bot's commands have a heading of their own: they manage an Orca bot, and a person who reviews
-	// by hand never needs one of them.
 	root.AddGroup(&cobra.Group{ID: setup, Title: "Setup:"}, &cobra.Group{ID: pullRequests, Title: "Pull requests:"},
-		&cobra.Group{ID: orcaBot, Title: "Bot:"}, &cobra.Group{ID: skillGuides, Title: "Skills:"})
+		&cobra.Group{ID: skillGuides, Title: "Skills:"})
 	// builtins holds the names of gadfly's own commands, once they are added. No extension can have one of
 	// them as its name, and an extension gets a shortcut only under a name that none of them has.
 	var builtins []string
@@ -213,7 +210,6 @@ gadfly skills get gadfly-cli prints a guide that describes each command at lengt
 		{setup, []*cobra.Command{newDoctor(deps), newSettings(deps), newFlavor(deps), newExtension(deps, func() []string { return builtins }),
 			newUpdate(deps), newCompletion(deps)}},
 		{pullRequests, []*cobra.Command{newQueue(deps), newBatch(deps), newSweep(deps)}},
-		{orcaBot, []*cobra.Command{newBot(deps)}},
 		{skillGuides, []*cobra.Command{newSkills(deps), newMethod(deps)}},
 	} {
 		for _, cmd := range group.commands {

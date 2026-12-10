@@ -107,7 +107,7 @@ func TestAShellIsOfferedWhatCanFollow(t *testing.T) {
 	if offered, _ = answers(t, "skills", "get", ""); !slices.Contains(offered, "gadfly-cli") || !slices.Contains(offered, "gadfly-review-pr") || len(offered) != 8 {
 		t.Errorf("the skills offered are %q", offered)
 	}
-	if offered, _ = answers(t, "doctor", "--for", ""); !slices.Contains(offered, "gadfly-review-batch") || !slices.Contains(offered, "bot") {
+	if offered, _ = answers(t, "doctor", "--for", ""); !slices.Contains(offered, "gadfly-review-batch") || slices.Contains(offered, "bot") {
 		t.Errorf("the targets of doctor offered are %q", offered)
 	}
 	for _, verb := range []string{"set", "unset"} {

@@ -144,8 +144,6 @@ func (d Deps) batchRun(cmd *cobra.Command, args []string) error {
 			cmd.Annotations = map[string]string{}
 		}
 		cmd.Annotations[noNotice], cmd.Annotations[noUpdate] = "true", "true"
-		// Orca gives a precheck a short PATH. The folders that the bot's setup recorded come after it.
-		d.precheckPath()
 	}
 	// A sweep that can launch a review first writes the folder that a review of the flavor reads. A flavor
 	// that cannot be resolved is not said here: the sweep stops on it, and says so itself.

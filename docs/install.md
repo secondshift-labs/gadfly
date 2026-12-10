@@ -16,18 +16,17 @@
 | `lsof` | `lsof` runs | `gadfly-review-batch` |
 | `mise` | reported as present or absent, and never a gap | `gadfly-review-batch`, which marks an untrusted pull request's mise config where mise exists |
 | `claude` | Claude Code runs | `gadfly-review-batch`, which starts `claude` in each terminal |
-| `orca` | Orca's CLI is on `PATH` | `gadfly-review-batch`, and the Orca bot that runs the sweep |
-| `orca-runtime` | Orca's runtime is reachable | the same two |
-| `orca-schema` | Orca still has the commands and flags that gadfly uses | the same two |
+| `orca` | Orca's CLI is on `PATH` | `gadfly-review-batch` |
+| `orca-runtime` | Orca's runtime is reachable | `gadfly-review-batch` |
+| `orca-schema` | Orca still has the commands and flags that gadfly uses | `gadfly-review-batch` |
 | `plugin-version` | the gadfly plugin in each harness is at the binary's version; skipped for a build that is not a release | every skill |
-| `settings` | the settings file can be read, every key in it is known, and every value passes its check | every skill, and the Orca bot |
-| `flavor` | the flavor in effect can be used: each folder of its chain is there, each has its top file and supports this major version, and each override has its record. An override that is behind is a note and never a gap | every skill, and the Orca bot |
-| `orgs` | the setting `orgs` has a value, so the queue has organizations to search | `gadfly-pr-queue` and the Orca bot. For `gadfly-review-batch` it is a note and never a gap, because only a sweep reads the queue |
+| `settings` | the settings file can be read, every key in it is known, and every value passes its check | every skill |
+| `flavor` | the flavor in effect can be used: each folder of its chain is there, each has its top file and supports this major version, and each override has its record. An override that is behind is a note and never a gap | every skill |
+| `orgs` | the setting `orgs` has a value, so the queue has organizations to search | `gadfly-pr-queue`. For `gadfly-review-batch` it is a note and never a gap, because only a sweep reads the queue |
 | `clone-roots` | each folder that the setting `cloneRoots` names is there. With none set it is a note: a batch then looks among Orca's repositories and under the folder that it starts in | `gadfly-review-batch` |
 | `sweep-lock` | the folder that holds the sweep's lock can be written, so that a sweep and `gadfly update` can each take it | `gadfly-review-batch` |
 
-- The Orca bot runs the sweep of `gadfly-review-batch`. So `gadfly doctor --for bot` also checks each row that `gadfly-review-batch` needs.
-- The `orca-schema` row looks at two lists: the commands that a batch uses, and the ones that only `gadfly bot` uses. An Orca that lacks one of the second list is a gap for the bot alone. For `gadfly-review-batch` the row passes, and a run of every row notes it.
+- The Orca bot that runs the sweep every hour is orca-bots' now: `orca-bots doctor --for gadfly-review` checks it, and runs `gadfly doctor --for gadfly-review-batch` for the sweep's own needs. [The bot](bot.md) says what moved where.
 - Install loupe with `gadfly doctor --fix`, or with `curl -fsSL https://secondshift-labs.github.io/loupe/install.sh | sh`.
 - Each repository in a batch MUST be an Orca repo.
 - In Claude Code, reviewers run on Opus and verifiers on Sonnet. A team review's Correctness lens asks for Fable, and falls back to Opus where Fable is unavailable. Codex takes its models from `harnesses/codex/models.toml`.

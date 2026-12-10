@@ -2,7 +2,7 @@
 name: gadfly-cli
 summary: Check a machine, change a setting, update gadfly, and look up any gadfly command
 description: >-
-  Operate the `gadfly` command-line program itself, and look up what any of its commands does: `gadfly doctor` to check what a machine is missing, `gadfly settings` to read or change a setting, `gadfly flavor` to see and check a team's flavor and its overrides, `gadfly extension` to register a program that extends gadfly, `gadfly update`, `gadfly completion`, `gadfly queue`, `gadfly batch`, `gadfly sweep`, `gadfly bot`, `gadfly skills` and `gadfly method resolve`, each with its flags, its output and its exit statuses. Trigger on: "set up gadfly", "is gadfly installed right", "what does gadfly doctor say", "why does gadfly doctor show a gap", "change the gadfly setting", "set my orgs for gadfly", "update gadfly", "how do I use the gadfly command", "what does gadfly sweep --check do", or any question about a gadfly command, flag, setting or exit status. This is the reference for the command, and it reviews nothing: to review code use gadfly-review-local, gadfly-review-pr or gadfly-review-repo, to see the review queue use gadfly-pr-queue, and to launch reviews as background agents, or to run a sweep of the review queue, use gadfly-review-batch.
+  Operate the `gadfly` command-line program itself, and look up what any of its commands does: `gadfly doctor` to check what a machine is missing, `gadfly settings` to read or change a setting, `gadfly flavor` to see and check a team's flavor and its overrides, `gadfly extension` to register a program that extends gadfly, `gadfly update`, `gadfly completion`, `gadfly queue`, `gadfly batch`, `gadfly sweep`, `gadfly skills` and `gadfly method resolve`, each with its flags, its output and its exit statuses. Trigger on: "set up gadfly", "is gadfly installed right", "what does gadfly doctor say", "why does gadfly doctor show a gap", "change the gadfly setting", "set my orgs for gadfly", "update gadfly", "how do I use the gadfly command", "what does gadfly sweep --check do", or any question about a gadfly command, flag, setting or exit status. This is the reference for the command, and it reviews nothing: to review code use gadfly-review-local, gadfly-review-pr or gadfly-review-repo, to see the review queue use gadfly-pr-queue, and to launch reviews as background agents, or to run a sweep of the review queue, use gadfly-review-batch.
 allowed-tools:
   - Bash(gadfly --help)
   - Bash(gadfly --version)
@@ -25,7 +25,7 @@ allowed-tools:
 - `gadfly --help` lists every command, and `gadfly <command> --help` prints one command's usage and options. Read the help before you guess a flag: a flag that a command does not know is refused.
 - A command colors its lines only on a terminal, so what you read through a pipe is plain text. `gadfly settings --format json` and `gadfly queue --format json` print JSON for a program to read.
 - Nothing here needs a person at the keyboard but `gadfly settings edit` and `gadfly doctor --fix`. Use `gadfly settings set` and `gadfly settings unset` to change a setting.
-- Do not run `gadfly update`, `gadfly bot setup`, `gadfly bot update`, `gadfly flavor keep`, `gadfly extension add`, `remove`, `sync` or `run`, `gadfly batch launch`, `gadfly batch close-session`, or a sweep unless you were asked to: each one changes the machine or a flavor's file, starts a program or agents, or closes a tab. A sweep is `gadfly sweep` or `gadfly batch sweep`, and the one form of it that you may run unasked is `--check`. A sweep with `--dry-run` still takes the sweep's lock and writes plan files, and an hourly sweep on the same machine shares both.
+- Do not run `gadfly update`, `gadfly flavor keep`, `gadfly extension add`, `remove`, `sync` or `run`, `gadfly batch launch`, `gadfly batch close-session`, or a sweep unless you were asked to: each one changes the machine or a flavor's file, starts a program or agents, or closes a tab. A sweep is `gadfly sweep` or `gadfly batch sweep`, and the one form of it that you may run unasked is `--check`. A sweep with `--dry-run` still takes the sweep's lock and writes plan files, and an hourly sweep on the same machine shares both.
 
 ## Help
 
@@ -91,7 +91,7 @@ ok    flavor          the flavor in effect can be used (default)
 
 | Flag | Effect |
 |---|---|
-| `--for <name>` | Run only the checks that one skill needs. `<name>` is a skill's name, such as `gadfly-review-local`, or `bot` for the Orca bot that runs the sweep. The bot runs the sweep of `gadfly-review-batch`, so `bot` also runs each check of that skill. Any other name is a usage error. |
+| `--for <name>` | Run only the checks that one skill needs. `<name>` is a skill's name, such as `gadfly-review-local`. Any other name is a usage error. |
 | `--fix` | Install loupe when it is missing, then run the checks. It fixes nothing else. |
 
 The rows of each registered extension come last: `ext:<name>` for whether it answers, `<name>:<id>` for each check of its own, and `ext:<name>:flavor` when the last sync of its flavor failed or is old.
@@ -235,7 +235,7 @@ It exits `0` when done, `1` for a refusal or a flavor that was not refreshed, an
 gadfly update [--check | --plugins]
 ```
 
-`update` installs the latest release of gadfly over the one that runs, and then the plugin at the same release in each harness. The setting `update.version` holds a machine at one release. With nothing newer, it only brings the plugin in each harness to the binary's version, and the bot's automations to the binary's wording.
+`update` installs the latest release of gadfly over the one that runs, and then the plugin at the same release in each harness. The setting `update.version` holds a machine at one release. With nothing newer, it only brings the plugin in each harness to the binary's version.
 
 It takes these steps, and stops at the first that fails:
 
@@ -245,7 +245,7 @@ It takes these steps, and stops at the first that fails:
 4. It runs the new binary twice, with `--version` and with `update --check`.
 5. It keeps the present binary as `gadfly.previous` in the same folder, and puts the new one in its place.
 6. It runs the binary where it now is. When that fails, it puts the previous binary back, and skips that release from then on.
-7. It starts the new binary, which installs the plugin in each harness, brings the bot's automations up to date, as `gadfly bot update` does, and asks each extension for its flavor.
+7. It starts the new binary, which installs the plugin in each harness and asks each extension for its flavor.
 
 The release workflow attests each archive. Once a machine has installed a release that had one, it installs only a release that has one, and no setting turns that off: a release with none, after releases that had one, is what a release that somebody tampered with looks like. `update.version` can still name a release from before the first one that passed on that machine, so that a machine can go back. `update.attestation` set to `required` asks for an attestation from the start, and a release that `update.version` names is installed all the same. When GitHub cannot be asked, a machine that needs an attestation refuses and says that the question failed.
 
@@ -256,7 +256,7 @@ For the plugin, `update` acts on each harness on `PATH`, or on the ones that `up
 | Flag | Effect |
 |---|---|
 | `--plugins` | Install the plugin at the binary's own version in each harness, and download no binary. |
-| `--check` | The precheck of the daily automation. Exit 0 when a release is there to install, when an automation of the bot has a prompt, a precheck or a precheck time limit that differs from what this gadfly writes, and also on any error, so that a fault never skips a run. Exit 1 when there is nothing to do. It gives up after `update.checkSeconds`, 45 seconds by default. With `precheck` in `extensions.syncOn`, it first asks each extension for its flavor. |
+| `--check` | The precheck of a daily update. Exit 0 when a release is there to install, and also on any error, so that a fault never skips a run. Exit 1 when there is nothing to do. It gives up after `update.checkSeconds`, 45 seconds by default. With `precheck` in `extensions.syncOn`, it first asks each extension for its flavor. |
 
 `update` refuses three things, and prints the command to run instead: a build from a clone, a binary that mise or Homebrew installed, and a folder that it cannot write.
 
@@ -271,7 +271,7 @@ For the plugin, `update` acts on each harness on `PATH`, or on the ones that `up
 
 At most once in `update.noticeHours`, 24 by default, a command looks for the release that `update` would install, a pinned one too. The look gives up after `update.noticeSeconds`, and is silent on any failure. With `update.auto`, on by default, the command then starts `gadfly update` in the background, logged to `update.log` in the state folder. A later command says once how it ended. With `update.auto` off, or where `update` would refuse, the command only says that a release is out, unless `update.notice` is off or `update.version` is set. Its lines go to stderr, to a terminal only.
 
-No look follows `gadfly update`, `skills`, `completion`, `bot print`, `sweep --check`, `--version`, or a shell's question of what can follow.
+No look follows `gadfly update`, `skills`, `completion`, `sweep --check`, `--version`, or a shell's question of what can follow.
 
 ## `gadfly completion`
 
@@ -427,7 +427,7 @@ So no fault can make an hour's sweep vanish: the run goes ahead, and the sweep m
 
 Give the check the `--review-cmd` that the sweep gets. It changes which reviews a sweep would start, so a check with another value answers for another sweep. A value that comes from the settings is the same for both. `--max` does not change the check's answer.
 
-Orca gives a precheck a short `PATH`, which holds `gh` and `git` and not `orca`. So the check first adds, after the folders of its own `PATH`, the folders where `gadfly bot setup` found `orca`, `gh`, `git` and `loupe`, or the folders of the setting `bot.precheckPath`. `gadfly update --check` does the same.
+Orca gives a precheck a short `PATH`, which holds `gh` and `git` and not `orca`. The precheck of orca-bots' gadfly review bot adds the folders where it found `orca`, `gh`, `git` and `loupe` to that `PATH` before it starts the check, so the check and each program that it starts find them. The check adds no folder itself, and neither does `gadfly update --check`. A check that cannot start `orca` or `loupe` counts as a fault, so the run goes ahead.
 
 The check takes no lock and writes no file. It asks Orca and loupe first, then looks up the pull requests whose reviews may be due to retire, and reads the queue last, because the queue is the slow part. It looks pull requests up several at a time (`sweep.checkParallel`). It stops at the first work that it finds, and gives up after `sweep.checkSeconds`, 45 by default. It does not look inside a worktree. A review that the sweep kept today for a reason that only a person can clear, such as uncommitted work, does not count as work again on the same day.
 
@@ -447,38 +447,6 @@ timing: lookups 0.92s, 4 pull requests
 ```
 
 Two settings, both off by default, make the check ask less. With `sweep.checkChangedOnly`, the check first asks GitHub whether any pull request in the queue's scope was updated since five minutes before the last sweep read its queue. When none was, no tidying is due, and that sweep left no review that can start with no change on GitHub, it answers at once, without reading the queue. Such a review is one that the sweep planned, one past the number that runs at one time, one that an unread draft holds back, one whose agent is still at work, and one whose repository has no clone or no Orca repository on this machine. So this way saves time only while no review is under way and every repository of the queue can be hosted here. `sweep.checkLightQuery` is for a smaller query that is not built yet, so it changes nothing today. Each way trusts a smaller question than the sweep asks, so it can skip an hour that had work, and each falls back to the full check when its answer is not certain.
-
-## `gadfly bot`
-
-```
-gadfly bot status
-gadfly bot setup
-gadfly bot update
-gadfly bot print <sweep|daily|setup>
-gadfly bot image <file>
-```
-
-`bot` manages the Orca bot that runs the review sweep every hour, and `gadfly update` once a day. `docs/bot.md` in gadfly's repository is the guide for a person who sets one up.
-
-Orca keeps two strings for each of the bot's two automations: its prompt and its precheck. The prompt is one fixed sentence, "Run `<path>/gadfly bot print sweep` and follow what it prints." So the steps that the bot follows are text inside the binary, and change with an update of gadfly. Both strings hold the binary's full path. Orca also keeps the time that it gives the precheck, which is the setting `bot.precheckSeconds`, from 1 to 600 seconds.
-
-| Command | What it does |
-|---|---|
-| `status` | Prints the bot, and for each automation its schedule, whether it is on, whether its prompt, its precheck and the precheck's time limit are current, and how many of its last runs the precheck skipped. `bot.statusRuns` gives how many runs it counts, 50 by default. It names a program that is no longer in the folder where a precheck looks for it, and any other automation of the bot. It only reads. |
-| `setup` | Finds the bot named by `bot.name`. Finds the Orca project named by `bot.project`, or makes it: a git repository with one empty commit in the folder of `bot.projectFolder`. Creates the two automations, named by `bot.sweepName` and `bot.dailyName`, on the schedules of `bot.sweepSchedule` and `bot.dailySchedule`, both turned off. What it finds, it leaves as it is, so it can run again. |
-| `update` | Compares each automation's prompt, precheck and precheck time limit with what this gadfly writes, rewrites what differs, and prints the old value. An old prompt of several lines is one that its owner wrote: `update` first writes it whole into a file under `bot-replaced` in gadfly's state folder, and prints its first line and that file's path. `gadfly update` runs it as its last step. |
-| `print` | Prints one of three texts with the settings' values and the binary's full path in place: `sweep` and `daily` are the steps of the two automations, and `setup` says how to make the bot. It asks Orca nothing and writes nothing. |
-| `image <file>` | Writes the image of gadfly's own bot to a new PNG file, to choose as your bot's image in Orca. |
-
-Three things gadfly does not do. It does not make the bot: Orca makes one only from its own app, so with no bot `setup` prints the text of `print setup` and exits 1. It never changes a schedule, turns an automation on or off, or changes where results go: those are the owner's. And it never reads or writes the bot's own files.
-
-`setup` refuses two bots with the name, two projects with the name, a project folder that holds files and is no git repository of its own, and a folder that Orca already tracks under another name than `bot.project`. `update` and `gadfly update --check` change nothing and report no failure on a machine with no Orca, an Orca from before bots, no bot of that name or no automation. `gadfly bot update` then prints `nothing was updated:` and which of them it is, and exits `0`. It prints `the bot's automations are current` only when it compared one.
-
-`bot.json` in gadfly's state folder records the bot's name, the id of each automation, and the folder where each of `orca`, `gh`, `git` and `loupe` was found. An automation is found by its name. Where no automation of the bot has the name, the one with the id on record is it, for as long as its prompt is still gadfly's sentence. So an automation that you renamed in Orca stays gadfly's, and `setup` makes no second one beside it. To take an automation back, rename it in Orca and give it a prompt of your own: gadfly then leaves it alone. With that file lost, `setup` finds both automations again by their names.
-
-`setup` and `update` write this binary's full path into Orca. From a build that is no release they say so: `gadfly update` does not replace such a build, so the automations run it until a released gadfly's `gadfly bot update` rewrites them. Run `gadfly bot update` after the binary moves to another folder too.
-
-`bot` exits `0` when done, `1` for a refusal, `2` for wrong arguments, and `3` for a fault.
 
 ## `gadfly skills`
 

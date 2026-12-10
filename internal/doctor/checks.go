@@ -27,7 +27,7 @@ import (
 	"github.com/secondshift-labs/gadfly/internal/settings"
 )
 
-// The names that --for takes: each skill, and the bot.
+// The names that --for takes: each skill.
 const (
 	Local       = "gadfly-review-local"
 	PR          = "gadfly-review-pr"
@@ -37,14 +37,13 @@ const (
 	Feedback    = "gadfly-pr-feedback"
 	Description = "gadfly-pr-description"
 	CLI         = "gadfly-cli"
-	Bot         = "bot"
 )
 
 // Skills lists the skills, in the order that the guide names them.
 var Skills = []string{Local, PR, Repo, Batch, Queue, Feedback, Description, CLI}
 
 // Targets lists every name that --for takes.
-var Targets = append(append([]string{}, Skills...), Bot)
+var Targets = slices.Clone(Skills)
 
 // Outcome is the word that a row prints.
 type Outcome string
@@ -75,8 +74,8 @@ type Env struct {
 	PluginVersion string
 	// Settings is what the settings read from the process.
 	Settings settings.Env
-	// Target is the skill, or the bot, that the run is for. It is empty for a run of every row. A row whose
-	// answer depends on who asks reads it.
+	// Target is the skill that the run is for. It is empty for a run of every row. A row whose answer depends
+	// on who asks reads it.
 	Target string
 	// Builtins holds the names of gadfly's own commands. An extension of one of those names has no shortcut.
 	Builtins []string
@@ -88,7 +87,7 @@ type Env struct {
 type Check struct {
 	ID      string
 	Summary string
-	// Needs names the skills that need the row, and the bot.
+	// Needs names the skills that need the row.
 	Needs []string
 	// After names the row that this one depends on. When that row has a gap, this one is skipped.
 	After string
@@ -107,7 +106,7 @@ func (f *Fault) Error() string { return f.Msg }
 
 var (
 	ghSkills   = []string{PR, Batch, Queue, Feedback, Description}
-	orcaSkills = []string{Batch, Bot}
+	orcaSkills = []string{Batch}
 )
 
 // Checks is the table. The Requirements table of docs/install.md holds the same ids, and a test compares the
@@ -145,7 +144,7 @@ var Checks = []Check{
 		Probe: probeSettings},
 	{ID: "flavor", Summary: "the flavor in effect can be used", Needs: Targets, After: "settings",
 		Probe: probeFlavor},
-	{ID: "orgs", Summary: "the queue has organizations to search", Needs: []string{Batch, Queue, Bot}, After: "flavor",
+	{ID: "orgs", Summary: "the queue has organizations to search", Needs: []string{Batch, Queue}, After: "flavor",
 		Probe: probeOrgs},
 	{ID: "clone-roots", Summary: "each folder of local clones is there", Needs: []string{Batch}, After: "flavor",
 		Probe: probeCloneRoots},
@@ -271,19 +270,8 @@ func probeOrcaSchema(ctx context.Context, env Env) (Result, error) {
 	if err != nil {
 		return Result{}, &Fault{Msg: err.Error()}
 	}
-	// What a batch uses, and what only the bot uses. The bot runs a batch, so it needs both.
-	batch, bot := orca.Compare(schema, false), orca.Compare(schema, true)
-	switch {
-	case len(batch) > 0 && env.Target == Batch:
-		return Result{Outcome: Gap, Error: "this Orca no longer has " + strings.Join(batch, ", "), Fix: "update gadfly"}, nil
-	case len(batch) > 0:
-		return Result{Outcome: Gap, Error: "this Orca no longer has " + strings.Join(append(batch, bot...), ", "), Fix: "update gadfly"}, nil
-	case len(bot) > 0 && env.Target == Bot:
-		return Result{Outcome: Gap, Error: "this Orca does not have " + strings.Join(bot, ", ") + ", which the bot uses",
-			Fix: "update Orca, and update gadfly where Orca is current"}, nil
-	case len(bot) > 0 && env.Target == "":
-		// A run of every row is no question about the bot. A machine with no bot loses nothing here.
-		return Result{Outcome: Note, Detail: "this Orca does not have " + strings.Join(bot, ", ") + ": only `gadfly bot` uses them"}, nil
+	if gone := orca.Compare(schema); len(gone) > 0 {
+		return Result{Outcome: Gap, Error: "this Orca no longer has " + strings.Join(gone, ", "), Fix: "update gadfly"}, nil
 	}
 	return Result{Outcome: OK}, nil
 }
@@ -327,7 +315,7 @@ func probePluginVersion(ctx context.Context, env Env) (Result, error) {
 }
 
 // probeOrgs looks for the organizations that the queue searches. The list is the boundary of the search and
-// has no default, so the queue skill and the bot cannot work without it. The batch skill needs it only for a
+// has no default, so the queue skill cannot work without it. The batch skill needs it only for a
 // sweep, which reads the queue, so for that skill a missing list is a note.
 //
 // One program reads the list: `gadfly queue`, which the queue skill calls and which the sweep starts. It reads
@@ -453,7 +441,7 @@ func probeFlavor(ctx context.Context, env Env) (Result, error) {
 	notes := slices.Clone(report.Unknown)
 	// A default that fails its check on this machine stops the commands that read that setting. It is a gap
 	// for the target that reads it, and a note for every other: a machine that only reviews has no gap for
-	// the folder of the bot's project.
+	// a setting of the batch skill.
 	for _, refused := range refusedDefaults(env.Settings) {
 		invalid := refused.invalid
 		own := "gadfly settings set " + invalid.Key + " <value>"
@@ -529,18 +517,19 @@ func refusedDefaults(env settings.Env) []refusedDefault {
 }
 
 // readBy reports whether a target's commands read a setting, by the setting's group. A run of every row
-// reads each one. The bot runs the sweep and the daily update, so it reads their settings too.
+// reads each one. No skill reads the settings of an update, which `gadfly update` reads, or the bot's, which
+// orca-bots reads through `gadfly settings`.
 func readBy(key, target string) bool {
 	group, _, _ := strings.Cut(key, ".")
 	switch {
 	case target == "":
 		return true
 	case group == "bot" || group == "update":
-		return target == Bot
+		return false
 	case group == "sweep" || group == "batch":
-		return target == Batch || target == Bot
+		return target == Batch
 	case group == "queue" || group == "orgs":
-		return target == Queue || target == Batch || target == Bot
+		return target == Queue || target == Batch
 	}
 	return true
 }

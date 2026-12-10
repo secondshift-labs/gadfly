@@ -523,7 +523,7 @@ func TestSettingAFlavorWritesItsFolderAndSaysWhatIsWrongWithIt(t *testing.T) {
 func TestAnUpdateDoesNotStopOnAFlavorThatCannotBeRead(t *testing.T) {
 	// A new major release meets a flavor that supports the old one. The steps that follow the binary still
 	// run, without the flavor's defaults, and the last one says that the flavor could not be resolved.
-	deps, d, _ := updateMachine(t, "3.5.0", "3.5.0")
+	deps, _, _ := updateMachine(t, "3.5.0", "3.5.0")
 	deps.PluginVersion = "3.5.0"
 	chosen := flavorFolder(t, "acme", map[string]string{"gadfly-flavor.md": "---\nname: acme\nsupports: 2\n---\n", "defaults.json": `{"update": {"harnesses": ["pi"]}}`})
 	home := deps.Home
@@ -543,13 +543,6 @@ func TestAnUpdateDoesNotStopOnAFlavorThatCannotBeRead(t *testing.T) {
 	// The flavor's default for update.harnesses names pi, which is not on PATH. It was not read.
 	if strings.Contains(out, "pi:") || strings.Contains(errOut, "pi:") {
 		t.Errorf("the flavor's defaults were read:\n%s%s", out, errOut)
-	}
-	// The bot's step does not run without the flavor. A flavor can give the bot's name and the precheck's
-	// time limit, and with gadfly's own defaults in their place the step would rewrite what the flavor set.
-	botOrca(d, botAutomation("an older sentence", "an older precheck"))
-	out, errOut, status = gadfly(t, deps, "update", "--finish")
-	if status != 0 || !strings.Contains(errOut, "warning: the bot's automations were not looked at, because the flavor cannot be read: ") || len(d.Calls("orca")) != 0 {
-		t.Errorf("the bot's step: status %d, stdout %q, stderr %q, and orca was asked %q", status, out, errOut, d.Calls("orca"))
 	}
 }
 

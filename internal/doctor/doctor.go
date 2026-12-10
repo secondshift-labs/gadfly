@@ -9,7 +9,7 @@ import (
 	"strings"
 )
 
-// ErrUnknownTarget reports a --for value that names no skill and is not the bot.
+// ErrUnknownTarget reports a --for value that names no skill.
 var ErrUnknownTarget = errors.New("unknown name")
 
 // Run runs the rows that target selects, or every row when target is empty, and prints one line for each: the
@@ -19,8 +19,8 @@ func Run(ctx context.Context, w io.Writer, env Env, target string) (gaps int, er
 	return run(ctx, w, env, target, Checks)
 }
 
-// CheckTarget returns an error that wraps ErrUnknownTarget for a --for value that is not empty and names
-// neither a skill nor the bot.
+// CheckTarget returns an error that wraps ErrUnknownTarget for a --for value that is not empty and names no
+// skill.
 func CheckTarget(target string) error {
 	if target != "" && !slices.Contains(Targets, target) {
 		return fmt.Errorf("%w %q for --for; it takes %s", ErrUnknownTarget, target, strings.Join(Targets, ", "))
@@ -28,10 +28,9 @@ func CheckTarget(target string) error {
 	return nil
 }
 
-// needed reports whether a run for a target holds a row. A run for no target holds every row. The bot runs
-// the sweep of the batch skill, so a run for the bot holds each row that the batch skill needs.
+// needed reports whether a run for a target holds a row. A run for no target holds every row.
 func needed(c Check, target string) bool {
-	return target == "" || slices.Contains(c.Needs, target) || (target == Bot && slices.Contains(c.Needs, Batch))
+	return target == "" || slices.Contains(c.Needs, target)
 }
 
 func run(ctx context.Context, w io.Writer, env Env, target string, checks []Check) (int, error) {
