@@ -2,7 +2,7 @@
 name: gadfly-cli
 summary: Check a machine, change a setting, update gadfly, and look up any gadfly command
 description: >-
-  Operate the `gadfly` command-line program itself, and look up what any of its commands does: `gadfly doctor` to check what a machine is missing, `gadfly settings` to read or change a setting, `gadfly flavor` to see and check a team's flavor and its overrides, `gadfly extension` to register a program that extends gadfly, `gadfly update`, `gadfly completion`, `gadfly queue`, `gadfly batch`, `gadfly sweep`, `gadfly skills` and `gadfly method resolve`, each with its flags, its output and its exit statuses. Trigger on: "set up gadfly", "is gadfly installed right", "what does gadfly doctor say", "why does gadfly doctor show a gap", "change the gadfly setting", "set my orgs for gadfly", "update gadfly", "how do I use the gadfly command", "what does gadfly sweep --check do", or any question about a gadfly command, flag, setting or exit status. This is the reference for the command, and it reviews nothing: to review code use gadfly-review-local, gadfly-review-pr or gadfly-review-repo, to see the review queue use gadfly-pr-queue, and to launch reviews as background agents, or to run a sweep of the review queue, use gadfly-review-batch.
+  Operate the `gadfly` command-line program itself, and look up what any of its commands does: `gadfly doctor` to check what a machine is missing, `gadfly settings` to read or change a setting, `gadfly flavor` to see and check a team's flavor and its overrides, `gadfly extension` to register a program that extends gadfly, `gadfly update`, `gadfly completion`, `gadfly queue`, `gadfly batch`, `gadfly sweep`, `gadfly skills` and `gadfly method resolve`, each with its flags, its output and its exit statuses. Trigger on: "set up gadfly", "is gadfly installed right", "what does gadfly doctor say", "why does gadfly doctor show a gap", "change the gadfly setting", "set my orgs for gadfly", "update gadfly", "how do I use the gadfly command", "what does gadfly sweep --check do", or any question about a gadfly command, flag, setting or exit status. This is the reference for the command, and it reviews nothing: to review code use gadfly-review-local, gadfly-review-pr or gadfly-review-repo, to see the review queue use gadfly-pr-queue, and to launch reviews as background agents, or to run a sweep of the review queue, use gadfly-review-batch. The Orca bot that runs the sweep moved to orca-bots, and this guide says where.
 allowed-tools:
   - Bash(gadfly --help)
   - Bash(gadfly --version)
@@ -447,6 +447,12 @@ timing: lookups 0.92s, 4 pull requests
 ```
 
 Two settings, both off by default, make the check ask less. With `sweep.checkChangedOnly`, the check first asks GitHub whether any pull request in the queue's scope was updated since five minutes before the last sweep read its queue. When none was, no tidying is due, and that sweep left no review that can start with no change on GitHub, it answers at once, without reading the queue. Such a review is one that the sweep planned, one past the number that runs at one time, one that an unread draft holds back, one whose agent is still at work, and one whose repository has no clone or no Orca repository on this machine. So this way saves time only while no review is under way and every repository of the queue can be hosted here. `sweep.checkLightQuery` is for a smaller query that is not built yet, so it changes nothing today. Each way trusts a smaller question than the sweep asks, so it can skip an hour that had work, and each falls back to the full check when its answer is not certain.
+
+## The Orca bot
+
+The Orca bot that runs the review sweep every hour, and `gadfly update` once a day, moved to orca-bots, a program of its own. Its commands are `orca-bots gadfly-review status`, `setup`, `update`, `print`, `precheck` and `image`, and orca-bots installs the skill `orca-bots-gadfly-review`, which describes the bot at length.
+
+Install orca-bots with `curl -fsSL https://secondshift-labs.github.io/orca-bots/install.sh | sh`, then run `orca-bots gadfly-review update` once: it takes over what gadfly recorded of the bot, and rewrites each automation's prompt and precheck. `docs/bot.md` in gadfly's repository says what moved where.
 
 ## `gadfly skills`
 
