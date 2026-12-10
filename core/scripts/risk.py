@@ -396,8 +396,9 @@ SQL_NOISE = re.compile(r"/\*(?![!+]).*?(?:\*/|\Z)|--[^\n]*|'(?:[^'\n]|'')*'" r'|
 
 
 def sql_code(lines):
-    """For each of one hunk's lines, the texts that the patterns see: the line with SQL comments dropped and quoted
-    strings and identifiers emptied, so that none of them fires or clears a rule.
+    """One hunk's `;`-separated statements as the patterns see them, each with the index of the line it starts on.
+    SQL comments are dropped and quoted strings and identifiers emptied, so that none of them fires or clears a rule.
+    A line matched raw below also adds each raw statement that touches it.
 
     A /* */ comment may span the hunk's lines. A quoted string or identifier ends on its own line. MySQL reads a
     backslash in a quote as an escape and this pass does not, so a line whose quoted span holds one is also
@@ -419,12 +420,24 @@ def sql_code(lines):
         if first in raw:
             raw.update(range(first, first + s.count("\n") + 1))
         return " " + "\n" * s.count("\n")
-    code = SQL_NOISE.sub(blank, text).split("\n")
-    return [(c, line) if i in raw else (c,) for i, (c, line) in enumerate(zip(code, lines))]
+    code = SQL_NOISE.sub(blank, text)
+    return [(i, t) for i, _, t in _statements(code)] + [
+        (i, t) for i, last, t in _statements(text) if raw.intersection(range(i, last + 1))]
+
+
+def _statements(text):
+    """Each `;`-separated statement of a hunk's text, with the indexes of its first and last lines."""
+    breaks = [i for i, c in enumerate(text) if c == "\n"]
+    out = []
+    for m in re.finditer(r"[^;]+", text):
+        lead = len(m.group()) - len(m.group().lstrip())
+        if lead < len(m.group()):
+            out.append((bisect.bisect(breaks, m.start() + lead), bisect.bisect(breaks, m.end() - 1), m.group()))
+    return out
 
 
 def _as_is(lines):
-    return [(line,) for line in lines]
+    return list(enumerate(lines))
 
 
 def _names(f):
@@ -434,8 +447,8 @@ def _names(f):
 def _fire(rule, files, added_hunks, code=_as_is):
     """Return the paths that fire a rule, its evidence (up to five paths, or up to three added lines), and the
     errors of the files whose added lines could not be read. One such file does not hide another file's hit.
-    `code` maps one hunk's added lines to the texts that the patterns see for each line. A line fires when any of
-    its texts matches."""
+    `code` maps one hunk's added lines to the texts that the patterns see, each with the index of the line it
+    starts on. A line fires when any text that starts on it matches."""
     fold = str.lower if rule.get("ignoreCase") else str
     globs = [fold(g) for g in rule["paths"]]
 
@@ -453,8 +466,8 @@ def _fire(rule, files, added_hunks, code=_as_is):
             # A file moved in from outside the rule's paths brings every line in, not only its edits.
             f = {k: v for k, v in f.items() if k != "oldPath"}
         try:
-            found = [line for hunk in added_hunks(f) for line, texts in zip(hunk, code(hunk))
-                     if any(rx.search(t) for t in texts for rx in patterns)]
+            found = [hunk[i] for hunk in added_hunks(f)
+                     for i in sorted({i for i, t in code(hunk) if any(rx.search(t) for rx in patterns)})]
         except RiskError as e:
             errors.append(str(e))
             continue

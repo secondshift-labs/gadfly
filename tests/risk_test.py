@@ -295,6 +295,9 @@ class TestVerdict(unittest.TestCase):
             ("SELECT 'it", "DROP TABLE users; -- '"): True,
             ("SELECT '\\' /*';", "DROP TABLE users;", "*/"): True,
             ("/*!50001 --", "DROP TABLE t;", "*/"): True,
+            ("DELETE FROM sessions", "WHERE expires_at < now();"): False,
+            ("DELETE", "FROM t;"): True,
+            ("DELETE FROM a WHERE id = 1;", "DELETE FROM b;"): True,
             ("/*!50001 SELECT 1", "-- x */ DROP TABLE t;", "*/"): True,
             ("/*+ SET_VAR(a=1)", "-- */ DROP TABLE t;", "*/"): True,
         }
@@ -310,6 +313,10 @@ class TestVerdict(unittest.TestCase):
         v = self.verdict(files(("db/1.sql", 1, 0)), added={"db/1.sql": ["SELECT 1 -- nolock"]}, repo=repo,
                          status="found")
         self.assertEqual([r["id"] for r in v["reasons"]], ["R1"])
+
+    def test_a_statement_over_two_lines_names_its_first_line(self):
+        v = self.verdict(files(("db/1.sql", 1, 0)), added={"db/1.sql": ["SELECT 1;", "DELETE", "FROM t;"]})
+        self.assertEqual(v["reasons"][0]["evidence"], ["DELETE"])
 
     def test_ceiling_patterns_stay_linear(self):
         for line in ("alter table x " * 40000, "delete from x " * 40000 + "where", "delete a," * 100000,
