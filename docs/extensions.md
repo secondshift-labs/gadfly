@@ -184,7 +184,7 @@ For the `flavor` call, set `GADFLY_FLAVOR_IN_USE` too, to the `path` that `~/.lo
 - A program that `extensions.json` does not name.
 - An `extensions.json` that is no regular file of your own, or that somebody else can write.
 - An entry of that file whose program is no full path.
-- A name that is none, and a name that a gadfly command has.
+- A name that is none, a name that a gadfly command has, and `bot`, which orca-bots asks gadfly for.
 - An extension that answers another `api` than `1`.
 - A command that the extension's `describe` does not name.
 - A setting `flavor` that names an extension which is not registered, or which has given no folder yet. A review then stops. For the first, the error names `gadfly extension list`, and for the second, `gadfly extension sync`.

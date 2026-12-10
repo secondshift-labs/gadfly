@@ -306,7 +306,7 @@ func newExtension(deps Deps, builtins func() []string) *cobra.Command {
 It records the program's full path: a name with no folder is looked up on PATH now, once.
 It asks describe first, and records nothing when the program does not answer.
 For an extension that supplies a flavor it then asks for the flavor's folder.
-The same name again replaces the program. A name that a gadfly command has is refused.
+The same name again replaces the program. A name that a gadfly command has is refused, and so is bot.
 Exits 1 when the extension was registered and its flavor's folder did not come.`,
 		Example: "gadfly extension add acme -- acme-cli gadfly-extension",
 		Args: func(cmd *cobra.Command, args []string) error {
