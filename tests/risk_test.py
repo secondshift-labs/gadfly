@@ -214,8 +214,13 @@ class TestGlob(unittest.TestCase):
 
 class TestCeilingOff(unittest.TestCase):
     def test_valid(self):
-        self.assertEqual(K.load_ceiling_off("schema: 1\nturn_off:\n  - auth\n  - destructive-sql\n", CFG),
-                         ["auth", "destructive-sql"])
+        self.assertEqual(K.load_ceiling("schema: 1\nturn_off:\n  - auth\n  - destructive-sql\n", CFG),
+                         {"off": ["auth", "destructive-sql"], "tiers": {}})
+
+    def test_tiers(self):
+        text = "schema: 1\nturn_off: [auth]\ntiers:\n  deployment: high\n  destructive-sql: medium\n  size: high\n"
+        self.assertEqual(K.load_ceiling(text, CFG)["tiers"],
+                         {"deployment": "high", "destructive-sql": "medium", "size": "high"})
 
     def test_invalid_files(self):
         cases = {
@@ -225,10 +230,15 @@ class TestCeilingOff(unittest.TestCase):
             "unknown top-level key": "schema: 1\nturn_off: [auth]\nextra: 1\n",
             "unsupported schema": "turn_off: [auth]\n",
             "list of names": "schema: 1\nturn_off: auth\n",
+            "tiers names 'risk-rules'": "schema: 1\ntiers:\n  risk-rules: medium\n",
+            "tiers names 'nope'": "schema: 1\ntiers:\n  nope: high\n",
+            "a tier is medium or high": "schema: 1\ntiers:\n  auth: low\n",
+            "both turned off and given a tier": "schema: 1\nturn_off: [auth]\ntiers:\n  auth: high\n",
+            "tiers must be a mapping": "schema: 1\ntiers: [auth]\n",
         }
         for want, text in cases.items():
             with self.subTest(want=want), self.assertRaisesRegex(K.RiskError, want):
-                K.load_ceiling_off(text, CFG)
+                K.load_ceiling(text, CFG)
 
 
 class TestConfigTiers(unittest.TestCase):
@@ -289,6 +299,14 @@ class TestVerdict(unittest.TestCase):
                       lambda f: [["DROP TABLE users;"]], CFG, "docs/policy", None, "found", None,
                       off=["auth", "destructive-sql"])
         self.assertEqual(v["tier"], "low")
+
+    def test_a_repo_changes_a_built_in_tier(self):
+        v = K.verdict(files(("deploy/a.yml", 1, 0), ("db/1.sql", 1, 0), ("a.ts", 1501, 0)), {"deployment": ["deploy/a.yml"]},
+                      lambda f: [["DROP TABLE users;"]], CFG, "docs/policy", None, "found", None,
+                      tiers={"deployment": "high", "destructive-sql": "medium", "size": "high"})
+        self.assertEqual([(r["id"], r["tier"]) for r in v["reasons"]],
+                         [("deployment", "high"), ("destructive-sql", "medium"), ("size", "high")])
+        self.assertEqual(CFG["risk"]["ceiling"][0]["tier"], "high")
 
     def test_destructive_sql(self):
         cases = {
@@ -869,6 +887,17 @@ class TestRouteRisk(unittest.TestCase):
         sha = git(root, "rev-parse", "--short=7", "main").strip()
         line = run(root, "--base", "main", "--line").strip()
         self.assertTrue(line.endswith(f"; risk=low; risk rules=docs/policy at {sha} (off: auth)"), line)
+
+    def test_repo_raises_a_built_in_signal(self):
+        tiers = {"docs/policy/risk-ceiling.yml": "schema: 1\ntiers:\n  deployment: high\n"}
+        root = repo_with(tiers, {"deploy/app.yml": "a\n"})
+        risk = risk_of(root, "--base", "main")
+        self.assertEqual((risk["tier"], risk["rules"]["status"], risk["rules"]["tiers"]),
+                         ("high", "found", {"deployment": "high"}))
+        sha = git(root, "rev-parse", "--short=7", "main").strip()
+        line = run(root, "--base", "main", "--line").strip()
+        self.assertTrue(line.endswith(f"; risk=high (deployment); risk rules=docs/policy at {sha} (tiers: deployment=high)"),
+                        line)
 
     def test_a_change_cannot_turn_off_a_signal_for_itself(self):
         root = repo_with({}, {"docs/policy/risk-ceiling.yml": "schema: 1\nturn_off: [auth]\n",

@@ -777,7 +777,8 @@ def check_rules_dir(value):
 
 
 def assess_risk(source, result, cfg, rules_dir):
-    rules = {"status": "none", "dir": rules_dir, "rev": source.rules_rev, "error": None, "off": [], "offError": None}
+    rules = {"status": "none", "dir": rules_dir, "rev": source.rules_rev, "error": None, "off": [], "tiers": {},
+             "offError": None}
     repo_rules = None
     if source.missing:
         rules.update(status="not read", error=source.missing)
@@ -801,20 +802,21 @@ def assess_risk(source, result, cfg, rules_dir):
                 text = source.read(off_path)
                 if text is not None:
                     try:
-                        rules["off"] = risk.load_ceiling_off(text, cfg)
+                        ceiling = risk.load_ceiling(text, cfg)
+                        rules["off"], rules["tiers"] = ceiling["off"], ceiling["tiers"]
                     except risk.RiskError as e:
                         raise risk.RiskError(f"{off_path}: {e}") from e
             except risk.RiskError as e:
                 # A file that fails keeps every built-in entry on: a failure can only hide more risk.
                 rules["offError"] = str(e)
-            if (rules["off"] or rules["offError"]) and rules["status"] == "none":
+            if (rules["off"] or rules["tiers"] or rules["offError"]) and rules["status"] == "none":
                 rules["status"] = "found"
     if source.diff_error:
         # A PR's live file list can belong to a newer head than the commits named, so it decides no risk.
         out = {"tier": "unknown", "reasons": [], "failures": [f"cannot read the change from git: {source.diff_error}"]}
     else:
         out = risk.verdict(result["files"], result["signals"], source.added_hunks, cfg, rules_dir, repo_rules,
-                           rules["status"], rules["error"], rules["off"])
+                           rules["status"], rules["error"], rules["off"], rules["tiers"])
     if rules["offError"]:
         out["failures"].append(rules["offError"])
         if out["tier"] != "high":
@@ -840,6 +842,8 @@ def risk_part(verdict):
         tier += f" ({line_text('; '.join(other))})"
     if rules["status"] == "found":
         where = f"{line_text(rules['dir'])} at {rules['rev'][:7]}" + (f" (off: {', '.join(rules['off'])})" if rules["off"] else "")
+        if rules["tiers"]:
+            where += f" (tiers: {', '.join(f'{k}={v}' for k, v in rules['tiers'].items())})"
     elif rules["status"] == "none":
         where = "none"
     else:

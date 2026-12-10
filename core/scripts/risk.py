@@ -312,16 +312,18 @@ def load_repo_rules(rules_text, rubric_text):
     }
 
 
-def load_ceiling_off(text, cfg):
-    """Check `risk-ceiling.yml`, gadfly's own file, and return the built-in entries that it turns off.
+def load_ceiling(text, cfg):
+    """Check `risk-ceiling.yml`, gadfly's own file. Return the built-in entries that it turns off, as `off`, and
+    the tier that it gives a built-in entry, as `tiers`.
 
     The file is apart from `risk-rules.yml` because another classifier reads that one and refuses a key it does
-    not know. `risk-rules` and `size` are not built-in entries that a repo can turn off.
+    not know. `risk-rules` and `size` are not built-in entries that a repo can turn off, and `risk-rules` keeps
+    its tier, so that a repo cannot lower the bar on a change to its own rules.
     """
     data = parse_yaml(text)
     if not isinstance(data, dict):
         raise RiskError("risk-ceiling.yml must be a mapping")
-    unknown = [k for k in data if k not in ("schema", "turn_off")]
+    unknown = [k for k in data if k not in ("schema", "turn_off", "tiers")]
     if unknown:
         raise RiskError(f"unknown top-level key(s): {', '.join(unknown)}")
     if type(data.get("schema")) is not int or data["schema"] != 1:
@@ -334,7 +336,18 @@ def load_ceiling_off(text, cfg):
         if name not in allowed:
             raise RiskError(f"turn_off names {name!r}, which is not a built-in entry a repo can turn off; "
                             f"it takes {', '.join(allowed)}")
-    return list(dict.fromkeys(names))
+    tiers = data.get("tiers", {})
+    if not isinstance(tiers, dict):
+        raise RiskError("tiers must be a mapping of a built-in entry to its tier")
+    for name, tier in tiers.items():
+        if name not in allowed + ["size"]:
+            raise RiskError(f"tiers names {name!r}, which is not a built-in entry whose tier a repo can change; "
+                            f"it takes {', '.join(allowed + ['size'])}")
+        if tier not in RULE_TIERS:
+            raise RiskError(f"tiers gives {name} the tier {tier!r}; a tier is medium or high")
+        if name in names:
+            raise RiskError(f"{name} is both turned off and given a tier")
+    return {"off": list(dict.fromkeys(names)), "tiers": tiers}
 
 
 # ── globs ─────────────────────────────────────────────────────────────────────
@@ -492,22 +505,24 @@ def _fire(rule, files, added_hunks, code=_as_is):
     return paths, lines[:3], errors
 
 
-def verdict(files, signals, added_hunks, cfg, rules_dir, repo, status, failure, off=()):
+def verdict(files, signals, added_hunks, cfg, rules_dir, repo, status, failure, off=(), tiers=None):
     """Apply the ceiling and the repo rules.
 
     `signals` maps each risk signal that fired to its paths. `added_hunks(file)` returns the file's added lines, one
     list for each hunk, or raises RiskError. `repo` is the result of load_repo_rules, or None. `failure`
     says why the repo rules could not be read, when they could not. `off` names the built-in entries that
-    the repo turned off.
+    the repo turned off, and `tiers` maps a built-in entry to the tier that the repo gave it.
     """
+    tiers = tiers or {}
     reasons, failures = [], [failure] if failure else []
     for name, sig in cfg["riskSignals"].items():
         if name in signals and name not in off:
-            reasons.append({"id": name, "tier": sig["tier"], "source": "ceiling", "reason": sig["description"],
+            reasons.append({"id": name, "tier": tiers.get(name, sig["tier"]), "source": "ceiling", "reason": sig["description"],
                             "paths": list(signals[name]), "evidence": list(signals[name])[:5]})
 
     own = [f"{rules_dir}/{name}" for name in cfg["risk"]["ruleFiles"]]
-    rules = [(r, "ceiling") for r in cfg["risk"]["ceiling"] if r["id"] not in off]
+    rules = [({**r, "tier": tiers.get(r["id"], r["tier"])}, "ceiling") for r in cfg["risk"]["ceiling"]
+             if r["id"] not in off]
     rules.append(({"id": "risk-rules", "tier": cfg["risk"]["ruleFilesTier"], "reason": cfg["risk"]["ruleFilesReason"], "paths": own,
                    "addedLinePatterns": []}, "ceiling"))
     rules += [(r, "repo") for r in (repo["rules"] if repo else [])]
@@ -538,7 +553,7 @@ def verdict(files, signals, added_hunks, cfg, rules_dir, repo, status, failure, 
         evidence.append(f"{n_files} changed files exceed {size['maxFiles']}")
     if evidence:
         # A rule file can leave either limit at gadfly's default, so the reason names where both are set.
-        reasons.append({"id": "size", "tier": cfg["risk"]["sizeTier"], "source": "repo" if repo else "ceiling",
+        reasons.append({"id": "size", "tier": tiers.get("size", cfg["risk"]["sizeTier"]), "source": "repo" if repo else "ceiling",
                         "reason": f"The change is larger than the size limit, which {rules_dir}/risk-rules.yml can set",
                         "paths": [], "evidence": evidence})
 

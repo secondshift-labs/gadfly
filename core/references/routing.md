@@ -40,16 +40,18 @@ The verdict is `low`, `medium`, `high`, or `unknown`, with the id, the tier and 
       tier: medium
       axis: consequence
   ```
-- **Turning a built-in entry off.** A repository whose rubric grades a ceiling risk more finely MAY turn that entry off in `risk-ceiling.yml`, in the same folder. The file is gadfly's own, apart from `risk-rules.yml`, because another classifier reads that file and refuses a key it does not know:
+- **Turning a built-in entry off, or changing its tier.** A repository whose rubric grades a ceiling risk more finely MAY turn that entry off in `risk-ceiling.yml`, in the same folder. A repository MAY also give a built-in entry another tier there, such as `deployment: high` where a deploy can do lasting harm. The file is gadfly's own, apart from `risk-rules.yml`, because another classifier reads that file and refuses a key it does not know:
 
   ```yaml
   schema: 1
   turn_off:
     - auth
     - authorization
+  tiers:
+    deployment: high
   ```
 
-  `turn_off` takes the seven signal names and `destructive-sql`. It cannot turn off `risk-rules` or `size`. An unknown name makes the file invalid, so the verdict is `unknown`, and the line names the entry after `off failed:`. A bad off-list turns nothing off and hides neither the repo rules nor their commit. A `risk-rules.yml` that is not valid voids the off-list, so every built-in entry stays on. Without the file every built-in entry stays on. The line names what the repo turned off, as `risk rules=docs/policy at 1a2b3c4 (off: auth, authorization)`. The off-list changes the risk verdict only: a turned-off signal still sets the depth and selects its lenses.
+  `turn_off` takes the seven signal names and `destructive-sql`. It cannot turn off `risk-rules` or `size`. `tiers` takes the same names and `size`, each set to `medium` or `high`. It cannot change `risk-rules`, which stays `high`, or name an entry that `turn_off` lists. An unknown name makes the file invalid, so the verdict is `unknown`, and the line names the entry after `off failed:`. A bad off-list turns nothing off and hides neither the repo rules nor their commit. A `risk-rules.yml` that is not valid voids the off-list, so every built-in entry stays on. Without the file every built-in entry stays on. The line names what the repo turned off and the tiers it changed, as `risk rules=docs/policy at 1a2b3c4 (off: auth, authorization) (tiers: deployment=high)`. The file changes the risk verdict only: a turned-off signal still sets the depth and selects its lenses.
 - **Turning the verdict off.** The setting `risk.verdict` is the one switch for the whole verdict, on a reviewer's machine or for a team through a flavor's `defaults.json`. With `off`, no review gives a verdict, whatever a repository's rule files say. `risk-ceiling.yml` is the finer switch, and the repository holds it: it turns single built-in entries off while the verdict stays on. Without either, every built-in entry is on.
 - **Trust.** The script reads the repo rules from the base, never from the change: the `--base` ref, `HEAD` for staged or working-tree changes, and the PR's base commit for a pull request. So a change cannot lower its own risk, and a change to the rule files, `risk-ceiling.yml` among them, is `high`.
 - **Failure.** A missing rule file is normal. With neither `risk-rules.yml` nor `risk-ceiling.yml`, the ceiling alone decides, and the line says `risk rules=none`. A rule file that cannot be read or is not valid, which keeps every built-in entry on, an added line that cannot be read, or a pull request without its base commit gives `unknown`, never `low` or `medium`. A `high` rule that fired keeps the verdict `high` all the same, because a failure can only hide more risk. A `medium` rule does not, because the failure can hide a `high` one.
