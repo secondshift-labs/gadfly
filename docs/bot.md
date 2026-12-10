@@ -31,4 +31,5 @@ Then run `orca-bots gadfly-review update` right away, as soon as gadfly is updat
 
 - `gadfly sweep --check` and `gadfly update --check` are still the checks that the bot's two prechecks run. They exit `0` when there is work and `1` when there is none, and `0` on any fault.
 - `gadfly update` no longer touches the bot's automations. Each automation still holds gadfly's prompt, "Run `<path>/gadfly bot print <kind>` and follow what it prints.", until `orca-bots gadfly-review update` rewrites it, and each of its runs fails until then.
+- While gadfly's state folder holds `bot.json` and orca-bots' state folder holds no `gadfly-review.json`, `gadfly update` ends with a `warning:` line, and `gadfly doctor` has a note `orca-bot`. Each gives the install line above and `orca-bots gadfly-review update`. gadfly never deletes `bot.json`: orca-bots reads it when it takes the bot over.
 - Each automation's precheck loses the folders that `gadfly bot setup` put on its `PATH`. A check that then cannot start `orca` or `loupe` counts as a fault, and the run goes ahead.

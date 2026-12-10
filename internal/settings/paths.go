@@ -62,7 +62,13 @@ func ConfigDir(e Env) string {
 // StateDir is the folder for what gadfly records between runs: gadfly under XDG_STATE_HOME, or under
 // ~/.local/state when that variable is not set or is empty.
 func StateDir(e Env) string {
-	return filepath.Join(xdg(e, "XDG_STATE_HOME", filepath.Join(".local", "state")), "gadfly")
+	return filepath.Join(StateHome(e), "gadfly")
+}
+
+// StateHome is the folder that holds each program's state folder: XDG_STATE_HOME when it is a full path, or
+// ~/.local/state. orca-bots finds it by the same rule, and keeps its own state in the orca-bots folder there.
+func StateHome(e Env) string {
+	return xdg(e, "XDG_STATE_HOME", filepath.Join(".local", "state"))
 }
 
 // BatchStateDir is the folder where the batch code keeps the sweep's state and its lock: gadfly-review-batch
