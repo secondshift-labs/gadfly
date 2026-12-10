@@ -454,7 +454,7 @@ Two settings, both off by default, make the check ask less. With `sweep.checkCha
 
 The Orca bot that runs the review sweep every hour, and `gadfly update` once a day, moved to orca-bots, a program of its own. Its commands are `orca-bots gadfly-review status`, `setup`, `update`, `print`, `precheck` and `image`, and orca-bots installs the skill `orca-bots-gadfly-review`, which describes the bot at length.
 
-Install orca-bots with `curl -fsSL https://secondshift-labs.github.io/orca-bots/install.sh | sh`, then run `orca-bots gadfly-review update` once: it takes over what gadfly recorded of the bot, and rewrites each automation's prompt and precheck. `docs/bot.md` in gadfly's repository says what moved where.
+Install orca-bots with `curl -fsSL https://secondshift-labs.github.io/orca-bots/install.sh | sh`, and run `orca-bots gadfly-review update` right after gadfly is updated to this release: it takes over what gadfly recorded of the bot, and rewrites each automation's prompt and precheck. Until it runs, each automation that still holds gadfly's prompt fails at every run, because gadfly no longer has a bot command: gadfly answers it as a command that it does not know, with status 2. `docs/bot.md` in gadfly's repository says what moved where.
 
 ## `gadfly skills`
 
