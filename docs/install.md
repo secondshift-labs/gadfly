@@ -27,6 +27,7 @@
 | `sweep-lock` | the folder that holds the sweep's lock can be written, so that a sweep and `gadfly update` can each take it | `gadfly-review-batch` |
 
 - The Orca bot that runs the sweep every hour is orca-bots' now: `orca-bots doctor --for gadfly-review` checks it, and runs `gadfly doctor --for gadfly-review-batch` for the sweep's own needs. [The bot](bot.md) says what moved where.
+- On a machine where `gadfly bot` set up the Orca bot and orca-bots has not taken it over yet, `gadfly doctor` has a note `orca-bot` after these rows, with what to run. [The bot](bot.md) says more.
 - Install loupe with `gadfly doctor --fix`, or with `curl -fsSL https://secondshift-labs.github.io/loupe/install.sh | sh`.
 - Each repository in a batch MUST be an Orca repo.
 - In Claude Code, reviewers run on Opus and verifiers on Sonnet. A team review's Correctness lens asks for Fable, and falls back to Opus where Fable is unavailable. Codex takes its models from `harnesses/codex/models.toml`.

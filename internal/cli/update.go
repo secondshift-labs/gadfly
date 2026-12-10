@@ -10,6 +10,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/secondshift-labs/gadfly/internal/doctor"
 	"github.com/secondshift-labs/gadfly/internal/extension"
 	"github.com/secondshift-labs/gadfly/internal/settings"
 	"github.com/secondshift-labs/gadfly/internal/update"
@@ -50,7 +51,9 @@ Exits 0 when done, 1 for a refusal or a plugin that was not installed, and 3 for
 				// The update that started this binary is the first command, and says a registry of
 				// extensions that cannot be read. This one would say it a second time.
 				saidRegistry(cmd)
-				return updateFinish(cmd.Context(), deps, env)
+				err := updateFinish(cmd.Context(), deps, env)
+				deps.warnBotHandover()
+				return err
 			}
 			result, err := update.Install(cmd.Context(), env)
 			if err != nil {
@@ -67,10 +70,11 @@ Exits 0 when done, 1 for a refusal or a plugin that was not installed, and 3 for
 				_, err = fmt.Fprintln(deps.Stdout, "another update replaced gadfly while this one waited for the lock; nothing was installed")
 				return err
 			}
-			if err := updateFinish(cmd.Context(), deps, env); err != nil {
-				return err
+			err = updateFinish(cmd.Context(), deps, env)
+			if err == nil {
+				_, err = fmt.Fprintf(deps.Stdout, "gadfly %s is the release for this machine; no binary was installed\n", result.From)
 			}
-			_, err = fmt.Fprintf(deps.Stdout, "gadfly %s is the release for this machine; no binary was installed\n", result.From)
+			deps.warnBotHandover()
 			return err
 		}),
 	}
@@ -161,6 +165,15 @@ func updateFinish(ctx context.Context, deps Deps, env update.Env) error {
 	// flavor's files, so that the first review after an update finds it there.
 	deps.flavorAheadQuietly()
 	return plugins
+}
+
+// warnBotHandover ends an update with one warning on a machine whose Orca bot, which `gadfly bot` set up, waits
+// for orca-bots to take it over. An update that installed a binary says it from that binary's --finish, so it
+// is said once. doctor.BotHandover holds when that is, and what to run.
+func (d Deps) warnBotHandover() {
+	if text := doctor.BotHandover(d.settingsEnv()); text != "" {
+		d.warn("gadfly bot moved to orca-bots, and %s", text)
+	}
 }
 
 // updatePlugins brings the plugin in each harness to this binary's version. A harness that failed has

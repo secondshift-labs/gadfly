@@ -37,8 +37,9 @@ func run(ctx context.Context, w io.Writer, env Env, target string, checks []Chec
 	if err := CheckTarget(target); err != nil {
 		return 0, err
 	}
-	// The registered extensions' rows follow gadfly's own.
-	checks = append(slices.Clone(checks), extensionRows(ctx, env)...)
+	// The note of an Orca bot that waits for orca-bots follows gadfly's own rows, and the registered
+	// extensions' rows follow it.
+	checks = append(append(slices.Clone(checks), handoverRows(env)...), extensionRows(ctx, env)...)
 	width := 0
 	for _, c := range checks {
 		width = max(width, len(c.ID))
