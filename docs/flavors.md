@@ -49,7 +49,7 @@ A flavor MAY hold any slot folder. A file in one is added to the files of the sa
 
 | Slot | Frontmatter | Listed at |
 |---|---|---|
-| `lenses/` | `name`, `when`, `required`, `model-tier` | the fan-out step of a team review |
+| `lenses/` | `name`, `when`, `required`, `model-tier`; optional `path-patterns`, `risk-signals`, `min-depth` for routing | routing, and the fan-out step of a team review |
 | `checklists/` | `applies-to` | the stack step |
 | `recon/` | `skills`, `when` | the context step of the local and PR skills |
 | `grounding/` | `skills`, `when` | the delegation step of the local and PR skills, before the spawn |
@@ -102,6 +102,8 @@ A child flavor can override a file that its parent overrides. Its record is then
 ```
 
 A value comes from the first source that has one: a variable, the settings file, the flavor's defaults from the chosen flavor toward the default one, and then gadfly's built-in value. `gadfly settings` shows each value with its source, such as `flavor acme`. The models of `lensModels` are taken one by one, so your own model for one tier keeps the flavor's model for another.
+
+`routing.dispatchOn` names the reviews that run each lens that routing selects as its own reviewer: `pr`, `pre-push` and `pre-commit`. The built-in value is `["pr"]`. A team that wants routing to only report, as it did before, sets `"routing": { "dispatchOn": [] }`. One that wants routed teams before the pull request too adds `"pre-push"`.
 
 A value that no machine could use is a fault of the flavor, and stops a review: a text where a number belongs, a number below the key's lowest, a model with no text, or a folder that is not a full path and does not start with `~/`.
 

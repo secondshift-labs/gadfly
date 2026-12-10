@@ -80,6 +80,8 @@ var (
 	syncOn        = []string{"precheck", "sweep", "review"}
 	onOff         = []string{"on", "off"}
 	attestations  = []string{"when-present", "required"}
+	// DispatchOn names the reviews that the setting routing.dispatchOn can name.
+	DispatchOn = []string{"pr", "pre-push", "pre-commit"}
 )
 
 var (
@@ -180,6 +182,8 @@ var Keys = []Key{
 
 	{Path: "hooks.prNudge", Kind: Bool, Default: false},
 
+	{Path: "routing.dispatchOn", Kind: List, Default: []string{"pr"}, Choices: DispatchOn, check: each(oneOf(DispatchOn...))},
+
 	// Last, so that the listing's first lines stay as the guide of gadfly-cli shows them.
 	{Path: "riskRulesDir", Kind: Text, Default: "docs/policy", check: repoFolder},
 	// A word that this release does not know keeps the verdict on: a review that reports less risk is weaker.
@@ -238,6 +242,7 @@ var help = map[string]string{
 	"extensions.checksSeconds":     "How long an extension's checks call may take.",
 	"extensions.flavorSeconds":     "How long an extension's flavor call may take.",
 	"hooks.prNudge":                "Whether Claude Code asks for a review of a branch before the first pull request from it.",
+	"routing.dispatchOn":           "The reviews that run each lens that routing selects. The others only report it.",
 }
 
 func init() {

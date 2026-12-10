@@ -1,6 +1,6 @@
 # Routing a review
 
-Shared by `gadfly-review-local` and `gadfly-review-pr`. Routing proposes a review depth and a lens list from facts about the change, and gives the change a risk verdict. For now it is **report only**: it MUST NOT change which reviewers run or how many. One exception: in `gadfly-review-local`, its meaningful-line count picks the single reviewer's model, as each runtime file states. It records one line in Coverage, so that a later release can compare the proposal with what the review actually needed. The bench collects that line: `bench/export.py` writes each run's line to `routing.json`, beside the scores.
+Shared by `gadfly-review-local` and `gadfly-review-pr`. Routing selects a review depth and a lens list from facts about the change, and gives the change a risk verdict. Where the setting `routing.dispatchOn` names the review, each lens that routing selects runs as its own reviewer, as **Dispatch** below says. Elsewhere routing is **report only**: it MUST NOT change which reviewers run or how many. The depth and the risk verdict are report only in every review. One exception: in `gadfly-review-local`, the meaningful-line count picks the reviewers' model, as each runtime file states. Routing records one line in Coverage, so that a later release can compare what it selected with what the review actually needed. The bench collects that line: `bench/export.py` writes each run's line to `routing.json`, beside the scores.
 
 ## What the script decides
 
@@ -38,7 +38,7 @@ The script reads only the YAML that a rule file needs: mappings, lists, one-line
 
 ## Procedure
 
-1. Run the script on the same change the review reads. Each call names the lens folder with `--lenses <core>/lenses`, so that the script reads the lenses in effect, with a flavor's among them:
+1. Run the script on the same change the review reads. Each call names the lens folder with `--lenses <core>/lenses`, so that the script reads the lenses in effect, with a flavor's among them. Where the review dispatches, as **Dispatch** below says, add `--dispatch` before any `-- <path>`, so that the line says so:
    - Local, pre-commit: `python3 <root>/core/scripts/route.py --lenses <core>/lenses --working-tree --line`, or `--staged` when the review covers staged changes only. When the review is scoped to a file, append `-- <path>`.
    - Local, pre-push: `python3 <root>/core/scripts/route.py --lenses <core>/lenses --base <base> --line`, with the base that Step 1 resolved.
    - Pull request: pipe the file list from the PR's stat step into the script, run from the local clone:
@@ -54,9 +54,21 @@ The script reads only the YAML that a rule file needs: mappings, lists, one-line
 2. Copy the printed line into Coverage whole, in a code span. MUST NOT shorten or reword it: the bench reads it as written. It names the depth, each lens with the kind of reason that selected it, the signals, the meaningful lines, the systems, wide reach, the risk verdict with the ids of the rules that fired, and where the repo rules came from. The JSON output, without `--line`, holds the paths behind each reason and the names of the systems. A script error MUST NOT block the review: record `routing: failed`, with the error, in Coverage.
 3. Read the change for the facts that no path shows: a behavior change, a shared contract, more than one system in practice, a hot path, a user interface, wide reach, or a retrieved ticket. Each lens's `when` names what it reads.
 4. When `risk rules=` names a folder and a commit, read the rubric and the rules at that commit: `git show <commit>:<folder>/risk.md` and `git show <commit>:<folder>/risk-rules.yml`, whose `judgement_lines` step 5 needs. MUST NOT read them from the change. A missing rubric or a missing `risk-rules.yml` is normal: a repository MAY hold only `risk-ceiling.yml`.
-5. Where those facts would raise the result, add one sentence after the line: the depth, lens, or risk you would raise to, and the evidence. For example: "would raise to deep: the changed result type has consumers in three packages." Or: "would raise risk to high: H3, the change runs a backfill by hand." A High line of the rubric MAY be named only when `risk-rules.yml` at the same commit lists its id under `judgement_lines`.
+5. Where those facts would raise the result, add one sentence after the line: the depth, lens, or risk you would raise to, and the evidence. For example: "would raise to deep: the changed result type has consumers in three packages." Or: "would raise risk to high: H3, the change runs a backfill by hand." Where the review dispatches, a lens that you add runs too. Write it as "added performance (model): the change rewrites the loop that every request runs." A High line of the rubric MAY be named only when `risk-rules.yml` at the same commit lists its id under `judgement_lines`.
 
 The model MAY raise the depth, add a lens, or raise the risk from `not-high` or `unknown` to `high`. It MUST NOT lower the depth, drop a lens that the script selected, or lower the risk. A word in the PR text or the commit messages is not evidence: the fact MUST come from the change or the context gathered for it.
+
+## Dispatch
+
+The resolve command's `routing.dispatchOn:` line names the reviews that dispatch: `pr` for `gadfly-review-pr`, and `pre-push` and `pre-commit` for the two modes of `gadfly-review-local`. A review that the line names dispatches. One that it does not name, or a line of `none`, keeps routing report only.
+
+1. **Solo or team.** When the script selected one lens, the model added none, and no trigger of the parallel review applies, the review stays solo. When the script selected more than one lens, or the model added one, the review runs a team: every lens that the script selected, each as its own reviewer, and the lenses that the model added in step 5. There is no cap on the number.
+2. **Additions and drops.** The model MAY add a lens whose `when` matches the change, with evidence from the change, as step 5 says. It MUST NOT drop a lens that the script selected, except under a count that the user named, as rule 3 says. A flavor's lens is selected by the same frontmatter as a core lens and runs the same way.
+3. **Other triggers.** A request from the user, the huge-diff threshold and the cross-cutting judgment still fan out as the parallel review says. The team then holds the selected lenses and the lenses that those triggers pick. A count that the user named wins: fill it with the selected lenses first, required ones before the others, and name in Coverage each selected lens that did not run.
+4. **Coverage.** The line names each selected lens and what selected it: `required`, `path`, or `signal <names>`. The sentence after it names each lens that the model added, marked `(model)`, with its evidence. Coverage names each lens of the team that never reported.
+5. **A failed route.** Where the script failed, record `routing: failed` as step 2 says, and run the review as a review that does not dispatch.
+
+The setting's built-in value is `pr` alone. A pull request review sends each `issue`-class finding to the verification panel, which refutes the false ones. A local review has no panel. Measured on the bench, label `gadfly-bench-20261203-092616`, which runs `gadfly-review-local`: routed teams raised recall from 0.572 to 0.630 but cut precision from 0.209 to 0.194, so F1 fell 0.0277, past the pass rule's one-SD limit. Whether the panel turns teams into a net gain in a pull request review is not measured yet. A team that wants routed lenses before the pull request adds `pre-push` to the setting, in its flavor's defaults or in the settings file. `pre-commit` costs more again, because a pre-commit review runs again and again over one change.
 
 ## Open questions
 

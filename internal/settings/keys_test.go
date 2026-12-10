@@ -35,7 +35,7 @@ func TestEveryKeyIsWhole(t *testing.T) {
 			}
 		}
 	}
-	if len(Keys) != 50 {
+	if len(Keys) != 51 {
 		t.Errorf("the table has %d keys; the design's table has 50, so change both", len(Keys))
 	}
 }
@@ -59,6 +59,7 @@ func TestTheDefaultsAreTheScriptsValues(t *testing.T) {
 		"extensions.syncOn":          []string{"precheck"},
 		"riskRulesDir":               "docs/policy",
 		"risk.verdict":               "on",
+		"routing.dispatchOn":         []string{"pr"},
 	} {
 		k, ok := Find(path)
 		if !ok {
@@ -245,6 +246,9 @@ func TestTheChecks(t *testing.T) {
 		{"risk.verdict", "on", true},
 		{"risk.verdict", "off", true},
 		{"risk.verdict", "no", false},
+		{"routing.dispatchOn", []string{"pr", "pre-push", "pre-commit"}, true},
+		{"routing.dispatchOn", []string{"repo"}, false},
+		{"routing.dispatchOn", []string{}, true},
 	} {
 		k, ok := Find(c.path)
 		if !ok {
@@ -299,7 +303,7 @@ func TestTheChoicesAreWhatTheCheckTakes(t *testing.T) {
 			}
 		}
 	}
-	if want := []string{"update.harnesses", "update.attestation", "extensions.syncOn", "risk.verdict"}; !slices.Equal(withChoices, want) {
+	if want := []string{"update.harnesses", "update.attestation", "extensions.syncOn", "routing.dispatchOn", "risk.verdict"}; !slices.Equal(withChoices, want) {
 		t.Errorf("the keys with choices are %q, want %q", withChoices, want)
 	}
 }

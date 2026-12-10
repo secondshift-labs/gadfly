@@ -831,6 +831,7 @@ Each key's default is the value that the design or the script has today.
 | `extensions.checksSeconds` | whole number | at least 1 | none | 30 |
 | `extensions.flavorSeconds` | whole number | at least 1 | none | 120 |
 | `hooks.prNudge` | true or false | none | none | false |
+| `routing.dispatchOn` | list of text | each is `pr`, `pre-push` or `pre-commit` | none | `pr` |
 | `riskRulesDir` | text | a folder from the reviewed repository's root, with no `.` or `..` part | none | `docs/policy` |
 | `risk.verdict` | text | `on` or `off`; an unknown word of a flavor counts as `on` | none | `on` |
 

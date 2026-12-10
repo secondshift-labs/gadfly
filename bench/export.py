@@ -169,7 +169,7 @@ def build_export(cases: list[dict], golden: dict, variance_ws: Path,
     return data
 
 
-ROUTING_LINE = re.compile(r"routing \(report only\):[^`\n]*|routing: failed[^`\n]*")
+ROUTING_LINE = re.compile(r"routing \((?:report only|dispatch)\):[^`\n]*|routing: failed[^`\n]*")
 
 
 def collect_routing(cases: list[dict], variance_ws: Path,
