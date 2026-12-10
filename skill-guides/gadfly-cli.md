@@ -402,7 +402,7 @@ A review whose agent ended before it wrote a round is launched once more by the 
 The tidying comes first, and each part is in the report only when it did something:
 
 - It sends one message, the review command, to an earlier agent that stopped on an API error, or on a session limit whose reset time has passed. Each such message is recorded and never sent twice.
-- It closes the tab of a review whose every loupe round is published and whose agent has rested for an hour.
+- It closes a published round's loupe pane, and a review's tab once all its rounds are published and its agent rested 1h.
 - It removes the worktree, the branch and the fetched ref of a review whose pull request is merged or closed, unless that would lose work: an unpublished round, uncommitted changes, a commit that is on no other ref, or a process that still works there.
 - It removes the leftover worktrees of the reviews' subagents, each only when it is clean and idle.
 

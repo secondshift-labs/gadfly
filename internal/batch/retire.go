@@ -82,6 +82,53 @@ func tabKeepReason(agent orcaAgent, loupe string, nowMs, minIdleMs float64) stri
 	return ""
 }
 
+// loupeHandoff matches a line of `ps xeww -o pid=,ppid=,command=` for `loupe review <run>` of one round of a
+// pull request, as loupe handoff starts it: by the executable's full path, which can hold spaces. The groups
+// are the pid, the parent's pid, and the run.
+var loupeHandoff = regexp.MustCompile(`^\s*(\d+)\s+(\d+)\s+/(?:\S.*/)?loupe review ([^/\s]+/[^#\s]+#\d+@\d+) `)
+
+var orcaHandle = regexp.MustCompile(` ORCA_TERMINAL_HANDLE=(\S+)`)
+
+// loupeReviewsIn maps the ORCA_TERMINAL_HANDLE of each loupe review in the listing to its run. loupe handoff
+// types `LOUPE_HOME=<root> <full path of loupe> review <run>` into a new shell, so a review counts only when
+// it was started by its full path with LOUPE_HOME=root, and its parent shell has no such LOUPE_HOME. A review
+// started by hand in a person's own shell is left alone, and so is one of another store, whose round the
+// sweep has not read.
+func loupeReviewsIn(listing, root string) map[string]string {
+	lines := strings.Split(listing, "\n")
+	byPid := map[string]string{}
+	for _, line := range lines {
+		if fields := strings.Fields(line); len(fields) > 0 {
+			byPid[fields[0]] = line
+		}
+	}
+	// The value ends where the next variable starts, since a root can hold spaces.
+	store := regexp.MustCompile(` LOUPE_HOME=` + regexp.QuoteMeta(root) + `( [A-Za-z_][A-Za-z0-9_]*=|$)`)
+	reviews := map[string]string{}
+	for _, line := range lines {
+		review, handle := loupeHandoff.FindStringSubmatch(line), orcaHandle.FindStringSubmatch(line)
+		if review == nil || handle == nil || !store.MatchString(line) || store.MatchString(byPid[review[2]]) {
+			continue
+		}
+		reviews[handle[1]] = review[3]
+	}
+	return reviews
+}
+
+// roundKeepReason says why the loupe tab of one round stays open, or returns no text once the round is
+// published.
+func roundKeepReason(runs []loupeRun, round string) string {
+	for _, r := range runs {
+		if strings.EqualFold(r.Ref, round) {
+			if r.State == "published" {
+				return ""
+			}
+			return "its loupe round is " + r.State
+		}
+	}
+	return "loupe lists no such round"
+}
+
 // retireCheck is what the sweep knows about the review worktree of one pull request.
 type retireCheck struct {
 	// PRState is the pull request's state: OPEN, MERGED or CLOSED.

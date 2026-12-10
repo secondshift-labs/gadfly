@@ -1163,7 +1163,7 @@ func (r *run) reviewTrees(worktrees []orcaWorktree) (items []sweepTree, failed [
 }
 
 // closeFinishedTabs closes the tab of each review agent whose PR's rounds are all published and that has
-// rested an hour. The worktree stays for the next round.
+// rested an hour, and the loupe tab of each published round. The worktree stays for the next round.
 func (r *run) closeFinishedTabs(worktrees []orcaWorktree, loupe sweepLoupe, woken sweepWoken, o options) (housekeeping, error) {
 	out := housekeeping{}
 	nowMs := r.e.nowMs()
@@ -1171,6 +1171,8 @@ func (r *run) closeFinishedTabs(worktrees []orcaWorktree, loupe sweepLoupe, woke
 	if err != nil {
 		return out, err
 	}
+	var reviews map[string]string
+	psFailure, psRead := "", false
 	for _, item := range items {
 		if !item.review || item.row == nil {
 			continue
@@ -1182,7 +1184,53 @@ func (r *run) closeFinishedTabs(worktrees []orcaWorktree, loupe sweepLoupe, woke
 		}
 		var terminals []orcaTerminal
 		listed, truncated, listFailure := false, false, ""
+		list := func() error {
+			if listed {
+				return nil
+			}
+			listed = true
+			result, refused, err := r.orcaCall(true, "terminal list", orca.With("worktree", "id:"+item.row.WorktreeID))
+			if err != nil {
+				return err
+			}
+			if result == nil {
+				if listFailure = refused; listFailure == "" {
+					listFailure = "no result"
+				}
+				return nil
+			}
+			var answer struct {
+				Terminals []orcaTerminal `json:"terminals"`
+				Truncated any            `json:"truncated"`
+			}
+			decoded(result, &answer)
+			terminals = answer.Terminals
+			truncated, _ = answer.Truncated.(bool)
+			return nil
+		}
+		closed := map[string]bool{}
+		closeTerminal := func(what string, terminal orcaTerminal, among []orcaTerminal) error {
+			// Orca closes the recorded tab of an orphaned pane, so --tab is judged by that tab.
+			panes, _ := livePanes(among, truncated)
+			tabID, _, _ := strings.Cut(panes[terminal.Handle], ":")
+			command, flags := fromArgs(closeArgs(among, terminal.Handle, tabID, truncated))
+			_, refused, err := r.orcaCall(true, command, flags...)
+			if err != nil {
+				return err
+			}
+			if refused != "" {
+				out.Failed = append(out.Failed, houseItem{What: what, Error: "orca terminal close failed: " + refused})
+				return nil
+			}
+			closed[terminal.Handle] = true
+			out.Done = append(out.Done, houseItem{What: what})
+			return nil
+		}
+		agentPanes := map[string]bool{}
 		for _, agent := range item.row.Agents {
+			tabID, leafID, _ := strings.Cut(agent.PaneKey, ":")
+			leafID, _, _ = strings.Cut(leafID, ":")
+			agentPanes[tabID+":"+leafID] = true
 			what := ref + " review tab (" + basename(item.tree.Path) + ")"
 			reason := loupe.err
 			if reason == "" {
@@ -1192,38 +1240,28 @@ func (r *run) closeFinishedTabs(worktrees []orcaWorktree, loupe sweepLoupe, woke
 				out.Kept = append(out.Kept, houseItem{What: what, Reason: reason})
 				continue
 			}
-			if !listed {
-				listed = true
-				result, refused, err := r.orcaCall(true, "terminal list", orca.With("worktree", "id:"+item.row.WorktreeID))
-				if err != nil {
-					return out, err
-				}
-				if result == nil {
-					if listFailure = refused; listFailure == "" {
-						listFailure = "no result"
-					}
-				} else {
-					var answer struct {
-						Terminals []orcaTerminal `json:"terminals"`
-						Truncated any            `json:"truncated"`
-					}
-					decoded(result, &answer)
-					terminals = answer.Terminals
-					truncated, _ = answer.Truncated.(bool)
-				}
+			if err := list(); err != nil {
+				return out, err
 			}
 			if listFailure != "" {
 				out.Failed = append(out.Failed, houseItem{What: what, Error: "orca terminal list failed: " + listFailure})
 				continue
 			}
-			tabID, leafID, _ := strings.Cut(agent.PaneKey, ":")
-			leafID, _, _ = strings.Cut(leafID, ":")
 			var terminal *orcaTerminal
+			panes, unplaced := livePanes(terminals, truncated)
 			for i, t := range terminals {
-				if t.TabID == tabID && t.LeafID == leafID && !t.Orphaned {
+				if panes[t.Handle] == tabID+":"+leafID {
 					terminal = &terminals[i]
 					break
 				}
+			}
+			unclear := false
+			for _, pane := range unplaced {
+				unclear = unclear || pane == tabID+":"+leafID
+			}
+			if terminal == nil && unclear {
+				out.Kept = append(out.Kept, houseItem{What: what, Reason: "Orca cannot tell which terminal is in its pane"})
+				continue
 			}
 			if terminal == nil {
 				continue
@@ -1237,19 +1275,106 @@ func (r *run) closeFinishedTabs(worktrees []orcaWorktree, loupe sweepLoupe, woke
 				out.Done = append(out.Done, houseItem{What: what})
 				continue
 			}
-			command, flags := fromArgs(closeArgs(terminals, terminal.Handle, tabID, truncated))
-			_, refused, err := r.orcaCall(true, command, flags...)
-			if err != nil {
+			if err := closeTerminal(what, *terminal, terminals); err != nil {
 				return out, err
 			}
-			if refused != "" {
-				out.Failed = append(out.Failed, houseItem{What: what, Error: "orca terminal close failed: " + refused})
-			} else {
+		}
+
+		// The loupe tabs. With no round in loupe there is none, and with loupe unread none can be closed.
+		if state == "" || state == loupeNone {
+			continue
+		}
+		where := " loupe tab (" + basename(item.tree.Path) + ")"
+		if !psRead {
+			psRead = true
+			reviews, psFailure = r.loupeReviewPanes()
+		}
+		if psFailure != "" {
+			out.Failed = append(out.Failed, houseItem{What: ref + where, Error: psFailure})
+			continue
+		}
+		prefix := strings.ToLower(ref) + "@"
+		running := false
+		for _, round := range reviews {
+			running = running || strings.HasPrefix(strings.ToLower(round), prefix)
+		}
+		if !running {
+			continue
+		}
+		reported := listed && listFailure != ""
+		if err := list(); err != nil {
+			return out, err
+		}
+		if listFailure != "" {
+			if !reported {
+				out.Failed = append(out.Failed, houseItem{What: ref + where, Error: "orca terminal list failed: " + listFailure})
+			}
+			continue
+		}
+		// A pane that this sweep closed is no other pane of its tab, so the loupe pane can take the tab.
+		left := []orcaTerminal{}
+		for _, t := range terminals {
+			if !closed[t.Handle] {
+				left = append(left, t)
+			}
+		}
+		panes, unplaced := livePanes(left, truncated)
+		for _, t := range left {
+			round, found := reviews[t.Handle]
+			if !found || !strings.HasPrefix(strings.ToLower(round), prefix) {
+				continue
+			}
+			what := round + where
+			if _, unclear := unplaced[t.Handle]; unclear {
+				out.Kept = append(out.Kept, houseItem{What: what, Reason: "Orca cannot tell which pane it is in"})
+				continue
+			}
+			if pane := panes[t.Handle]; pane == "" || agentPanes[pane] {
+				continue
+			}
+			if reason := roundKeepReason(loupe.runs, round); reason != "" {
+				out.Kept = append(out.Kept, houseItem{What: what, Reason: reason})
+				continue
+			}
+			if o.dryRun {
 				out.Done = append(out.Done, houseItem{What: what})
+				continue
+			}
+			if err := closeTerminal(what, t, left); err != nil {
+				return out, err
 			}
 		}
 	}
 	return out, nil
+}
+
+// loupeReviewPanes maps the Orca terminal of each running `loupe review <run>` to its run, or returns why it
+// could not. loupe handoff starts review in a split of the agent's pane, and the process inherits that split's
+// ORCA_TERMINAL_HANDLE. Orca's own list cannot tell that pane from a shell.
+func (r *run) loupeReviewPanes() (map[string]string, string) {
+	res, err := r.e.Run.Capture(r.ctx, proc.Cmd{Name: "ps", Args: []string{"xeww", "-o", "pid=,ppid=,command="}, Limit: lsofLimit})
+	if err != nil {
+		return nil, "ps failed: " + err.Error()
+	}
+	if res.Status != 0 {
+		detail := jscompat.TrimSpace(string(res.Stderr))
+		if detail == "" {
+			detail = "ps exited with status " + strconv.Itoa(res.Status)
+		}
+		return nil, "ps failed: " + detail
+	}
+	return loupeReviewsIn(string(res.Stdout), r.loupeRoot()), ""
+}
+
+// loupeRoot is the store that the sweep's `loupe list` reads, found as loupe finds it.
+func (r *run) loupeRoot() string {
+	if root, _ := r.e.variable("LOUPE_HOME"); root != "" {
+		return filepath.Clean(root)
+	}
+	if data, _ := r.e.variable("XDG_DATA_HOME"); data != "" {
+		return filepath.Join(data, "loupe")
+	}
+	return filepath.Join(r.e.Settings.Home, ".local", "share", "loupe")
 }
 
 var sweepReviewRef = regexp.MustCompile(`^refs/review-batch/pr(\d+)$`)
@@ -1266,7 +1391,11 @@ func (r *run) retireClosedReviews(worktrees []orcaWorktree, loupe sweepLoupe, wo
 	// A tab that this sweep closed leaves a process that is on its way out.
 	closedHere := map[string]bool{}
 	for _, tab := range closed.Done {
-		closedHere[tab.What] = true
+		closedHere[strings.ToLower(tab.What)] = true
+		if round, where, found := strings.Cut(tab.What, " loupe tab ("); found {
+			pr, _, _ := strings.Cut(round, "@")
+			closedHere[strings.ToLower(pr+" review tab ("+where)] = true
+		}
 	}
 	nowMs := r.e.nowMs()
 	lsof := r.cwdListing()
@@ -1366,7 +1495,7 @@ func (r *run) retireClosedReviews(worktrees []orcaWorktree, loupe sweepLoupe, wo
 			case reason == "locked" && check.Facts.Locked, reason == "uncommitted changes" && check.Facts.Dirty:
 				inside = true
 			case check.Facts.InUse != "" && strings.HasPrefix(reason, "a process has its cwd inside it"):
-				inside = !closedHere[ref+" review tab ("+basename(item.tree.Path)+")"]
+				inside = !closedHere[strings.ToLower(ref+" review tab ("+basename(item.tree.Path)+")")]
 			}
 		}
 		if reason != "" {

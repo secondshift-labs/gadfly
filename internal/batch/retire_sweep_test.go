@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"sort"
 	"strconv"
@@ -49,6 +50,10 @@ type sweepSetup struct {
 	rm string
 	// extra holds answers that come before the scenario's own.
 	extra []standin.Answer
+	// ps is the answer of the stand-in ps, which lists no process when it is not given.
+	ps *standin.Answer
+	// vars holds variables that the sweep sees.
+	vars map[string]string
 }
 
 // sweepScene is the machine of a scenario: the box, the clone of acme/widget, and the folder that holds the
@@ -144,6 +149,9 @@ func sweepScenarioWith(t *testing.T, prs map[int]sweepCase, setup sweepSetup) *s
 		t.Fatal(err)
 	}
 	b.Env.Queue = func(context.Context) ([]byte, error) { return []byte(`{"reviews":[]}`), nil }
+	for name, value := range setup.vars {
+		b.Vars[name] = value
+	}
 	if len(setup.extra) > 0 {
 		b.Stand.Add("orca", setup.extra...)
 	}
@@ -213,6 +221,11 @@ func sweepScenarioWith(t *testing.T, prs map[int]sweepCase, setup sweepSetup) *s
 		standin.Answer{When: []string{"worktree", "rm"}, Run: rm},
 		standin.Answer{When: []string{"terminal", "close"}, Stdout: orcaOK(`{}`)},
 	)
+	ps := standin.Answer{}
+	if setup.ps != nil {
+		ps = *setup.ps
+	}
+	b.Stand.Add("ps", ps)
 	b.Stand.Add("loupe", standin.Answer{Run: `
 if [ -e ` + sweepQuoted(filepath.Join(root, "loupe-fails")) + ` ]; then printf '{"runs":[]}'; exit 1; fi
 if [ "$1" = list ]; then /bin/cat ` + sweepQuoted(filepath.Join(root, "runs.json")) + `; else echo "unexpected loupe $*" >&2; exit 1; fi
@@ -320,6 +333,187 @@ func TestAWorkingAgentKeepsItsTabOpen(t *testing.T) {
 	s := sweepScenario(t, map[int]sweepCase{7: {state: "OPEN", runs: []string{"published"}, agentState: "working"}})
 	s.sweep()
 	sweepMatch(t, "stdout", s.Out.String(), `kept acme/widget#7 review tab \(review-wi-7\) — the agent is working`)
+	sweepNoMatch(t, "the orca log", s.orcaLog(), `terminal close`)
+}
+
+// sweepLoupeScene makes the scenario of pull request 7 with a second pane in the agent's tab, as loupe handoff
+// opens one, and the stand-in ps that answers with ps.
+func sweepLoupeScene(t *testing.T, pr sweepCase, ps standin.Answer) *sweepScene {
+	t.Helper()
+	return sweepLoupeSceneOf(t, pr, ps, `{"handle":"term-tab7:leaf7","tabId":"tab7","leafId":"leaf7","orphaned":false},`+
+		`{"handle":"term-loupe7","tabId":"tab7","leafId":"loupe7","orphaned":false}`)
+}
+
+// sweepOrphanedLoupeScene is sweepLoupeScene with both panes orphaned, as Orca lists the terminals of a
+// worktree that it has not shown since it started.
+func sweepOrphanedLoupeScene(t *testing.T, pr sweepCase, ps standin.Answer, connected bool) *sweepScene {
+	t.Helper()
+	live := strconv.FormatBool(connected)
+	return sweepLoupeSceneOf(t, pr, ps,
+		`{"handle":"term-tab7:leaf7","tabId":"pty:p7","leafId":"pty:p7","orphaned":true,"connected":`+live+`,"recordedPaneKey":"tab7:leaf7"},`+
+			`{"handle":"term-loupe7","tabId":"pty:l7","leafId":"pty:l7","orphaned":true,"connected":`+live+`,"recordedPaneKey":"tab7:loupe7"}`)
+}
+
+func sweepLoupeSceneOf(t *testing.T, pr sweepCase, ps standin.Answer, terminals string) *sweepScene {
+	t.Helper()
+	return sweepLoupeSceneListing(t, pr, ps, `{"terminals":[`+terminals+`]}`)
+}
+
+// sweepLoupeSceneListing is the scenario of sweepLoupeScene with listing as Orca's whole terminal list.
+func sweepLoupeSceneListing(t *testing.T, pr sweepCase, ps standin.Answer, listing string) *sweepScene {
+	t.Helper()
+	return sweepScenarioWith(t, map[int]sweepCase{7: pr}, sweepSetup{ps: &ps, vars: map[string]string{"LOUPE_HOME": sweepLoupeHome}, extra: []standin.Answer{{
+		When:   []string{"terminal", "list"},
+		Stdout: orcaOK(listing),
+	}}})
+}
+
+// sweepLoupeHome is the loupe store of sweepLoupeScene.
+const sweepLoupeHome = "/home/me/.local/share/loupe"
+
+// sweepPS is the answer of a ps that lists what runs in the panes of sweepLoupeScene: the agent, the loupe
+// pane's shell, and the loupe review of each round given, as loupe handoff starts it in the loupe pane.
+func sweepPS(runs ...string) standin.Answer {
+	lines := []string{
+		"10 1 claude --model opus PATH=/usr/bin ORCA_TERMINAL_HANDLE=term-tab7:leaf7",
+		"20 1 -zsh PATH=/usr/bin ORCA_TERMINAL_HANDLE=term-loupe7",
+	}
+	for _, run := range runs {
+		lines = append(lines, "21 20 /home/me/.local/bin/loupe review "+run+" PATH=/usr/bin LOUPE_HOME="+sweepLoupeHome+" ORCA_TERMINAL_HANDLE=term-loupe7")
+	}
+	return standin.Answer{Stdout: strings.Join(lines, "\n") + "\n"}
+}
+
+func TestAPublishedRoundHasItsLoupeTabClosed(t *testing.T) {
+	s := sweepLoupeScene(t, sweepCase{state: "OPEN", runs: []string{"published"}}, sweepPS("acme/widget#7@1"))
+	s.sweep()
+	sweepMatch(t, "stdout", s.Out.String(), `## Closed finished review tabs — 2 closed, 0 kept\n\n`+
+		`- closed acme/widget#7 review tab \(review-wi-7\)\n- closed acme/widget#7@1 loupe tab \(review-wi-7\)\n`)
+	// The agent's pane goes alone, since the loupe pane shares its tab, and the loupe pane then takes the tab.
+	sweepMatch(t, "the orca log", s.orcaLog(), `terminal close --terminal term-tab7:leaf7 --json\n`)
+	sweepMatch(t, "the orca log", s.orcaLog(), `terminal close --terminal term-loupe7 --tab --json\n`)
+	if calls := s.Stand.Calls("ps"); len(calls) != 1 || !reflect.DeepEqual(calls[0], []string{"xeww", "-o", "pid=,ppid=,command="}) {
+		t.Errorf("the calls to ps = %q", calls)
+	}
+}
+
+func TestALoupeTabOfAPublishedRoundClosesWhileItsAgentIsKept(t *testing.T) {
+	s := sweepLoupeScene(t, sweepCase{state: "OPEN", runs: []string{"published"}, agentState: "working"}, sweepPS("acme/widget#7@1"))
+	s.sweep()
+	sweepMatch(t, "stdout", s.Out.String(), `## Closed finished review tabs — 1 closed, 1 kept\n\n`+
+		`- closed acme/widget#7@1 loupe tab \(review-wi-7\)\n- kept acme/widget#7 review tab \(review-wi-7\) — the agent is working\n`)
+	sweepMatch(t, "the orca log", s.orcaLog(), `terminal close --terminal term-loupe7 --json\n`)
+	sweepNoMatch(t, "the orca log", s.orcaLog(), `terminal close --terminal term-tab7`)
+}
+
+func TestALoupeTabOfAnUnpublishedRoundStaysOpen(t *testing.T) {
+	for _, state := range []string{"captured", "ready", "returned"} {
+		s := sweepLoupeScene(t, sweepCase{state: "OPEN", runs: []string{"published", state}}, sweepPS("acme/widget#7@2"))
+		s.sweep()
+		sweepMatch(t, "stdout", s.Out.String(), `(?m)^- kept acme/widget#7@2 loupe tab \(review-wi-7\) — its loupe round is `+state+`$`)
+		sweepNoMatch(t, "the orca log", s.orcaLog(), `terminal close`)
+	}
+	// A round that loupe does not list is not known to be published.
+	s := sweepLoupeScene(t, sweepCase{state: "OPEN", runs: []string{"published"}, agentState: "working"}, sweepPS("acme/widget#7@3"))
+	s.sweep()
+	sweepMatch(t, "stdout", s.Out.String(), `(?m)^- kept acme/widget#7@3 loupe tab \(review-wi-7\) — loupe lists no such round$`)
+	sweepNoMatch(t, "the orca log", s.orcaLog(), `terminal close`)
+}
+
+func TestADryRunSaysWhichLoupeTabItWouldClose(t *testing.T) {
+	s := sweepLoupeScene(t, sweepCase{state: "OPEN", runs: []string{"published"}, agentState: "working"}, sweepPS("acme/widget#7@1"))
+	s.sweep("--dry-run")
+	sweepMatch(t, "stdout", s.Out.String(), `(?m)^- would close acme/widget#7@1 loupe tab \(review-wi-7\)$`)
+	sweepNoMatch(t, "the orca log", s.orcaLog(), `terminal close`)
+}
+
+func TestAPaneThatRunsNoLoupeReviewIsLeftAlone(t *testing.T) {
+	s := sweepLoupeScene(t, sweepCase{state: "OPEN", runs: []string{"published"}}, sweepPS())
+	s.sweep()
+	sweepMatch(t, "stdout", s.Out.String(), `## Closed finished review tabs — 1 closed, 0 kept`)
+	sweepNoMatch(t, "stdout", s.Out.String(), `loupe tab`)
+	sweepNoMatch(t, "the orca log", s.orcaLog(), `term-loupe7`)
+}
+
+func TestAnOrphanedPaneThatIsStillConnectedIsClosedLikeALiveOne(t *testing.T) {
+	s := sweepOrphanedLoupeScene(t, sweepCase{state: "OPEN", runs: []string{"published"}}, sweepPS("acme/widget#7@1"), true)
+	s.sweep()
+	sweepMatch(t, "stdout", s.Out.String(), `## Closed finished review tabs — 2 closed, 0 kept\n\n`+
+		`- closed acme/widget#7 review tab \(review-wi-7\)\n- closed acme/widget#7@1 loupe tab \(review-wi-7\)\n`)
+	sweepMatch(t, "the orca log", s.orcaLog(), `terminal close --terminal term-tab7:leaf7 --json\n`)
+	sweepMatch(t, "the orca log", s.orcaLog(), `terminal close --terminal term-loupe7 --tab --json\n`)
+}
+
+// Orca closes the tab that it recorded for an orphaned pane, so a kept agent in that tab keeps the loupe pane
+// from taking the tab.
+func TestAnOrphanedLoupePaneIsClosedAloneWhileItsAgentIsKept(t *testing.T) {
+	s := sweepOrphanedLoupeScene(t, sweepCase{state: "OPEN", runs: []string{"published"}, agentState: "working"}, sweepPS("acme/widget#7@1"), true)
+	s.sweep()
+	sweepMatch(t, "stdout", s.Out.String(), `(?m)^- closed acme/widget#7@1 loupe tab \(review-wi-7\)$`)
+	sweepMatch(t, "the orca log", s.orcaLog(), `terminal close --terminal term-loupe7 --json\n`)
+	sweepNoMatch(t, "the orca log", s.orcaLog(), `terminal close --terminal term-tab7`)
+}
+
+func TestAnOrphanedLoupePaneOfAnUnpublishedRoundIsReportedKept(t *testing.T) {
+	s := sweepOrphanedLoupeScene(t, sweepCase{state: "OPEN", runs: []string{"published", "captured"}}, sweepPS("acme/widget#7@2"), true)
+	s.sweep()
+	sweepMatch(t, "stdout", s.Out.String(), `(?m)^- kept acme/widget#7@2 loupe tab \(review-wi-7\) — its loupe round is captured$`)
+	sweepNoMatch(t, "the orca log", s.orcaLog(), `terminal close`)
+}
+
+// Orca takes a recorded pane as a terminal's only when one terminal has it, and so does the sweep.
+func TestAnAgentPaneThatTwoOrphanedTerminalsRecordIsKept(t *testing.T) {
+	s := sweepLoupeSceneOf(t, sweepCase{state: "OPEN", runs: []string{"published"}}, sweepPS(),
+		`{"handle":"term-other","tabId":"pty:o7","leafId":"pty:o7","orphaned":true,"connected":true,"recordedPaneKey":"tab7:leaf7"},`+
+			`{"handle":"term-tab7:leaf7","tabId":"pty:p7","leafId":"pty:p7","orphaned":true,"connected":true,"recordedPaneKey":"tab7:leaf7"}`)
+	s.sweep()
+	sweepMatch(t, "stdout", s.Out.String(), `(?m)^- kept acme/widget#7 review tab \(review-wi-7\) — Orca cannot tell which terminal is in its pane$`)
+	sweepNoMatch(t, "the orca log", s.orcaLog(), `terminal close`)
+}
+
+// A terminal that the sweep cannot place still has a pane in the tab that it recorded, so --tab would close it.
+func TestALoupePaneIsClosedAloneBesideTerminalsThatCannotBePlaced(t *testing.T) {
+	s := sweepLoupeSceneOf(t, sweepCase{state: "OPEN", runs: []string{"published"}}, sweepPS("acme/widget#7@1"),
+		`{"handle":"term-other","tabId":"pty:o7","leafId":"pty:o7","orphaned":true,"connected":true,"recordedPaneKey":"tab7:leaf7"},`+
+			`{"handle":"term-tab7:leaf7","tabId":"pty:p7","leafId":"pty:p7","orphaned":true,"connected":true,"recordedPaneKey":"tab7:leaf7"},`+
+			`{"handle":"term-loupe7","tabId":"pty:l7","leafId":"pty:l7","orphaned":true,"connected":true,"recordedPaneKey":"tab7:loupe7"}`)
+	s.sweep()
+	sweepMatch(t, "stdout", s.Out.String(), `(?m)^- closed acme/widget#7@1 loupe tab \(review-wi-7\)$`)
+	sweepMatch(t, "the orca log", s.orcaLog(), `terminal close --terminal term-loupe7 --json\n`)
+	sweepNoMatch(t, "the orca log", s.orcaLog(), `--tab`)
+}
+
+// A list that was cut short can hide a second terminal that recorded the same pane.
+func TestAnAgentPaneThatAnOrphanedTerminalRecordsInAShortListIsKept(t *testing.T) {
+	s := sweepLoupeSceneListing(t, sweepCase{state: "OPEN", runs: []string{"published"}}, sweepPS(),
+		`{"terminals":[{"handle":"term-tab7:leaf7","tabId":"pty:p7","leafId":"pty:p7","orphaned":true,"connected":true,"recordedPaneKey":"tab7:leaf7"}],"truncated":true}`)
+	s.sweep()
+	sweepMatch(t, "stdout", s.Out.String(), `(?m)^- kept acme/widget#7 review tab \(review-wi-7\) — Orca cannot tell which terminal is in its pane$`)
+	sweepNoMatch(t, "the orca log", s.orcaLog(), `terminal close`)
+}
+
+// Orca takes a recorded pane only while no shown terminal is in it, so the close could reach the shell there.
+func TestAnOrphanedLoupePaneWhoseRecordedPaneHoldsAShownTerminalIsKept(t *testing.T) {
+	s := sweepLoupeSceneOf(t, sweepCase{state: "OPEN", runs: []string{"published"}, agentState: "working"}, sweepPS("acme/widget#7@1"),
+		`{"handle":"term-tab7:leaf7","tabId":"tab7","leafId":"leaf7","orphaned":false},`+
+			`{"handle":"term-shell7","tabId":"tab7","leafId":"loupe7","orphaned":false},`+
+			`{"handle":"term-loupe7","tabId":"pty:l7","leafId":"pty:l7","orphaned":true,"connected":true,"recordedPaneKey":"tab7:loupe7"}`)
+	s.sweep()
+	sweepMatch(t, "stdout", s.Out.String(), `(?m)^- kept acme/widget#7@1 loupe tab \(review-wi-7\) — Orca cannot tell which pane it is in$`)
+	sweepNoMatch(t, "the orca log", s.orcaLog(), `terminal close`)
+}
+
+func TestAnOrphanedPaneThatIsNotConnectedIsLeftAlone(t *testing.T) {
+	s := sweepOrphanedLoupeScene(t, sweepCase{state: "OPEN", runs: []string{"published"}}, sweepPS("acme/widget#7@1"), false)
+	s.sweep()
+	sweepNoMatch(t, "stdout", s.Out.String(), `loupe tab`)
+	sweepNoMatch(t, "the orca log", s.orcaLog(), `terminal close`)
+}
+
+func TestAFailedListOfProcessesKeepsTheLoupeTabAndSaysWhy(t *testing.T) {
+	s := sweepLoupeScene(t, sweepCase{state: "OPEN", runs: []string{"published"}, agentState: "working"}, standin.Answer{Stderr: "ps: no access\n", Status: 1})
+	s.sweep()
+	sweepMatch(t, "stdout", s.Out.String(), `(?m)^- FAILED acme/widget#7 loupe tab \(review-wi-7\) — ps failed: ps: no access$`)
 	sweepNoMatch(t, "the orca log", s.orcaLog(), `terminal close`)
 }
 

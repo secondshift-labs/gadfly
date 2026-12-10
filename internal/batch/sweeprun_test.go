@@ -1165,6 +1165,21 @@ func TestAProcessInAMergedReviewsTreeIsOnRecordUnlessThisSweepClosedItsTab(t *te
 	if status, _, errOut := checkRun(s.box); status != 0 || errOut != "" {
 		t.Errorf("the check after that sweep: status %d, stderr %q, want 0", status, errOut)
 	}
+
+	// An earlier sweep closed the agent's pane, and this one closes the loupe pane that it left. That pane's
+	// process is on its way out as well.
+	ps := sweepPS("acme/widget#7@1")
+	s = sweepScenarioWith(t, map[int]sweepCase{7: {state: "MERGED", runs: []string{"published"}}}, sweepSetup{
+		ps: &ps, vars: map[string]string{"LOUPE_HOME": sweepLoupeHome},
+		extra: []standin.Answer{{When: []string{"terminal", "list"}, Stdout: orcaOK(`{"terminals":[{"handle":"term-loupe7","tabId":"tab7","leafId":"loupe7","orphaned":false}]}`)}},
+	})
+	holder(s)
+	s.sweep()
+	sweepMatch(t, "stdout", s.Out.String(), `- closed acme/widget#7@1 loupe tab \(review-wi-7\)`)
+	sweepMatch(t, "stdout", s.Out.String(), `- kept acme/widget#7 worktree .*review-wi-7 — a process has its cwd inside it \(pid 41\)`)
+	if got := sweepStateOf(t, s.box).kept; len(got) != 0 {
+		t.Errorf("the kept reviews of the state after the loupe tab closed = %+v, want none", got)
+	}
 }
 
 func TestWithQuietRepeatsAThingThatIsKeptAndAnAgentThatIsHeldAreNamedOnceOnADay(t *testing.T) {

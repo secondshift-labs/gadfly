@@ -167,6 +167,17 @@ func TestTheWorkerClosesThePaneOnceItsTurnHasEndedAndStayedEnded(t *testing.T) {
 			calls: closing(closeTabCall),
 		},
 		{
+			// Orca lists an orphaned pane with a pty stand-in for its tab, and closes the tab that it recorded.
+			name: "an orphaned pane that is still connected shares the tab that Orca recorded for it",
+			answers: []standin.Answer{
+				closePs(closeAgent("done", "")),
+				closeList(`,{"handle":"term2","tabId":"pty:p2","leafId":"pty:p2","orphaned":true,"connected":true,"recordedPaneKey":"tab1:leaf2"}`),
+				closeOK(),
+			},
+			log:   at(5, "closed the pane, other panes share its tab"),
+			calls: closing(closePaneCall),
+		},
+		{
 			// A list that was cut short proves nothing about the panes that it does not show.
 			name: "a list that was cut short closes the pane alone",
 			answers: []standin.Answer{
