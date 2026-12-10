@@ -86,9 +86,9 @@ python3 scripts/skill_stubs.py [--write] [--root DIR]
 
 ### `check_commit_msg.py`
 
-- `python3 scripts/check_commit_msg.py <commit message file>` takes one argument and no flags. `[check_commit_msg.py:main]`
+- `python3 scripts/check_commit_msg.py [--title] <commit message file>` takes one file argument. `--title` checks a pull request title, which a squash merge makes the commit subject. `[check_commit_msg.py:main]`
 - Exit 0: the subject passes or is exempt. Exit 1: it prints one `commit-msg: <problem>: <subject>` line per problem to stderr. Exit 2: the argument count is wrong, and it prints a usage line to stderr. `[check_commit_msg.py:main]`
-- lefthook runs it as the `commit-msg` hook and passes the message file. `[lefthook.yml:commit-msg]`
+- lefthook runs it as the `commit-msg` hook and passes the message file. The `pr-title` workflow runs it with `--title` twice: on the bare title, and on the title followed by ` (#<number>)`, the suffix that GitHub adds to a squash commit's subject, so the length limit counts the suffix. `[lefthook.yml:commit-msg]` `[.github/workflows/pr-title.yml]`
 - `TYPES` is `feat`, `fix`, `docs`, `style`, `refactor`, `perf`, `test`, `build`, `ci`, `chore`, `revert`.
 - `MAX` is 72. `EXEMPT` is the prefixes `fixup! `, `squash! `, `amend! `, and `Merge `.
 - `SUBJECT` is the compiled subject pattern.
@@ -212,7 +212,7 @@ python3 scripts/skill_stubs.py [--write] [--root DIR]
 ### Commit subject
 
 - Only the subject is checked. The subject is the first non-blank line that does not start with `#`. `[check_commit_msg.py:subject_of]`
-- A subject that starts with an `EXEMPT` prefix skips every check. The match is case-sensitive. `[check_commit_msg.py:problems]`
+- A subject that starts with an `EXEMPT` prefix skips every check, except under `--title`. The match is case-sensitive. `[check_commit_msg.py:problems]`
 - A subject MUST start with a type from `TYPES`, then an optional scope of lowercase letters, digits, and hyphens in parentheses, then an optional `!`, then a colon and one space. The first character of the summary MUST be a lowercase letter, a digit, or a backtick. `[check_commit_msg.py:SUBJECT]`
 - A subject MUST NOT be longer than `MAX` characters and MUST NOT end with a period. `[check_commit_msg.py:problems]`
 - The script opens the file path as given, relative to the caller's working folder. `[check_commit_msg.py:main]`

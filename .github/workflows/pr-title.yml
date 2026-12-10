@@ -1,0 +1,25 @@
+name: pr-title
+
+# A squash merge makes the pull request's title the commit subject on main, and release-please reads that subject.
+on:
+  pull_request:
+    types: [opened, edited, reopened, synchronize]
+
+permissions:
+  contents: read
+
+jobs:
+  title:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # The title goes through the environment, never into the script's text, because its author controls it.
+      - env:
+          PR_TITLE: ${{ github.event.pull_request.title }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          printf '%s\n' "$PR_TITLE" > "$RUNNER_TEMP/title.txt"
+          python3 scripts/check_commit_msg.py --title "$RUNNER_TEMP/title.txt"
+          # A squash merge adds " (#<number>)" to the subject, and the length limit applies to the result.
+          printf '%s (#%s)\n' "$PR_TITLE" "$PR_NUMBER" > "$RUNNER_TEMP/subject.txt"
+          python3 scripts/check_commit_msg.py --title "$RUNNER_TEMP/subject.txt"

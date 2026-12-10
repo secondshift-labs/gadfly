@@ -17,8 +17,9 @@ def subject_of(text):
     return ""
 
 
-def problems(subject):
-    if subject.startswith(EXEMPT):
+def problems(subject, title=False):
+    # A pull request title becomes a squash commit's subject, so it gets none of a commit's exemptions.
+    if not title and subject.startswith(EXEMPT):
         return []
     found = []
     if not SUBJECT.match(subject):
@@ -32,12 +33,16 @@ def problems(subject):
 
 
 def main(argv):
-    if len(argv) != 2:
-        print("usage: check_commit_msg.py <commit message file>", file=sys.stderr)
+    args = argv[1:]
+    title = args[:1] == ["--title"]
+    if title:
+        args = args[1:]
+    if len(args) != 1:
+        print("usage: check_commit_msg.py [--title] <commit message file>", file=sys.stderr)
         return 2
-    with open(argv[1], encoding="utf-8") as f:
+    with open(args[0], encoding="utf-8") as f:
         subject = subject_of(f.read())
-    found = problems(subject)
+    found = problems(subject, title=title)
     for p in found:
         print(f"commit-msg: {p}: {subject}", file=sys.stderr)
     return 1 if found else 0
