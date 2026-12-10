@@ -236,8 +236,14 @@ func Set(env Env, path string, words []string) (written any, overriddenBy string
 	// A value in gadfly's file would take no effect: orca-bots reads its own file first, and takes only a
 	// flavor's default from gadfly.
 	if key.Moved != "" {
-		return nil, "", &Refused{Msg: path + " moved to orca-bots, which reads it as " + key.Moved,
-			Fix: "orca-bots settings set " + key.Moved + " <value>"}
+		fix := "orca-bots settings set " + key.Moved + " <value>"
+		// A value in gadfly's file is one that orca-bots copies on its first setup or update, and only where
+		// its own file does not set the key. Once the key is set there, gadfly's value only waits, and an
+		// invalid one stops `gadfly settings`.
+		if s.InFile(path) {
+			fix += ", then gadfly settings unset " + path
+		}
+		return nil, "", &Refused{Msg: path + " moved to orca-bots, which reads it as " + key.Moved, Fix: fix}
 	}
 	if key.Kind != List && len(words) != 1 {
 		return nil, "", &BadUse{Msg: fmt.Sprintf("%s takes one value, and got %d", path, len(words))}
@@ -374,9 +380,9 @@ func ParseDefaults(path string, b []byte) (map[string]any, error) {
 // machine: it has the wrong kind, or it fails a check whose answer is the same wherever the file is read. A
 // flavor is shared, so two things are no fault of the file:
 //
-//   - a folder that is not there, which depends on the machine. The read of the key judges it, names the
-//     flavor when it refuses the value, and takes a value of the machine's own before it. A folder has to be
-//     a full path all the same, or start with ~/, because a flavor's file is read from every working folder.
+//   - a folder that is not there, which depends on the machine. No key that a flavor can set looks for its
+//     folder: the bot's two are orca-bots', which looks on its own machine. A folder has to be a full path all
+//     the same, or start with ~/, because a flavor's file is read from every working folder.
 //   - a word that is none of the key's named values, and a harness or a tier of the models that this
 //     release lacks. That depends on the release: a flavor that was written for a newer one can name a value
 //     that this one lacks. The read of the key takes such a word out, and what is left of the value is

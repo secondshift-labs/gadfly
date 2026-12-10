@@ -23,7 +23,7 @@ Then run `orca-bots gadfly-review update` right away, as soon as gadfly is updat
 | the bot's step at the end of `gadfly update` | the bot's step at the end of `orca-bots update`, for each bot |
 | the bot's staleness in `gadfly update --check` | the daily precheck, which also lets the run go ahead for a newer orca-bots |
 | `gadfly doctor --for bot` | `orca-bots doctor --for gadfly-review`, which runs `gadfly doctor --for gadfly-review-batch` for the sweep's own needs |
-| the settings `bot.name`, `bot.project`, `bot.projectFolder`, `bot.sweepName`, `bot.dailyName`, `bot.sweepSchedule`, `bot.dailySchedule`, `bot.precheckSeconds`, `bot.precheckPath`, `bot.statusRuns` | the same names under `gadfly-review.` in orca-bots' settings file. The first setup or update copies each one that you set in gadfly's file or a variable. |
+| the settings `bot.name`, `bot.project`, `bot.projectFolder`, `bot.sweepName`, `bot.dailyName`, `bot.sweepSchedule`, `bot.dailySchedule`, `bot.precheckSeconds`, `bot.precheckPath`, `bot.statusRuns` | the same names under `gadfly-review.` in orca-bots' settings file. The first setup or update copies each one that you set in gadfly's file. |
 | a flavor's defaults for `bot.*` | still read, through `gadfly settings --format json`, below orca-bots' file and above the built-in values |
 | `bot.json` in gadfly's state folder | `gadfly-review.json` in orca-bots' state folder. The first setup or update copies it, and leaves gadfly's as it was. |
 
