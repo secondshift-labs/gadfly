@@ -636,7 +636,8 @@ class RiskSource:
 
     def __init__(self, repo=None, rules_rev=None, diff=(), untracked=False, missing=None):
         self.repo, self.rules_rev, self.diff = repo, rules_rev, list(diff)
-        # missing: nothing can be read, the rules included. diff_error: the rules can be read, the diff cannot.
+        # missing: nothing can be read, the rules included. diff_error: git cannot read the change that the commits
+        # name, so only a file list describes it.
         self.untracked, self.missing, self.diff_error = untracked, missing, None
 
     @classmethod
@@ -791,13 +792,16 @@ def assess_risk(source, result, cfg, rules_dir):
                 rules["offError"] = str(e)
             if (rules["off"] or rules["offError"]) and rules["status"] == "none":
                 rules["status"] = "found"
-    out = risk.verdict(result["files"], result["signals"], source.added_hunks, cfg, rules_dir, repo_rules,
-                       rules["status"], rules["error"], rules["off"])
-    for extra in (rules["offError"], source.diff_error and f"cannot read the change's renames: {source.diff_error}"):
-        if extra:
-            out["failures"].append(extra)
-            if out["tier"] == "not-high":
-                out["tier"] = "unknown"
+    if source.diff_error:
+        # A PR's live file list can belong to a newer head than the commits named, so it decides no risk.
+        out = {"tier": "unknown", "reasons": [], "failures": [f"cannot read the change from git: {source.diff_error}"]}
+    else:
+        out = risk.verdict(result["files"], result["signals"], source.added_hunks, cfg, rules_dir, repo_rules,
+                           rules["status"], rules["error"], rules["off"])
+    if rules["offError"]:
+        out["failures"].append(rules["offError"])
+        if out["tier"] == "not-high":
+            out["tier"] = "unknown"
     out["rules"] = rules
     out["judgementLines"] = repo_rules["judgementLines"] if repo_rules else []
     return out
@@ -902,8 +906,8 @@ def main(argv=None):
                 source = RiskSource(missing="labeled facts carry no repository")
             elif args.numstat:
                 source = RiskSource.for_numstat(Path.cwd(), args.rev, args.base_rev)
-                if not source.missing:
-                    source.diff_error = diff_error
+                if args.base_rev and (source.missing or diff_error):
+                    source.diff_error = source.missing or diff_error
             else:
                 source = RiskSource.for_git(Path.cwd(), mode, args.base)
             result["risk"] = assess_risk(source, result, cfg, rules_dir)

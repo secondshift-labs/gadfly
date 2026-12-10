@@ -715,8 +715,15 @@ class TestRouteRisk(unittest.TestCase):
         git(root, "add", "app")
         git(root, "commit", "-q", "-m", "unrelated")
         risk = risk_of(root, "--numstat", "-", "--rev", "other", "--base-rev", "main", stdin="1\t0\tapp/security/a.kt\n")
-        self.assertEqual([r["id"] for r in risk["reasons"]], ["R1"])
+        self.assertEqual((risk["tier"], risk["reasons"], risk["rules"]["status"]), ("unknown", [], "found"))
         self.assertTrue(any("merge base" in f for f in risk["failures"]), risk["failures"])
+
+    def test_an_unreadable_base_lets_no_file_list_decide_the_risk(self):
+        root = repo_with(POLICY, {})
+        risk = risk_of(root, "--numstat", "-", "--rev", "change", "--base-rev", "0" * 40,
+                       stdin="1\t0\tsrc/auth/login.py\n")
+        self.assertEqual((risk["tier"], risk["reasons"]), ("unknown", []))
+        self.assertTrue(risk["failures"], risk)
 
     def test_repo_turns_off_a_built_in_signal(self):
         off = {"docs/policy/risk-ceiling.yml": "schema: 1\nturn_off: [auth]\n"}
