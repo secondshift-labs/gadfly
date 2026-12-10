@@ -25,7 +25,7 @@ allowed-tools:
 - `gadfly --help` lists every command, and `gadfly <command> --help` prints one command's usage and options. Read the help before you guess a flag: a flag that a command does not know is refused.
 - A command colors its lines only on a terminal, so what you read through a pipe is plain text. `gadfly settings --format json` and `gadfly queue --format json` print JSON for a program to read.
 - Nothing here needs a person at the keyboard but `gadfly settings edit` and `gadfly doctor --fix`. Use `gadfly settings set` and `gadfly settings unset` to change a setting.
-- Do not run `gadfly update`, `gadfly flavor keep`, `gadfly extension add`, `remove`, `sync` or `run`, `gadfly batch launch`, `gadfly batch close-session`, or a sweep unless you were asked to: each one changes the machine or a flavor's file, starts a program or agents, or closes a tab. A sweep is `gadfly sweep` or `gadfly batch sweep`, and the one form of it that you may run unasked is `--check`. A sweep with `--dry-run` still takes the sweep's lock and writes plan files, and an hourly sweep on the same machine shares both.
+- Do not install orca-bots or run `orca-bots gadfly-review update` unless you were asked to: the one installs a program, and the other rewrites the automations of an Orca bot. For the same reason, do not run `gadfly update`, `gadfly flavor keep`, `gadfly extension add`, `remove`, `sync` or `run`, `gadfly batch launch`, `gadfly batch close-session`, or a sweep unless you were asked to: each one changes the machine or a flavor's file, starts a program or agents, or closes a tab. A sweep is `gadfly sweep` or `gadfly batch sweep`, and the one form of it that you may run unasked is `--check`. A sweep with `--dry-run` still takes the sweep's lock and writes plan files, and an hourly sweep on the same machine shares both.
 
 ## Help
 
@@ -147,7 +147,7 @@ batch.max                     2                                                 
 | `unset <key>` | Remove the key from the file. It also removes a key that this `gadfly` does not know. It refuses the name of a group, such as `batch`. |
 | `edit` | Open an interactive editor that fills the terminal. |
 
-The ten keys under `bot.` are the Orca bot's, which moved to orca-bots. No gadfly command reads them. `gadfly settings` still shows each with its source, because orca-bots takes a flavor's defaults for its gadfly review bot from `gadfly settings --format json`. `set` refuses such a key, and its `fix:` line is `orca-bots settings set gadfly-review.<name> <value>`. `unset` still removes one from gadfly's file, and `gadfly settings edit` shows none of them.
+The ten keys under `bot.` are the Orca bot's, which moved to orca-bots. No gadfly command reads them. `gadfly settings` still shows each with its source, because orca-bots takes a flavor's defaults for its gadfly review bot from `gadfly settings --format json`. `set` refuses such a key, and its `fix:` line is `orca-bots settings set gadfly-review.<name> <value>`, followed by `gadfly settings unset bot.<name>` when gadfly's file holds the key. `unset` still removes one from gadfly's file, and `gadfly settings edit` shows none of them.
 
 `set` prints the key and the value that it wrote. When a variable is set and gives the key its value, `set` also prints a `warning:` line, because the variable wins over the file for as long as it stays set.
 
@@ -155,14 +155,14 @@ A file can hold a key that this `gadfly` does not know, such as one that a newer
 
 ### The editor
 
-`gadfly settings edit` fills the terminal with a menu of ten groups of keys. A group shows each key's value and source, and the selected key's purpose, input, default and variable. `Enter` changes a key, `x` removes it from the file, `/` searches every key, and `Esc` goes back. Each change is written at once, and a value that fails its check is not saved. It needs a terminal: a script or an agent uses `set` and `unset`.
+`gadfly settings edit` fills the terminal with a menu of nine groups of keys. A group shows each key's value and source, and the selected key's purpose, input, default and variable. `Enter` changes a key, `x` removes it from the file, `/` searches every key, and `Esc` goes back. Each change is written at once, and a value that fails its check is not saved. It needs a terminal: a script or an agent uses `set` and `unset`.
 
 ### Exit statuses
 
 The commands exit:
 
 - `0` when the command did what was asked. `unset` exits 0 when the key was not set.
-- `1` when `set` refused a key that is not a setting or a value that fails its check, `unset` refused a group's name or a removal that breaks the order of two keys, `init` refused a file that exists, or `edit` has no terminal.
+- `1` when `set` refused a key that is not a setting, a key that moved to orca-bots, or a value that fails its check, `unset` refused a group's name, `init` refused a file that exists, or `edit` has no terminal.
 - `2` for wrong arguments, such as two values for a key that takes one.
 - `3` when the file cannot be read, or a value from a variable, the file or a flavor fails its check. The error names the key and where the value came from. A flavor that cannot be read is the same status for every key that no variable and no file sets, and the error names the flavor's file. `set flavor` and `unset flavor` still work then.
 

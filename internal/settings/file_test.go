@@ -351,12 +351,17 @@ func TestSetRefusesAKeyOfTheBotAndUnsetRemovesIt(t *testing.T) {
 	// orca-bots reads. A value that an older gadfly wrote can still be removed.
 	env := machine(t, `{"bot": {"name": "Rev", "precheckSeconds": 30}}`, nil)
 	before := fileText(t, env)
-	for path, moved := range map[string]string{"bot.name": "gadfly-review.name", "bot.precheckSeconds": "gadfly-review.precheckSeconds"} {
+	for path, fix := range map[string]string{
+		// A key that the file holds is to be removed from it too, once orca-bots holds it.
+		"bot.name":            "orca-bots settings set gadfly-review.name <value>, then gadfly settings unset bot.name",
+		"bot.precheckSeconds": "orca-bots settings set gadfly-review.precheckSeconds <value>, then gadfly settings unset bot.precheckSeconds",
+		"bot.project":         "orca-bots settings set gadfly-review.project <value>",
+	} {
 		_, _, err := Set(env, path, []string{"90"})
 		var refused *Refused
-		if !errors.As(err, &refused) || refused.Msg != path+" moved to orca-bots, which reads it as "+moved ||
-			refused.Fix != "orca-bots settings set "+moved+" <value>" {
-			t.Errorf("%s: err = %v, want a refusal that names %s", path, err, moved)
+		moved := "gadfly-review." + path[len("bot."):]
+		if !errors.As(err, &refused) || refused.Msg != path+" moved to orca-bots, which reads it as "+moved || refused.Fix != fix {
+			t.Errorf("%s: err = %v, fix %q; want a refusal that names %s, with the fix %q", path, err, refusedFix(err), moved, fix)
 		}
 	}
 	if got := fileText(t, env); got != before {
@@ -557,4 +562,13 @@ func TestAListHoldsNoEmptyItem(t *testing.T) {
 	if got := resolve(t, s, "cloneRoots"); !reflect.DeepEqual(got.V, []string{"/a"}) {
 		t.Errorf("cloneRoots = %#v", got.V)
 	}
+}
+
+// refusedFix is the fix of a refusal, or nothing.
+func refusedFix(err error) string {
+	var refused *Refused
+	if errors.As(err, &refused) {
+		return refused.Fix
+	}
+	return ""
 }

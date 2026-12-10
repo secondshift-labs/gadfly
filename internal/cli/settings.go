@@ -89,7 +89,8 @@ func newSettingsSet(deps Deps) *cobra.Command {
 		Short: "Set one key in the settings file",
 		Long: `A list key takes one argument for each item, and none for an empty list.
 A model for a lens tier is set by the path lensModels.<harness>.<tier>.
-It refuses a key that is not a setting, and a value that fails the key's check.`,
+It refuses a key that is not a setting, and a value that fails the key's check.
+It refuses a key of the bot, bot.<name>, which moved to orca-bots as gadfly-review.<name>.`,
 		Args:              cobra.MinimumNArgs(1),
 		ValidArgsFunction: settingKeys,
 		RunE: run(func(_ *cobra.Command, args []string) error {
