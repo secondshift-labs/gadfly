@@ -106,7 +106,12 @@ def _scalar(s, n):
                 body = body.strip()
             else:
                 value, sep, body = body.partition(",")
-                value, body = _scalar(value.strip(), n), sep + body
+                value = value.strip()
+                # YAML reads `key: value` in a flow list as a mapping. Read as a string, it would be a glob that
+                # matches nothing.
+                if value.endswith(":") or ": " in value:
+                    raise RiskError(f"line {n}: a mapping in a flow list is not supported: {s!r}")
+                value, body = _scalar(value, n), sep + body
             items.append(value)
             if body and not body.startswith(","):
                 raise RiskError(f"line {n}: bad flow list {s!r}")
