@@ -55,7 +55,7 @@ gh api user --jq '.login'
 
 Bind `url` to `PR_URL` and your login to `ME`. Compare `author.login` against `$ME`:
 
-- **Own PR** (author matches you) → standard behavior downstream. Loupe permits only the `comment` action on your own PR, so Step 10.9 recommends nothing else.
+- **Own PR** (author matches you) → standard behavior downstream. Loupe permits only the `comment` action on your own PR, so Step 10 recommends nothing else.
 - **Coworker's PR** (author differs) → in Step 8, `unverified`-confidence findings are not reported into the draft and route to Needs human judgment instead. A located blocking finding becomes an inline thread in someone else's notifications once the user publishes; the bar is higher.
 
 ## Step 3 — Verify the target repo is local
@@ -260,7 +260,7 @@ The panel and the three prose passes run per finding; the ladder, compression an
 2. **Resolve the judgment block now, before anything is compressed or written.** Work the ladder in `<core>/references/judgment-resolution.md` over every entry: the reviewer's judgment block and `question` findings, split panel verdicts, coworker `unverified` demotions, unmet acceptance criteria, and the `Breaks when:` carve-outs below. What settles becomes a finding or a note and flows through the rest of this step. On an attended run, tier-1 survivors go to the user through `AskUserQuestion` **before Step 10 writes the draft**, and the answers fold in the same way; an unattended run lists them at Step 10.9. Only what neither settles reaches the author, as a `question` finding with its `Lens:` tags.
 3. **Compress by mechanism.** Before any prose work, run `<core>/references/compression.md` over what survived the panel: every `issue (non-blocking)` and softer finding, grouped by root-cause mechanism, one finding per mechanism naming every site. Blocking findings are exempt. The fan-out merge's dedupe is an input to this, not a substitute. Compression merges; it MUST NOT drop a finding.
 4. **Select what the published default carries.** Run `<core>/references/selection.md` over the compressed list and mark for withdrawal only findings that claim no runtime effect and break no written rule. Doubt, reachability and severity MUST NOT withdraw anything. It runs before the prose passes so a withdrawn finding costs no prose work.
-5. **Humanize the prose.** Run each finding's explanation — body and impact alike — through the `humanizer` skill. If it is not registered, MUST NOT block on it and MUST NOT invent a substitute pass: write plainly yourself and note the skip in Coverage. Apply also to the summary Step 10 writes. MUST NOT run on structural elements: Conventional Comments labels, titles' code spans, the verdict, `suggestedFix` (a fence, and code is exempt), and the literal `Untested fix:` and `Breaks when:` prefixes. Those prefixes sit *inside* the explanation, so nothing else protects them: stripped, an untraced remedy reads as authoritative and a predicted failure as a style musing. Never code-spanned: `Untested fix:` is **bold** like `**issue:**`; `Breaks when:` plain. MUST NOT run a voice-rewriting skill — the draft is openly a tool's output, not the user's voice.
+5. **Humanize the prose.** Run each finding's explanation — body and impact alike — through the `humanizer` skill. If it is not registered, MUST NOT block on it and MUST NOT invent a substitute pass: write plainly yourself and note the skip in Coverage. Apply also to the summary Step 10 writes. MUST NOT run on structural elements: Conventional Comments labels, titles' code spans, the headline, `suggestedFix` (a fence, and code is exempt), and the literal `Untested fix:` and `Breaks when:` prefixes. Those prefixes sit *inside* the explanation, so nothing else protects them: stripped, an untraced remedy reads as authoritative and a predicted failure as a style musing. Never code-spanned: `Untested fix:` is **bold** like `**issue:**`; `Breaks when:` plain. MUST NOT run a voice-rewriting skill — the draft is openly a tool's output, not the user's voice.
 6. **Trim for density, and write it for the author.** Nobody who reads a finding did the review, so it MUST land on one pass: the shortest word that is still precise, no hedging, no meta-narration. Prose is the default and one paragraph fits one mechanism. A list or a small table earns its place only where the finding has parallel items to line up — several sites, several conditions, a was/now pair — and a one-item list or a two-row table MUST NOT appear in either field. Every blocking finding with a location becomes an inline thread under loupe's default inline mode, and loupe carries impact into that thread, so the **pair** MUST keep the self-contained diagnosis the reviewer contract requires — what breaks, why, under what conditions — even where it restates the diff, because the reader may have only this comment in front of them. Trim around the diagnosis, never into it. A title MUST name its subject — the file, symbol or setting a reader would search for — not merely that something is wrong: collapsed, the title is the whole row, and `README still documents the retired deploy path` scans where `Stale documentation` does not. Three elements are structural and MUST survive to what is reported: `Untested fix:` in the body, `Breaks when:` in impact, and a one-line panel dissent in the body (see `<core>/references/verification-panel.md`). Both count toward the caps in [finding-fields.md](references/finding-fields.md), so hold to these caps.
 7. **Process hygiene.** Strip leakage of intermediate analysis: scratch reasoning, "tier 1 / tier 2", private user-side questions.
 
@@ -278,7 +278,7 @@ Every finding that survived Steps 8–9 goes into the draft, withdrawn ones incl
 
 **Coverage** is not a draft field: its consequential limits go into the summary per [summary.md](references/summary.md), the rest to chat at Step 10.9.
 
-**Write the inputs with the file tool, never a shell heredoc.** Put them in the session scratchpad as `gadfly-review-pr-<pr>-<headsha7>-findings.json` (one array) and `…-summary.json` (`{"summary": "…"}`, written per summary.md). Then run:
+**Write the inputs with the file tool, never a shell heredoc.** Put them in the session scratchpad as `gadfly-review-pr-<pr>-<headsha7>-findings.json` (one array) and `…-summary.json` (`{"summary": "…", "verdict": "…"}`, both written per summary.md). Then run:
 
 ```bash
 loupe add --run "$RUN" --from "$FINDINGS_FILE" --json
@@ -303,7 +303,7 @@ Reviewer and verifier worktrees survive the run, nothing else collects them, and
 
 Present all of it in **one** chat message, in this order:
 
-1. **The verdict** from summary.md's lookup beside any risk tier, the draft's counts by label and blocking, the run ref and the PR link.
+1. **The headline** from summary.md's lookup beside any risk tier, the draft's counts by label and blocking, the run ref and the PR link.
 2. **Needs your judgment** — open with `Judgment: R raised · S settled in-run · Y yours`, where `S` counts tier-1 settles and the user's answers alike, then list only the `Y` entries still open, one line each: the open question, then the tier-1 check it tried. An answered entry has folded in and is not listed, so an attended run the user answers in full leaves the block empty. MUST NOT hand off while any listed entry lacks its check.
 3. **Blocking** — `file:line · title · finding id`, one line each. These become inline threads when published.
 4. **Withdrawn** — `id · label · title`, one line each. Each adds ` · <reason>`, one of the no-effect kinds that `<core>/references/selection.md` lists, verbatim. Then once: `loupe edit <id> --run <ref> --include` restores one before publish.
@@ -316,7 +316,7 @@ loupe review <ref>
 loupe publish <ref> --action <comment|approve|request-changes> [--inline blocking|all|none]
 ```
 
-**Recommend one action, and say why.** Recommend `approve` only when all five hold: it is not your own PR, the draft carries no blocking finding, the judgment block is empty, the PR is open, and its head is still the captured one (`publish` refuses `approve` at a moved head). Otherwise recommend `comment`. `publish` itself refuses `approve` while any included finding is blocking. Never recommend `request-changes`; on a coworker's PR the user MAY choose it. Recommend the inline mode per summary.md.
+**Recommend the draft's `verdict`, and say why.** When this step's reconcile or an included blocking finding rules out `approve`, lower it per summary.md first. Recommend the inline mode per summary.md.
 
 The user runs both in their own terminal: `review` records their accept, exclude or send-back per finding (`p` inside it publishes without leaving), and `publish` shows the whole envelope and asks y/N. This skill MUST NOT run either, apart from opening review with `loupe handoff` below. A send-back arrives as a note.
 
@@ -337,7 +337,7 @@ Say at the hand-off that the run is waiting. Whenever no wait is armed, re-invok
 
 ## Answer mode — an open loupe run on this PR
 
-Entered from Step 3.5's open-round routing, Step 10.9's wait, a `same-head` capture refusal, or the user saying they sent findings back. Bind `RUN` to that round's ref and `HEAD_FULL` to `target.headSha` from `loupe show --run "$RUN" --json`; no reviewer runs.
+Entered from Step 3.5's open-round routing, Step 10.9's wait, a `same-head` capture refusal, or the user saying they sent findings back. Bind `RUN` to that round's ref, `HEAD_FULL` to `target.headSha` from `loupe show --run "$RUN" --json`, and `CUR=${HEAD_FULL:0:7}`; no reviewer runs.
 
 ```bash
 loupe feedback --run "$RUN" --json
@@ -345,7 +345,7 @@ loupe feedback --run "$RUN" --json
 
 Act only on awaiting notes, `open` with an empty `replies`: an open note you already answered waits on the human. For each one, investigate against the captured head (`git show "$HEAD_FULL:<path>"`); revise the finding if the note calls for it — write the edit object with the file tool and run `loupe edit <finding-id> --run "$RUN" --from <edit-file> --json`, or pass `--exclude` instead of `--from` to withdraw it; then answer it — write `{"body": "…"}` with the file tool and run `loupe reply <note-id> --run "$RUN" --from <reply-file> --json`. Each MUST return `"ok": true`; a refusal follows Step 10's repair rule.
 
-A reply MUST NOT claim to resolve its note, and this skill MUST NOT accept, exclude in review, resolve or dismiss anything: those are the human's decisions. `loupe edit --help` says what an edit or withdrawal does to the human's decision. When an edit or withdrawal changed the included count or the summary's claims, rerun `summary` with the new `--expect-findings`. The rerun MUST carry the stored `lenses` and `risk` from `loupe show`, or loupe clears them.
+A reply MUST NOT claim to resolve its note, and this skill MUST NOT accept, exclude in review, resolve or dismiss anything: those are the human's decisions. `loupe edit --help` says what an edit or withdrawal does to the human's decision. When an edit or withdrawal changed the included count, the blocking set or the summary's claims, rerun `summary` with the new `--expect-findings` and a `verdict` per summary.md. The rerun MUST carry the stored `lenses` and `risk` from `loupe show`, or loupe clears them.
 
 If the PR head moved past the captured one, loupe MUST NOT remap findings. Run the compare in [references/head-reconcile.md](references/head-reconcile.md) ("If the head moved"). When it reports `ahead`, answer as usual: `publish` still sends the review at the captured commit, refusing only `approve`, and lists the new commits and the findings on files they changed. Say at the handoff that an inline comment on a line those commits changed shows beside the new code without GitHub marking it outdated, so the human can exclude it, publish with `--inline none`, or ask for a fresh review, then hand off again (Step 10.9). Otherwise `publish` refuses `head-moved`: say so, offer a fresh review — a new capture starts the next round — instead of answering, and stop. Open no review pane and arm no wait: the notes stay unanswered, and a restarted `loupe wait` returns at once while any is.
 
