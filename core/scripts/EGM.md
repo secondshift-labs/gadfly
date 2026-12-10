@@ -53,11 +53,12 @@ Each entry below cites its source as `[file:symbol_or_flag]`.
 | `systems` | The sorted names of the systems that changed. |
 | `wideReach` | `true`, `false`, or `"unknown"`. |
 | `files` | The files from the facts, each with its `kind`. |
+| `failures` | What routing could not work out, such as `workspace systems unknown: <error>`. Each entry is also printed as a warning. Empty when nothing failed. |
 | `risk` | Added by `main`, not by `route`: `tier`, `reasons` (each `id`, `source` of `ceiling` or `repo`, `reason`, `evidence`), `failures`, `rules` (`status` of `found`, `none`, `failed`, or `not read`, with `dir`, `rev`, `error`, `off`, and `offError`), and `judgementLines`. `[route.py:assess_risk]` |
 
 ### Facts
 
-The facts are a dict with `files`, `signals`, and `wideReach`. `--facts` reads this shape from JSON. `[route.py:build_facts]`
+The facts are a dict with `files`, `signals`, and `wideReach`, and from `build_facts` also `failures`. `--facts` reads this shape from JSON, where `failures` is optional. `[route.py:build_facts]`
 
 - Each file has `path`, `additions`, `deletions`, and `system`. `kind` is optional, and `route` fills it from `classify`. `oldPath` is present for a rename. `[route.py:route]`
 - `signals` is a list of risk-signal names. `[route.py:route]`
@@ -154,7 +155,7 @@ Helpers that the functions above call:
 - A path belongs to the longest workspace root that holds it, else to its top-level folder, else to `repository`. `[route.py:system_for]`
 - In the three git modes, the workspace roots come from the tree before the change and the tree after it, so that a deleted package keeps its system. `--numstat` without that diff reads one tree, at `--rev`. `[route.py:workspace_roots]`, `[route.py:facts_from_git]`, `[route.py:facts_from_numstat]`
 - A workspace glob that starts with `!` is skipped. `[route.py:workspace_patterns]`
-- A workspace glob longer than `MAX_GLOB_LENGTH` raises `RouteError`. The matcher is a state set, not a backtracking regex, because the reviewed repository supplies the globs. `[route.py:glob_matcher]`, `[route.py:GlobMatcher]`
+- A workspace glob longer than `MAX_GLOB_LENGTH` raises `RouteError`. `build_facts` catches it: the run goes on with top-level-folder systems, records `workspace systems unknown: <error>` in `failures`, and exits 0. The matcher is a state set, not a backtracking regex, because the reviewed repository supplies the globs. `[route.py:glob_matcher]`, `[route.py:GlobMatcher]`
 - In a glob, `**` spans folders. `*`, `?`, and a character class stay inside one folder. `[route.py:GlobMatcher]`
 - A binary file counts zero lines. A rename keeps its old path, and the signals and the lenses match the old path too. `--numstat` input records no rename. `[route.py:parse_numstat]`, `[route.py:paths_of]`, `[route.py:parse_tsv]`
 - In `--working-tree` mode, a folder or a symlink entry counts zero lines. `[route.py:working_tree_numstat]`
@@ -179,7 +180,7 @@ Helpers that the functions above call:
 - Nothing checks `thresholds.otherwise` or a signal's `minDepth` against `DEPTHS`. A name outside `DEPTHS` raises an uncaught `ValueError` at the first floor comparison. With no floor to apply, the bad name prints as the depth and the run exits 0. `[route.py:route]`, `[route.py:at_least]`
 - `main` picks the source by truthiness, in the order `--facts`, `--numstat`, `--base`, `--staged`. An empty value for `--facts`, `--numstat`, or `--base` therefore falls through to `--working-tree` mode. `[route.py:main]`
 - `Tree.read` returns `None` when `git show` fails, so a missing manifest and a git error look the same. `[route.py:Tree]`
-- Four more inputs raise `RouteError`: a `package.json` that is not valid JSON, a workspace glob with a bad character class, a `--numstat` line without three tab-separated fields, and a mode that `facts_from_git` does not know. `[route.py:workspace_patterns]`, `[route.py:GlobMatcher]`, `[route.py:parse_tsv]`, `[route.py:facts_from_git]`
+- Four more inputs raise `RouteError`: a `package.json` that is not valid JSON, a workspace glob with a bad character class, a `--numstat` line without three tab-separated fields, and a mode that `facts_from_git` does not know. The first two come from the workspace manifests, so `build_facts` catches them and records a failure, as for a long glob. The other two end the run with exit status 2. `[route.py:workspace_patterns]`, `[route.py:GlobMatcher]`, `[route.py:parse_tsv]`, `[route.py:facts_from_git]`
 
 ### Git
 
@@ -197,7 +198,7 @@ Helpers that the functions above call:
 - **Child environment.** The `git add -A` and the staged diff run with `GIT_INDEX_FILE`, `GIT_OBJECT_DIRECTORY`, and `GIT_ALTERNATE_OBJECT_DIRECTORIES` set, and with `core.hooksPath` set to the null device. The plain diff that follows runs with hooks off and the two object variables, and without `GIT_INDEX_FILE`. The script does not change its own environment. A clean filter, such as Git LFS, still runs. `[route.py:working_tree_numstat]`
 - **Environment read.** `GADFLY_OVERLAY` and `GIT_ALTERNATE_OBJECT_DIRECTORIES`. `[route.py:default_lens_dirs]`, `[route.py:working_tree_numstat]`
 - **Files read.** `routing.json`, every `*.md` file in each lens folder, the `--facts` or `--numstat` file, and, from the reviewed repository, `package.json`, `pnpm-workspace.yaml`, and `go.work`. `[route.py:load_config]`, `[route.py:load_lenses]`, `[route.py:main]`, `[route.py:workspace_patterns]`
-- **Streams.** The script reads standard input when `--facts` or `--numstat` is `-`. It prints the result to standard output and an error to standard error. `[route.py:main]`
+- **Streams.** The script reads standard input when `--facts` or `--numstat` is `-`. It prints the result to standard output and an error to standard error. Each entry of the result's `failures` goes to standard error as `route.py: warning: <failure>`, and the exit status stays 0. `[route.py:main]`
 - **Files written.** The script itself writes only inside the temporary folder, and to the file that `--risk-out` names. `--working-tree` writes an untracked moved file's old content to one more temporary file, which it removes. `[route.py:working_tree_numstat]`, `[route.py:main]`, `[route.py:RiskSource._untracked_lines]`
 - **Network.** None in the script: it imports no network module. The docstring of `working_tree_numstat` allows for git fetching a blob, which then goes to the throwaway object folder. `[route.py:working_tree_numstat]`
 
