@@ -36,9 +36,9 @@ mise exec -- lefthook install
 2. Commit each logical change on its own. `mise run check` MUST pass for each commit, and the pre-commit hook runs it.
 3. Run `gadfly-review-local` over the branch, pinned to its head commit, and fix the small, clear findings. A later commit needs a new review. Where an agent wrote any of the change, the review MUST run on a model from another vendor.
 4. Rebase onto `origin/main` and open a pull request against `main`.
-5. A maintainer reviews it and lands it with **Rebase and merge**, the only merge method the repository allows. `main` keeps a linear history with no merge commits.
+5. A maintainer reviews it and lands it with **Rebase and merge** or **Squash and merge**. Rebase and merge keeps each commit, for a pull request whose commits are each one logical change. Squash and merge lands one commit whose subject is the pull request's title and whose body is its description, for a pull request whose history holds review fixes. The repository allows no merge commits, so `main` keeps a linear history.
 
-CI runs `mise run check` on a pull request, the same check that the pre-commit hook runs on your machine. Say in the pull request what else you ran and what you could not verify.
+CI runs `mise run check` on a pull request, the same check that the pre-commit hook runs on your machine. It also checks the pull request's title with the commit-msg hook's rules. Say in the pull request what else you ran and what you could not verify.
 
 ### Draft specs
 
@@ -52,7 +52,7 @@ When the work is picked up:
 
 ## Commit messages
 
-A rebase merge puts each of your commits on `main`, and release-please reads their subjects to pick the version and write the changelog. So every commit subject MUST be a Conventional Commit: `type(scope): summary`, with a lowercase imperative summary of at most 72 characters and no trailing period.
+A rebase merge puts each of your commits on `main`, and a squash merge puts one commit there whose subject is the pull request's title. release-please reads those subjects to pick the version and write the changelog. So every commit subject, and every pull request title, MUST be a Conventional Commit: `type(scope): summary`, with a lowercase imperative summary of at most 72 characters and no trailing period. A squash merge adds ` (#<number>)` to the title, and the limit counts that too.
 
 Pick the type for what a gadfly user would notice. Use `feat` or `fix` for a change to what a review finds or reports. Use `docs`, `test`, `build`, `ci`, or `chore` for a change that users do not see. [Releasing](docs/releasing.md#commit-subjects) lists which types bump what.
 

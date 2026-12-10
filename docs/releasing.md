@@ -5,7 +5,7 @@ release-please cuts every release from `main`, in `.github/workflows/release.yml
 ## The flow
 
 1. Each push to `main` runs `release.yml`. release-please opens or updates the release pull request on the branch `release-please--branches--main`. That pull request bumps `.release-please-manifest.json`, `CHANGELOG.md`, and every file under `extra-files` in `release-please-config.json`.
-2. Run the regression check on a commit on `main` with the method you will release, normally `main`'s head. A rebase merge gives each commit a new SHA, so a pass recorded on a feature branch's commit fails the release gate's ancestor check. `bench/README.md` says how, and what it costs. On a pass, add its line to `bench/passes.txt`, as [Recording a pass](bench/reference.md#recording-a-pass) describes, and land that commit on `main` through a pull request. The workflow then refreshes the release pull request, so the line reaches the release branch.
+2. Run the regression check on a commit on `main` with the method you will release, normally `main`'s head. A rebase or squash merge gives each commit a new SHA, so a pass recorded on a feature branch's commit fails the release gate's ancestor check. `bench/README.md` says how, and what it costs. On a pass, add its line to `bench/passes.txt`, as [Recording a pass](bench/reference.md#recording-a-pass) describes, and land that commit on `main` through a pull request. The workflow then refreshes the release pull request, so the line reaches the release branch.
 3. Run `mise run release -- --dry-run`, then `mise run release`. The task fetches `main` and the release branch, checks that the branch contains `main`, runs the release gate and the package check on the branch's head, and pushes that head to `main` as a fast-forward. GitHub marks the release pull request as merged.
 4. That push runs `release.yml` again. release-please tags `vX.Y.Z` at the release commit and creates the GitHub Release as a draft, with the changelog section as its notes.
 5. The `check` job of the same run runs `mise run check` on the release commit. It is the workflow `ci.yml`, called from `release.yml`, with a token that only reads.
@@ -15,7 +15,7 @@ release-please cuts every release from `main`, in `.github/workflows/release.yml
 
 The release is public only after step 6. Until then `gh release view` and the download URLs give the release before it, so `gadfly update`, its notice and `install.sh` never see a release with no archives.
 
-Daily work lands through pull requests with **Rebase and merge**, as [CONTRIBUTING.md](../CONTRIBUTING.md) describes. The release pull request is the exception: you MUST merge it with `mise run release`. A merge with GitHub's button skips the gate, and nothing else stops the tag.
+Daily work lands through pull requests with **Rebase and merge** or **Squash and merge**, as [CONTRIBUTING.md](../CONTRIBUTING.md) describes. The release pull request is the exception: you MUST merge it with `mise run release`. A merge with GitHub's button skips the gate, and nothing else stops the tag.
 
 ## Commit subjects
 
