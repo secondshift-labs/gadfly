@@ -892,5 +892,20 @@ class TestSummaryGuide(unittest.TestCase):
         self.assertIn("Step 6's stat and routing", row)
 
 
+class TestBytecode(unittest.TestCase):
+    def test_routing_writes_no_bytecode_beside_the_scripts(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            scripts = Path(tmp) / "scripts"
+            shutil.copytree(SCRIPTS, scripts, ignore=shutil.ignore_patterns("__pycache__"))
+            env = {k: v for k, v in os.environ.items() if k != "PYTHONDONTWRITEBYTECODE"}
+            facts = json.dumps({"files": [{"path": "a.ts", "additions": 1, "deletions": 0, "system": "."}], "signals": [],
+                                "wideReach": "unknown"})
+            proc = subprocess.run([sys.executable, str(scripts / "route.py"), "--lenses", str(REPO / "core" / "lenses"),
+                                   "--facts", "-", "--no-risk"], input=facts, capture_output=True, text=True, env=env,
+                                  cwd=tmp)
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            self.assertEqual(list(scripts.rglob("__pycache__")), [])
+
+
 if __name__ == "__main__":
     unittest.main()

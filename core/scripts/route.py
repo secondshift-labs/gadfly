@@ -34,6 +34,8 @@ import tempfile
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
+# A plugin folder is read-only to the review, so importing risk MUST NOT leave a __pycache__ in it.
+sys.dont_write_bytecode = True
 sys.path.insert(0, str(HERE))
 import risk  # noqa: E402
 ROOT = HERE.parent.parent
