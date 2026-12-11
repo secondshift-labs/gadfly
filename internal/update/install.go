@@ -41,6 +41,9 @@ type Env struct {
 	// LockEvery is how long the wait for the lock rests between tries. Zero means one second for the sweep's
 	// lock, and 200 milliseconds for the look's lock when the plugin step records how it ended.
 	LockEvery time.Duration
+	// Handover gives a line to say after the line that an update in the background put this binary in place,
+	// or no text: what a machine whose Orca bot waits for orca-bots has to run. Nil says nothing.
+	Handover func() string
 }
 
 func (e Env) say(format string, args ...any) {

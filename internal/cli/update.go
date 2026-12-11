@@ -53,6 +53,11 @@ Exits 0 when done, 1 for a refusal or a plugin that was not installed, and 3 for
 				saidRegistry(cmd)
 				err := updateFinish(cmd.Context(), deps, env)
 				deps.warnBotHandover()
+				// With nobody at a terminal, such as under the daily automation, whose report holds only the
+				// last line of the update, the next command at a terminal says that gadfly updated itself.
+				if deps.IsTerminal == nil || !deps.IsTerminal() {
+					env.RecordUnwatched()
+				}
 				return err
 			}
 			result, err := update.Install(cmd.Context(), env)
@@ -108,7 +113,8 @@ func (d Deps) updateEnv() update.Env {
 	// An update does not stop on a flavor that cannot be read. A new major release would otherwise stop
 	// half way, on a flavor that supports the old one. It runs without the flavor's defaults, and its last
 	// step says that the flavor could not be resolved.
-	return update.Env{Run: d.Run, Settings: d.settingsEnv().Lenient(nil), Version: d.version(), GOOS: goos, GOARCH: goarch, Executable: d.Executable, Out: d.Stdout}
+	return update.Env{Run: d.Run, Settings: d.settingsEnv().Lenient(nil), Version: d.version(), GOOS: goos, GOARCH: goarch, Executable: d.Executable, Out: d.Stdout,
+		Handover: d.botHandover}
 }
 
 // updateCheck is the daily precheck. No error inside gadfly may skip a run, so every error is printed and the
@@ -169,11 +175,20 @@ func updateFinish(ctx context.Context, deps Deps, env update.Env) error {
 
 // warnBotHandover ends an update with one warning on a machine whose Orca bot, which `gadfly bot` set up, waits
 // for orca-bots to take it over. An update that installed a binary says it from that binary's --finish, so it
-// is said once. doctor.BotHandover holds when that is, and what to run.
+// is said once.
 func (d Deps) warnBotHandover() {
-	if text := doctor.BotHandover(d.settingsEnv()); text != "" {
-		d.warn("gadfly bot moved to orca-bots, and %s", text)
+	if text := d.botHandover(); text != "" {
+		d.warn("%s", text)
 	}
+}
+
+// botHandover is the sentence that the warning of an update and the notice of an update in the background
+// say, or no text. doctor.BotHandover holds when it is said, and what to run.
+func (d Deps) botHandover() string {
+	if text := doctor.BotHandover(d.settingsEnv()); text != "" {
+		return "gadfly bot moved to orca-bots, and " + text
+	}
+	return ""
 }
 
 // updatePlugins brings the plugin in each harness to this binary's version. A harness that failed has
