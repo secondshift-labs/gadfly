@@ -22,13 +22,13 @@ The summary MUST NOT exceed 5 sentences and follows `<core>/references/review-pr
 
 `verdict` is loupe's field for the publish action this run recommends. It sets only where `loupe review` starts its publish step, and the summary text never names it.
 
-**Step 10 sends `approve` only when all five hold:** it is not your own PR, the draft carries no blocking finding, the judgment block is empty, the PR is open, and its head is still the captured one (`publish` refuses `approve` at a moved head). The last two need a PR lookup that succeeded: a failed read sends `comment`. Otherwise it sends `comment`. `publish` itself refuses `approve` while any included finding is blocking. Never send `request-changes`. On a coworker's PR the user MAY choose it.
+**Step 10 sends `approve` only when all five hold:** it is not your own PR, the draft carries no blocking finding and Step 9 dropped no blocking one on an open thread, the judgment block is empty, the PR is open, and its head is still the captured one (`publish` refuses `approve` at a moved head). The last two need a PR lookup that succeeded: a failed read sends `comment`. Otherwise it sends `comment`. `publish` itself refuses `approve` while any included finding is blocking, and it cannot see a dropped one, which [round-dedupe.md](round-dedupe.md) still counts as blocking. Never send `request-changes`. On a coworker's PR the user MAY choose it.
 
 - **Every `summary` call MUST carry `verdict`.** loupe clears the verdict on a call without one.
 - **After Step 10 the verdict is only kept or lowered to `comment`, never raised.** A later session cannot see the judgment block. A stored verdict that is absent or `request-changes` counts as `comment`.
 - **Only this skill's rounds are rewritten.** A later call first checks that the read's `target.source` starts with `gadfly-review-pr@`. A round another tool captured keeps its verdict: recommend `comment` in chat, and make no verdict-only call. A rerun that Answer mode requires still runs, and it resends the stored verdict unchanged, or none when the draft has none.
 - **Every later call keeps what loupe stores**, by the risk field's rule above: it resends the stored `risk` from `loupe show` and passes that read's `version` as `--expect-version`. Step 10's call sends the lenses that ran, per the lenses rule above, even when a human set the risk first. Every other call resends the stored `lenses`.
-- **A call that changes only the verdict** also resends `.summary` from that read, with `--expect-findings` set to its included count. Step 10.9 makes this call before the hand-off when its reconcile or an included blocking finding rules out `approve`, or when the stored verdict is `request-changes`, so loupe and the chat recommend the same action. Skip the call when the stored verdict already matches: every call bumps the draft's version, and that refuses a publish confirmation the human has open.
+- **A call that changes only the verdict** also resends `.summary` from that read, with `--expect-findings` set to its included count. Step 10.9 makes this call before the hand-off when its reconcile, an included blocking finding or a blocking drop rules out `approve`, or when the stored verdict is `request-changes`, so loupe and the chat recommend the same action. Skip the call when the stored verdict already matches: every call bumps the draft's version, and that refuses a publish confirmation the human has open.
 
 ## The headline
 
@@ -36,7 +36,7 @@ The chat hand-off's one-line read. It is not loupe's `verdict` field. Derived, n
 
 | # | condition | headline |
 | --- | --- | --- |
-| 1 | one or more blocking findings in the draft, of any label | `Changes needed` |
+| 1 | one or more blocking findings in the draft, of any label, or blocking findings that Step 9 dropped on an open thread | `Changes needed` |
 | 2 | Needs human judgment is non-empty | `No blockers found, Y calls are yours`, `Y` being Step 10.9's still-open count |
 | 3 | otherwise | `Nothing blocking found` |
 
