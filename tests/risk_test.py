@@ -418,15 +418,15 @@ class TestVerdict(unittest.TestCase):
             "SELECT $$delete me$$::text FROM carts;": False,
             "SELECT $msg$delete me$msg$::text FROM carts;": False,
             "SELECT 'delete me'::text FROM carts;": False,
-            # The multi-table pattern does not read these names, and the statement-start pattern catches them.
             "DELETE `order-items` FROM `order-items` JOIN carts ON 1;": True,
             "DELETE tmp$orders, `cart-lines` FROM tmp$orders JOIN `cart-lines` ON 1;": True,
             "DELETE [orders] FROM [orders] JOIN carts ON 1;": True,
             "DELETE #tmp FROM #tmp JOIN carts ON 1;": True,
             "DELETE @t FROM @t JOIN carts ON 1;": True,
             "SELECT 1; DELETE [orders] FROM [orders] JOIN carts ON 1;": True,
-            # A known miss: that pattern reads only a statement that opens with DELETE or UPDATE.
-            "WITH s AS (SELECT 1) DELETE [orders] FROM [orders] JOIN carts ON 1;": False,
+            "WITH s AS (SELECT 1) DELETE [orders] FROM [orders] JOIN carts ON 1;": True,
+            # A known miss: the UPDATE patterns read only a statement that opens with UPDATE.
+            "WITH s AS (SELECT 1) UPDATE t SET a = 1;": False,
             "DELETE tmp$orders FROM tmp$orders JOIN carts ON 1 WHERE carts.stale = 1;": False,
             "DELETE users;": True,
             "DELETE dbo.users": True,
@@ -482,6 +482,15 @@ class TestVerdict(unittest.TestCase):
             "DELETE t [where];": True,
             "UPDATE SET name = excluded.name;": False,
             "UPDATE SET role = excluded.role;": False,
+            "UPDATE t SET n = [last where seen];": True,
+            "UPDATE t SET n = `last where seen`;": True,
+            "UPDATE\n    SET n = excluded.n;": False,
+            "UPDATE users SET roleId = 2 WHERE id = 1;": True,
+            "UPDATE users SET permissionLevel = 2 WHERE id = 1;": True,
+            "UPDATE users SET (label, roleId) = (1, 2) WHERE id = 1;": True,
+            "UPDATE users SET roleplay = 2 WHERE id = 1;": False,
+            "SELECT [truncate] FROM t;": False,
+            "SELECT a[1] FROM t; DROP TABLE t;": True,
             'DELETE FROM t WHERE "where" = 1;': False,
         }
         for line, want in cases.items():

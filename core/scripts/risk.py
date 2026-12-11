@@ -423,13 +423,14 @@ def glob_match(glob, path):
 SQL_RULES = ("destructive-sql",)
 # An unclosed /* runs to the end and is kept, so a comment that closes outside the hunk hides nothing.
 # MySQL runs the body of /*! */, and /*+ */ is a hint, so neither is a comment.
-SQL_NOISE = re.compile(r"/\*(?![!+]).*?(?:\*/|\Z)|--[^\n]*|'(?:[^'\n]|'')*'" r'|"(?:[^"\n]|"")*"', re.S)
+SQL_NOISE = re.compile(r"/\*(?![!+]).*?(?:\*/|\Z)|--[^\n]*|'(?:[^'\n]|'')*'" r'|"(?:[^"\n]|"")*"'
+                       r"|`(?:[^`\n]|``)*`|\[[^\]\n]*\]", re.S)
 
 
 def sql_code(lines):
     """One hunk's `;`-separated statements as the patterns see them, each with the index of the line it starts on.
-    SQL comments are dropped, quoted strings emptied, and a quoted identifier read as "q_<name>", so that none of them fires
-    or clears a rule.
+    SQL comments are dropped, quoted strings emptied, and an identifier in double quotes, backticks or brackets read as
+    "q_<name>", so that none of them fires or clears a rule.
     A line matched raw below also adds each raw statement that touches it.
 
     A /* */ comment may span the hunk's lines. A quoted string or identifier ends on its own line. MySQL reads a
@@ -443,12 +444,12 @@ def sql_code(lines):
 
     def blank(m):
         s, first = m.group(), bisect.bisect(breaks, m.start())
-        if s[0] in "'\"":
-            if "\\" in s:
+        if s[0] in "'\"`[":
+            if s[0] in "'\"" and "\\" in s:
                 raw.add(first)
             # An identifier keeps its name, so a rule can read a quoted column, and the q_ prefix keeps a keyword in
             # it, such as "where", from reading as one.
-            return '"q_' + re.sub(r"\W", "_", s[1:-1]) + '"' if s[0] == '"' else "''"
+            return "''" if s[0] == "'" else '"q_' + re.sub(r"\W", "_", s[1:-1]) + '"'
         if s.startswith("/*") and not s.endswith("*/"):
             return s
         if first in raw:
