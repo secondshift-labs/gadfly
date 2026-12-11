@@ -311,6 +311,7 @@ class TestPathSignals(unittest.TestCase):
                      "CHANGELOG.md", "docs/changelog/1.0.md", "authority.md", "src/author/name.go",
                      "src/authoring/editor.ts", "src/authenticity.ts", "src/sessionStorage.ts", "src/authorizer.ts",
                      "src/permissionless.ts", ".env.example", "config/.env.sample", ".env.template", ".env.dist",
+                     ".env.production.example", ".env.development.sample",
                      ".envrc", "src/env.ts", "src/dotenv.ts"):
             with self.subTest(path=path):
                 self.assertEqual(self.signals(path), set())
@@ -458,6 +459,20 @@ class TestVerdict(unittest.TestCase):
             "CREATE TRIGGER trg BEFORE UPDATE ON t FOR EACH ROW BEGIN SET NEW.at = NOW(); END": False,
             "SELECT * FROM users FOR UPDATE;": False,
             "SELECT 'update users set role = 1';": False,
+            "UPDATE invoices SET amount = (SELECT MAX(amount) FROM prices WHERE active = TRUE);": True,
+            "UPDATE t SET a = f(g(x) + (SELECT 1 FROM u WHERE b)) WHERE id = 1;": False,
+            "UPDATE t SET a = f(g(h(x))) WHERE id = 1;": False,
+            # A known false positive: a group four deep stops the search for the WHERE.
+            "UPDATE t SET a = f(g(h(k(x)))) WHERE id = 1;": True,
+            "UPDATE t SET a = (SELECT 1 FROM u WHERE b), role_id = 2 WHERE id = 1;": True,
+            'UPDATE users SET "role_id" = 2 WHERE id = 3;': True,
+            "UPDATE users SET `role_id` = 2 WHERE id = 3;": True,
+            "UPDATE users SET [role_id] = 2 WHERE id = 3;": True,
+            "UPDATE users u SET u.is_admin = 1 WHERE u.id = 3;": True,
+            "UPDATE users SET label = CASE WHEN role_id = 3 THEN 'a' ELSE 'b' END WHERE id = 1;": False,
+            "UPDATE users SET label = 'a', n = f(role_id = 3) WHERE id = 1;": False,
+            'SELECT 1 AS "where"; DELETE FROM t;': True,
+            'DELETE FROM t WHERE "where" = 1;': False,
         }
         for line, want in cases.items():
             with self.subTest(line=line):
@@ -498,7 +513,8 @@ class TestVerdict(unittest.TestCase):
         for line in ("alter table x " * 40000, "delete from x " * 40000 + "where", "delete a," * 100000,
                      "delete a " * 100000 + "from x where", "/* " * 100000, "'" * 100001,
                      '"' * 100001, "' -- " * 100000, "'\\'" * 100000, "update x " + "set " * 100000 + "where",
-                     "update x set " + "a_" * 100000 + "where", "update x set " + "a " * 100000 + "where"):
+                     "update x set " + "a_" * 100000 + "where", "update x set " + "a " * 100000 + "where",
+                     "update x set " + "(" * 100000, "update x set a = " + "(b)" * 50000 + ", c", "update x set " + "a, " * 100000):
             start = time.monotonic()
             self.verdict(files(("db/1.sql", 1, 0)), added={"db/1.sql": [line]})
             self.assertLess(time.monotonic() - start, 5, line[:20])

@@ -428,7 +428,8 @@ SQL_NOISE = re.compile(r"/\*(?![!+]).*?(?:\*/|\Z)|--[^\n]*|'(?:[^'\n]|'')*'" r'|
 
 def sql_code(lines):
     """One hunk's `;`-separated statements as the patterns see them, each with the index of the line it starts on.
-    SQL comments are dropped and quoted strings and identifiers emptied, so that none of them fires or clears a rule.
+    SQL comments are dropped, quoted strings emptied, and a quoted identifier read as "q_<name>", so that none of them fires
+    or clears a rule.
     A line matched raw below also adds each raw statement that touches it.
 
     A /* */ comment may span the hunk's lines. A quoted string or identifier ends on its own line. MySQL reads a
@@ -445,7 +446,9 @@ def sql_code(lines):
         if s[0] in "'\"":
             if "\\" in s:
                 raw.add(first)
-            return s[0] * 2
+            # An identifier keeps its name, so a rule can read a quoted column, and the q_ prefix keeps a keyword in
+            # it, such as "where", from reading as one.
+            return '"q_' + re.sub(r"\W", "_", s[1:-1]) + '"' if s[0] == '"' else "''"
         if s.startswith("/*") and not s.endswith("*/"):
             return s
         if first in raw:
