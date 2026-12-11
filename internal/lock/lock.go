@@ -117,20 +117,12 @@ func Take(path string, o Options) (*Lock, error) {
 		return nil, err
 	}
 	for range 2 {
-		f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+		err := create(path, append(body, '\n'))
 		if err == nil {
-			_, werr := f.Write(append(body, '\n'))
-			if cerr := f.Close(); werr == nil {
-				werr = cerr
-			}
-			if werr != nil {
-				_ = os.Remove(path)
-				return nil, fmt.Errorf("cannot write the lock at %s: %w", path, werr)
-			}
 			return &Lock{path: path, pid: o.pid()}, nil
 		}
 		if !errors.Is(err, fs.ErrExist) {
-			return nil, fmt.Errorf("cannot create the lock at %s: %w", path, err)
+			return nil, err
 		}
 		held, err := read(path)
 		if err != nil {
@@ -144,6 +136,31 @@ func Take(path string, o Options) (*Lock, error) {
 		}
 	}
 	return nil, &Busy{Path: path, Why: TakenWhileCleared, Reason: "another process took " + path + " while this one cleared a stale lock"}
+}
+
+// create makes the lock's file with its whole text at once. The text goes into a file of its own first, which
+// is then linked to the lock's name, and the link fails when the name is taken. A file that was created and
+// then written could be read empty in between, by a process that would then call the lock unreadable.
+func create(path string, text []byte) error {
+	tmp, err := os.CreateTemp(filepath.Dir(path), filepath.Base(path)+".*.tmp")
+	if err != nil {
+		return fmt.Errorf("cannot write the lock at %s: %w", path, err)
+	}
+	defer func() { _ = os.Remove(tmp.Name()) }()
+	_, werr := tmp.Write(text)
+	if cerr := tmp.Close(); werr == nil {
+		werr = cerr
+	}
+	if werr != nil {
+		return fmt.Errorf("cannot write the lock at %s: %w", path, werr)
+	}
+	if err := os.Link(tmp.Name(), path); err != nil {
+		if errors.Is(err, fs.ErrExist) {
+			return err
+		}
+		return fmt.Errorf("cannot create the lock at %s: %w", path, err)
+	}
+	return nil
 }
 
 // takeOver removes a lock whose holder is gone. Two processes that both read the same dead holder would each

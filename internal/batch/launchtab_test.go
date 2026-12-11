@@ -1561,14 +1561,16 @@ func TestOnlyTheShellsThatANewWorktreeOpenedAreClosed(t *testing.T) {
 	}
 }
 
-// The script meant a close that fails to be a warning, and its call ended the script before that warning.
-// The design keeps the fault for now, and this test holds it: the launch stops after the agent has started.
-func TestACloseThatFailsStopsTheLaunchAfterTheAgentStarted(t *testing.T) {
+// The agent has started when the plain shell is closed. A close that fails is a warning, and the launch returns
+// its record, so that `wait` watches the agent.
+func TestACloseThatFailsIsAWarningAndTheLaunchIsRecorded(t *testing.T) {
 	g := launchRigNew(t)
 	g.orca(standin.Answer{When: []string{"terminal", "close"}, Stdout: orcaRefusal("terminal_busy", "cannot close"), Status: 1})
-	_, err := g.b.verbs().launchTab(g.request())
-	if got, want := failureOf(t, err), "orca terminal close failed: cannot close"; got != want {
-		t.Errorf("line = %q, want %q", got, want)
+	if got := g.launch(g.request()); got != g.record() {
+		t.Errorf("the record = %+v, want %+v", got, g.record())
+	}
+	if got, want := g.b.Err.String(), "warning: the plain shell term_shell in "+g.worktree()+" is still open — orca terminal close failed: cannot close"; !strings.Contains(got, want) {
+		t.Errorf("stderr = %q, want it to hold %q", got, want)
 	}
 	if names := launchCallNames(g.b); !reflect.DeepEqual(names[len(names)-3:], []string{"terminal create", "terminal show", "terminal close"}) {
 		t.Errorf("the calls were %v", names)

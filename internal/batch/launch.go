@@ -51,9 +51,10 @@ func (r *run) launch(planPath string, wave float64, o options) error {
 
 	// Two repositories whose labels agree, which is a collision that the flavor's label table lacks, give
 	// one prompt name to two pull requests, and the test below that the file exists would pass on both.
-	// Nothing else sees it, so the collision has to be refused here.
+	// Nothing else sees it, so the collision has to be refused here. The prompts of every wave are written
+	// before the first wave launches, so a pull request of a later wave can take this wave's file.
 	byName := map[string]string{}
-	for _, pr := range wanted {
+	for _, pr := range plan.Launch {
 		name := promptName(pr)
 		if other, taken := byName[name]; taken {
 			// The label goes into the table that is in effect: the one of the first flavor that has one. A
@@ -152,14 +153,27 @@ func (r *run) launch(planPath string, wave float64, o options) error {
 		}
 		launchFlags(&req, append(stackArgs(pr), trustArgs(pr)...))
 		res, err := r.launchTab(req)
+		// The launch counts among the launches of the head that it fetched, which the agent reviews. A push
+		// after the plan makes that head newer than the plan's, and a record of the plan's head would have the
+		// sweep plan the review of the newer head again.
+		head := pr.HeadSHA
+		if pr.HeadSHA != "" && res.Head != "" && res.Head != pr.HeadSHA {
+			head = res.Head
+			fetched := pr
+			fetched.HeadSHA = head
+			attempt = 1
+			if same := earlierLaunch(records, fetched, plan.ReviewCmd); same != nil {
+				attempt = attemptOf(same) + 1
+			}
+		}
 		if err != nil && attempt > 1 && !o.dryRun {
 			// A second launch of a head that fails is recorded, so that it counts: the sweep would
 			// otherwise plan the review again every hour, and fail on it every hour. The rest of the wave
 			// is launched all the same, and the status says that a launch failed.
 			failed := launchRecord{Ref: pr.Ref, Wave: pr.Wave, LaunchedAt: r.e.now().UTC().Format("2006-01-02T15:04:05Z"),
 				Attempt: attempt, Failed: err.Error()}
-			if pr.HeadSHA != "" {
-				failed.HeadSHA = &pr.HeadSHA
+			if head != "" {
+				failed.HeadSHA = &head
 			}
 			if plan.ReviewCmd != "" {
 				failed.ReviewCmd = &plan.ReviewCmd
@@ -181,8 +195,8 @@ func (r *run) launch(planPath string, wave float64, o options) error {
 		rec := res.Record
 		// A plan from before these two members carries neither, and its records then carry neither, as the
 		// script's did.
-		if pr.HeadSHA != "" {
-			rec.HeadSHA = &pr.HeadSHA
+		if head != "" {
+			rec.HeadSHA = &head
 		}
 		if plan.ReviewCmd != "" {
 			rec.ReviewCmd = &plan.ReviewCmd

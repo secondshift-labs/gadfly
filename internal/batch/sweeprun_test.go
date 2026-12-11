@@ -295,6 +295,26 @@ func TestAStalledAgentIsNudgedOnceAndTheNudgeIsRecorded(t *testing.T) {
 	}
 }
 
+// A step after the nudges can stop the sweep. The nudge that was sent is on record all the same, so the next
+// sweep does not send it again.
+func TestANudgeIsRecordedBeforeALaterStepCanStopTheSweep(t *testing.T) {
+	down := standin.Answer{When: []string{"repo", "list"}, Stdout: orcaRefusal("runtime_unavailable", "the runtime is down"), Status: 1}
+	s := sweepScenarioWith(t, map[int]sweepCase{20: {state: "OPEN", runs: []string{"published"}}}, sweepSetup{extra: []standin.Answer{down}})
+	sweepPlanOf(t, s.box, "aaaaaa", s.launch(20))
+	s.screen(20, sweepAPIError...)
+	s.send("")
+	s.reset()
+	if status := s.run("sweep"); status == 0 {
+		t.Fatalf("the sweep went on past an Orca that lists no repositories:\n%s", s.Out)
+	}
+	if sent := strings.Count(s.orcaLog(), "terminal send "); sent != 1 {
+		t.Fatalf("%d messages were sent, want 1:\n%s", sent, s.orcaLog())
+	}
+	if got := sweepStateOf(t, s.box).nudges; len(got) != 1 || got[0].Key != s.nudgeKey(20) {
+		t.Errorf("the nudges of the state = %+v, want the one that was sent", got)
+	}
+}
+
 func TestANudgeThatFailsIsReportedAndNotRecorded(t *testing.T) {
 	s := sweepScenario(t, map[int]sweepCase{20: {state: "OPEN", runs: []string{"published"}}})
 	sweepPlanOf(t, s.box, "aaaaaa", s.launch(20))

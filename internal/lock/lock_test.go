@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -306,5 +307,36 @@ func TestMineSaysWhetherTheLockIsStillThisProcesss(t *testing.T) {
 	}
 	if held.Mine() {
 		t.Error("a lock whose file is gone counts as this one's")
+	}
+}
+
+// Two processes take the lock at one time. The one that loses reads a whole lock, and is told who holds it: a
+// lock that was created first and written after could be read empty in between, and called unreadable.
+func TestALockIsNeverReadHalfWritten(t *testing.T) {
+	for round := range 300 {
+		dir := t.TempDir()
+		path := filepath.Join(dir, Name)
+		errs := make([]error, 2)
+		var wg sync.WaitGroup
+		for i := range errs {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				_, errs[i] = Take(path, options(100+i, 100, 101))
+			}()
+		}
+		wg.Wait()
+		// One takes the lock, and the other is told that the winner holds it.
+		won, lost := errs[0], errs[1]
+		if won != nil {
+			won, lost = lost, won
+		}
+		var held *Held
+		if won != nil || !errors.As(lost, &held) || (held.Pid != 100 && held.Pid != 101) {
+			t.Fatalf("round %d: the two takes gave %v and %v, want one lock and one Held", round, errs[0], errs[1])
+		}
+		if entries, err := os.ReadDir(dir); err != nil || len(entries) != 1 {
+			t.Fatalf("round %d: the folder holds %v, %v, want the lock alone", round, entries, err)
+		}
 	}
 }

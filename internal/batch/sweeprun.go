@@ -98,6 +98,13 @@ func (r *run) sweepLocked(o options, state *sweepState) error {
 		return err
 	}
 	nudged, err := r.nudgeStalled(worktrees, state, o, r.e.nowMs())
+	// A nudge that was sent and not recorded is one that the next sweep sends again, so it is saved before
+	// any later step can stop the sweep, and also when a read stopped the nudges part of the way.
+	if len(nudged.Nudged) > 0 && !o.dryRun {
+		if saveErr := r.writeSweepState(state); saveErr != nil {
+			err = errors.Join(err, saveErr)
+		}
+	}
 	if err != nil {
 		return err
 	}
@@ -113,8 +120,8 @@ func (r *run) sweepLocked(o options, state *sweepState) error {
 	if err != nil {
 		return err
 	}
-	// Saved before anything below can die: a nudge sent and not recorded is a nudge the next sweep sends
-	// again.
+	// The reviews kept for a person are saved before anything below can die: the hourly check reads them to
+	// name each one once a day.
 	if !o.dryRun {
 		state.kept = lasting
 		if err := r.writeSweepState(state); err != nil {

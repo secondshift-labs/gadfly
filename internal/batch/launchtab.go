@@ -78,7 +78,7 @@ type launchPlace struct {
 //
 // A message from here has no "launch-tab: " before it, as the script's had. `launch` reports it after the pull
 // request's reference.
-func (r *run) launchTab(req launchRequest) (launchResult, error) {
+func (r *run) launchTab(req launchRequest) (res launchResult, err error) {
 	wave, err := r.launchChecked(req)
 	if err != nil {
 		return launchResult{}, err
@@ -176,6 +176,8 @@ func (r *run) launchTab(req launchRequest) (launchResult, error) {
 	if err != nil {
 		return launchResult{}, err
 	}
+	// Every return from here names the head, also a failure: the caller counts the launch by it.
+	defer func() { res.Head = head }()
 
 	listed, err := r.launchOrca("worktree list", orca.With("repo", "id:"+req.RepoID))
 	if err != nil {
@@ -298,17 +300,14 @@ func (r *run) launchTab(req launchRequest) (launchResult, error) {
 		r.warn("warning: no tab and leaf for %s — wait cannot watch %s", handle, req.Ref)
 	}
 
-	// A bare create opens one plain shell, which is closed now that the agent's terminal is up.
-	//
-	// The script meant a close that fails to be a warning, and never reached that warning, because its call
-	// ended the script first. The design keeps that fault for now: a close that fails stops the launch here,
-	// after the agent has started, and the agent is then running with no record.
+	// A bare create opens one plain shell, which is closed now that the agent's terminal is up. A close that
+	// fails is a warning: the agent has started, and a launch that stopped here would leave it with no record.
 	for _, shell := range place.staleShells {
 		if shell == handle {
 			continue
 		}
 		if _, err := r.launchOrca("terminal close", orca.With("terminal", shell)); err != nil {
-			return launchResult{}, err
+			r.warn("warning: the plain shell %s in %s is still open — %s", shell, place.path, err.Error())
 		}
 	}
 

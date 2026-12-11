@@ -37,6 +37,25 @@ func launchRecorded(t *testing.T, path string) []launchRecord {
 	return doc.Launched
 }
 
+// The prompts of every wave are written before the first wave launches, so two pull requests of two waves
+// that want one prompt file collide as well.
+func TestTwoReposThatAbbreviateAlikeInTwoWavesStopTheFirstWave(t *testing.T) {
+	b := newBox(t)
+	dir := t.TempDir()
+	planPath := filepath.Join(dir, "plan.json")
+	pr := func(repo string, wave int) obj {
+		return obj{"ref": "acme/" + repo + "#38", "repo": "acme/" + repo, "number": 38, "wave": wave, "tabLabel": "wa#38"}
+	}
+	writeFile(t, planPath, launchJSON(t, obj{"plan_path": planPath, "launch": []obj{pr("widget-api", 1), pr("web-app", 2)}}))
+	writeFile(t, filepath.Join(dir, "wa-38.md"), "the prompt of acme/web-app#38\n")
+	if status := b.run("launch", planPath, "--wave", "1", "--prompt-dir", dir); status == 0 {
+		t.Error("the wave was not refused")
+	}
+	if got := b.Err.String(); !strings.Contains(got, "acme/web-app#38 and acme/widget-api#38 both want wa-38.md") || b.Out.Len() != 0 {
+		t.Errorf("stderr = %q, stdout = %q", got, b.Out)
+	}
+}
+
 func TestTwoReposThatAbbreviateAlikeStopTheWaveAndPointAtTheOverlaysLabelTable(t *testing.T) {
 	b := newBox(t)
 	dir := t.TempDir()
@@ -631,6 +650,58 @@ func TestAReviewIsLaunchedAgainOnceItsTerminalIsGone(t *testing.T) {
 	}
 	if !strings.Contains(readFile(t, planPath), `"attempt": 2`) {
 		t.Errorf("the plan holds no mark of the second launch:\n%s", readFile(t, planPath))
+	}
+}
+
+// A push between the plan and the launch moves the head that the worktree holds. The record names that head,
+// which the agent reviews, and not the plan's, and counts the launch among the launches of that head.
+func TestTheRecordNamesTheHeadThatTheLaunchFetched(t *testing.T) {
+	g := launchRigNew(t)
+	g.orca()
+	g.b.Stand.Add("orca", g.listed(), launchTerminals(t, g.id()),
+		standin.Answer{When: []string{"worktree", "ps"}, Stdout: orcaOK(`{"truncated":false,"worktrees":[]}`)})
+	planPath := launchPlanFile(t, g.entry(7, g.head))
+	prompts := filepath.Dir(g.prompt)
+	if status := g.b.run("launch", planPath, "--wave", "1", "--prompt-dir", prompts, "--no-confirm"); status != 0 {
+		t.Fatalf("status %d: %s", status, g.b.Err)
+	}
+	// Two hours later the terminal is gone, and a push lands before the plan, at its old head, is launched
+	// again. That is the first launch of the new head, and not the second of the plan's.
+	g.b.Now = g.b.Now.Add(2 * time.Hour)
+	pushed := g.push(map[string]string{"later.txt": "pushed after the plan\n"})
+	g.b.reset()
+	if status := g.b.run("launch", planPath, "--wave", "1", "--prompt-dir", prompts, "--no-confirm"); status != 0 {
+		t.Fatalf("status %d: %s", status, g.b.Err)
+	}
+	if records := launchRecorded(t, planPath); len(records) != 1 || !is(records[0].HeadSHA, pushed) || records[0].Attempt != 0 {
+		t.Errorf("the records = %+v, want one first launch at %s", records, pushed)
+	}
+}
+
+// The first launch of a plan fetched a head that a push made newer than the plan's. When the same plan runs
+// again and that launch fails, it is the second launch of the fetched head: it is recorded, so that it counts,
+// and the wave goes on.
+func TestARetryOfAFetchedHeadThatFailsIsRecordedAtThatHead(t *testing.T) {
+	g := launchRigNew(t)
+	g.orca()
+	g.b.Stand.Add("orca", g.listed(), launchTerminals(t, g.id()),
+		standin.Answer{When: []string{"worktree", "ps"}, Stdout: orcaOK(`{"truncated":false,"worktrees":[]}`)})
+	planPath := launchPlanFile(t, g.entry(7, g.head))
+	prompts := filepath.Dir(g.prompt)
+	pushed := g.push(map[string]string{"later.txt": "pushed after the plan\n"})
+	if status := g.b.run("launch", planPath, "--wave", "1", "--prompt-dir", prompts, "--no-confirm"); status != 0 {
+		t.Fatalf("status %d: %s", status, g.b.Err)
+	}
+	// The agent left a file of its own, which stops the next launch after its fetch.
+	writeFile(t, filepath.Join(g.worktree(), "notes.txt"), "the agent's notes\n")
+	g.b.Now = g.b.Now.Add(2 * time.Hour)
+	g.b.reset()
+	if status := g.b.run("launch", planPath, "--wave", "1", "--prompt-dir", prompts, "--no-confirm"); status != 1 {
+		t.Fatalf("status %d: %s", status, g.b.Err)
+	}
+	records := launchRecorded(t, planPath)
+	if len(records) != 1 || records[0].Attempt != 2 || !is(records[0].HeadSHA, pushed) || !strings.Contains(records[0].Failed, "uncommitted changes") {
+		t.Errorf("the records = %+v, want the failed second launch at %s", records, pushed)
 	}
 }
 
