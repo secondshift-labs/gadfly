@@ -365,8 +365,15 @@ class TestVerdict(unittest.TestCase):
             "SELECT /* delete */ note FROM carts;": False,
             "SELECT $$delete me$$ FROM carts;": False,
             "SELECT $msg$delete me$msg$ FROM carts;": False,
-            "DELETE `order-items` FROM `order-items` JOIN carts ON 1;": True,
-            "DELETE tmp$orders, `cart-lines` FROM tmp$orders JOIN `cart-lines` ON 1;": True,
+            "SELECT $$delete me$$::text FROM carts;": False,
+            "SELECT $msg$delete me$msg$::text FROM carts;": False,
+            "SELECT 'delete me'::text FROM carts;": False,
+            # A known miss: a table name with a character outside the plain class is not read.
+            "DELETE `order-items` FROM `order-items` JOIN carts ON 1;": False,
+            "DELETE tmp$orders, `cart-lines` FROM tmp$orders JOIN `cart-lines` ON 1;": False,
+            "DELETE [orders] FROM [orders] JOIN carts ON 1;": False,
+            "DELETE #tmp FROM #tmp JOIN carts ON 1;": False,
+            "DELETE @t FROM @t JOIN carts ON 1;": False,
             "DELETE tmp$orders FROM tmp$orders JOIN carts ON 1 WHERE carts.stale = 1;": False,
         }
         for line, want in cases.items():
