@@ -489,6 +489,12 @@ class TestVerdict(unittest.TestCase):
         many = [(f"vendor/{i}.js", 1, 0) for i in range(41)] + [(f"x/package-lock.json", 1, 0)]
         self.assertEqual(self.verdict(files(*many))["tier"], "low")
 
+    def test_a_file_moved_into_vendor_still_counts(self):
+        # Its old name was source, and the change takes that source away.
+        moved = [{"path": f"vendor/m{i}.ts", "oldPath": f"src/m{i}.ts", "additions": 0, "deletions": 0,
+                  "kind": "vendored"} for i in range(41)]
+        self.assertEqual(self.verdict(moved)["tier"], "medium")
+
     def test_default_size_counts_tests(self):
         v = self.verdict(files(("src/a.test.ts", 1501, 0)))
         self.assertEqual((v["tier"], v["reasons"][0]["id"]), ("medium", "size"))

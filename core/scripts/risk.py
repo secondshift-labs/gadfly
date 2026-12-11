@@ -474,6 +474,11 @@ def _names(f):
     return [f["path"]] + ([f["oldPath"]] if f.get("oldPath") else [])
 
 
+def _kind(path, cfg):
+    """The file kind of a path, as route.py's classify gives it."""
+    return next((kind for kind, patterns in cfg["_kinds"] if any(p.search(path) for p in patterns)), "source")
+
+
 def _fire(rule, files, added_hunks, code=_as_is):
     """Return the paths that fire a rule, its evidence (up to five paths, or up to three added lines), and the
     errors of the files whose added lines could not be read. One such file does not hide another file's hit.
@@ -540,8 +545,9 @@ def verdict(files, signals, added_hunks, cfg, rules_dir, repo, status, failure, 
     tests = repo["testPaths"] if repo else []
     if size["basis"] == "excl_generated":
         # A lockfile or a generated file is not read line by line, so it does not make a change harder to review.
+        # A file moved into an excluded folder counts, because its old name was read as source.
         skip = cfg["risk"]["sizeExcludeKinds"]
-        counted = [f for f in files if f["kind"] not in skip]
+        counted = [f for f in files if not all(_kind(p, cfg) in skip for p in _names(f))]
         n_files = len(counted)
     else:
         counted = files if size["basis"] == "total" else [
