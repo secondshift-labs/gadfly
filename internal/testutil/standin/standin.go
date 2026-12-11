@@ -261,5 +261,6 @@ exit "$status"
 `, tries, NoAnswer, NoAnswer)
 }
 
-// NoAnswer is the status of a stand-in that was called with arguments that no answer matches.
+// NoAnswer is the status of a stand-in that was called with arguments that no answer matches, or that gave up
+// on a lock that a killed call left.
 const NoAnswer = 97
