@@ -68,10 +68,19 @@ def load_config(path=CONFIG_PATH):
                     for name, sig in cfg["riskSignals"].items()}
     try:
         # A ceiling rule MAY match its paths in any case, so that a file named x.sQl cannot pass it.
-        cfg["risk"]["ceiling"] = [{**risk.check_rule(r, f"{path} risk.ceiling"), "ignoreCase": r.get("ignore_case") is True}
+        cfg["risk"]["ceiling"] = [{**risk.check_rule(r, f"{path} risk.ceiling", risk.RULE_TIERS),
+                                   "ignoreCase": r.get("ignore_case") is True}
                                   for r in cfg["risk"]["ceiling"]]
     except risk.RiskError as e:
         raise RouteError(f"{path}: {e}") from e
+    tiers = {f"riskSignals.{name}": sig.get("tier") for name, sig in cfg["riskSignals"].items()}
+    tiers.update({f"risk.{key}": cfg["risk"].get(key) for key in ("ruleFilesTier", "sizeTier")})
+    for where, tier in tiers.items():
+        if tier not in risk.RULE_TIERS:
+            raise RouteError(f"{path}: {where} must have tier medium or high, got {tier!r}")
+    unknown = [k for k in cfg["risk"]["sizeExcludeKinds"] if k not in kinds["order"]]
+    if unknown:
+        raise RouteError(f"{path}: risk.sizeExcludeKinds names {', '.join(unknown)}, which is not a file kind")
     return cfg
 
 
@@ -768,7 +777,8 @@ def check_rules_dir(value):
 
 
 def assess_risk(source, result, cfg, rules_dir):
-    rules = {"status": "none", "dir": rules_dir, "rev": source.rules_rev, "error": None, "off": [], "offError": None}
+    rules = {"status": "none", "dir": rules_dir, "rev": source.rules_rev, "error": None, "off": [], "tiers": {},
+             "offError": None}
     repo_rules = None
     if source.missing:
         rules.update(status="not read", error=source.missing)
@@ -792,23 +802,24 @@ def assess_risk(source, result, cfg, rules_dir):
                 text = source.read(off_path)
                 if text is not None:
                     try:
-                        rules["off"] = risk.load_ceiling_off(text, cfg)
+                        ceiling = risk.load_ceiling(text, cfg)
+                        rules["off"], rules["tiers"] = ceiling["off"], ceiling["tiers"]
                     except risk.RiskError as e:
                         raise risk.RiskError(f"{off_path}: {e}") from e
             except risk.RiskError as e:
                 # A file that fails keeps every built-in entry on: a failure can only hide more risk.
                 rules["offError"] = str(e)
-            if (rules["off"] or rules["offError"]) and rules["status"] == "none":
+            if (rules["off"] or rules["tiers"] or rules["offError"]) and rules["status"] == "none":
                 rules["status"] = "found"
     if source.diff_error:
         # A PR's live file list can belong to a newer head than the commits named, so it decides no risk.
         out = {"tier": "unknown", "reasons": [], "failures": [f"cannot read the change from git: {source.diff_error}"]}
     else:
         out = risk.verdict(result["files"], result["signals"], source.added_hunks, cfg, rules_dir, repo_rules,
-                           rules["status"], rules["error"], rules["off"])
+                           rules["status"], rules["error"], rules["off"], rules["tiers"])
     if rules["offError"]:
         out["failures"].append(rules["offError"])
-        if out["tier"] == "not-high":
+        if out["tier"] != "high":
             out["tier"] = "unknown"
     out["rules"] = rules
     out["judgementLines"] = repo_rules["judgementLines"] if repo_rules else []
@@ -825,12 +836,15 @@ def risk_part(verdict):
     tier, rules = verdict["tier"], verdict["rules"]
     ids = list(dict.fromkeys(line_text(r["id"]) for r in verdict["reasons"]))
     other = [f for f in verdict["failures"] if f not in (rules["error"], rules.get("offError"))]
-    if tier == "high":
+    if tier in ("medium", "high"):
         tier += f" ({', '.join(ids)})"
-    elif tier == "unknown" and other:
-        tier += f" ({line_text('; '.join(other))})"
+    elif tier == "unknown" and (ids or other):
+        # The model reads the line, and it can raise unknown only to high, so it needs the medium rules that fired.
+        tier += f" ({'; '.join(([', '.join(ids)] if ids else []) + ([line_text('; '.join(other))] if other else []))})"
     if rules["status"] == "found":
         where = f"{line_text(rules['dir'])} at {rules['rev'][:7]}" + (f" (off: {', '.join(rules['off'])})" if rules["off"] else "")
+        if rules["tiers"]:
+            where += f" (tiers: {', '.join(f'{k}={v}' for k, v in rules['tiers'].items())})"
     elif rules["status"] == "none":
         where = "none"
     else:

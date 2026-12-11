@@ -76,6 +76,30 @@ RUBRIC = """\
 """
 
 
+RULES_2 = """\
+schema: 2
+size:
+  max_lines: 800
+rules:
+  - id: R1
+    tier: high
+    axis: consequence
+    reason: Changes authentication or authorization code
+    paths: ["**/security/**"]
+  - id: M4
+    tier: medium
+    axis: consequence
+    reason: Changes production config
+    paths: ["config/prd/**"]
+judgement_lines:
+  - id: H3
+    axis: consequence
+  - id: M1
+    tier: medium
+    axis: proneness
+"""
+
+
 class TestYaml(unittest.TestCase):
     def test_schema_one_example(self):
         data = K.parse_yaml(RULES)
@@ -116,6 +140,12 @@ class TestLoadRules(unittest.TestCase):
         self.assertEqual(rules["judgementLines"], ["H3"])
         self.assertEqual(rules["size"], {"maxLines": 1500, "maxFiles": 40, "basis": "total"})
 
+    def test_schema_two(self):
+        rules = K.load_repo_rules(RULES_2, RUBRIC)
+        self.assertEqual([(r["id"], r["tier"]) for r in rules["rules"]], [("R1", "high"), ("M4", "medium")])
+        self.assertEqual(rules["size"], {"maxLines": 800, "maxFiles": 40, "basis": "excl_generated"})
+        self.assertEqual(rules["judgementLines"], ["H3", "M1"])
+
     def test_defaults(self):
         rules = K.load_repo_rules("schema: 1\n", None)
         self.assertEqual(rules["rules"], [])
@@ -125,9 +155,15 @@ class TestLoadRules(unittest.TestCase):
         rule = "rules:\n  - id: R1\n    tier: high\n    axis: consequence\n    reason: r\n    paths: [a]\n"
         cases = {
             "unknown top-level key": "schema: 1\nextra: 1\n",
-            "unsupported schema": "schema: 2\n",
+            "unsupported schema": "schema: 3\n",
             "unsupported schema true": "schema: true\n",
             "must have tier high": "schema: 1\n" + rule.replace("tier: high", "tier: low"),
+            "schema 1 must have tier high": "schema: 1\n" + rule.replace("tier: high", "tier: medium"),
+            "schema 2 must have tier medium or high": "schema: 2\n" + rule.replace("tier: high", "tier: low"),
+            "schema 2 judgement tier": "schema: 2\njudgement_lines:\n  - id: H3\n    axis: proneness\n    tier: low\n",
+            "schema 2 basis": "schema: 2\nsize:\n  basis: some\n",
+            "judgement line ids must be unique": "schema: 2\njudgement_lines:\n  - id: H3\n    axis: proneness\n"
+                                                 "  - id: H3\n    axis: proneness\n    tier: medium\n",
             "axis": "schema: 1\n" + rule.replace("consequence", "speed"),
             "non-empty paths": "schema: 1\n" + rule.replace("paths: [a]", "paths: []"),
             "mapping in paths": "schema: 1\n" + rule.replace("paths: [a]", "paths: [include: src/**]"),
@@ -138,6 +174,7 @@ class TestLoadRules(unittest.TestCase):
             "unique": "schema: 1\n" + rule + rule[len("rules:\n"):],
             "max_lines": "schema: 1\nsize:\n  max_lines: 0\n",
             "basis": "schema: 1\nsize:\n  basis: some\n",
+            "basis excl_generated": "schema: 1\nsize:\n  basis: excl_generated\n",
             "bad pattern": "schema: 1\n" + rule + "    added_line_patterns: ['(']\n",
             "not in risk.md": "schema: 1\njudgement_lines:\n  - id: H7\n    axis: proneness\n",
             "collide": "schema: 1\n" + rule + "judgement_lines:\n  - id: R1\n    axis: proneness\n",
@@ -179,8 +216,13 @@ class TestGlob(unittest.TestCase):
 
 class TestCeilingOff(unittest.TestCase):
     def test_valid(self):
-        self.assertEqual(K.load_ceiling_off("schema: 1\nturn_off:\n  - auth\n  - destructive-sql\n", CFG),
-                         ["auth", "destructive-sql"])
+        self.assertEqual(K.load_ceiling("schema: 1\nturn_off:\n  - auth\n  - destructive-sql\n", CFG),
+                         {"off": ["auth", "destructive-sql"], "tiers": {}})
+
+    def test_tiers(self):
+        text = "schema: 1\nturn_off: [auth]\ntiers:\n  deployment: high\n  destructive-sql: medium\n  size: high\n"
+        self.assertEqual(K.load_ceiling(text, CFG)["tiers"],
+                         {"deployment": "high", "destructive-sql": "medium", "size": "high"})
 
     def test_invalid_files(self):
         cases = {
@@ -190,14 +232,39 @@ class TestCeilingOff(unittest.TestCase):
             "unknown top-level key": "schema: 1\nturn_off: [auth]\nextra: 1\n",
             "unsupported schema": "turn_off: [auth]\n",
             "list of names": "schema: 1\nturn_off: auth\n",
+            "tiers names 'risk-rules'": "schema: 1\ntiers:\n  risk-rules: medium\n",
+            "tiers names 'nope'": "schema: 1\ntiers:\n  nope: high\n",
+            "a tier is medium or high": "schema: 1\ntiers:\n  auth: low\n",
+            "both turned off and given a tier": "schema: 1\nturn_off: [auth]\ntiers:\n  auth: high\n",
+            "tiers must be a mapping": "schema: 1\ntiers: [auth]\n",
         }
         for want, text in cases.items():
             with self.subTest(want=want), self.assertRaisesRegex(K.RiskError, want):
-                K.load_ceiling_off(text, CFG)
+                K.load_ceiling(text, CFG)
+
+
+class TestConfigTiers(unittest.TestCase):
+    def test_a_built_in_tier_must_be_medium_or_high(self):
+        base = json.loads((SCRIPTS / "routing.json").read_text(encoding="utf-8"))
+        bad = {
+            "riskSignals.auth": lambda c: c["riskSignals"]["auth"].update(tier="low"),
+            "destructive-sql must have tier medium or high": lambda c: c["risk"]["ceiling"][0].update(tier="low"),
+            "risk.sizeTier": lambda c: c["risk"].update(sizeTier="severe"),
+            "risk.ruleFilesTier": lambda c: c["risk"].pop("ruleFilesTier"),
+            "sizeExcludeKinds names locked": lambda c: c["risk"].update(sizeExcludeKinds=["locked"]),
+        }
+        for where, edit in bad.items():
+            with self.subTest(where=where), tempfile.TemporaryDirectory() as tmp:
+                cfg = json.loads(json.dumps(base))
+                edit(cfg)
+                path = Path(tmp) / "routing.json"
+                path.write_text(json.dumps(cfg), encoding="utf-8")
+                with self.assertRaisesRegex(R.RouteError, where):
+                    R.load_config(path)
 
 
 def files(*specs):
-    return [{"path": p, "additions": a, "deletions": d} for p, a, d in specs]
+    return [{"path": p, "additions": a, "deletions": d, "kind": R.classify(p, CFG)} for p, a, d in specs]
 
 
 class TestVerdict(unittest.TestCase):
@@ -206,23 +273,42 @@ class TestVerdict(unittest.TestCase):
         return K.verdict(fs, signals or {}, lambda f: [lines.get(f["path"], [])], CFG,
                          "docs/policy", repo, status, fail)
 
-    def test_no_hit_is_not_high(self):
+    def test_no_hit_is_low(self):
         v = self.verdict(files(("src/a.ts", 3, 1)))
-        self.assertEqual(v["tier"], "not-high")
+        self.assertEqual(v["tier"], "low")
         self.assertEqual(v["reasons"], [])
 
-    def test_signal_is_high(self):
+    def test_signal_is_medium(self):
         v = self.verdict(files(("src/auth/a.ts", 3, 1)), signals={"auth": ["src/auth/a.ts"]})
-        self.assertEqual(v["tier"], "high")
-        self.assertEqual(v["reasons"][0]["id"], "auth")
+        self.assertEqual(v["tier"], "medium")
+        self.assertEqual((v["reasons"][0]["id"], v["reasons"][0]["tier"]), ("auth", "medium"))
         self.assertEqual(v["reasons"][0]["source"], "ceiling")
         self.assertEqual(v["reasons"][0]["evidence"], ["src/auth/a.ts"])
+
+    def test_built_in_tiers(self):
+        self.assertEqual({sig["tier"] for sig in CFG["riskSignals"].values()}, {"medium"})
+        self.assertEqual([(r["id"], r["tier"]) for r in CFG["risk"]["ceiling"]], [("destructive-sql", "high")])
+        self.assertEqual((CFG["risk"]["ruleFilesTier"], CFG["risk"]["sizeTier"]), ("high", "medium"))
+
+    def test_the_highest_tier_that_fired_wins(self):
+        v = self.verdict(files(("src/auth/a.ts", 1, 0), ("db/1.sql", 1, 0)), signals={"auth": ["src/auth/a.ts"]},
+                         added={"db/1.sql": ["DROP TABLE users;"]})
+        self.assertEqual(v["tier"], "high")
+        self.assertEqual([(r["id"], r["tier"]) for r in v["reasons"]], [("auth", "medium"), ("destructive-sql", "high")])
 
     def test_turned_off_entries_do_not_fire(self):
         v = K.verdict(files(("src/auth/a.ts", 1, 0), ("db/1.sql", 1, 0)), {"auth": ["src/auth/a.ts"]},
                       lambda f: [["DROP TABLE users;"]], CFG, "docs/policy", None, "found", None,
                       off=["auth", "destructive-sql"])
-        self.assertEqual(v["tier"], "not-high")
+        self.assertEqual(v["tier"], "low")
+
+    def test_a_repo_changes_a_built_in_tier(self):
+        v = K.verdict(files(("deploy/a.yml", 1, 0), ("db/1.sql", 1, 0), ("a.ts", 1501, 0)), {"deployment": ["deploy/a.yml"]},
+                      lambda f: [["DROP TABLE users;"]], CFG, "docs/policy", None, "found", None,
+                      tiers={"deployment": "high", "destructive-sql": "medium", "size": "high"})
+        self.assertEqual([(r["id"], r["tier"]) for r in v["reasons"]],
+                         [("deployment", "high"), ("destructive-sql", "medium"), ("size", "high")])
+        self.assertEqual(CFG["risk"]["ceiling"][0]["tier"], "high")
 
     def test_destructive_sql(self):
         cases = {
@@ -286,7 +372,7 @@ class TestVerdict(unittest.TestCase):
         for line, want in cases.items():
             with self.subTest(line=line):
                 v = self.verdict(files(("db/1.sql", 1, 0)), added={"db/1.sql": [line]})
-                self.assertEqual(v["tier"], "high" if want else "not-high")
+                self.assertEqual(v["tier"], "high" if want else "low")
 
     def test_sql_block_comment_over_several_lines(self):
         cases = {
@@ -304,7 +390,7 @@ class TestVerdict(unittest.TestCase):
         for lines, want in cases.items():
             with self.subTest(lines=lines):
                 v = self.verdict(files(("db/1.sql", 1, 0)), added={"db/1.sql": list(lines)})
-                self.assertEqual(v["tier"], "high" if want else "not-high")
+                self.assertEqual(v["tier"], "high" if want else "low")
 
     def test_repo_sql_rules_see_comments(self):
         repo = K.load_repo_rules("schema: 1\nrules:\n  - id: R1\n    tier: high\n    axis: consequence\n"
@@ -343,22 +429,22 @@ class TestVerdict(unittest.TestCase):
         repo = K.load_repo_rules("schema: 1\nrules:\n  - id: R1\n    tier: high\n    axis: consequence\n"
                                  "    reason: r\n    paths: ['**/Auth/**']\n", None)
         v = self.verdict(files(("src/auth/a.ts", 1, 0)), repo=repo, status="found")
-        self.assertEqual(v["tier"], "not-high")
+        self.assertEqual(v["tier"], "low")
 
     def test_sql_rule_ignores_other_extensions(self):
         v = self.verdict(files(("notes.txt", 1, 0)), added={"notes.txt": ["DROP TABLE users;"]})
-        self.assertEqual(v["tier"], "not-high")
+        self.assertEqual(v["tier"], "low")
 
     def test_rule_file_edit_is_high(self):
         for path in ("docs/policy/risk-rules.yml", "docs/policy/risk.md", "docs/policy/blast-radius-map.yml",
                      "docs/policy/risk-ceiling.yml"):
             with self.subTest(path=path):
                 v = self.verdict(files((path, 1, 1)))
-                self.assertEqual([r["id"] for r in v["reasons"]], ["risk-rules"])
+                self.assertEqual([(r["id"], r["tier"]) for r in v["reasons"]], [("risk-rules", "high")])
 
     def test_rule_file_moved_away_is_high(self):
         fs = [{"path": "old/risk-rules.yml", "oldPath": "docs/policy/risk-rules.yml",
-               "additions": 0, "deletions": 0}]
+               "additions": 0, "deletions": 0, "kind": "source"}]
         self.assertEqual(self.verdict(fs)["tier"], "high")
 
     def test_repo_path_and_line_rules(self):
@@ -366,14 +452,22 @@ class TestVerdict(unittest.TestCase):
         v = self.verdict(files(("app/security/a.kt", 1, 0), ("app/db/migration/V2.sql", 1, 0)),
                          added={"app/db/migration/V2.sql": ["alter table t add c int;"]},
                          repo=repo, status="found")
-        self.assertEqual([(r["id"], r["source"]) for r in v["reasons"]], [("R1", "repo"), ("R2", "repo")])
+        self.assertEqual([(r["id"], r["source"], r["tier"]) for r in v["reasons"]],
+                         [("R1", "repo", "high"), ("R2", "repo", "high")])
         self.assertEqual(v["reasons"][1]["evidence"], ["alter table t add c int;"])
+
+    def test_schema_two_medium_rule(self):
+        repo = K.load_repo_rules(RULES_2, RUBRIC)
+        v = self.verdict(files(("config/prd/app.yml", 1, 0)), repo=repo, status="found")
+        self.assertEqual((v["tier"], v["reasons"][0]["id"], v["reasons"][0]["tier"]), ("medium", "M4", "medium"))
+        v = self.verdict(files(("config/prd/app.yml", 1, 0), ("a/security/x.kt", 1, 0)), repo=repo, status="found")
+        self.assertEqual(v["tier"], "high")
 
     def test_size_limit(self):
         repo = K.load_repo_rules("schema: 1\ntest_paths: ['**/test/**']\nsize:\n  max_lines: 10\n"
                                  "  max_files: 3\n  basis: excl_tests\n", None)
         small = self.verdict(files(("a.ts", 5, 0), ("test/a.ts", 50, 0)), repo=repo, status="found")
-        self.assertEqual(small["tier"], "not-high")
+        self.assertEqual(small["tier"], "low")
         big = self.verdict(files(("a.ts", 11, 0)), repo=repo, status="found")
         self.assertEqual(big["reasons"][0]["id"], "size")
         many = self.verdict(files(*[(f"f{i}", 0, 0) for i in range(4)]), repo=repo, status="found")
@@ -381,22 +475,51 @@ class TestVerdict(unittest.TestCase):
         self.assertEqual(big["reasons"][0]["reason"], "The change is larger than the size limit, which docs/policy/risk-rules.yml can set")
 
     def test_default_size_limit_without_repo_rules(self):
-        self.assertEqual(self.verdict(files(("a.ts", 1500, 0)))["tier"], "not-high")
+        self.assertEqual(self.verdict(files(("a.ts", 1500, 0)))["tier"], "low")
         v = self.verdict(files(("a.ts", 1501, 0)))
-        self.assertEqual([(r["id"], r["source"]) for r in v["reasons"]], [("size", "ceiling")])
-        self.assertEqual(v["reasons"][0]["evidence"], ["1501 changed lines (total) exceed 1500"])
+        self.assertEqual([(r["id"], r["source"], r["tier"]) for r in v["reasons"]], [("size", "ceiling", "medium")])
+        self.assertEqual(v["tier"], "medium")
+        self.assertEqual(v["reasons"][0]["evidence"], ["1501 changed lines (excl_generated) exceed 1500"])
         # A reader of the published reason has no rule file to find the limit in, so the reason says where it is set.
         self.assertIn("which docs/policy/risk-rules.yml can set", v["reasons"][0]["reason"])
+
+    def test_default_size_leaves_out_locks_generated_and_vendored_files(self):
+        left_out = [("pnpm-lock.yaml", 5000, 0), ("vendor/lib.js", 5000, 0), ("gen/api.ts", 5000, 0)]
+        self.assertEqual(self.verdict(files(*left_out, ("src/a.ts", 10, 0)))["tier"], "low")
+        many = [(f"vendor/{i}.js", 1, 0) for i in range(41)] + [(f"x/package-lock.json", 1, 0)]
+        self.assertEqual(self.verdict(files(*many))["tier"], "low")
+
+    def test_a_file_moved_into_vendor_still_counts(self):
+        # Its old name was source, and the change takes that source away.
+        moved = [{"path": f"vendor/m{i}.ts", "oldPath": f"src/m{i}.ts", "additions": 0, "deletions": 0,
+                  "kind": "vendored"} for i in range(41)]
+        self.assertEqual(self.verdict(moved)["tier"], "medium")
+
+    def test_a_supplied_kind_is_kept(self):
+        labeled = [{"path": "api_client.py", "additions": 1600, "deletions": 0, "kind": "generated"}]
+        self.assertEqual(self.verdict(labeled)["tier"], "low")
+
+    def test_default_size_counts_tests(self):
+        v = self.verdict(files(("src/a.test.ts", 1501, 0)))
+        self.assertEqual((v["tier"], v["reasons"][0]["id"]), ("medium", "size"))
+        v = self.verdict(files(*[(f"tests/t{i}.py", 1, 0) for i in range(41)]))
+        self.assertEqual(v["reasons"][0]["evidence"], ["41 changed files exceed 40"])
 
     def test_failure_without_hit_is_unknown(self):
         v = self.verdict(files(("a.ts", 1, 0)), status="failed", fail="risk-rules.yml: bad")
         self.assertEqual(v["tier"], "unknown")
         self.assertEqual(v["failures"], ["risk-rules.yml: bad"])
 
-    def test_failure_with_hit_stays_high(self):
-        v = self.verdict(files(("src/auth/a.ts", 1, 0)), signals={"auth": ["src/auth/a.ts"]},
+    def test_failure_with_high_hit_stays_high(self):
+        v = self.verdict(files(("db/1.sql", 1, 0)), added={"db/1.sql": ["DROP TABLE users;"]},
                          status="failed", fail="risk-rules.yml: bad")
         self.assertEqual(v["tier"], "high")
+
+    def test_failure_with_medium_hit_is_unknown(self):
+        # The rules that failed could have held a high rule, so a medium hit cannot settle the verdict.
+        v = self.verdict(files(("src/auth/a.ts", 1, 0)), signals={"auth": ["src/auth/a.ts"]},
+                         status="failed", fail="risk-rules.yml: bad")
+        self.assertEqual((v["tier"], [r["id"] for r in v["reasons"]]), ("unknown", ["auth"]))
 
     def test_unread_added_lines_is_unknown(self):
         def boom(_f):
@@ -419,15 +542,16 @@ class TestVerdict(unittest.TestCase):
 
 class TestLoupeRisk(unittest.TestCase):
     def verdict(self, reasons=(), failures=(), tier=None, status="none", error=None):
-        tier = tier or ("high" if reasons else "unknown" if failures else "not-high")
+        tier = tier or ("high" if reasons else "unknown" if failures else "low")
         return {"tier": tier, "reasons": list(reasons), "failures": list(failures),
                 "rules": {"status": status, "dir": "docs/policy", "rev": "a" * 40, "error": error}}
 
-    def reason(self, rid, paths, evidence=None, text="Changes auth"):
-        return {"id": rid, "source": "ceiling", "reason": text, "paths": paths, "evidence": evidence or paths}
+    def reason(self, rid, paths, evidence=None, text="Changes auth", tier="high"):
+        return {"id": rid, "tier": tier, "source": "ceiling", "reason": text, "paths": paths,
+                "evidence": evidence or paths}
 
-    def test_not_high_has_no_reasons(self):
-        self.assertEqual(K.loupe_risk(self.verdict()), {"tier": "not-high", "reasons": []})
+    def test_low_has_no_reasons(self):
+        self.assertEqual(K.loupe_risk(self.verdict()), {"tier": "low", "reasons": []})
 
     def test_high_names_rule_reason_and_path(self):
         v = self.verdict([self.reason("auth", ["src/auth/a.ts"]),
@@ -435,12 +559,19 @@ class TestLoupeRisk(unittest.TestCase):
         self.assertEqual(K.loupe_risk(v)["reasons"], ["auth: Changes auth (`src/auth/a.ts`)",
                                                       "R1: Security code (`a/x.kt` and 2 more)"])
 
+    def test_high_reasons_lead(self):
+        # loupe keeps 10 reasons, so the cut MUST fall on the medium ones.
+        v = self.verdict([self.reason(f"m{i}", [f"p{i}"], tier="medium") for i in range(10)]
+                         + [self.reason("destructive-sql", ["db/1.sql"], text="Drops")])
+        out = K.loupe_risk(v)["reasons"]
+        self.assertEqual((len(out), out[0], out[1]), (10, "destructive-sql: Drops (`db/1.sql`)", "m0: Changes auth (`p0`)"))
+
     def test_line_rule_names_the_file_not_the_line(self):
         v = self.verdict([self.reason("destructive-sql", ["db/1.sql"], ["DROP TABLE `users`;"], "Drops")])
         self.assertEqual(K.loupe_risk(v)["reasons"], ["destructive-sql: Drops (`db/1.sql`)"])
 
     def test_size_reason_keeps_its_count(self):
-        v = self.verdict([{"id": "size", "source": "ceiling", "reason": "Too big", "paths": [],
+        v = self.verdict([{"id": "size", "tier": "medium", "source": "ceiling", "reason": "Too big", "paths": [],
                            "evidence": ["1501 changed lines (total) exceed 1500"]}])
         self.assertEqual(K.loupe_risk(v)["reasons"], ["size: Too big (1501 changed lines (total) exceed 1500)"])
 
@@ -458,12 +589,12 @@ class TestLoupeRisk(unittest.TestCase):
         self.assertEqual(K.loupe_risk(v)["reasons"], ["R1: Migration", "R2 (`a.ts`)"])
 
     def test_long_reason_without_paths_keeps_its_evidence(self):
-        v = self.verdict([{"id": "size", "source": "ceiling", "paths": [], "reason": "Too big " + "x" * 170,
+        v = self.verdict([{"id": "size", "tier": "medium", "source": "ceiling", "paths": [], "reason": "Too big " + "x" * 170,
                            "evidence": ["1501 changed lines (total) exceed 1500"]}])
         self.assertEqual(K.loupe_risk(v)["reasons"], ["size (1501 changed lines (total) exceed 1500)"])
 
     def test_reason_that_cannot_publish_keeps_its_evidence(self):
-        v = self.verdict([{"id": "size", "source": "ceiling", "paths": [],
+        v = self.verdict([{"id": "size", "tier": "medium", "source": "ceiling", "paths": [],
                            "reason": "The change is larger than the size limit, which policy/f-123/risk-rules.yml can set",
                            "evidence": ["1501 changed lines (total) exceed 1500"]}])
         self.assertEqual(K.loupe_risk(v)["reasons"], ["size (1501 changed lines (total) exceed 1500)"])
@@ -494,12 +625,18 @@ class TestLoupeRisk(unittest.TestCase):
         self.assertEqual(K.loupe_risk(v), {"tier": "unknown",
                                            "reasons": ["`risk rules failed: docs/policy/risk-rules.yml: bad`"]})
 
+    def test_unknown_leads_with_its_failures(self):
+        v = self.verdict([self.reason(f"m{i}", [f"p{i}"], tier="medium") for i in range(10)],
+                         failures=["rule destructive-sql: a binary diff shows no added lines"], tier="unknown")
+        out = K.loupe_risk(v)["reasons"]
+        self.assertEqual((len(out), out[0]), (10, "`rule destructive-sql: a binary diff shows no added lines`"))
+
     def test_route_writes_the_object(self):
         root = repo_with({}, {"src/auth/a.ts": "a\n"})
         out = root / "risk.json"
         run(root, "--base", "main", "--line", "--risk-out", str(out))
         self.assertEqual(json.loads(out.read_text()), {
-            "tier": "high",
+            "tier": "medium",
             "reasons": ["auth: Authentication or session validation changes (`src/auth/a.ts`)"]})
 
 
@@ -590,7 +727,7 @@ class TestRouteRisk(unittest.TestCase):
     def test_no_rule_files_is_ceiling_only(self):
         root = repo_with({}, {"src/a.ts": "a\n"})
         risk = risk_of(root, "--base", "main")
-        self.assertEqual((risk["tier"], risk["rules"]["status"]), ("not-high", "none"))
+        self.assertEqual((risk["tier"], risk["rules"]["status"]), ("low", "none"))
 
     def test_repo_rule_from_base_fires(self):
         root = repo_with(POLICY, {"app/security/a.kt": "a\n"})
@@ -622,7 +759,7 @@ class TestRouteRisk(unittest.TestCase):
         self.assertIn("risk-rules.yml", risk["rules"]["error"])
 
     def test_invalid_rules_are_unknown(self):
-        root = repo_with({"docs/policy/risk-rules.yml": "schema: 2\n"}, {"src/a.ts": "a\n"})
+        root = repo_with({"docs/policy/risk-rules.yml": "schema: 3\n"}, {"src/a.ts": "a\n"})
         risk = risk_of(root, "--base", "main")
         self.assertEqual(risk["tier"], "unknown")
         self.assertEqual(risk["rules"]["status"], "failed")
@@ -633,7 +770,7 @@ class TestRouteRisk(unittest.TestCase):
         added = repo_with(base, {"db/2.sql": "drop table users;\n"})
         self.assertEqual(risk_of(added, "--base", "main")["reasons"][0]["evidence"], ["drop table users;"])
         removed = repo_with(base, {"db/1.sql": "CREATE TABLE a (id int);\n"})
-        self.assertEqual(risk_of(removed, "--base", "main")["tier"], "not-high")
+        self.assertEqual(risk_of(removed, "--base", "main")["tier"], "low")
 
     def test_sql_comment_does_not_join_hunks(self):
         base = {"db/1.sql": "/* header\nnote */\nSELECT 1;\nSELECT 2;\n/* footer\nend */\n"}
@@ -645,7 +782,7 @@ class TestRouteRisk(unittest.TestCase):
     def test_renamed_sql_counts_only_its_edits(self):
         body = "".join(f"-- line {i}\n" for i in range(20)) + "DROP TABLE old;\n"
         root = repo_with({"db/1.sql": body}, {"db/1.sql": None, "db/archive/1.sql": body + "-- moved\n"})
-        self.assertEqual(risk_of(root, "--base", "main")["tier"], "not-high")
+        self.assertEqual(risk_of(root, "--base", "main")["tier"], "low")
 
     def test_move_into_a_guarded_path_counts_the_whole_file(self):
         body = "".join(f"-- line {i}\n" for i in range(20)) + "DROP TABLE users;\n"
@@ -678,7 +815,7 @@ class TestRouteRisk(unittest.TestCase):
         self.assertEqual([r["id"] for r in plain["reasons"]], ["risk-rules"])
         sql = risk_of(unborn_repo({"db/new.sql": "TRUNCATE orders;\n"}), "--staged")
         self.assertEqual((sql["tier"], sql["reasons"][0]["evidence"]), ("high", ["TRUNCATE orders;"]))
-        self.assertEqual(risk_of(unborn_repo({"src/a.ts": "a\n"}), "--staged")["tier"], "not-high")
+        self.assertEqual(risk_of(unborn_repo({"src/a.ts": "a\n"}), "--staged")["tier"], "low")
 
     def test_numstat_needs_a_base_rev(self):
         root = repo_with(POLICY, {"app/security/a.kt": "a\n"})
@@ -731,7 +868,7 @@ class TestRouteRisk(unittest.TestCase):
         (root / "db" / "1.sql").unlink()
         (root / "db" / "archive").mkdir()
         (root / "db" / "archive" / "1.sql").write_text(body + "-- moved\n", encoding="utf-8")
-        self.assertEqual(risk_of(root, "--working-tree")["tier"], "not-high")
+        self.assertEqual(risk_of(root, "--working-tree")["tier"], "low")
 
     def test_a_failed_diff_still_reads_the_repo_rules(self):
         root = repo_with(POLICY, {})
@@ -764,10 +901,21 @@ class TestRouteRisk(unittest.TestCase):
         off = {"docs/policy/risk-ceiling.yml": "schema: 1\nturn_off: [auth]\n"}
         root = repo_with(off, {"src/auth/session.ts": "a\n"})
         risk = risk_of(root, "--base", "main")
-        self.assertEqual((risk["tier"], risk["rules"]["status"], risk["rules"]["off"]), ("not-high", "found", ["auth"]))
+        self.assertEqual((risk["tier"], risk["rules"]["status"], risk["rules"]["off"]), ("low", "found", ["auth"]))
         sha = git(root, "rev-parse", "--short=7", "main").strip()
         line = run(root, "--base", "main", "--line").strip()
-        self.assertTrue(line.endswith(f"; risk=not-high; risk rules=docs/policy at {sha} (off: auth)"), line)
+        self.assertTrue(line.endswith(f"; risk=low; risk rules=docs/policy at {sha} (off: auth)"), line)
+
+    def test_repo_raises_a_built_in_signal(self):
+        tiers = {"docs/policy/risk-ceiling.yml": "schema: 1\ntiers:\n  deployment: high\n"}
+        root = repo_with(tiers, {"deploy/app.yml": "a\n"})
+        risk = risk_of(root, "--base", "main")
+        self.assertEqual((risk["tier"], risk["rules"]["status"], risk["rules"]["tiers"]),
+                         ("high", "found", {"deployment": "high"}))
+        sha = git(root, "rev-parse", "--short=7", "main").strip()
+        line = run(root, "--base", "main", "--line").strip()
+        self.assertTrue(line.endswith(f"; risk=high (deployment); risk rules=docs/policy at {sha} (tiers: deployment=high)"),
+                        line)
 
     def test_a_change_cannot_turn_off_a_signal_for_itself(self):
         root = repo_with({}, {"docs/policy/risk-ceiling.yml": "schema: 1\nturn_off: [auth]\n",
@@ -781,7 +929,14 @@ class TestRouteRisk(unittest.TestCase):
         self.assertIn("docs/policy/risk-ceiling.yml", plain["rules"]["offError"])
         self.assertIn("nope", plain["rules"]["offError"])
         auth = risk_of(repo_with(bad, {"src/auth/a.ts": "a\n"}), "--base", "main")
-        self.assertEqual(auth["tier"], "high")
+        self.assertEqual((auth["tier"], [r["id"] for r in auth["reasons"]]), ("unknown", ["auth"]))
+        sql = risk_of(repo_with(bad, {"db/1.sql": "DROP TABLE users;\n"}), "--base", "main")
+        self.assertEqual(sql["tier"], "high")
+
+    def test_unknown_names_the_rules_that_fired(self):
+        bad = {"docs/policy/risk-ceiling.yml": "schema: 1\nturn_off: [nope]\n"}
+        line = run(repo_with(bad, {"src/auth/a.ts": "a\n"}), "--base", "main", "--line").strip()
+        self.assertIn("; risk=unknown (auth); risk rules=docs/policy at ", line)
 
     def test_a_bad_off_list_keeps_the_repo_rules_in_the_line(self):
         root = repo_with({**POLICY, "docs/policy/risk-ceiling.yml": "schema: 1\nturn_off: [nope]\n"}, {"src/a.ts": "a\n"})
@@ -792,7 +947,7 @@ class TestRouteRisk(unittest.TestCase):
         self.assertIn(f"; risk=unknown; risk rules=docs/policy at {sha} (off failed: docs/policy/risk-ceiling.yml: turn_off names 'nope'", line)
 
     def test_failed_repo_rules_void_the_off_list(self):
-        root = repo_with({"docs/policy/risk-rules.yml": "schema: 2\n",
+        root = repo_with({"docs/policy/risk-rules.yml": "schema: 3\n",
                           "docs/policy/risk-ceiling.yml": "schema: 1\nturn_off: [auth]\n"}, {"src/auth/a.ts": "a\n"})
         risk = risk_of(root, "--base", "main")
         self.assertEqual(([r["id"] for r in risk["reasons"]], risk["rules"]["off"]), (["auth"], []))
@@ -833,16 +988,21 @@ class TestLine(unittest.TestCase):
         self.assertTrue(line.endswith(
             f"wide reach=unknown; risk=high (auth, R1); risk rules=docs/policy at {sha}"), line)
 
-    def test_not_high_without_rules(self):
+    def test_medium_names_its_rules(self):
+        root = repo_with({}, {"src/auth/session.ts": "a\n"})
+        line = run(root, "--base", "main", "--line").strip()
+        self.assertTrue(line.endswith("; risk=medium (auth); risk rules=none"), line)
+
+    def test_low_without_rules(self):
         root = repo_with({}, {"src/a.ts": "a\n"})
         line = run(root, "--base", "main", "--line").strip()
-        self.assertTrue(line.endswith("; risk=not-high; risk rules=none"), line)
+        self.assertTrue(line.endswith("; risk=low; risk rules=none"), line)
 
     def test_unknown_names_the_failure(self):
-        root = repo_with({"docs/policy/risk-rules.yml": "schema: 2\n"}, {"src/a.ts": "a\n"})
+        root = repo_with({"docs/policy/risk-rules.yml": "schema: 3\n"}, {"src/a.ts": "a\n"})
         line = run(root, "--base", "main", "--line").strip()
         self.assertTrue(line.endswith("; risk=unknown; risk rules=failed "
-                                      "(docs/policy/risk-rules.yml: unsupported schema 2, expected 1)"), line)
+                                      "(docs/policy/risk-rules.yml: unsupported schema 3, expected 1 or 2)"), line)
 
     def test_a_failure_keeps_the_line_one_code_span(self):
         root = repo_with({"docs/policy/risk-rules.yml": "schema: 1\n- x\n"}, {"src/a.ts": "a\n"})
@@ -921,12 +1081,31 @@ class TestSummaryGuide(unittest.TestCase):
         row = next(line for line in rows.splitlines() if "findings present" in line and "`$SUMMARY_SET` false" in line)
         self.assertIn("raise", row)
 
+    def test_the_raise_reaches_the_sent_tier(self):
+        text = (REPO / "skills" / "gadfly-review-pr" / "references" / "summary.md").read_text(encoding="utf-8")
+        first = next(line for line in text.splitlines() if line.startswith("The round's first call"))
+        self.assertIn("set `tier` to the raised tier", first)
+        self.assertIn("MUST NOT write `not-high`", first)
+        routing = (REPO / "core" / "references" / "routing.md").read_text(encoding="utf-8")
+        self.assertIn('"raised risk to <tier>: <evidence>"', routing)
+        self.assertIn("from `unknown` to `high` only", routing)
+        self.assertIn("at most to its own tier", routing)
+
+    def test_an_older_loupe_gets_no_new_tier(self):
+        text = (REPO / "skills" / "gadfly-review-pr" / "references" / "summary.md").read_text(encoding="utf-8")
+        first = next(line for line in text.splitlines() if line.startswith("The round's first call"))
+        self.assertIn("`loupe summary --help | grep -qw medium`", first)
+        self.assertIn("`risk: not sent, loupe predates low and medium`", first)
+        self.assertIn("When the tier to send is `low` or `medium`, also check", first)
+        self.assertIn("A `high` or `unknown` tier needs no second check", first)
+
     def test_a_resumed_draft_rebuilds_its_risk_from_the_capture(self):
         text = (REPO / "skills" / "gadfly-review-pr" / "references" / "open-round.md").read_text(encoding="utf-8")
         self.assertIn(".target.baseSha", text)
         row = next(line for line in text.splitlines() if "findings present" in line and "`$SUMMARY_SET` false" in line)
         self.assertIn("`…-risk.json`", row)
         self.assertIn("Step 6's stat and routing", row)
+        self.assertIn("even when the scratchpad holds it", row)
 
 
 class TestBytecode(unittest.TestCase):

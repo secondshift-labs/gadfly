@@ -13,7 +13,7 @@ So a contract file MUST NOT be added to a slot folder. The package check's `SLOT
 
 ## Subdirectories & Boundaries
 
-- scripts: [./scripts/EGM.md](./scripts/EGM.md) - `route.py` proposes a review depth (`quick`, `standard`, or `deep`) and a lens list for a change. It applies the rules in `routing.json` to the changed paths and to the routing fields in each lens's frontmatter. It prints JSON, or one Coverage line with `--line`. It also gives the change a risk verdict, `high`, `not-high`, or `unknown`, from `routing.json`'s ceiling and the reviewed repository's own rule files, read from the base. It runs `git`, and its own code writes only to a temporary folder and to the file that `--risk-out` names.
+- scripts: [./scripts/EGM.md](./scripts/EGM.md) - `route.py` proposes a review depth (`quick`, `standard`, or `deep`) and a lens list for a change. It applies the rules in `routing.json` to the changed paths and to the routing fields in each lens's frontmatter. It prints JSON, or one Coverage line with `--line`. It also gives the change a risk verdict, `low`, `medium`, `high`, or `unknown`, from `routing.json`'s ceiling and the reviewed repository's own rule files, read from the base. It runs `git`, and its own code writes only to a temporary folder and to the file that `--risk-out` names.
 - lenses: the reviewer lens slot folder. Markdown only, no contract. The routing script reads `name`, `required`, `path-patterns`, `risk-signals`, and `min-depth` from each file's frontmatter. The package check refuses a `risk-signals` name that `routing.json` does not define. `[scripts/check_package.py:check_lens_routing]`
 - checklists: the stack checklist slot folder. Markdown only, no contract.
 - recon: the recon axis slot folder. Markdown only, no contract.

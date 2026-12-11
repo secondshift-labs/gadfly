@@ -58,36 +58,43 @@
     "auth": {
       "description": "Authentication or session validation changes.",
       "minDepth": "standard",
+      "tier": "medium",
       "paths": ["(^|/)(auth|authn|oauth|sessions?)(/|[.-]|$)"]
     },
     "authorization": {
       "description": "Permission, role, tenant, or ownership enforcement changes.",
       "minDepth": "standard",
+      "tier": "medium",
       "paths": ["(^|/)(authz|permissions?|policies|rbac)(/|[.-]|$)"]
     },
     "payments": {
       "description": "Money movement, payment verification, or billing behavior changes.",
       "minDepth": "standard",
+      "tier": "medium",
       "paths": ["(^|/)(payments?|billing|checkout)(/|[.-]|$)"]
     },
     "secrets": {
       "description": "Secret storage, retrieval, redaction, or cryptographic key handling changes.",
       "minDepth": "standard",
+      "tier": "medium",
       "paths": ["(^|/)(secrets?|credentials?|crypto)(/|[.-]|$)"]
     },
     "data-migrations": {
       "description": "A schema transition or stored-data transformation changes.",
       "minDepth": "standard",
+      "tier": "medium",
       "paths": ["(^|/)(migrations?|backfills?)(/|[.-]|$)"]
     },
     "public-contract": {
       "description": "An externally consumed API, event, exported type, or schema changes.",
       "minDepth": "standard",
+      "tier": "medium",
       "paths": ["(^|/)(openapi|swagger)\\.(json|ya?ml)$", "\\.(proto|graphql)$"]
     },
     "deployment": {
       "description": "Deployment, release, infrastructure, or production configuration changes.",
       "minDepth": "standard",
+      "tier": "medium",
       "paths": [
         "(^|/)(deploy|deployment|infra|terraform|helm|k8s)(/|[.-]|$)",
         "(^|/)Dockerfile([.-]|$)",
@@ -99,6 +106,9 @@
     "rulesDir": "docs/policy",
     "ruleFiles": ["risk-rules.yml", "risk.md", "blast-radius-map.yml", "risk-ceiling.yml"],
     "ruleFilesReason": "Changes the rules that judge a change's risk",
+    "ruleFilesTier": "high",
+    "sizeTier": "medium",
+    "sizeExcludeKinds": ["vendored", "generated", "locks"],
     "ceiling": [
       {
         "id": "destructive-sql",

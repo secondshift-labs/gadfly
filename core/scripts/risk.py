@@ -1,10 +1,10 @@
-"""Decide a change's risk verdict: `high`, `not-high` or `unknown`, with the rules that fired.
+"""Decide a change's risk verdict: `low`, `medium`, `high` or `unknown`, with the rules that fired.
 
 route.py gathers the facts and calls `verdict`. The rules come from two places. gadfly's own
-ceiling is in routing.json: each risk signal, destructive SQL on added lines, and an edit of the
-rule files. A reviewed repository MAY add its own rules in `risk-rules.yml`, schema 1. A rule can
-only make a change high. A failure makes the verdict `unknown`, never `not-high`, unless a rule
-already fired.
+ceiling is in routing.json: each risk signal, destructive SQL on added lines, an edit of the
+rule files, and the size limit, each with its tier. A reviewed repository MAY add its own rules in
+`risk-rules.yml`, schema 1, where every rule is high, or schema 2, where a rule MAY be medium. The verdict is the highest tier of a rule that fired, else `low`. A
+failure makes the verdict `unknown`, unless a high rule fired, because the failure can hide one.
 """
 import bisect
 import functools
@@ -13,7 +13,9 @@ import re
 SCHEMA_KEYS = ("schema", "test_paths", "size", "rules", "judgement_lines")
 SIZE_KEYS = ("max_lines", "max_files", "basis")
 AXES = ("consequence", "proneness")
-DEFAULT_SIZE = {"maxLines": 1500, "maxFiles": 40, "basis": "total"}
+TIERS = ("low", "medium", "high")
+RULE_TIERS = ("medium", "high")
+DEFAULT_SIZE = {"maxLines": 1500, "maxFiles": 40, "basis": "excl_generated"}
 RUBRIC_ID = re.compile(r"^[ \t]*(?:[-*][ \t]+|#+[ \t]+)?(?:\*\*|__)?([HM][0-9]+)(?:[^0-9].*)?$")
 
 
@@ -220,14 +222,14 @@ def line_pattern(pattern):
         raise RiskError(f"bad pattern {pattern!r}: {e}") from e
 
 
-def check_rule(rule, where):
+def check_rule(rule, where, tiers=("high",)):
     if not isinstance(rule, dict):
         raise RiskError(f"{where} must be a mapping")
     rid = rule.get("id")
     if not _text(rid):
         raise RiskError(f"{where} needs a non-empty string id")
-    if rule.get("tier") != "high":
-        raise RiskError(f"rule {rid} must have tier high, got {rule.get('tier')!r}")
+    if rule.get("tier") not in tiers:
+        raise RiskError(f"rule {rid} must have tier {' or '.join(tiers)}, got {rule.get('tier')!r}")
     if rule.get("axis") not in AXES:
         raise RiskError(f"rule {rid} axis must be consequence or proneness")
     if not _text(rule.get("reason")):
@@ -240,23 +242,30 @@ def check_rule(rule, where):
         raise RiskError(f"rule {rid} added_line_patterns must be a list of strings")
     for p in lines:
         line_pattern(p)
-    return {"id": rid, "axis": rule["axis"], "reason": rule["reason"], "paths": paths, "addedLinePatterns": lines}
+    return {"id": rid, "tier": rule["tier"], "axis": rule["axis"], "reason": rule["reason"], "paths": paths,
+            "addedLinePatterns": lines}
 
 
 def load_repo_rules(rules_text, rubric_text):
-    """Check `risk-rules.yml` and `risk.md` against schema 1. Raise RiskError on the first fault."""
+    """Check `risk-rules.yml` and `risk.md` against schema 1 or 2. Raise RiskError on the first fault.
+
+    Schema 2 adds `tier: medium` beside `tier: high` on a rule and on a judgement line, and the `excl_generated`
+    size basis, its default. Schema 1 reads as it always has: every rule and judgement line is high.
+    """
     data = parse_yaml(rules_text)
     if not isinstance(data, dict):
         raise RiskError("risk-rules.yml must be a mapping")
     unknown = [k for k in data if k not in SCHEMA_KEYS]
     if unknown:
         raise RiskError(f"unknown top-level key(s): {', '.join(unknown)}")
-    if type(data.get("schema")) is not int or data["schema"] != 1:
-        raise RiskError(f"unsupported schema {data.get('schema')!r}, expected 1")
+    schema = data.get("schema")
+    if type(schema) is not int or schema not in (1, 2):
+        raise RiskError(f"unsupported schema {schema!r}, expected 1 or 2")
+    tiers = ("high",) if schema == 1 else RULE_TIERS
     raw = data.get("rules", [])
     if not isinstance(raw, list):
         raise RiskError("rules must be a list")
-    rules = [check_rule(r, "repo rule") for r in raw]
+    rules = [check_rule(r, "repo rule", tiers) for r in raw]
     ids = [r["id"] for r in rules]
     if len(ids) != len(set(ids)):
         raise RiskError("repo rule ids must be unique")
@@ -271,13 +280,21 @@ def load_repo_rules(rules_text, rubric_text):
     for key in ("max_lines", "max_files"):
         if not _pos_int(size.get(key, 1)):
             raise RiskError(f"size.{key} must be a positive integer")
-    if size.get("basis", "total") not in ("total", "excl_tests"):
-        raise RiskError("size.basis must be total or excl_tests")
+    bases = ("total", "excl_tests") if schema == 1 else ("total", "excl_tests", "excl_generated")
+    basis = size.get("basis", "total" if schema == 1 else DEFAULT_SIZE["basis"])
+    if basis not in bases:
+        raise RiskError(f"size.basis must be {', '.join(bases[:-1])} or {bases[-1]}")
     judgement = data.get("judgement_lines", [])
     if not (isinstance(judgement, list)
             and all(isinstance(j, dict) and _text(j.get("id")) and j.get("axis") in AXES for j in judgement)):
         raise RiskError("judgement_lines must be a list of {id, axis}")
+    if schema == 2:
+        for j in judgement:
+            if j.get("tier", "high") not in RULE_TIERS:
+                raise RiskError(f"judgement line {j['id']} tier must be medium or high, got {j['tier']!r}")
     judged = [j["id"] for j in judgement]
+    if schema == 2 and len(judged) != len(set(judged)):
+        raise RiskError("judgement line ids must be unique, so that each has one tier")
     clash = [i for i in ids if i in judged]
     if clash:
         raise RiskError(f"repo rule id(s) collide with a judgement_lines id: {', '.join(clash)}")
@@ -292,21 +309,23 @@ def load_repo_rules(rules_text, rubric_text):
         "testPaths": tests,
         "size": {"maxLines": size.get("max_lines", DEFAULT_SIZE["maxLines"]),
                  "maxFiles": size.get("max_files", DEFAULT_SIZE["maxFiles"]),
-                 "basis": size.get("basis", DEFAULT_SIZE["basis"])},
+                 "basis": basis},
         "judgementLines": judged,
     }
 
 
-def load_ceiling_off(text, cfg):
-    """Check `risk-ceiling.yml`, gadfly's own file, and return the built-in entries that it turns off.
+def load_ceiling(text, cfg):
+    """Check `risk-ceiling.yml`, gadfly's own file. Return the built-in entries that it turns off, as `off`, and
+    the tier that it gives a built-in entry, as `tiers`.
 
     The file is apart from `risk-rules.yml` because another classifier reads that one and refuses a key it does
-    not know. `risk-rules` and `size` are not built-in entries that a repo can turn off.
+    not know. `risk-rules` and `size` are not built-in entries that a repo can turn off, and `risk-rules` keeps
+    its tier, so that a repo cannot lower the bar on a change to its own rules.
     """
     data = parse_yaml(text)
     if not isinstance(data, dict):
         raise RiskError("risk-ceiling.yml must be a mapping")
-    unknown = [k for k in data if k not in ("schema", "turn_off")]
+    unknown = [k for k in data if k not in ("schema", "turn_off", "tiers")]
     if unknown:
         raise RiskError(f"unknown top-level key(s): {', '.join(unknown)}")
     if type(data.get("schema")) is not int or data["schema"] != 1:
@@ -319,7 +338,18 @@ def load_ceiling_off(text, cfg):
         if name not in allowed:
             raise RiskError(f"turn_off names {name!r}, which is not a built-in entry a repo can turn off; "
                             f"it takes {', '.join(allowed)}")
-    return list(dict.fromkeys(names))
+    tiers = data.get("tiers", {})
+    if not isinstance(tiers, dict):
+        raise RiskError("tiers must be a mapping of a built-in entry to its tier")
+    for name, tier in tiers.items():
+        if name not in allowed + ["size"]:
+            raise RiskError(f"tiers names {name!r}, which is not a built-in entry whose tier a repo can change; "
+                            f"it takes {', '.join(allowed + ['size'])}")
+        if tier not in RULE_TIERS:
+            raise RiskError(f"tiers gives {name} the tier {tier!r}; a tier is medium or high")
+        if name in names:
+            raise RiskError(f"{name} is both turned off and given a tier")
+    return {"off": list(dict.fromkeys(names)), "tiers": tiers}
 
 
 # ── globs ─────────────────────────────────────────────────────────────────────
@@ -444,6 +474,11 @@ def _names(f):
     return [f["path"]] + ([f["oldPath"]] if f.get("oldPath") else [])
 
 
+def _kind(path, cfg):
+    """The file kind of a path, as route.py's classify gives it."""
+    return next((kind for kind, patterns in cfg["_kinds"] if any(p.search(path) for p in patterns)), "source")
+
+
 def _fire(rule, files, added_hunks, code=_as_is):
     """Return the paths that fire a rule, its evidence (up to five paths, or up to three added lines), and the
     errors of the files whose added lines could not be read. One such file does not hide another file's hit.
@@ -477,23 +512,25 @@ def _fire(rule, files, added_hunks, code=_as_is):
     return paths, lines[:3], errors
 
 
-def verdict(files, signals, added_hunks, cfg, rules_dir, repo, status, failure, off=()):
+def verdict(files, signals, added_hunks, cfg, rules_dir, repo, status, failure, off=(), tiers=None):
     """Apply the ceiling and the repo rules.
 
     `signals` maps each risk signal that fired to its paths. `added_hunks(file)` returns the file's added lines, one
     list for each hunk, or raises RiskError. `repo` is the result of load_repo_rules, or None. `failure`
     says why the repo rules could not be read, when they could not. `off` names the built-in entries that
-    the repo turned off.
+    the repo turned off, and `tiers` maps a built-in entry to the tier that the repo gave it.
     """
+    tiers = tiers or {}
     reasons, failures = [], [failure] if failure else []
     for name, sig in cfg["riskSignals"].items():
         if name in signals and name not in off:
-            reasons.append({"id": name, "source": "ceiling", "reason": sig["description"],
+            reasons.append({"id": name, "tier": tiers.get(name, sig["tier"]), "source": "ceiling", "reason": sig["description"],
                             "paths": list(signals[name]), "evidence": list(signals[name])[:5]})
 
     own = [f"{rules_dir}/{name}" for name in cfg["risk"]["ruleFiles"]]
-    rules = [(r, "ceiling") for r in cfg["risk"]["ceiling"] if r["id"] not in off]
-    rules.append(({"id": "risk-rules", "reason": cfg["risk"]["ruleFilesReason"], "paths": own,
+    rules = [({**r, "tier": tiers.get(r["id"], r["tier"])}, "ceiling") for r in cfg["risk"]["ceiling"]
+             if r["id"] not in off]
+    rules.append(({"id": "risk-rules", "tier": cfg["risk"]["ruleFilesTier"], "reason": cfg["risk"]["ruleFilesReason"], "paths": own,
                    "addedLinePatterns": []}, "ceiling"))
     rules += [(r, "repo") for r in (repo["rules"] if repo else [])]
     for rule, source in rules:
@@ -501,26 +538,37 @@ def verdict(files, signals, added_hunks, cfg, rules_dir, repo, status, failure, 
         paths, evidence, errors = _fire(rule, files, added_hunks, code)
         failures += [f"rule {rule['id']}: {e}" for e in dict.fromkeys(errors)]
         if evidence:
-            reasons.append({"id": rule["id"], "source": source, "reason": rule["reason"], "paths": paths,
+            reasons.append({"id": rule["id"], "tier": rule["tier"], "source": source, "reason": rule["reason"], "paths": paths,
                             "evidence": evidence})
 
     size = repo["size"] if repo else DEFAULT_SIZE
     tests = repo["testPaths"] if repo else []
-    counted = files if size["basis"] == "total" else [
-        f for f in files if not any(glob_match(g, f["path"]) for g in tests)]
+    if size["basis"] == "excl_generated":
+        # A lockfile or a generated file is not read line by line, so it does not make a change harder to review.
+        # A file moved into an excluded folder counts, because its old name was read as source.
+        skip = cfg["risk"]["sizeExcludeKinds"]
+        counted = [f for f in files
+                   if f["kind"] not in skip or (f.get("oldPath") and _kind(f["oldPath"], cfg) not in skip)]
+        n_files = len(counted)
+    else:
+        counted = files if size["basis"] == "total" else [
+            f for f in files if not any(glob_match(g, f["path"]) for g in tests)]
+        n_files = len(files)
     n = sum(f["additions"] + f["deletions"] for f in counted)
     evidence = []
     if n > size["maxLines"]:
         evidence.append(f"{n} changed lines ({size['basis']}) exceed {size['maxLines']}")
-    if len(files) > size["maxFiles"]:
-        evidence.append(f"{len(files)} changed files exceed {size['maxFiles']}")
+    if n_files > size["maxFiles"]:
+        evidence.append(f"{n_files} changed files exceed {size['maxFiles']}")
     if evidence:
         # A rule file can leave either limit at gadfly's default, so the reason names where both are set.
-        reasons.append({"id": "size", "source": "repo" if repo else "ceiling",
+        reasons.append({"id": "size", "tier": tiers.get("size", cfg["risk"]["sizeTier"]), "source": "repo" if repo else "ceiling",
                         "reason": f"The change is larger than the size limit, which {rules_dir}/risk-rules.yml can set",
                         "paths": [], "evidence": evidence})
 
-    tier = "high" if reasons else ("unknown" if failures else "not-high")
+    tier = TIERS[max((TIERS.index(r["tier"]) for r in reasons), default=0)]
+    if failures and tier != "high":
+        tier = "unknown"
     return {"tier": tier, "reasons": reasons, "failures": failures}
 
 
@@ -580,9 +628,10 @@ def _fit(candidates):
 
 
 def loupe_risk(v):
-    """The `risk` object for `loupe summary`: the tier, and one short line per rule that fired or failure."""
+    """The `risk` object for `loupe summary`: the tier, and one short line per rule that fired or failure. The
+    highest tier leads, so that loupe's limit cuts a lower one."""
     reasons = []
-    for r in v["reasons"]:
+    for r in sorted(v["reasons"], key=lambda r: -TIERS.index(r["tier"])):
         head = f"{_md(r['id'])}: {_md(_flat(r['reason']).rstrip('.'))}"
         if r["paths"]:
             where = _code(r["paths"][0]) + (f" and {len(r['paths']) - 1} more" if len(r["paths"]) > 1 else "")
@@ -595,9 +644,11 @@ def loupe_risk(v):
         if line:
             reasons.append(line)
     if v["tier"] == "unknown":
-        rules = v["rules"]
+        # The failures say why the verdict is unknown, so loupe's limit MUST NOT cut them for a medium rule.
+        rules, failed = v["rules"], []
         for f in v["failures"]:
             line = _code_fit(f"risk rules {rules['status']}: {f}" if f == rules["error"] else f)
             if line:
-                reasons.append(line)
+                failed.append(line)
+        reasons = failed + reasons
     return {"tier": v["tier"], "reasons": reasons[:LOUPE_MAX_REASONS]}
