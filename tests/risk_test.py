@@ -495,6 +495,10 @@ class TestVerdict(unittest.TestCase):
                   "kind": "vendored"} for i in range(41)]
         self.assertEqual(self.verdict(moved)["tier"], "medium")
 
+    def test_a_supplied_kind_is_kept(self):
+        labeled = [{"path": "api_client.py", "additions": 1600, "deletions": 0, "kind": "generated"}]
+        self.assertEqual(self.verdict(labeled)["tier"], "low")
+
     def test_default_size_counts_tests(self):
         v = self.verdict(files(("src/a.test.ts", 1501, 0)))
         self.assertEqual((v["tier"], v["reasons"][0]["id"]), ("medium", "size"))

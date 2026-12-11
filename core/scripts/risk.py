@@ -547,7 +547,8 @@ def verdict(files, signals, added_hunks, cfg, rules_dir, repo, status, failure, 
         # A lockfile or a generated file is not read line by line, so it does not make a change harder to review.
         # A file moved into an excluded folder counts, because its old name was read as source.
         skip = cfg["risk"]["sizeExcludeKinds"]
-        counted = [f for f in files if not all(_kind(p, cfg) in skip for p in _names(f))]
+        counted = [f for f in files
+                   if f["kind"] not in skip or (f.get("oldPath") and _kind(f["oldPath"], cfg) not in skip)]
         n_files = len(counted)
     else:
         counted = files if size["basis"] == "total" else [
