@@ -491,11 +491,20 @@ class TestVerdict(unittest.TestCase):
             "UPDATE users SET roleplay = 2 WHERE id = 1;": False,
             "SELECT [truncate] FROM t;": False,
             "SELECT a[1] FROM t; DROP TABLE t;": True,
+            "SELECT ARRAY['[', ']']; DROP TABLE archive; SELECT 'done';": True,
+            "SELECT `a'b`; DROP TABLE t; SELECT 'x';": True,
+            "SELECT a[ ; DROP TABLE t; ] FROM t;": True,
+            "UPDATE users SET permissions |= 4 WHERE id = 17;": True,
+            "UPDATE users SET permissions['reports'] = 'true' WHERE id = 17;": True,
+            "UPDATE users SET label = 'a' WHERE role_id >= 3;": False,
+            "SET NOCOUNT ON;\nGO\nUPDATE users SET a = 1;": True,
+            "SET NOCOUNT ON;\nGO\nDELETE TOP (10) FROM users;": True,
+            "SET NOCOUNT ON;\nGO\nUPDATE users SET a = 1 WHERE id = 1;": False,
             'DELETE FROM t WHERE "where" = 1;': False,
         }
         for line, want in cases.items():
             with self.subTest(line=line):
-                v = self.verdict(files(("db/1.sql", 1, 0)), added={"db/1.sql": [line]})
+                v = self.verdict(files(("db/1.sql", 1, 0)), added={"db/1.sql": line.split("\n")})
                 self.assertEqual(v["tier"], "high" if want else "low")
 
     def test_sql_block_comment_over_several_lines(self):

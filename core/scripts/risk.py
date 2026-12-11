@@ -423,8 +423,10 @@ def glob_match(glob, path):
 SQL_RULES = ("destructive-sql",)
 # An unclosed /* runs to the end and is kept, so a comment that closes outside the hunk hides nothing.
 # MySQL runs the body of /*! */, and /*+ */ is a hint, so neither is a comment.
+# A name in backticks or brackets holds no `;`, and one in brackets no quote, so that an array's brackets cannot
+# swallow a string or a statement.
 SQL_NOISE = re.compile(r"/\*(?![!+]).*?(?:\*/|\Z)|--[^\n]*|'(?:[^'\n]|'')*'" r'|"(?:[^"\n]|"")*"'
-                       r"|`(?:[^`\n]|``)*`|\[[^\]\n]*\]", re.S)
+                       r"|`(?:[^`\n;]|``)*`|\[[^\]\n'\";]*\]", re.S)
 
 
 def sql_code(lines):
