@@ -1100,6 +1100,7 @@ class TestSummaryGuide(unittest.TestCase):
         row = next(line for line in text.splitlines() if "findings present" in line and "`$SUMMARY_SET` false" in line)
         self.assertIn("`…-risk.json`", row)
         self.assertIn("Step 6's stat and routing", row)
+        self.assertIn("even when the scratchpad holds it", row)
 
 
 class TestBytecode(unittest.TestCase):
