@@ -8,6 +8,7 @@ build small git repositories and prove how diffs and manifests produce the facts
 import importlib.util
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -475,6 +476,7 @@ class TestExtraction(unittest.TestCase):
 
     def test_working_tree_before_the_first_commit(self):
         root = Path(tempfile.mkdtemp(prefix="route-"))
+        self.addCleanup(shutil.rmtree, root)
         git(root, "init", "-q", "-b", "main")
         (root / "a.ts").write_text(lines(3), encoding="utf-8")
         (root / "b.ts").write_text(lines(2), encoding="utf-8")
