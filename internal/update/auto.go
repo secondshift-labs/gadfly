@@ -144,8 +144,10 @@ func (e Env) claim(tell, wants bool, every time.Duration) (lines []string, look 
 		_, ended := e.ended(st)
 		return ended
 	}
+	// unwatched says that an update that nobody watched is on record, so that there is a word to say.
+	unwatched := func(st State) bool { return tell && st.Unwatched != nil }
 	st, err := ReadState(e.Settings)
-	if err != nil || (!due(st) && !over(st)) {
+	if err != nil || (!due(st) && !over(st) && !unwatched(st)) {
 		return nil, false
 	}
 	held, err := takeLook(filepath.Join(settings.StateDir(e.Settings), lookLock), e.Lock)
@@ -160,10 +162,25 @@ func (e Env) claim(tell, wants bool, every time.Duration) (lines []string, look 
 	changed := false
 	if over(st) {
 		line, _ := e.ended(st)
+		// This binary is the release that the update was to install, so the update put it in place. Nobody
+		// watched it, so a machine whose Orca bot waits for orca-bots hears of that here, once.
+		installed := e.Version == versionOf(st.Auto.Tag)
 		st.Auto, changed = nil, true
 		if line != "" {
 			lines = append(lines, line)
 		}
+		if installed {
+			lines = append(lines, e.handover()...)
+		}
+	}
+	if unwatched(st) {
+		// Another release runs than the one that the update put in place: a person installed it since, and
+		// read what that update said.
+		if st.Unwatched.To == e.Version {
+			lines = append(lines, "gadfly updated itself to "+e.Version)
+			lines = append(lines, e.handover()...)
+		}
+		st.Unwatched, changed = nil, true
 	}
 	if due(st) {
 		st.CheckedAt, changed, look = e.now().UTC().Format(time.RFC3339), true, true
@@ -316,6 +333,39 @@ func (e Env) ended(st State) (line string, over bool) {
 		return "", false
 	}
 	return "gadfly could not update itself to " + version + "; run `gadfly update`, which says why, or read " + LogPath(e.Settings), true
+}
+
+// handover is the line that follows the word that an update put this binary in place, or none.
+func (e Env) handover() []string {
+	if e.Handover == nil {
+		return nil
+	}
+	if text := e.Handover(); text != "" {
+		return []string{text}
+	}
+	return nil
+}
+
+// RecordUnwatched records that an update put this binary in place with nobody at a terminal, such as the one
+// that the daily automation runs, whose report holds only the update's last line. The next command at a
+// terminal then says that gadfly updated itself, as it says an update that a command started in the
+// background. That update has its own record, and gets no second one. It is silent on every failure, as the
+// look is.
+func (e Env) RecordUnwatched() {
+	if !isRelease(e.Version) {
+		return
+	}
+	held, err := takeLook(filepath.Join(settings.StateDir(e.Settings), lookLock), e.Lock)
+	if err != nil {
+		return
+	}
+	defer func() { _ = held.Release() }()
+	st, err := ReadState(e.Settings)
+	if err != nil || (st.Auto != nil && versionOf(st.Auto.Tag) == e.Version) {
+		return
+	}
+	st.Unwatched = &Unwatched{At: e.now().UTC().Format(time.RFC3339), To: e.Version}
+	_ = WriteState(e.Settings, st)
 }
 
 // lookTries is how often the plugin step tries for the look's lock, and lookTryEvery is how long it rests

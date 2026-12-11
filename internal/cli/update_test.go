@@ -437,3 +437,48 @@ func TestAnUpdateEndsWithAWarningWhileTheBotWaitsForOrcaBots(t *testing.T) {
 		})
 	}
 }
+
+func TestAnUpdateThatNobodyWatchedIsSaidAtTheNextTerminal(t *testing.T) {
+	// The daily automation's report holds the update's last line, which the older binary prints after the
+	// new one's warning. So the new binary's --finish, with nobody at a terminal, leaves a word for the next
+	// command at a terminal: that gadfly updated itself, and the handover where the Orca bot waits for it.
+	onTerminal := func() bool { return true }
+	for name, c := range map[string]struct {
+		watched, bot bool
+		want         string
+	}{
+		"the bot waits for orca-bots": {false, true, "notice: gadfly updated itself to 3.5.0\n" +
+			"notice: gadfly bot moved to orca-bots, and each automation that gadfly bot set up on this machine fails at every run while it is turned on, until orca-bots takes it over: " +
+			"install orca-bots with `curl -fsSL https://secondshift-labs.github.io/orca-bots/install.sh | sh`, then run `orca-bots gadfly-review update`; " +
+			"with no such bot left in Orca, remove @RECORD@ instead\n"},
+		"no bot":                        {false, false, "notice: gadfly updated itself to 3.5.0\n"},
+		"a person ran it at a terminal": {true, true, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			deps, _, _ := updateMachine(t, "3.5.0", "3.5.0")
+			record := filepath.Join(deps.Home, ".local", "state", "gadfly", "bot.json")
+			if c.bot {
+				if err := os.MkdirAll(filepath.Dir(record), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(record, []byte("{}"), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			finish := deps
+			finish.IsTerminal = func() bool { return c.watched }
+			if _, _, status := gadfly(t, finish, "update", "--finish"); status != 0 {
+				t.Fatalf("update --finish: status %d", status)
+			}
+			deps.StderrIsTerminal = onTerminal
+			want := strings.ReplaceAll(c.want, "@RECORD@", record)
+			if _, errOut, _ := gadfly(t, deps, "settings", "--format", "json"); errOut != want {
+				t.Errorf("the next command at a terminal: stderr %q, want %q", errOut, want)
+			}
+			// It is said once.
+			if _, errOut, _ := gadfly(t, deps, "settings", "--format", "json"); errOut != "" {
+				t.Errorf("a second time: stderr %q", errOut)
+			}
+		})
+	}
+}

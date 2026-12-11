@@ -34,6 +34,15 @@ type State struct {
 	// Auto is the update that a command started in the background. It stays until a command has said how
 	// the update ended.
 	Auto *Auto `json:"auto,omitempty"`
+	// Unwatched is an update that put a release in place with nobody at a terminal, such as the one that an
+	// automation runs. It stays until a command at a terminal has said it.
+	Unwatched *Unwatched `json:"unwatched,omitempty"`
+}
+
+// Unwatched is an update that nobody watched: when it put a release in place, and which.
+type Unwatched struct {
+	At string `json:"at"`
+	To string `json:"to"`
 }
 
 // Auto is an update that a command started in the background: when, by which version, and for which release.

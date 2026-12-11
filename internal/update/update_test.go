@@ -1799,3 +1799,89 @@ func TestExtractTakesOnlyTheBinary(t *testing.T) {
 		t.Errorf("extract wrote %d files", len(entries))
 	}
 }
+
+func TestTheWordThatAnUpdatePutThisReleaseInPlaceCarriesTheHandover(t *testing.T) {
+	// A machine whose Orca bot waits for orca-bots hears of it where an update that nobody watched is said.
+	const handover = "gadfly bot moved to orca-bots, and run this"
+	look := func(m *machine) {
+		t.Helper()
+		// The look is not due, so the command only reports.
+		st, err := ReadState(m.env.Settings)
+		if err != nil {
+			t.Fatal(err)
+		}
+		st.CheckedAt, st.Latest = m.env.Now().UTC().Format(time.RFC3339), "v3.5.0"
+		if err := WriteState(m.env.Settings, st); err != nil {
+			t.Fatal(err)
+		}
+	}
+	background := func(running string, started time.Duration, step *PluginStep) *machine {
+		m := newMachine(t, running)
+		at := m.env.Now().Add(-started).UTC().Format(time.RFC3339)
+		st := State{CheckedAt: at, Latest: "v3.5.0", Auto: &Auto{StartedAt: at, From: "3.4.0", Tag: "v3.5.0", Plugins: step}}
+		if err := WriteState(m.env.Settings, st); err != nil {
+			t.Fatal(err)
+		}
+		m.env.Handover = func() string { return handover }
+		return m
+	}
+
+	// An update in the background that put the release in place: its line, then the handover, once.
+	m := background("3.5.0", time.Minute, &PluginStep{})
+	if got := after(m); got != "gadfly updated itself from 3.4.0 to 3.5.0\n"+handover {
+		t.Errorf("after the update: %q", got)
+	}
+	if got := after(m); got != "" {
+		t.Errorf("a second time: %q", got)
+	}
+	// One that did not put it in place says nothing of the bot: this binary is the one that ran before.
+	m = background("3.4.0", 31*time.Minute, nil)
+	if got := after(m); strings.Contains(got, handover) || !strings.HasPrefix(got, "gadfly could not update itself to 3.5.0") {
+		t.Errorf("after an update that did not go through: %q", got)
+	}
+	// No machine whose bot waits: the update's line alone.
+	m = background("3.5.0", time.Minute, &PluginStep{})
+	m.env.Handover = func() string { return "" }
+	if got := after(m); got != "gadfly updated itself from 3.4.0 to 3.5.0" {
+		t.Errorf("with nothing to hand over: %q", got)
+	}
+
+	// An update that nobody watched, such as the daily automation's, is said at the next terminal, once, with
+	// the handover.
+	m = newMachine(t, "3.5.0")
+	look(m)
+	m.env.Handover = func() string { return handover }
+	m.env.RecordUnwatched()
+	if got := AfterCommand(context.Background(), m.env, false); len(got) != 0 {
+		t.Errorf("with no terminal: %q", got)
+	}
+	if got := after(m); got != "gadfly updated itself to 3.5.0\n"+handover {
+		t.Errorf("at the next terminal: %q", got)
+	}
+	if st, _ := ReadState(m.env.Settings); st.Unwatched != nil || after(m) != "" {
+		t.Errorf("the record stays: %+v", st.Unwatched)
+	}
+	// A person installed another release since: nothing is said, and the record goes.
+	m = newMachine(t, "3.5.0")
+	look(m)
+	m.env.RecordUnwatched()
+	m.env.Version = "3.6.0"
+	if got := after(m); got != "" {
+		t.Errorf("after another release: %q", got)
+	}
+	if st, _ := ReadState(m.env.Settings); st.Unwatched != nil {
+		t.Errorf("the record stays: %+v", st.Unwatched)
+	}
+	// An update that a command started in the background has its own record, and gets no second one.
+	m = background("3.5.0", time.Minute, &PluginStep{})
+	m.env.RecordUnwatched()
+	if st, _ := ReadState(m.env.Settings); st.Unwatched != nil {
+		t.Errorf("a second record of an update in the background: %+v", st.Unwatched)
+	}
+	// A build from a clone is put in place by no update.
+	m = newMachine(t, "v3.5.0-2-gabc1234")
+	m.env.RecordUnwatched()
+	if st, _ := ReadState(m.env.Settings); st.Unwatched != nil {
+		t.Errorf("a record for a build from a clone: %+v", st.Unwatched)
+	}
+}
