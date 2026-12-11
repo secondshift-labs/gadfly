@@ -613,6 +613,12 @@ class TestLoupeRisk(unittest.TestCase):
         self.assertEqual(K.loupe_risk(v), {"tier": "unknown",
                                            "reasons": ["`risk rules failed: docs/policy/risk-rules.yml: bad`"]})
 
+    def test_unknown_leads_with_its_failures(self):
+        v = self.verdict([self.reason(f"m{i}", [f"p{i}"], tier="medium") for i in range(10)],
+                         failures=["rule destructive-sql: a binary diff shows no added lines"], tier="unknown")
+        out = K.loupe_risk(v)["reasons"]
+        self.assertEqual((len(out), out[0]), (10, "`rule destructive-sql: a binary diff shows no added lines`"))
+
     def test_route_writes_the_object(self):
         root = repo_with({}, {"src/auth/a.ts": "a\n"})
         out = root / "risk.json"

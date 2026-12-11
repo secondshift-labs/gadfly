@@ -635,9 +635,11 @@ def loupe_risk(v):
         if line:
             reasons.append(line)
     if v["tier"] == "unknown":
-        rules = v["rules"]
+        # The failures say why the verdict is unknown, so loupe's limit MUST NOT cut them for a medium rule.
+        rules, failed = v["rules"], []
         for f in v["failures"]:
             line = _code_fit(f"risk rules {rules['status']}: {f}" if f == rules["error"] else f)
             if line:
-                reasons.append(line)
+                failed.append(line)
+        reasons = failed + reasons
     return {"tier": v["tier"], "reasons": reasons[:LOUPE_MAX_REASONS]}
