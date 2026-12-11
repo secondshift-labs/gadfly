@@ -40,6 +40,8 @@ The verdict is `low`, `medium`, `high`, or `unknown`, with the id, the tier and 
       tier: medium
       axis: consequence
   ```
+
+  Its judgement lines need a `risk.md` beside it that names `H3` and `M3`. Without one, the file is not valid.
 - **Turning a built-in entry off, or changing its tier.** A repository whose rubric grades a ceiling risk more finely MAY turn that entry off in `risk-ceiling.yml`, in the same folder. A repository MAY also give a built-in entry another tier there, such as `deployment: high` where a deploy can do lasting harm. The file is gadfly's own, apart from `risk-rules.yml`, because another classifier reads that file and refuses a key it does not know:
 
   ```yaml
