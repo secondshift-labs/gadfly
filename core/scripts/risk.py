@@ -293,6 +293,8 @@ def load_repo_rules(rules_text, rubric_text):
             if j.get("tier", "high") not in RULE_TIERS:
                 raise RiskError(f"judgement line {j['id']} tier must be medium or high, got {j['tier']!r}")
     judged = [j["id"] for j in judgement]
+    if schema == 2 and len(judged) != len(set(judged)):
+        raise RiskError("judgement line ids must be unique, so that each has one tier")
     clash = [i for i in ids if i in judged]
     if clash:
         raise RiskError(f"repo rule id(s) collide with a judgement_lines id: {', '.join(clash)}")

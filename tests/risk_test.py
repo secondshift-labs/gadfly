@@ -162,6 +162,8 @@ class TestLoadRules(unittest.TestCase):
             "schema 2 must have tier medium or high": "schema: 2\n" + rule.replace("tier: high", "tier: low"),
             "schema 2 judgement tier": "schema: 2\njudgement_lines:\n  - id: H3\n    axis: proneness\n    tier: low\n",
             "schema 2 basis": "schema: 2\nsize:\n  basis: some\n",
+            "judgement line ids must be unique": "schema: 2\njudgement_lines:\n  - id: H3\n    axis: proneness\n"
+                                                 "  - id: H3\n    axis: proneness\n    tier: medium\n",
             "axis": "schema: 1\n" + rule.replace("consequence", "speed"),
             "non-empty paths": "schema: 1\n" + rule.replace("paths: [a]", "paths: []"),
             "mapping in paths": "schema: 1\n" + rule.replace("paths: [a]", "paths: [include: src/**]"),
