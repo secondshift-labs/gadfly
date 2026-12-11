@@ -280,6 +280,42 @@ def files(*specs):
     return [{"path": p, "additions": a, "deletions": d, "kind": R.classify(p, CFG)} for p, a, d in specs]
 
 
+class TestPathSignals(unittest.TestCase):
+    def signals(self, path):
+        return set(R.detect_signals(files((path, 1, 0)), CFG))
+
+    def test_framework_paths_fire(self):
+        cases = {
+            "db/migrate/20261201_add_admins.rb": "data-migrations",
+            "alembic/versions/ab12_add.py": "data-migrations",
+            "svc/alembic/versions/ab12_add.py": "data-migrations",
+            "app/migrations/0001_initial.py": "data-migrations",
+            "src/main/resources/db/migration/V1__init.sql": "data-migrations",
+            "src/main/resources/db/changelog/db.changelog-master.yaml": "data-migrations",
+            "src/authentication/login.ts": "auth",
+            "src/auth/login.ts": "auth",
+            "src/session/store.ts": "auth",
+            "src/authorization/check.go": "authorization",
+            "src/authz/check.go": "authorization",
+            "src/permission/check.go": "authorization",
+            ".env": "secrets",
+            ".env.production": "secrets",
+            "deploy/.env.local": "secrets",
+        }
+        for path, signal in cases.items():
+            with self.subTest(path=path):
+                self.assertIn(signal, self.signals(path))
+
+    def test_near_misses_do_not_fire(self):
+        for path in ("db/migrate.rb", "src/migrate-copy.ts", "alembic.ini", "alembic/env.py", "docs/alembic.md",
+                     "CHANGELOG.md", "docs/changelog/1.0.md", "authority.md", "src/author/name.go",
+                     "src/authoring/editor.ts", "src/authenticity.ts", "src/sessionStorage.ts", "src/authorizer.ts",
+                     "src/permissionless.ts", ".env.example", "config/.env.sample", ".env.template", ".env.dist",
+                     ".envrc", "src/env.ts", "src/dotenv.ts"):
+            with self.subTest(path=path):
+                self.assertEqual(self.signals(path), set())
+
+
 class TestVerdict(unittest.TestCase):
     def verdict(self, fs, signals=None, added=None, repo=None, status="none", fail=None):
         lines = added or {}
@@ -381,13 +417,47 @@ class TestVerdict(unittest.TestCase):
             "SELECT $$delete me$$::text FROM carts;": False,
             "SELECT $msg$delete me$msg$::text FROM carts;": False,
             "SELECT 'delete me'::text FROM carts;": False,
-            # A known miss: a table name with a character outside the plain class is not read.
-            "DELETE `order-items` FROM `order-items` JOIN carts ON 1;": False,
-            "DELETE tmp$orders, `cart-lines` FROM tmp$orders JOIN `cart-lines` ON 1;": False,
-            "DELETE [orders] FROM [orders] JOIN carts ON 1;": False,
-            "DELETE #tmp FROM #tmp JOIN carts ON 1;": False,
-            "DELETE @t FROM @t JOIN carts ON 1;": False,
+            # The multi-table pattern does not read these names, and the statement-start pattern catches them.
+            "DELETE `order-items` FROM `order-items` JOIN carts ON 1;": True,
+            "DELETE tmp$orders, `cart-lines` FROM tmp$orders JOIN `cart-lines` ON 1;": True,
+            "DELETE [orders] FROM [orders] JOIN carts ON 1;": True,
+            "DELETE #tmp FROM #tmp JOIN carts ON 1;": True,
+            "DELETE @t FROM @t JOIN carts ON 1;": True,
+            "SELECT 1; DELETE [orders] FROM [orders] JOIN carts ON 1;": True,
+            # A known miss: that pattern reads only a statement that opens with DELETE or UPDATE.
+            "WITH s AS (SELECT 1) DELETE [orders] FROM [orders] JOIN carts ON 1;": False,
             "DELETE tmp$orders FROM tmp$orders JOIN carts ON 1 WHERE carts.stale = 1;": False,
+            "DELETE users;": True,
+            "DELETE dbo.users": True,
+            "DELETE users WHERE id = 1;": False,
+            "DELETE TOP (100) FROM users;": True,
+            "DELETE TOP (100) FROM users WHERE stale = 1;": False,
+            "ALTER TABLE o ADD FOREIGN KEY (u) REFERENCES users (id) ON DELETE CASCADE;": False,
+            "ALTER TABLE o ADD FOREIGN KEY (u) REFERENCES users (id)\n  ON DELETE SET NULL;": False,
+            "CREATE TRIGGER trg AFTER DELETE ON users FOR EACH ROW EXECUTE FUNCTION f();": False,
+            "GRANT SELECT, DELETE ON users TO app;": False,
+            "UPDATE users SET name = 'x';": True,
+            "update ONLY users set name = 'x'": True,
+            "UPDATE users u SET name = 'x';": True,
+            "UPDATE users SET a = b.a FROM b;": True,
+            "UPDATE TOP (10) users SET a = 1;": True,
+            "UPDATE users SET name = 'x' WHERE id = 1;": False,
+            "UPDATE users SET name = 'x' -- WHERE id = 1": True,
+            "UPDATE users SET admin = 1 WHERE id = 1;": True,
+            "UPDATE users SET is_admin = true WHERE id = 1;": True,
+            "UPDATE users SET isAdmin = 1 WHERE id = 1;": True,
+            "UPDATE users SET name = 'x', role = 'owner' WHERE id = 1;": True,
+            "UPDATE users SET role_id = 3 WHERE id = 1;": True,
+            "UPDATE accounts SET is_superuser = 1 WHERE id = 1;": True,
+            "UPDATE users SET is_staff = 1 WHERE id = 1;": True,
+            "UPDATE users SET name = 'x' WHERE role = 'admin';": False,
+            "UPDATE users SET parole = 1, payroll = 2, badminton = 3 WHERE id = 1;": False,
+            "UPDATE users SET note = 'role = admin' WHERE id = 1;": False,
+            "INSERT INTO t (id, n) VALUES (1, 'x') ON CONFLICT (id) DO UPDATE SET n = EXCLUDED.n;": False,
+            "INSERT INTO t (id, n) VALUES (1, 'x') ON DUPLICATE KEY UPDATE n = 'x';": False,
+            "CREATE TRIGGER trg BEFORE UPDATE ON t FOR EACH ROW BEGIN SET NEW.at = NOW(); END": False,
+            "SELECT * FROM users FOR UPDATE;": False,
+            "SELECT 'update users set role = 1';": False,
         }
         for line, want in cases.items():
             with self.subTest(line=line):
@@ -427,10 +497,16 @@ class TestVerdict(unittest.TestCase):
     def test_ceiling_patterns_stay_linear(self):
         for line in ("alter table x " * 40000, "delete from x " * 40000 + "where", "delete a," * 100000,
                      "delete a " * 100000 + "from x where", "/* " * 100000, "'" * 100001,
-                     '"' * 100001, "' -- " * 100000, "'\\'" * 100000):
+                     '"' * 100001, "' -- " * 100000, "'\\'" * 100000, "update x " + "set " * 100000 + "where",
+                     "update x set " + "a_" * 100000 + "where", "update x set " + "a " * 100000 + "where"):
             start = time.monotonic()
             self.verdict(files(("db/1.sql", 1, 0)), added={"db/1.sql": [line]})
             self.assertLess(time.monotonic() - start, 5, line[:20])
+            # The verdict stops at the first pattern that fires, which can hide a slow one after it.
+            for pattern in CFG["risk"]["ceiling"][0]["addedLinePatterns"]:
+                start = time.monotonic()
+                K.line_pattern(pattern).search(line)
+                self.assertLess(time.monotonic() - start, 5, (pattern[:30], line[:20]))
 
     def test_ceiling_patterns_compile_on_python_3_9(self):
         # macOS ships Python 3.9, which has no possessive quantifier and no atomic group.

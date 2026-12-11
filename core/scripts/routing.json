@@ -59,13 +59,13 @@
       "description": "Authentication or session validation changes.",
       "minDepth": "standard",
       "tier": "medium",
-      "paths": ["(^|/)(auth|authn|oauth|sessions?)(/|[.-]|$)"]
+      "paths": ["(^|/)(auth|authn|authentication|oauth|sessions?)(/|[.-]|$)"]
     },
     "authorization": {
       "description": "Permission, role, tenant, or ownership enforcement changes.",
       "minDepth": "standard",
       "tier": "medium",
-      "paths": ["(^|/)(authz|permissions?|policies|rbac)(/|[.-]|$)"]
+      "paths": ["(^|/)(authz|authorization|permissions?|policies|rbac)(/|[.-]|$)"]
     },
     "payments": {
       "description": "Money movement, payment verification, or billing behavior changes.",
@@ -77,13 +77,20 @@
       "description": "Secret storage, retrieval, redaction, or cryptographic key handling changes.",
       "minDepth": "standard",
       "tier": "medium",
-      "paths": ["(^|/)(secrets?|credentials?|crypto)(/|[.-]|$)"]
+      "paths": [
+        "(^|/)(secrets?|credentials?|crypto)(/|[.-]|$)",
+        "(^|/)\\.env(\\.(?!(example|sample|template|dist)$)[^/]+)?$"
+      ]
     },
     "data-migrations": {
       "description": "A schema transition or stored-data transformation changes.",
       "minDepth": "standard",
       "tier": "medium",
-      "paths": ["(^|/)(migrations?|backfills?)(/|[.-]|$)"]
+      "paths": [
+        "(^|/)(migrations?|backfills?)(/|[.-]|$)",
+        "(^|/)db/(migrate|changelog)/",
+        "(^|/)alembic/versions/"
+      ]
     },
     "public-contract": {
       "description": "An externally consumed API, event, exported type, or schema changes.",
@@ -114,13 +121,16 @@
         "id": "destructive-sql",
         "tier": "high",
         "axis": "consequence",
-        "reason": "Adds destructive SQL: a drop, a truncate, or an unbounded delete",
+        "reason": "Adds destructive SQL: a drop, a truncate, an unbounded delete or update, or an update of a role or admin column",
         "paths": ["**/*.sql"],
         "ignore_case": true,
         "added_line_patterns": [
           "\\bdrop\\s+(table|column|schema|database|view)\\b",
           "\\btruncate\\b(?!\\s*\\()",
           "\\bdelete\\s+(?:(?:low_priority|quick|ignore)\\s+)*(?:[\\w.`\"*]+(?:\\s*,\\s*[\\w.`\"*]+)*\\s+)?from\\s+(?=([^\\s;]+))\\1(?![^;]{0,200}\\bwhere\\b)",
+          "^\\s*delete\\s+(?:top\\s*\\([^)]*\\)\\s*)?(?:from\\s+)?(?=([^\\s;(]+))\\1(?![^;]{0,200}\\bwhere\\b)",
+          "^\\s*update\\b(?=([^;]*?\\bset\\b))\\1(?![^;]{0,200}\\bwhere\\b)",
+          "^\\s*update\\b(?=([^;]*?\\bset\\b))\\1(?:(?!\\bwhere\\b)[^;])*?\\b(?:\\w+_|is|has)?(?:admin|administrator|superuser|staff|roles?|permissions?|privileges?)(?:_id|_ids|_level|_name)?\\s*=",
           "alter\\s+table\\b(?:(?!alter\\s+table\\b)[^;])*?\\bdrop(?=(\\s+))\\1(?!constraint\\b|default\\b|not\\s+null\\b|identity\\b|expression\\b)"
         ]
       }
