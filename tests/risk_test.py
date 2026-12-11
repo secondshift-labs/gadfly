@@ -589,12 +589,12 @@ class TestLoupeRisk(unittest.TestCase):
         self.assertEqual(K.loupe_risk(v)["reasons"], ["R1: Migration", "R2 (`a.ts`)"])
 
     def test_long_reason_without_paths_keeps_its_evidence(self):
-        v = self.verdict([{"id": "size", "source": "ceiling", "paths": [], "reason": "Too big " + "x" * 170,
+        v = self.verdict([{"id": "size", "tier": "medium", "source": "ceiling", "paths": [], "reason": "Too big " + "x" * 170,
                            "evidence": ["1501 changed lines (total) exceed 1500"]}])
         self.assertEqual(K.loupe_risk(v)["reasons"], ["size (1501 changed lines (total) exceed 1500)"])
 
     def test_reason_that_cannot_publish_keeps_its_evidence(self):
-        v = self.verdict([{"id": "size", "source": "ceiling", "paths": [],
+        v = self.verdict([{"id": "size", "tier": "medium", "source": "ceiling", "paths": [],
                            "reason": "The change is larger than the size limit, which policy/f-123/risk-rules.yml can set",
                            "evidence": ["1501 changed lines (total) exceed 1500"]}])
         self.assertEqual(K.loupe_risk(v)["reasons"], ["size (1501 changed lines (total) exceed 1500)"])
