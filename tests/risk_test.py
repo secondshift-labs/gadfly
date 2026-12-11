@@ -472,6 +472,16 @@ class TestVerdict(unittest.TestCase):
             "UPDATE users SET label = CASE WHEN role_id = 3 THEN 'a' ELSE 'b' END WHERE id = 1;": False,
             "UPDATE users SET label = 'a', n = f(role_id = 3) WHERE id = 1;": False,
             'SELECT 1 AS "where"; DELETE FROM t;': True,
+            'UPDATE users SET "isAdmin" = 1 WHERE id = 1;': True,
+            "UPDATE users SET `isAdmin` = 1 WHERE id = 1;": True,
+            "UPDATE users SET (role_id, label) = (1, 2) WHERE id = 1;": True,
+            "UPDATE users SET a = 1, (label, role) = (2, 3) WHERE id = 1;": True,
+            "UPDATE users SET (label, note) = (1, 2) WHERE id = 1;": False,
+            "UPDATE t SET label = [where];": True,
+            "UPDATE t SET label = `where`;": True,
+            "DELETE t [where];": True,
+            "UPDATE SET name = excluded.name;": False,
+            "UPDATE SET role = excluded.role;": False,
             'DELETE FROM t WHERE "where" = 1;': False,
         }
         for line, want in cases.items():
@@ -514,7 +524,8 @@ class TestVerdict(unittest.TestCase):
                      "delete a " * 100000 + "from x where", "/* " * 100000, "'" * 100001,
                      '"' * 100001, "' -- " * 100000, "'\\'" * 100000, "update x " + "set " * 100000 + "where",
                      "update x set " + "a_" * 100000 + "where", "update x set " + "a " * 100000 + "where",
-                     "update x set " + "(" * 100000, "update x set a = " + "(b)" * 50000 + ", c", "update x set " + "a, " * 100000):
+                     "update x set " + "(" * 100000, "update x set a = " + "(b)" * 50000 + ", c", "update x set " + "a, " * 100000,
+                     "update x set (" + "a, " * 100000 + ") = 1", "update x set " + "(a, " * 100000):
             start = time.monotonic()
             self.verdict(files(("db/1.sql", 1, 0)), added={"db/1.sql": [line]})
             self.assertLess(time.monotonic() - start, 5, line[:20])

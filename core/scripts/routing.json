@@ -128,9 +128,9 @@
           "\\bdrop\\s+(table|column|schema|database|view)\\b",
           "\\btruncate\\b(?!\\s*\\()",
           "\\bdelete\\s+(?:(?:low_priority|quick|ignore)\\s+)*(?:[\\w.`\"*]+(?:\\s*,\\s*[\\w.`\"*]+)*\\s+)?from\\s+(?=([^\\s;]+))\\1(?![^;]{0,200}\\bwhere\\b)",
-          "^\\s*delete\\s+(?:top\\s*\\([^)]*\\)\\s*)?(?:from\\s+)?(?=([^\\s;(]+))\\1(?![^;]{0,200}\\bwhere\\b)",
-          "^\\s*update\\b(?=([^;]*?\\bset\\b))\\1(?!(?:\\((?:[^();]|\\((?:[^();]|\\([^();]*\\))*\\))*\\)|[^;(]){0,200}?\\bwhere\\b)",
-          "^\\s*update\\b(?=([^;]*?\\bset\\b))\\1(?:(?:(?!\\bwhere\\b)(?:\\((?:[^();]|\\((?:[^();]|\\([^();]*\\))*\\))*\\)|[^;(]))*?,)?\\s*(?:[\\w`\"\\[\\]]+\\.)?[\"`\\[]?(?:\\w+_|is|has)?(?:admin|administrator|superuser|staff|roles?|permissions?|privileges?)(?:_id|_ids|_level|_name)?[\"`\\]]?\\s*=",
+          "^\\s*delete\\s+(?:top\\s*\\([^)]*\\)\\s*)?(?:from\\s+)?(?=([^\\s;(]+))\\1(?![^;]{0,200}(?<![`\\[])\\bwhere\\b(?![`\\]]))",
+          "^\\s*update\\s+(?!set\\b)(?=([^;]*?\\bset\\b))\\1(?!(?:\\((?:[^();]|\\((?:[^();]|\\([^();]*\\))*\\))*\\)|[^;(]){0,200}?(?<![`\\[])\\bwhere\\b(?![`\\]]))",
+          "^\\s*update\\s+(?!set\\b)(?=([^;]*?\\bset\\b))\\1(?:(?:(?!(?<![`\\[])\\bwhere\\b(?![`\\]]))(?:\\((?:[^();]|\\((?:[^();]|\\([^();]*\\))*\\))*\\)|[^;(]))*?,)?\\s*(?:(?:[\\w`\"\\[\\]]+\\.)?[\"`\\[]?(?:\\w+_)?(?:is|has)?(?:admin|administrator|superuser|staff|roles?|permissions?|privileges?)(?:_id|_ids|_level|_name)?[\"`\\]]?\\s*=|\\((?:[^();]*,)?\\s*(?:[\\w`\"\\[\\]]+\\.)?[\"`\\[]?(?:\\w+_)?(?:is|has)?(?:admin|administrator|superuser|staff|roles?|permissions?|privileges?)(?:_id|_ids|_level|_name)?[\"`\\]]?\\s*[,)][^(;=]*=)",
           "alter\\s+table\\b(?:(?!alter\\s+table\\b)[^;])*?\\bdrop(?=(\\s+))\\1(?!constraint\\b|default\\b|not\\s+null\\b|identity\\b|expression\\b)"
         ]
       }
