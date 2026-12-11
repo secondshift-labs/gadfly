@@ -132,6 +132,10 @@ class TestRubric(unittest.TestCase):
         text = "- H3 one\n* **M1** two\n## H9 three\nH10 four\nnot H5 here\n- H12x counts: any non-digit ends the id\n- H3 again\n"
         self.assertEqual(K.rubric_ids(text), ["H3", "M1", "H9", "H10", "H12"])
 
+    def test_ids_open_a_plus_item_or_a_numbered_item(self):
+        text = "+ H3 one\n1. **M1** two\n12) H9 three\n1.H4 has no space\n"
+        self.assertEqual(K.rubric_ids(text), ["H3", "M1", "H9"])
+
 
 class TestLoadRules(unittest.TestCase):
     def test_valid_rules(self):
@@ -183,9 +187,18 @@ class TestLoadRules(unittest.TestCase):
             with self.subTest(want=want), self.assertRaises(K.RiskError):
                 K.load_repo_rules(text, RUBRIC)
 
-    def test_rubric_without_ids_fails(self):
+    def test_rubric_without_ids_fails_only_for_a_judgement_line(self):
+        judged = "schema: 1\njudgement_lines:\n  - id: H3\n    axis: proneness\n"
         with self.assertRaisesRegex(K.RiskError, "no H<n>/M<n> ids"):
-            K.load_repo_rules("schema: 1\n", "| H3 | a table |\n")
+            K.load_repo_rules(judged, "| H3 | a table |\n")
+        # With no judgement line, the rules hold whatever shape the rubric has.
+        rule = "rules:\n  - id: R1\n    tier: high\n    axis: consequence\n    reason: r\n    paths: [a]\n"
+        rules = K.load_repo_rules("schema: 1\n" + rule, "| H3 | a table |\n")
+        self.assertEqual([r["id"] for r in rules["rules"]], ["R1"])
+
+    def test_a_judgement_line_in_a_numbered_rubric(self):
+        judged = "schema: 1\njudgement_lines:\n  - id: H3\n    axis: proneness\n"
+        self.assertEqual(K.load_repo_rules(judged, "1. H3 one\n2. M1 two\n")["judgementLines"], ["H3"])
 
 
 class TestGlob(unittest.TestCase):
@@ -824,6 +837,15 @@ class TestRouteRisk(unittest.TestCase):
         self.assertEqual((sql["tier"], sql["reasons"][0]["evidence"]), ("high", ["TRUNCATE orders;"]))
         self.assertEqual(risk_of(unborn_repo({"src/a.ts": "a\n"}), "--staged")["tier"], "low")
 
+    def test_working_tree_before_the_first_commit_reads_as_staged_does(self):
+        plain = risk_of(unborn_repo({**POLICY, "src/a.ts": "a\n"}), "--working-tree")
+        self.assertEqual((plain["tier"], plain["rules"]["status"]), ("high", "none"))
+        self.assertEqual([r["id"] for r in plain["reasons"]], ["risk-rules"])
+        root = unborn_repo({})
+        write(root, {"db/new.sql": "TRUNCATE orders;\n"})
+        sql = risk_of(root, "--working-tree")
+        self.assertEqual((sql["tier"], sql["reasons"][0]["evidence"]), ("high", ["TRUNCATE orders;"]))
+
     def test_numstat_needs_a_base_rev(self):
         root = repo_with(POLICY, {"app/security/a.kt": "a\n"})
         tsv = "1\t0\tsrc/a.ts\n"
@@ -981,7 +1003,7 @@ class TestRouteRisk(unittest.TestCase):
         root = repo_with({}, {})
         for bad in ("/etc", " /etc", "../x", "a/../../b", "a\\b", "", "~/policy"):
             with self.subTest(bad=bad):
-                proc = subprocess.run([sys.executable, str(ROUTE), "--base", "main", "--risk-rules", bad],
+                proc = subprocess.run([sys.executable, str(ROUTE), "--lenses", str(REPO / "core" / "lenses"), "--base", "main", "--risk-rules", bad],
                                       cwd=root, capture_output=True, text=True)
                 self.assertEqual(proc.returncode, 2)
                 self.assertIn("--risk-rules", proc.stderr)
@@ -1044,7 +1066,7 @@ class TestLine(unittest.TestCase):
 
     def test_no_risk_refuses_risk_out(self):
         root = repo_with({}, {})
-        proc = subprocess.run([sys.executable, str(ROUTE), "--base", "main", "--no-risk", "--risk-out", str(root / "r.json")],
+        proc = subprocess.run([sys.executable, str(ROUTE), "--lenses", str(REPO / "core" / "lenses"), "--base", "main", "--no-risk", "--risk-out", str(root / "r.json")],
                               cwd=root, capture_output=True, text=True)
         self.assertEqual(proc.returncode, 2)
         self.assertIn("--risk-out cannot go with --no-risk", proc.stderr)

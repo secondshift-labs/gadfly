@@ -473,6 +473,15 @@ class TestExtraction(unittest.TestCase):
         paths = {f["path"]: f["additions"] for f in facts["files"]}
         self.assertEqual(paths, {"a.ts": 3, "node_modules": 0})
 
+    def test_working_tree_before_the_first_commit(self):
+        root = Path(tempfile.mkdtemp(prefix="route-"))
+        git(root, "init", "-q", "-b", "main")
+        (root / "a.ts").write_text(lines(3), encoding="utf-8")
+        (root / "b.ts").write_text(lines(2), encoding="utf-8")
+        git(root, "add", "b.ts")
+        facts = R.facts_from_git(root, "working-tree", None, CFG)
+        self.assertEqual(sorted((f["path"], f["additions"]) for f in facts["files"]), [("a.ts", 3), ("b.ts", 2)])
+
     def test_working_tree_pathspec(self):
         root = repo_with({"a.ts": lines(1), "b.ts": lines(1)}, {})
         (root / "a.ts").write_text(lines(4), encoding="utf-8")
@@ -480,12 +489,12 @@ class TestExtraction(unittest.TestCase):
         (root / "c.ts").write_text(lines(9), encoding="utf-8")
         facts = R.facts_from_git(root, "working-tree", None, CFG, ["a.ts"])
         self.assertEqual([(f["path"], f["additions"]) for f in facts["files"]], [("a.ts", 3)])
-        out = subprocess.run([sys.executable, str(SCRIPT), "--working-tree", "--line", "--", "a.ts"],
+        out = subprocess.run([sys.executable, str(SCRIPT), "--lenses", str(REPO / "core" / "lenses"), "--working-tree", "--line", "--", "a.ts"],
                              cwd=root, check=True, capture_output=True, text=True).stdout
         self.assertIn("3 meaningful lines", out)
 
     def test_pathspec_needs_a_git_mode(self):
-        proc = subprocess.run([sys.executable, str(SCRIPT), "--numstat", "-", "--", "a.ts"],
+        proc = subprocess.run([sys.executable, str(SCRIPT), "--lenses", str(REPO / "core" / "lenses"), "--numstat", "-", "--", "a.ts"],
                               input="1\t0\ta.ts\n", capture_output=True, text=True)
         self.assertEqual(proc.returncode, 2)
         self.assertIn("pathspec", proc.stderr)
@@ -590,7 +599,7 @@ class TestExtraction(unittest.TestCase):
 
     def test_cli_line(self):
         root = repo_with({}, {"src/auth/session.ts": lines(6)})
-        out = subprocess.run([sys.executable, str(SCRIPT), "--base", "main", "--line"],
+        out = subprocess.run([sys.executable, str(SCRIPT), "--lenses", str(REPO / "core" / "lenses"), "--base", "main", "--line"],
                              cwd=root, check=True, capture_output=True, text=True).stdout
         self.assertEqual(out.strip(),
                          "routing (report only): depth=standard; "
@@ -602,7 +611,7 @@ class TestExtraction(unittest.TestCase):
         fx = fixtures()[0]
         with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as fh:
             json.dump(fixture_facts(fx), fh)
-        out = subprocess.run([sys.executable, str(SCRIPT), "--facts", fh.name],
+        out = subprocess.run([sys.executable, str(SCRIPT), "--lenses", str(REPO / "core" / "lenses"), "--facts", fh.name],
                              check=True, capture_output=True, text=True).stdout
         self.assertEqual(json.loads(out)["depth"], "quick")
 
@@ -610,12 +619,19 @@ class TestExtraction(unittest.TestCase):
         root = repo_with({"package.json": json.dumps({"workspaces": ["packages/*"]}),
                           **pkgs("packages/api")}, {})
         tsv = "3\t1\tpackages/api/src/auth/login.ts\n0\t0\tassets/logo.png\n"
-        out = subprocess.run([sys.executable, str(SCRIPT), "--numstat", "-"], input=tsv,
+        out = subprocess.run([sys.executable, str(SCRIPT), "--lenses", str(REPO / "core" / "lenses"), "--numstat", "-"], input=tsv,
                              cwd=root, check=True, capture_output=True, text=True).stdout
         result = json.loads(out)
         self.assertEqual(result["systems"], ["assets", "packages/api"])
         self.assertEqual(result["meaningfulLines"], 4)
         self.assertIn("auth", result["signals"])
+
+    def test_cli_needs_a_lens_folder(self):
+        # The caller names the lenses in effect, so a flavor in the environment changes no result.
+        proc = subprocess.run([sys.executable, str(SCRIPT), "--facts", "-"], input="{}", capture_output=True, text=True,
+                              env={**os.environ, "GADFLY_OVERLAY": str(REPO)})
+        self.assertEqual(proc.returncode, 2)
+        self.assertIn("--lenses", proc.stderr)
 
     def test_numstat_bad_line_fails(self):
         with self.assertRaises(R.RouteError):
@@ -623,7 +639,7 @@ class TestExtraction(unittest.TestCase):
 
     def test_bad_base_fails_loudly(self):
         root = repo_with({}, {"a.ts": lines(1)})
-        proc = subprocess.run([sys.executable, str(SCRIPT), "--base", "nope", "--line"],
+        proc = subprocess.run([sys.executable, str(SCRIPT), "--lenses", str(REPO / "core" / "lenses"), "--base", "nope", "--line"],
                               cwd=root, capture_output=True, text=True)
         self.assertNotEqual(proc.returncode, 0)
         self.assertIn("nope", proc.stderr)
@@ -706,7 +722,7 @@ class TestGlobLimits(unittest.TestCase):
     def test_cli_names_the_bad_glob_and_still_routes(self):
         manifest = json.dumps({"workspaces": ["packages/[z-a]"]})
         root = repo_with({"package.json": manifest}, {"a.ts": lines(1)})
-        proc = subprocess.run([sys.executable, str(SCRIPT), "--base", "main", "--line"],
+        proc = subprocess.run([sys.executable, str(SCRIPT), "--lenses", str(REPO / "core" / "lenses"), "--base", "main", "--line"],
                               cwd=root, capture_output=True, text=True)
         self.assertEqual(proc.returncode, 0, proc.stderr)
         self.assertIn("packages/[z-a]", proc.stderr)

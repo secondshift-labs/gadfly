@@ -6,7 +6,7 @@ file: its kind, its system, the risk signals its path shows, and the lenses its 
 selects. The rules layer turns those facts into a depth (quick, standard, or deep) and
 a lens list. The model that runs the review MAY raise the result. It MUST NOT lower it.
 
-Usage:
+Usage, each with one or more --lenses <dir>, the lens folders in effect:
   route.py --base <ref> [--line] [-- <pathspec>...]
                                         changes on HEAD since its merge-base with <ref>
   route.py --working-tree [--line] [-- <pathspec>...]
@@ -128,14 +128,6 @@ def list_field(fm, key, md):
     if not isinstance(val, list):
         raise RouteError(f"{key} must be a list in {md}, got {val!r}")
     return val
-
-
-def default_lens_dirs():
-    dirs = [ROOT / "core" / "lenses"]
-    overlay = os.environ.get("GADFLY_OVERLAY", "")
-    if overlay:
-        dirs.append(Path(overlay) / "lenses")
-    return dirs
 
 
 def load_lenses(dirs):
@@ -429,7 +421,8 @@ def parse_numstat(out):
 
 
 def working_tree_numstat(repo, cwd, spec):
-    """Diff HEAD against the disk, untracked files included, through a throwaway index.
+    """Diff HEAD, or the empty tree before the first commit, against the disk, untracked files included,
+    through a throwaway index.
 
     A plain `git diff HEAD` never pairs a deleted file with an untracked one, so a move
     made without `git mv` would count both sides. The real index stays as it was. Hooks
@@ -437,6 +430,7 @@ def working_tree_numstat(repo, cwd, spec):
     repository is not written. A clean filter, such as Git LFS, still runs, as it does
     for `git diff`. Git runs from cwd, so it reads each pathspec as the caller wrote it.
     """
+    before = diff_start(repo)
     index = repo / git_out(repo, "rev-parse", "--git-path", "index").strip()
     objects = repo / git_out(repo, "rev-parse", "--git-path", "objects").strip()
     no_hooks = ["-c", "core.hooksPath=" + os.devnull]
@@ -453,11 +447,11 @@ def working_tree_numstat(repo, cwd, spec):
         env = {**objects_env, "GIT_INDEX_FILE": str(tmp_index)}
         git_out(cwd, *no_hooks, "add", "-A", *spec, env=env)
         entries = parse_numstat(git_out(cwd, *no_hooks, "diff", "--no-relative", "--cached", "--numstat", "-z", "-M",
-                                        "HEAD", *spec, env=env))
+                                        before, *spec, env=env))
         # `git add` records a submodule only when its commit moves, so a submodule with
         # edits and no new commit comes from the ordinary diff, against the real index.
         seen = {p for p, *_ in entries}
-        plain = parse_numstat(git_out(cwd, *no_hooks, "diff", "--no-relative", "--numstat", "-z", "HEAD", *spec,
+        plain = parse_numstat(git_out(cwd, *no_hooks, "diff", "--no-relative", "--numstat", "-z", before, *spec,
                                       env=objects_env))
     entries += [e for e in plain if e[0] not in seen and (repo / e[0]).is_dir()]
     # A folder symlink or a nested repository is one entry, not lines of source.
@@ -664,7 +658,7 @@ class RiskSource:
             return cls(repo, commit_of(repo, base), [f"{base}...HEAD"])
         if mode == "staged":
             return cls(repo, head_commit(repo), ["--cached"])
-        return cls(repo, head_commit(repo), ["HEAD"], untracked=True)
+        return cls(repo, head_commit(repo), [diff_start(repo)], untracked=True)
 
     @classmethod
     def for_numstat(cls, cwd, rev, base_rev):
@@ -751,6 +745,13 @@ class RiskSource:
 
 def commit_of(repo, ref):
     return git_out(repo, "rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}").strip()
+
+
+def diff_start(repo):
+    """What a diff of the working tree starts from: HEAD, or the empty tree while HEAD has no commit yet."""
+    if head_commit(repo) is not None:
+        return "HEAD"
+    return git_out(repo, "hash-object", "-t", "tree", os.devnull).strip()
 
 
 def head_commit(repo):
@@ -895,8 +896,8 @@ def main(argv=None):
     ap.add_argument("--risk-rules", metavar="DIR",
                     help="the folder of the repo's risk rules, from the repository root (default docs/policy)")
     ap.add_argument("--line", action="store_true", help="print the Coverage line, not JSON")
-    ap.add_argument("--lenses", action="append", metavar="DIR",
-                    help="a lens folder; repeatable (default: core lenses plus the overlay's)")
+    ap.add_argument("--lenses", action="append", metavar="DIR", required=True,
+                    help="a lens folder; repeatable")
     ap.add_argument("pathspec", nargs="*",
                     help="after --: limit --base, --staged, or --working-tree to these paths")
     args = ap.parse_args(argv)
@@ -911,7 +912,7 @@ def main(argv=None):
         rules_dir = check_rules_dir(cfg["risk"]["rulesDir"] if args.risk_rules is None else args.risk_rules)
         if rules_dir is None:
             ap.error(f"--risk-rules {args.risk_rules!r} must be a folder inside the repository")
-        lenses = load_lenses(args.lenses or default_lens_dirs())
+        lenses = load_lenses(args.lenses)
         if args.facts:
             raw = sys.stdin.read() if args.facts == "-" else Path(args.facts).read_text(encoding="utf-8")
             facts = json.loads(raw)
