@@ -1058,6 +1058,22 @@ class TestSummaryGuide(unittest.TestCase):
         row = next(line for line in rows.splitlines() if "findings present" in line and "`$SUMMARY_SET` false" in line)
         self.assertIn("raise", row)
 
+    def test_the_raise_reaches_the_sent_tier(self):
+        text = (REPO / "skills" / "gadfly-review-pr" / "references" / "summary.md").read_text(encoding="utf-8")
+        first = next(line for line in text.splitlines() if line.startswith("The round's first call"))
+        self.assertIn("set `tier` to the raised tier", first)
+        self.assertIn("MUST NOT write `not-high`", first)
+        routing = (REPO / "core" / "references" / "routing.md").read_text(encoding="utf-8")
+        self.assertIn('"raised risk to <tier>: <evidence>"', routing)
+        self.assertIn("from `unknown` to `high` only", routing)
+        self.assertIn("at most to its own tier", routing)
+
+    def test_an_older_loupe_gets_no_new_tier(self):
+        text = (REPO / "skills" / "gadfly-review-pr" / "references" / "summary.md").read_text(encoding="utf-8")
+        first = next(line for line in text.splitlines() if line.startswith("The round's first call"))
+        self.assertIn("`loupe summary --help | grep -qw medium`", first)
+        self.assertIn("`risk: not sent, loupe predates low and medium`", first)
+
     def test_a_resumed_draft_rebuilds_its_risk_from_the_capture(self):
         text = (REPO / "skills" / "gadfly-review-pr" / "references" / "open-round.md").read_text(encoding="utf-8")
         self.assertIn(".target.baseSha", text)
