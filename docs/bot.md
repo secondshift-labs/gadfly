@@ -1,6 +1,6 @@
 # The bot moved to orca-bots
 
-The Orca bot that runs gadfly's review sweep every hour, and updates gadfly once a day, was `gadfly bot` until gadfly 5. It is now a bot of [orca-bots](https://github.com/secondshift-labs/orca-bots), a program of its own for Orca's bots, under the name `gadfly-review`. The sweep, the review, the queue and the flavor stay in gadfly: the bot's steps and prechecks run the `gadfly` command.
+The Orca bot that runs gadfly's review sweep every hour, and updates gadfly once a day, was `gadfly bot` until gadfly 4.2.0. It is now a bot of [orca-bots](https://github.com/secondshift-labs/orca-bots), a program of its own for Orca's bots, under the name `gadfly-review`. The sweep, the review, the queue and the flavor stay in gadfly: the bot's steps and prechecks run the `gadfly` command.
 
 Install orca-bots:
 
@@ -8,7 +8,7 @@ Install orca-bots:
 curl -fsSL https://secondshift-labs.github.io/orca-bots/install.sh | sh
 ```
 
-Then run `orca-bots gadfly-review update` right away, as soon as gadfly is updated. It takes over what `gadfly bot` recorded and the `bot.*` settings that you set in gadfly, and rewrites each automation's prompt and precheck to orca-bots' own. Until it runs, each automation that still holds gadfly's prompt fails at every run: gadfly 5 has no `gadfly bot`, and answers `gadfly bot print sweep` with `error: unknown command "bot" for "gadfly"` and status 2. The skill `orca-bots-gadfly-review`, which orca-bots installs, describes the bot at length.
+Then run `orca-bots gadfly-review update` right away, as soon as gadfly is updated. It takes over what `gadfly bot` recorded and the `bot.*` settings that you set in gadfly, and rewrites each automation's prompt and precheck to orca-bots' own. Until it runs, each automation that still holds gadfly's prompt fails at every run: gadfly 4.2.0 and later have no `gadfly bot`, and answers `gadfly bot print sweep` with `error: unknown command "bot" for "gadfly"` and status 2. The skill `orca-bots-gadfly-review`, which orca-bots installs, describes the bot at length.
 
 ## What moved where
 

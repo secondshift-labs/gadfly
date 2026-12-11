@@ -13,6 +13,8 @@ release-please cuts every release from `main`, in `.github/workflows/release.yml
 7. The `attest` job then downloads the four archives from the release, checks each against `checksums.txt`, and attests it with `actions/attest`. `gadfly update` verifies that attestation before it installs an archive. The job holds no signing key and reads no secret, and it is skipped while the repository is private, where GitHub offers no attestation. Between step 6 and the end of this job, the release is public with no attestation of its build. A machine that has installed a release with one refuses it until then, and a command that updates by itself tries again a day later.
 8. When the release changed the method, the bench's baseline moves to the commit of the PASS line that covers it, because its pointer reads `bench/passes.txt` (see [The baseline](bench/reference.md#the-baseline)). Nothing needs an edit, but the first gate after that builds the new baseline's runs. A release that left the method alone keeps the baseline.
 
+9. If `release-please-config.json` holds `release-as`, remove it now, as [Setting the version by hand](#setting-the-version-by-hand) says.
+
 The release is public only after step 6. Until then `gh release view` and the download URLs give the release before it, so `gadfly update`, its notice and `install.sh` never see a release with no archives.
 
 Daily work lands through pull requests with **Rebase and merge** or **Squash and merge**, as [CONTRIBUTING.md](../CONTRIBUTING.md) describes. The release pull request is the exception: you MUST merge it with `mise run release`. A merge with GitHub's button skips the gate, and nothing else stops the tag.
@@ -27,6 +29,12 @@ release-please reads the commit subjects on `main` since the last release. The s
 - `docs`, `style`, `refactor`, `test`, `build`, `ci`, and `chore` cut no release and get no changelog entry. `changelog-sections` in `release-please-config.json` sets this.
 
 Pick the type for what a user of gadfly would notice. A change to what a review finds or reports is `feat` or `fix`. The commit-msg hook in `lefthook.yml` refuses a subject that is not a Conventional Commit. Run `mise exec -- lefthook install` once per clone to enable it.
+
+## Setting the version by hand
+
+`release-as` under `packages["."]` in `release-please-config.json` gives the next release that version, whatever the commit subjects say. Use it when the subjects ask for a version that gadfly's users MUST NOT get. A flavor's `supports` MUST equal gadfly's major version, so after a new major, every review that loads a flavor of the old major stops until someone edits that flavor. A `feat!` that changes nothing a flavor reads does not need that.
+
+The key does not expire. While it is there, release-please gives every release pull request that same version, even after the tag exists, and `mise run release` then refuses it as already tagged. So after the release is tagged, you MUST remove the key through a pull request with a `chore:` subject.
 
 ## The release gate
 
