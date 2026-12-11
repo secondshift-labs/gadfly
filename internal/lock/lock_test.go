@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -338,5 +339,26 @@ func TestALockIsNeverReadHalfWritten(t *testing.T) {
 		if entries, err := os.ReadDir(dir); err != nil || len(entries) != 1 {
 			t.Fatalf("round %d: the folder holds %v, %v, want the lock alone", round, entries, err)
 		}
+	}
+}
+
+// A file system that refuses a hard link, such as exFAT, still takes the lock: created exclusively, then written.
+func TestALockIsTakenWhereAHardLinkIsRefused(t *testing.T) {
+	link = func(string, string) error { return &os.LinkError{Op: "link", Err: syscall.EPERM} }
+	t.Cleanup(func() { link = os.Link })
+	dir := t.TempDir()
+	path := filepath.Join(dir, Name)
+	if _, err := Take(path, options(100)); err != nil {
+		t.Fatalf("Take = %v", err)
+	}
+	if b, err := os.ReadFile(path); err != nil || string(b) != `{"pid":100,"started_at":"2026-11-21T09:30:00.123Z"}`+"\n" {
+		t.Errorf("the lock holds %q, %v", b, err)
+	}
+	if entries, err := os.ReadDir(dir); err != nil || len(entries) != 1 {
+		t.Errorf("the folder holds %v, %v, want the lock alone", entries, err)
+	}
+	var held *Held
+	if _, err := Take(path, options(101, 100)); !errors.As(err, &held) || held.Pid != 100 {
+		t.Errorf("a second Take = %v, want the first one's Held", err)
 	}
 }

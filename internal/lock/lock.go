@@ -154,11 +154,36 @@ func create(path string, text []byte) error {
 	if werr != nil {
 		return fmt.Errorf("cannot write the lock at %s: %w", path, werr)
 	}
-	if err := os.Link(tmp.Name(), path); err != nil {
+	if err := link(tmp.Name(), path); err != nil {
+		if errors.Is(err, fs.ErrExist) {
+			return err
+		}
+		// A file system that refuses a hard link, such as exFAT or some network mounts, takes the lock as it
+		// did before the link: created exclusively, then written.
+		return createInPlace(path, text)
+	}
+	return nil
+}
+
+// link is os.Link, which a test replaces with a file system that refuses a hard link.
+var link = os.Link
+
+// createInPlace makes the lock's file exclusively under its own name, and then writes it.
+func createInPlace(path string, text []byte) error {
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+	if err != nil {
 		if errors.Is(err, fs.ErrExist) {
 			return err
 		}
 		return fmt.Errorf("cannot create the lock at %s: %w", path, err)
+	}
+	_, werr := f.Write(text)
+	if cerr := f.Close(); werr == nil {
+		werr = cerr
+	}
+	if werr != nil {
+		_ = os.Remove(path)
+		return fmt.Errorf("cannot write the lock at %s: %w", path, werr)
 	}
 	return nil
 }
