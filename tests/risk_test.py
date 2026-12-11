@@ -1081,6 +1081,8 @@ class TestSummaryGuide(unittest.TestCase):
         first = next(line for line in text.splitlines() if line.startswith("The round's first call"))
         self.assertIn("`loupe summary --help | grep -qw medium`", first)
         self.assertIn("`risk: not sent, loupe predates low and medium`", first)
+        self.assertIn("When the tier to send is `low` or `medium`, also check", first)
+        self.assertIn("A `high` or `unknown` tier needs no second check", first)
 
     def test_a_resumed_draft_rebuilds_its_risk_from_the_capture(self):
         text = (REPO / "skills" / "gadfly-review-pr" / "references" / "open-round.md").read_text(encoding="utf-8")
