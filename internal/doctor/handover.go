@@ -8,7 +8,7 @@ import (
 	"github.com/secondshift-labs/gadfly/internal/settings"
 )
 
-// The Orca bot that runs the review sweep was `gadfly bot` until gadfly 5, and is orca-bots' now. `gadfly bot
+// The Orca bot that runs the review sweep was `gadfly bot` until gadfly 4.2.0, and is orca-bots' now. `gadfly bot
 // setup` recorded the bot in bot.json, in gadfly's state folder. orca-bots reads that file when it takes the bot
 // over, and leaves it there. Until it does, each automation of the bot still runs `gadfly bot`, which gadfly no
 // longer knows, and fails at every run. So while gadfly's record is there and orca-bots' is not, `gadfly update`

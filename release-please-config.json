@@ -60,6 +60,7 @@
   "bootstrap-sha": "b32e56ed09c9a2165641b623ecae909a36a92f33",
   "packages": {
     ".": {
+      "release-as": "4.2.0",
       "extra-files": [
         {
           "type": "json",
