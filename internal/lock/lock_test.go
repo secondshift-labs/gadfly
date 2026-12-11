@@ -362,3 +362,25 @@ func TestALockIsTakenWhereAHardLinkIsRefused(t *testing.T) {
 		t.Errorf("a second Take = %v, want the first one's Held", err)
 	}
 }
+
+// A lock that was created in place is empty until its taker writes it. Another taker reads it again for a
+// moment, and is told who holds it, and not that it is unreadable.
+func TestALockThatIsWrittenAMomentLaterIsReadWhole(t *testing.T) {
+	path := filepath.Join(t.TempDir(), Name)
+	if err := os.WriteFile(path, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	written := make(chan error, 1)
+	go func() {
+		time.Sleep(wholeWait)
+		written <- os.WriteFile(path, []byte(`{"pid":100,"started_at":"2026-11-21T09:30:00.123Z"}`+"\n"), 0o644)
+	}()
+	_, err := Take(path, options(101, 100))
+	if werr := <-written; werr != nil {
+		t.Fatal(werr)
+	}
+	var held *Held
+	if !errors.As(err, &held) || held.Pid != 100 {
+		t.Errorf("Take = %#v, want the Held of pid 100", err)
+	}
+}

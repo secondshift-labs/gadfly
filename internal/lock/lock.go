@@ -124,7 +124,7 @@ func Take(path string, o Options) (*Lock, error) {
 		if !errors.Is(err, fs.ErrExist) {
 			return nil, err
 		}
-		held, err := read(path)
+		held, err := readWhole(path)
 		if err != nil {
 			return nil, &Busy{Path: path, Why: Unreadable, Reason: fmt.Sprintf("the lock at %s is unreadable (%v)", path, err), Fix: "if nothing is running, delete " + path}
 		}
@@ -281,6 +281,25 @@ func (l *Lock) Release() error {
 		return fmt.Errorf("could not release the lock at %s: %w", l.path, err)
 	}
 	return nil
+}
+
+// wholeTries and wholeWait bound how long a taker waits for a lock that holds no whole holder yet.
+const (
+	wholeTries = 10
+	wholeWait  = 20 * time.Millisecond
+)
+
+// readWhole reads the lock, and reads it again for a moment while its text is not a whole holder. A lock that
+// was created in place, on a file system that refuses a hard link, is empty until its taker writes it.
+func readWhole(path string) (holder, error) {
+	for try := 1; ; try++ {
+		held, err := read(path)
+		var syntax *json.SyntaxError
+		if err == nil || try == wholeTries || !errors.As(err, &syntax) {
+			return held, err
+		}
+		time.Sleep(wholeWait)
+	}
 }
 
 func read(path string) (holder, error) {
