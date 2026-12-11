@@ -1203,6 +1203,10 @@ func TestAReusedWorktreeWithUncommittedWorkStopsTheLaunch(t *testing.T) {
 	for name, dirty := range map[string]func(g *launchRig){
 		"a new file":     func(g *launchRig) { writeFile(g.t, filepath.Join(g.worktree(), "notes.txt"), "not committed\n") },
 		"a changed file": func(g *launchRig) { writeFile(g.t, filepath.Join(g.worktree(), "base.txt"), "changed by hand\n") },
+		"a new file that git is set to hide": func(g *launchRig) {
+			git(g.t, g.worktree(), "config", "status.showUntrackedFiles", "no")
+			writeFile(g.t, filepath.Join(g.worktree(), "notes.txt"), "not committed\n")
+		},
 	} {
 		g := launchRigNew(t)
 		g.orca()
@@ -1220,7 +1224,7 @@ func TestAReusedWorktreeWithUncommittedWorkStopsTheLaunch(t *testing.T) {
 		if at := git(t, g.worktree(), "rev-parse", "HEAD"); at != g.head || at == head {
 			t.Errorf("%s: the worktree moved to %s", name, at)
 		}
-		if status := git(t, g.worktree(), "status", "--porcelain"); status == "" {
+		if status := git(t, g.worktree(), "status", "--porcelain", "--untracked-files=normal"); status == "" {
 			t.Errorf("%s: the uncommitted work is gone", name)
 		}
 		if names := launchCallNames(g.b)[first:]; !reflect.DeepEqual(names, []string{"worktree current", "repo show", "worktree list"}) {

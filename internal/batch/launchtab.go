@@ -525,8 +525,9 @@ func (r *run) launchReuse(req launchRequest, worktree, head string) error {
 	}
 	// `reset --hard` throws uncommitted work away, so a worktree that has some is a stop, and not something
 	// to clean up on a person's behalf. A status that cannot be read counts as none, as it did in the script.
-	// `status` refreshes the index, so it runs with hooks off too.
-	if status, _ := r.launchGit(inTree(worktree, "status", "--porcelain")...); status != "" {
+	// `status` refreshes the index, so it runs with hooks off too. An untracked file counts even where git is
+	// set to hide it, because `reset --hard` overwrites one that is in the way.
+	if status, _ := r.launchGit(inTree(worktree, "status", "--porcelain", "--untracked-files=normal")...); status != "" {
 		return fail("%s has uncommitted changes — deal with them before re-reviewing pr%s", worktree, req.PR)
 	}
 	return r.launchMove(req, worktree, head)
