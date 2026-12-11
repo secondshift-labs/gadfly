@@ -1851,7 +1851,7 @@ func TestTheWordThatAnUpdatePutThisReleaseInPlaceCarriesTheHandover(t *testing.T
 	m = newMachine(t, "3.5.0")
 	look(m)
 	m.env.Handover = func() string { return handover }
-	m.env.RecordUnwatched()
+	m.env.RecordUnwatched()()
 	if got := AfterCommand(context.Background(), m.env, false); len(got) != 0 {
 		t.Errorf("with no terminal: %q", got)
 	}
@@ -1864,7 +1864,7 @@ func TestTheWordThatAnUpdatePutThisReleaseInPlaceCarriesTheHandover(t *testing.T
 	// A person installed another release since: nothing is said, and the record goes.
 	m = newMachine(t, "3.5.0")
 	look(m)
-	m.env.RecordUnwatched()
+	m.env.RecordUnwatched()()
 	m.env.Version = "3.6.0"
 	if got := after(m); got != "" {
 		t.Errorf("after another release: %q", got)
@@ -1874,13 +1874,24 @@ func TestTheWordThatAnUpdatePutThisReleaseInPlaceCarriesTheHandover(t *testing.T
 	}
 	// An update that a command started in the background has its own record, and gets no second one.
 	m = background("3.5.0", time.Minute, &PluginStep{})
-	m.env.RecordUnwatched()
+	m.env.RecordUnwatched()()
 	if st, _ := ReadState(m.env.Settings); st.Unwatched != nil {
 		t.Errorf("a second record of an update in the background: %+v", st.Unwatched)
 	}
+	// Nor when a command at a terminal says that update while its steps still run, and clears its record:
+	// its plugin step records its end before the rest of the steps are done. The record is read first.
+	m = background("3.5.0", time.Minute, &PluginStep{})
+	record := m.env.RecordUnwatched()
+	if got := after(m); got != "gadfly updated itself from 3.4.0 to 3.5.0\n"+handover {
+		t.Fatalf("the update, said during its steps: %q", got)
+	}
+	record()
+	if st, _ := ReadState(m.env.Settings); st.Unwatched != nil || after(m) != "" {
+		t.Errorf("the update is said a second time: %+v", st.Unwatched)
+	}
 	// A build from a clone is put in place by no update.
 	m = newMachine(t, "v3.5.0-2-gabc1234")
-	m.env.RecordUnwatched()
+	m.env.RecordUnwatched()()
 	if st, _ := ReadState(m.env.Settings); st.Unwatched != nil {
 		t.Errorf("a record for a build from a clone: %+v", st.Unwatched)
 	}

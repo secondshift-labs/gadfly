@@ -346,26 +346,40 @@ func (e Env) handover() []string {
 	return nil
 }
 
-// RecordUnwatched records that an update put this binary in place with nobody at a terminal, such as the one
-// that the daily automation runs, whose report holds only the update's last line. The next command at a
-// terminal then says that gadfly updated itself, as it says an update that a command started in the
-// background. That update has its own record, and gets no second one. It is silent on every failure, as the
-// look is.
-func (e Env) RecordUnwatched() {
+// RecordUnwatched is called as the steps that follow a new binary start. It returns what records, once they are
+// done, that an update put this binary in place with nobody at a terminal, such as the one that the daily
+// automation runs, whose report holds only the update's last line. The next command at a terminal then says
+// that gadfly updated itself, as it says an update that a command started in the background.
+//
+// That update has its own record, and gets no second one. Its record is read now, before the steps: its plugin
+// step records its end before the rest of the steps are done, and a command at a terminal can say the update,
+// and clear its record, in between. What it returns is silent on every failure, as the look is.
+func (e Env) RecordUnwatched() func() {
 	if !isRelease(e.Version) {
-		return
+		return func() {}
 	}
-	held, err := takeLook(filepath.Join(settings.StateDir(e.Settings), lookLock), e.Lock)
-	if err != nil {
-		return
+	if st, err := ReadState(e.Settings); err == nil && e.inBackground(st) {
+		return func() {}
 	}
-	defer func() { _ = held.Release() }()
-	st, err := ReadState(e.Settings)
-	if err != nil || (st.Auto != nil && versionOf(st.Auto.Tag) == e.Version) {
-		return
+	return func() {
+		held, err := takeLook(filepath.Join(settings.StateDir(e.Settings), lookLock), e.Lock)
+		if err != nil {
+			return
+		}
+		defer func() { _ = held.Release() }()
+		st, err := ReadState(e.Settings)
+		if err != nil || e.inBackground(st) {
+			return
+		}
+		st.Unwatched = &Unwatched{At: e.now().UTC().Format(time.RFC3339), To: e.Version}
+		_ = WriteState(e.Settings, st)
 	}
-	st.Unwatched = &Unwatched{At: e.now().UTC().Format(time.RFC3339), To: e.Version}
-	_ = WriteState(e.Settings, st)
+}
+
+// inBackground reports whether an update that a command started in the background is on record for this
+// binary's release.
+func (e Env) inBackground(st State) bool {
+	return st.Auto != nil && versionOf(st.Auto.Tag) == e.Version
 }
 
 // lookTries is how often the plugin step tries for the look's lock, and lookTryEvery is how long it rests

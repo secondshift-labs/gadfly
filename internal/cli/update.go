@@ -51,12 +51,14 @@ Exits 0 when done, 1 for a refusal or a plugin that was not installed, and 3 for
 				// The update that started this binary is the first command, and says a registry of
 				// extensions that cannot be read. This one would say it a second time.
 				saidRegistry(cmd)
-				err := updateFinish(cmd.Context(), deps, env)
-				deps.warnBotHandover()
 				// With nobody at a terminal, such as under the daily automation, whose report holds only the
 				// last line of the update, the next command at a terminal says that gadfly updated itself.
+				// What records it reads the state first, before the steps.
+				record := env.RecordUnwatched()
+				err := updateFinish(cmd.Context(), deps, env)
+				deps.warnBotHandover()
 				if deps.IsTerminal == nil || !deps.IsTerminal() {
-					env.RecordUnwatched()
+					record()
 				}
 				return err
 			}
