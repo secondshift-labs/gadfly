@@ -135,7 +135,11 @@ class TestCheck(BenchCopy):
 
     def test_a_workspace_not_made_yet_reads_its_nearest_folder(self):
         self.variance.rmdir()
-        self.assertEqual(disk.free_bytes(self.variance), disk.shutil.disk_usage(self.variance.parent).free)
+        # The call is recorded: two live readings of the free space differ when anything else writes to the disk.
+        usage = mock.Mock(return_value=mock.Mock(free=7 * GB))
+        with mock.patch.object(disk.shutil, "disk_usage", usage):
+            self.assertEqual(disk.free_bytes(self.variance), 7 * GB)
+        usage.assert_called_once_with(self.variance.parent)
 
 
 if __name__ == "__main__":
