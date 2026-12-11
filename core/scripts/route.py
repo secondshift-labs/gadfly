@@ -838,8 +838,9 @@ def risk_part(verdict):
     other = [f for f in verdict["failures"] if f not in (rules["error"], rules.get("offError"))]
     if tier in ("medium", "high"):
         tier += f" ({', '.join(ids)})"
-    elif tier == "unknown" and other:
-        tier += f" ({line_text('; '.join(other))})"
+    elif tier == "unknown" and (ids or other):
+        # The model reads the line, and it can raise unknown only to high, so it needs the medium rules that fired.
+        tier += f" ({'; '.join(([', '.join(ids)] if ids else []) + ([line_text('; '.join(other))] if other else []))})"
     if rules["status"] == "found":
         where = f"{line_text(rules['dir'])} at {rules['rev'][:7]}" + (f" (off: {', '.join(rules['off'])})" if rules["off"] else "")
         if rules["tiers"]:

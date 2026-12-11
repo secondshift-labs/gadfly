@@ -933,6 +933,11 @@ class TestRouteRisk(unittest.TestCase):
         sql = risk_of(repo_with(bad, {"db/1.sql": "DROP TABLE users;\n"}), "--base", "main")
         self.assertEqual(sql["tier"], "high")
 
+    def test_unknown_names_the_rules_that_fired(self):
+        bad = {"docs/policy/risk-ceiling.yml": "schema: 1\nturn_off: [nope]\n"}
+        line = run(repo_with(bad, {"src/auth/a.ts": "a\n"}), "--base", "main", "--line").strip()
+        self.assertIn("; risk=unknown (auth); risk rules=docs/policy at ", line)
+
     def test_a_bad_off_list_keeps_the_repo_rules_in_the_line(self):
         root = repo_with({**POLICY, "docs/policy/risk-ceiling.yml": "schema: 1\nturn_off: [nope]\n"}, {"src/a.ts": "a\n"})
         risk = risk_of(root, "--base", "main")
