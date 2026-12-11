@@ -41,6 +41,26 @@ func TestProbeReadsTheVersionAndRefusesALoupeThatIsBrokenOrOld(t *testing.T) {
 	}
 }
 
+// Probe refuses a loupe below the floor by the rule of doctor's check, so the two agree on any floor: a patch
+// below it, and an older major, are both refused.
+func TestProbeAgreesWithDoctorOnAnyFloor(t *testing.T) {
+	for _, c := range []struct {
+		version, floor string
+		ok             bool
+	}{
+		{"0.26.1", "0.26.2", false}, {"0.26.2", "0.26.2", true},
+		{"0.30.0", "1.1.0", false}, {"1.0.9", "1.1.0", false}, {"1.1.0", "1.1.0", true}, {"2.0.0", "1.1.0", true},
+	} {
+		d := standin.New(t)
+		d.Add("loupe", standin.Answer{Stdout: `{"loupeVersion":"` + c.version + `"}`})
+		_, err := Client{Run: proc.OS{}}.probe(context.Background(), c.floor)
+		doctor, atErr := AtLeast(c.version, c.floor)
+		if (err == nil) != c.ok || doctor != c.ok || atErr != nil {
+			t.Errorf("loupe %s against %s: probe gave %v, doctor's rule %v, %v; want ok %v", c.version, c.floor, err, doctor, atErr, c.ok)
+		}
+	}
+}
+
 func TestProbeWithNoLoupeIsAnAnswer(t *testing.T) {
 	standin.Only(t)
 	if got, err := (Client{Run: proc.OS{}}).Probe(context.Background()); got != "" || err != nil {

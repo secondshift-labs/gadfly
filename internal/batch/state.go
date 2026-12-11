@@ -308,4 +308,7 @@ type launchRequest struct {
 type launchResult struct {
 	Record launchRecord
 	DryRun string
+	// Head is the commit that the launch fetched for the review. A launch that failed after the fetch still
+	// names it.
+	Head string
 }

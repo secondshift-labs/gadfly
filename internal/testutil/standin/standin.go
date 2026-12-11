@@ -107,7 +107,13 @@ func (d *Dir) Add(name string, answers ...Answer) {
 		}
 	}
 	d.write(filepath.Join(state, "count"), strconv.Itoa(d.n[name])+"\n")
-	script := strings.ReplaceAll(program, "@STATE@", quote(state))
+	d.writeProgram(name, program)
+}
+
+// writeProgram writes a stand-in's script from the text of a program.
+func (d *Dir) writeProgram(name, text string) {
+	d.t.Helper()
+	script := strings.ReplaceAll(text, "@STATE@", quote(filepath.Join(d.path, ".standin", name)))
 	script = strings.ReplaceAll(script, "@NAME@", quote(name))
 	if err := os.WriteFile(filepath.Join(d.path, name), []byte(script), 0o700); err != nil {
 		d.t.Fatal(err)
@@ -184,15 +190,31 @@ func quote(s string) string {
 	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
 
-// program is the text of every stand-in. It names its tools by full path, because a test can make the stand-ins'
-// folder the whole of PATH.
-var program = fmt.Sprintf(`#!/bin/sh
+// lockTries is how many times a call tries the lock, 10 ms apart, before it gives up. A stand-in that was killed
+// in its turn leaves the lock behind, and with no limit the next call would spin until the package timed out.
+const lockTries = 6000
+
+// program is the text of every stand-in.
+var program = programFor(lockTries)
+
+// programFor is the text of a stand-in that tries the lock this many times. It names its tools by full path,
+// because a test can make the stand-ins' folder the whole of PATH.
+func programFor(tries int) string {
+	return fmt.Sprintf(`#!/bin/sh
 d=@STATE@
 name=@NAME@
 sep=$(printf '\037')
 
 # One call at a time takes a number and an answer.
-until /bin/mkdir "$d/lock" 2>/dev/null; do :; done
+tries=0
+until /bin/mkdir "$d/lock" 2>/dev/null; do
+  tries=$((tries + 1))
+  if [ "$tries" -ge %d ]; then
+    echo "standin: $name gave up on $d/lock, which a stand-in that was killed in its turn leaves behind" >&2
+    exit %d
+  fi
+  /bin/sleep 0.01
+done
 n=0
 [ -f "$d/n" ] && read -r n < "$d/n"
 n=$((n + 1))
@@ -236,7 +258,9 @@ if [ -f "$d/a$pick.run" ]; then
   [ "$status" -eq 0 ] && status=$ran
 fi
 exit "$status"
-`, NoAnswer)
+`, tries, NoAnswer, NoAnswer)
+}
 
-// NoAnswer is the status of a stand-in that was called with arguments that no answer matches.
+// NoAnswer is the status of a stand-in that was called with arguments that no answer matches, or that gave up
+// on a lock that a killed call left.
 const NoAnswer = 97

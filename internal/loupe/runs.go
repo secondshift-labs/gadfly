@@ -25,6 +25,11 @@ const install = "curl -fsSL https://secondshift-labs.github.io/loupe/install.sh 
 // broken, or older than MinVersion, is an error, because a store that is half read would launch an agent onto
 // a review that is live. The version of a build from source is Dev, which carries no number to compare.
 func (c Client) Probe(ctx context.Context) (string, error) {
+	return c.probe(ctx, MinVersion)
+}
+
+// probe is Probe against a floor that a test can choose.
+func (c Client) probe(ctx context.Context, floor string) (string, error) {
 	res, err := c.Run.Capture(ctx, proc.Cmd{Name: "loupe", Args: []string{"--version", "--json"}, Limit: runsLimit})
 	if errors.Is(err, proc.ErrNotFound) {
 		return "", nil
@@ -39,20 +44,21 @@ func (c Client) Probe(ctx context.Context) (string, error) {
 	}
 	// An entry on PATH ahead of the real one, such as a dead link to an old build, crashes or prints nothing.
 	if answer.Version == "" {
-		return "", errors.New("`loupe --version --json` crashed or printed no version — run `which -a loupe` and remove the stale entry ahead of loupe " + MinVersion + " or later on PATH")
+		return "", errors.New("`loupe --version --json` crashed or printed no version — run `which -a loupe` and remove the stale entry ahead of loupe " + floor + " or later on PATH")
 	}
 	if answer.Version == Dev {
 		return Dev, nil
 	}
-	found := versionPattern.FindStringSubmatch(answer.Version)
-	if found == nil {
+	if !versionPattern.MatchString(answer.Version) {
 		return "", errors.New("loupe reports version '" + answer.Version + "', which is not x.y.z — run `which -a loupe` to find which binary answered")
 	}
-	major, _ := strconv.Atoi(found[1])
-	minor, _ := strconv.Atoi(found[2])
-	floor, _ := numbers(MinVersion)
-	if major == 0 && minor < floor[1] {
-		return "", errors.New("loupe " + answer.Version + " is older than " + MinVersion + " — reinstall it with `" + install + "` (if mise installed it, run `mise unuse -g github:eriksaulnier/loupe` first), then `which -a loupe` to check nothing older shadows it")
+	// AtLeast is doctor's rule too, so the two agree on any floor.
+	newEnough, err := AtLeast(answer.Version, floor)
+	if err != nil {
+		return "", err
+	}
+	if !newEnough {
+		return "", errors.New("loupe " + answer.Version + " is older than " + floor + " — reinstall it with `" + install + "` (if mise installed it, run `mise unuse -g github:eriksaulnier/loupe` first), then `which -a loupe` to check nothing older shadows it")
 	}
 	return answer.Version, nil
 }

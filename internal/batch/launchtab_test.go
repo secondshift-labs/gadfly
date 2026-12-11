@@ -1203,6 +1203,10 @@ func TestAReusedWorktreeWithUncommittedWorkStopsTheLaunch(t *testing.T) {
 	for name, dirty := range map[string]func(g *launchRig){
 		"a new file":     func(g *launchRig) { writeFile(g.t, filepath.Join(g.worktree(), "notes.txt"), "not committed\n") },
 		"a changed file": func(g *launchRig) { writeFile(g.t, filepath.Join(g.worktree(), "base.txt"), "changed by hand\n") },
+		"a new file that git is set to hide": func(g *launchRig) {
+			git(g.t, g.worktree(), "config", "status.showUntrackedFiles", "no")
+			writeFile(g.t, filepath.Join(g.worktree(), "notes.txt"), "not committed\n")
+		},
 	} {
 		g := launchRigNew(t)
 		g.orca()
@@ -1220,7 +1224,7 @@ func TestAReusedWorktreeWithUncommittedWorkStopsTheLaunch(t *testing.T) {
 		if at := git(t, g.worktree(), "rev-parse", "HEAD"); at != g.head || at == head {
 			t.Errorf("%s: the worktree moved to %s", name, at)
 		}
-		if status := git(t, g.worktree(), "status", "--porcelain"); status == "" {
+		if status := git(t, g.worktree(), "status", "--porcelain", "--untracked-files=normal"); status == "" {
 			t.Errorf("%s: the uncommitted work is gone", name)
 		}
 		if names := launchCallNames(g.b)[first:]; !reflect.DeepEqual(names, []string{"worktree current", "repo show", "worktree list"}) {
@@ -1557,14 +1561,16 @@ func TestOnlyTheShellsThatANewWorktreeOpenedAreClosed(t *testing.T) {
 	}
 }
 
-// The script meant a close that fails to be a warning, and its call ended the script before that warning.
-// The design keeps the fault for now, and this test holds it: the launch stops after the agent has started.
-func TestACloseThatFailsStopsTheLaunchAfterTheAgentStarted(t *testing.T) {
+// The agent has started when the plain shell is closed. A close that fails is a warning, and the launch returns
+// its record, so that `wait` watches the agent.
+func TestACloseThatFailsIsAWarningAndTheLaunchIsRecorded(t *testing.T) {
 	g := launchRigNew(t)
 	g.orca(standin.Answer{When: []string{"terminal", "close"}, Stdout: orcaRefusal("terminal_busy", "cannot close"), Status: 1})
-	_, err := g.b.verbs().launchTab(g.request())
-	if got, want := failureOf(t, err), "orca terminal close failed: cannot close"; got != want {
-		t.Errorf("line = %q, want %q", got, want)
+	if got := g.launch(g.request()); got != g.record() {
+		t.Errorf("the record = %+v, want %+v", got, g.record())
+	}
+	if got, want := g.b.Err.String(), "warning: the plain shell term_shell in "+g.worktree()+" is still open — orca terminal close failed: cannot close"; !strings.Contains(got, want) {
+		t.Errorf("stderr = %q, want it to hold %q", got, want)
 	}
 	if names := launchCallNames(g.b); !reflect.DeepEqual(names[len(names)-3:], []string{"terminal create", "terminal show", "terminal close"}) {
 		t.Errorf("the calls were %v", names)

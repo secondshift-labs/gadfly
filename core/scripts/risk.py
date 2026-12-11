@@ -16,7 +16,7 @@ AXES = ("consequence", "proneness")
 TIERS = ("low", "medium", "high")
 RULE_TIERS = ("medium", "high")
 DEFAULT_SIZE = {"maxLines": 1500, "maxFiles": 40, "basis": "excl_generated"}
-RUBRIC_ID = re.compile(r"^[ \t]*(?:[-*][ \t]+|#+[ \t]+)?(?:\*\*|__)?([HM][0-9]+)(?:[^0-9].*)?$")
+RUBRIC_ID = re.compile(r"^[ \t]*(?:[-*+][ \t]+|[0-9]+[.)][ \t]+|#+[ \t]+)?(?:\*\*|__)?([HM][0-9]+)(?:[^0-9].*)?$")
 
 
 class RiskError(Exception):
@@ -197,7 +197,7 @@ def parse_yaml(text):
 # ── rule files ────────────────────────────────────────────────────────────────
 
 def rubric_ids(text):
-    """The H<n> and M<n> ids that open a list item or a heading of risk.md, in order, once each."""
+    """The H<n> and M<n> ids that open a list item, numbered or not, or a heading of risk.md, in order, once each."""
     ids = []
     for line in text.splitlines():
         m = RUBRIC_ID.match(line)
@@ -299,7 +299,8 @@ def load_repo_rules(rules_text, rubric_text):
     if clash:
         raise RiskError(f"repo rule id(s) collide with a judgement_lines id: {', '.join(clash)}")
     rubric = rubric_ids(rubric_text) if rubric_text is not None else []
-    if rubric_text is not None and not rubric:
+    # Only a judgement line reads the rubric, so a rubric with no ids is an error only when a judgement line exists.
+    if judged and rubric_text is not None and not rubric:
         raise RiskError("risk.md has no H<n>/M<n> ids; ids must start a list item or heading")
     missing = [j for j in judged if j not in rubric]
     if missing:

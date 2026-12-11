@@ -72,8 +72,9 @@ func (r *run) treeFacts(t gitTree, root string, lsof cwdList) keepFacts {
 		}
 	}
 	// The tree can hold an untrusted pull request's files, and `status` writes the index, so it runs with
-	// hooks off.
-	status, err := r.git(inTree(t.Path, "status", "--porcelain")...)
+	// hooks off. A person's `status.showUntrackedFiles=no` would hide an untracked file, which a remove then
+	// deletes.
+	status, err := r.git(inTree(t.Path, "status", "--porcelain", "--untracked-files=normal")...)
 	if err != nil {
 		return keepFacts{Error: err.Error()}
 	}

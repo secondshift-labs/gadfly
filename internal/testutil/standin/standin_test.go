@@ -6,6 +6,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -154,5 +155,20 @@ func TestTwoCallsThatGotOneNumberAreBothKept(t *testing.T) {
 	}
 	if len(got) != 2 || !got["7"] || !got["8"] {
 		t.Errorf("the calls = %q, want both", d.Calls("gh"))
+	}
+}
+
+// A stand-in that was killed in its turn leaves its lock. The next call gives up on it with a reason, and does not
+// spin until the package's time is up.
+func TestACallGivesUpOnALockThatAKilledCallLeft(t *testing.T) {
+	d := New(t)
+	d.Add("gh", Answer{Stdout: "logged in\n"})
+	d.writeProgram("gh", programFor(3))
+	if err := os.Mkdir(filepath.Join(d.Path(), ".standin", "gh", "lock"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	out, errOut, status := run(t, "gh", "auth", "status")
+	if out != "" || status != NoAnswer || !strings.Contains(errOut, "gave up on") {
+		t.Errorf("stdout %q, stderr %q, status %d", out, errOut, status)
 	}
 }

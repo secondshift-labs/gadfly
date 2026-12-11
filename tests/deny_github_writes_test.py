@@ -7,19 +7,32 @@ folder in CLAUDE_PLUGIN_ROOT.
 """
 import json
 import os
+import resource
 import shutil
 import subprocess
 import tempfile
-import time
 import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 HOOK = ROOT / "hooks" / "deny-github-writes.sh"
+# Every folder that a test makes is inside this one, which is removed when the tests end.
+SCRATCH = tempfile.TemporaryDirectory(prefix="deny-hook-")
+
+
+def scratch_dir():
+    return Path(tempfile.mkdtemp(dir=SCRATCH.name))
+
+
+def cpu_seconds():
+    """The processor time of the child processes that have ended. It times the hook's own work, which the
+    load on the machine does not stretch the way it stretches the time on a clock."""
+    used = resource.getrusage(resource.RUSAGE_CHILDREN)
+    return used.ru_utime + used.ru_stime
 
 
 def plugin_root(name="gadfly"):
-    root = Path(tempfile.mkdtemp(prefix="deny-hook-"))
+    root = scratch_dir()
     (root / ".claude-plugin").mkdir()
     (root / ".claude-plugin" / "plugin.json").write_text(json.dumps({"name": name}) + "\n")
     return root
@@ -295,18 +308,18 @@ class DeniedInsideAnAgent(unittest.TestCase):
         for command, word in ((f'gh api -X GET search/issues -f q=x; echo "{long_text}"', "could not be read as this call's own"),
                               (f'echo "{long_text}"; gh api repos/acme/widget/issues -f title=x', "sends a POST"),
                               (f'echo "{long_text}"; gh pr merge 7', "gh pr")):
-            began = time.monotonic()
+            began = cpu_seconds()
             self.denied(command, word)
-            self.assertLess(time.monotonic() - began, 8, "the hook has 10 seconds")
+            self.assertLess(cpu_seconds() - began, 8, "the hook has 10 seconds")
         # A command under the limit is split, and its read is its own. The lines of a here-document do not
         # count toward the limit, and thousands of short commands are judged in time too.
         for command in (f'gh api -X GET search/issues -f q=x; echo "{"a" * 60000}"',
                         "cat > /tmp/notes.md <<'EOF'\n" + "It's a line of a long note.\n" * 12000 + "EOF\ngh api -X GET search/issues -f q=x",
                         "gh api -X GET search/issues -f q=x\n" + "echo hello\n" * 6000):
-            began = time.monotonic()
+            began = cpu_seconds()
             decision, _, stderr, status = run_hook(command)
             self.assertEqual((decision, status, stderr), ("allow", 0, ""), command[:80])
-            self.assertLess(time.monotonic() - began, 8, "the hook has 10 seconds")
+            self.assertLess(cpu_seconds() - began, 8, "the hook has 10 seconds")
         # A write at the start of a long command is seen: the rule reads the whole text, and does not stop
         # at its first match with the rest of the text still unwritten.
         for command, word in ((f'gh pr merge 7; echo "{long_text}"', "gh pr"),
@@ -316,9 +329,9 @@ class DeniedInsideAnAgent(unittest.TestCase):
                               (f'gh api -X POST repos/acme/widget/issues; echo "{long_text}"', "method"),
                               (f'gh api repos/acme/widget/issues -f title=x; echo "{long_text}"', "sends a POST"),
                               (f"gh api graphql -f query='mutation {{ x }}'; echo \"{long_text}\"", "mutation")):
-            began = time.monotonic()
+            began = cpu_seconds()
             self.denied(command, word)
-            self.assertLess(time.monotonic() - began, 8, "the hook has 10 seconds")
+            self.assertLess(cpu_seconds() - began, 8, "the hook has 10 seconds")
         # A word that ends no here-document is known at once, a line that goes on in the next is joined in
         # time, and so is a command of more than a million characters.
         for command, word in ((":<<a\n" * 8000 + "gh api repos/acme/widget/issues -f title=x", "sends a POST"),
@@ -326,9 +339,9 @@ class DeniedInsideAnAgent(unittest.TestCase):
                               ("echo a \\\n" * 80000 + "b; gh pr merge 7", "gh pr"),
                               ("echo a \\\n" * 80000 + "b; gh api repos/acme/widget/issues -f title=x", "sends a POST"),
                               (f'echo "{"a" * 1100000}"; gh api -X GET search/issues -f q=x', "could not be read as this call's own")):
-            began = time.monotonic()
+            began = cpu_seconds()
             self.denied(command, word)
-            self.assertLess(time.monotonic() - began, 8, "the hook has 10 seconds")
+            self.assertLess(cpu_seconds() - began, 8, "the hook has 10 seconds")
         # A write in the lines of a long here-document that a shell reads is still seen.
         self.denied("bash <<'EOF'\n" + "echo hello\n" * 12000 + "gh api repos/acme/widget/issues -f title=x\nEOF", "sends a POST")
 
@@ -547,7 +560,7 @@ class WhenItCannotRun(unittest.TestCase):
 
     def test_jq_is_missing(self):
         # A PATH with bash and cat and no jq.
-        tools = Path(tempfile.mkdtemp(prefix="deny-hook-path-"))
+        tools = scratch_dir()
         for name in ("bash", "cat", "env"):
             found = shutil.which(name)
             self.assertIsNotNone(found, name)
@@ -562,7 +575,7 @@ class WhenItCannotRun(unittest.TestCase):
         self.assertIn("is not JSON", stderr)
 
     def test_the_manifest_cannot_be_read(self):
-        empty = Path(tempfile.mkdtemp(prefix="deny-hook-empty-"))
+        empty = scratch_dir()
         decision, _, stderr, status = run_hook("git push", root=empty)
         self.assertEqual((decision, status), ("allow", 0))
         self.assertIn("the plugin's name cannot be read", stderr)

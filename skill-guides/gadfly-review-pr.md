@@ -286,12 +286,13 @@ Every finding that survived Steps 8–9 goes into the draft, withdrawn ones incl
 loupe add --run "$RUN" --from "$FINDINGS_FILE" --json
 # once per finding selection withdrew
 loupe edit "$ID" --run "$RUN" --exclude --json
-loupe summary --run "$RUN" --expect-findings "$N" --from "$SUMMARY_FILE" --json
+loupe show --run "$RUN" --json  # $VERSION and the risk check, per summary.md
+loupe summary --run "$RUN" --expect-findings "$N" --expect-version "$VERSION" --from "$SUMMARY_FILE" --json
 ```
 
-`$N` is the number of kept findings still standing after Step 9, counted from your own list, never loupe's: `--expect-findings` counts included findings only. No findings at all skips `add`; none kept passes `--expect-findings 0`.
+`$N` counts the kept findings still standing after Step 9, from your own list, never loupe's: `--expect-findings` counts included findings only. No findings at all skips `add`; none kept passes `--expect-findings 0`.
 
-**Confirm, then stop on a refusal.** `add` MUST return `"ok": true` with one `findings` entry per input; record each `id` against its input. Each `edit --exclude` MUST return `"ok": true` with `"included": false`. `summary` MUST return `"ok": true` with `includedCount` equal to `$N`; `loupe add --help` and `loupe summary --help` give each refusal's shape. Repair the input a refusal names and rerun the same command, at most twice. A refusal surviving both repairs, or a command the host refused before loupe saw it, stops the run here: MUST NOT hand off the draft as complete. Report the refusal, the run ref and which findings are missing.
+**Confirm, then stop on a refusal.** `add` MUST return `"ok": true` with one `findings` entry per input; record each `id` against its input. Each `edit --exclude` MUST return `"ok": true` with `"included": false`. `summary` MUST return `"ok": true` with `includedCount` equal to `$N`; Each command's `--help` gives its refusals' shape. Repair the input a refusal names and rerun it, at most twice. A refusal surviving both repairs, or a command the host refused before loupe saw it, stops the run here: MUST NOT hand off the draft as complete. Report the refusal, the run ref and which findings are missing.
 
 ## Step 10.5 — Remove the worktrees and branches this run created
 
@@ -328,7 +329,7 @@ The user runs both in their own terminal: `review` records their accept, exclude
 loupe wait --run "$RUN" --json --timeout 28m 2>&1
 ```
 
-- `"reason": "notes"` → Answer mode on the `awaiting` ids. When every one of them got a reply, hand off again, running `loupe handoff` for a new review pane, and re-arm. Otherwise stop waiting and name the notes left open: a restarted wait returns at once while one is unanswered.
+- `"reason": "notes"` → Answer mode on the `awaiting` ids. When every one of them got a reply, hand off again per `<core>/references/review-pane.md`, and re-arm. Otherwise stop waiting and name the notes left open: a restarted wait returns at once while one is unanswered.
 - `"reason": "published"` → report the published review and stop.
 - A `timeout` refusal, or a Monitor expiry with no event → re-arm, at most three times in a row. Then stop waiting and say so: the hand-off said the run was waiting, and re-invoking this skill on the PR now answers a send-back in Answer mode.
 - Any other refusal or output → report it and stop waiting.
@@ -364,7 +365,7 @@ Before Step 1, run `for t in gh jq loupe; do command -v "$t" >/dev/null || echo 
 - `gh` CLI, authenticated with the `repo` and `read:org` scopes, for reads only (`pr view`, `pr diff`, `api` GETs, one `api graphql` query), plus `jq` and `git`.
 - loupe ≥ 0.26.0 on `PATH`: `capture`, `list`, `show`, `add`, `summary`, `edit`, `feedback`, `reply`, `wait`. The user runs `review` and `publish`. Install the binary and the agent plugin with `curl -fsSL https://secondshift-labs.github.io/loupe/install.sh | sh`. To upgrade both, run it again, or run `loupe update` on loupe 0.22.0 or later.
 - The `reviewer` and `verifier` agents, which ship beside this skill. Reviewers run on Opus and verifiers on Sonnet, and a team review's Correctness lens asks for Fable. Where Fable is unavailable, run that lens on Opus and say so in Coverage. `<core>/references/verification-panel-fallbacks.md` covers a missing verifier or Sonnet.
-- `loupe handoff` inside Orca — optional, for Step 10.9's hand-off that opens `loupe review` in a pane (`<core>/references/review-pane.md`). Outside both, or with a loupe that lacks the command, the hand-off prints the commands.
+- `loupe handoff` in a pane host that loupe detects, such as Orca — optional, for Step 10.9's hand-off that opens `loupe review` in a pane (`<core>/references/review-pane.md`). Outside one, or with a loupe that lacks the command, the hand-off prints the commands.
 - The `humanizer` skill, if registered — Step 8's prose pass. Optional; Step 8's humanize pass carries the fallback.
 - Optional: tools that a flavor's grounding and after-review files name.
 - Atlassian MCP (a `jira_*` tool) — optional and best-effort, for a referenced Jira ticket (Step 5.5). GitHub issues use `gh` and need no MCP.

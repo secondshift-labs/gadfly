@@ -132,6 +132,17 @@ func TestTreeFactsGathersWhatKeepReasonDecidesOn(t *testing.T) {
 	}
 }
 
+// A person can tell git to hide untracked files from `status`. The sweep's guard still sees them, or a
+// remove would delete them.
+func TestTreeFactsSeeAnUntrackedFileThatGitIsSetToHide(t *testing.T) {
+	g := sweepGitScenario(t)
+	git(t, g.repo, "config", "status.showUntrackedFiles", "no")
+	writeFile(t, filepath.Join(g.path, "notes"), "mine\n")
+	if got := g.r.treeFacts(g.tree, g.repo, cwdList{}); !got.Dirty {
+		t.Errorf("the facts of a tree with a hidden untracked file = %+v, want it dirty", got)
+	}
+}
+
 func TestTreeFactsFindsAProcessUnderEitherSpellingOfTheFolder(t *testing.T) {
 	// git may name a worktree through a link, and lsof names a folder with its links followed.
 	g := sweepGitScenario(t)

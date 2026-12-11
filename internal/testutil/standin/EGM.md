@@ -11,7 +11,7 @@ This package is a test helper. It gives a test small programs that stand in for 
 - `Add(name, answers...)` writes the stand-in for a program, or gives an existing one more answers. [standin.go:Add]
 - `Answer` is what a stand-in does for one call: `When` (the arguments that the call must start with), `Stdout`, `Stderr`, `Status`, and `Run`, which is `sh` text that the stand-in runs with the call's arguments. [standin.go:Answer]
 - `Calls(name)` returns the arguments of each call to a program, in the order of the calls. [standin.go:Calls]
-- `Path()` returns the folder. `NoAnswer`, 97, is the status of a call that no answer matches. [standin.go:Path] [standin.go:NoAnswer]
+- `Path()` returns the folder. `NoAnswer`, 97, is the status of a call that no answer matches, or that gave up on a lock that a killed call left. [standin.go:Path] [standin.go:NoAnswer]
 
 ## Invariants
 

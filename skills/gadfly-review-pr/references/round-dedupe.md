@@ -51,3 +51,5 @@ A finding matches a thread when all three hold:
 | resolved by `$ME`, by a `[bot]` login, or by a resolver the read could not name (`?`) | **kept** — your own or automation's resolution says the finding was fixed or superseded, never that someone declined it, and it is back at this head | `kept, re-raised at this head: <title> (<path>:<line>) — resolved earlier by <login or ?>` |
 
 Every drop and every kept re-raise goes to Step 10.9's chat hand-off; none is silent. A dropped finding is not reported into loupe, so it counts toward neither `--expect-findings` nor the draft; a kept one is reported as usual.
+
+**A blocking drop still blocks.** Judge each finding that an open thread drops by Step 10's blocking test, as if it were filed. One that is blocking is still a defect at this head, and only its comment is posted already. So it counts as blocking for the verdict and for the headline, per [summary.md](summary.md), and its chat line ends ` — blocking`. loupe cannot see it, because it is in no draft, so the verdict rule is the only thing that keeps `approve` off such a round.

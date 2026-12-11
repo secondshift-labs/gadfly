@@ -92,7 +92,7 @@ The design's table lists the differences that a user can see. These are the rest
 - The folders under a clone root are searched in the order of their names. [clones.go:scanForClone]
 - The worker of `close-session` stops when its prompt variable holds JSON that is neither a text nor null. [closesession.go:closeStartPrompt]
 - A number in a reference that is too large for an int is refused, and a zone that Go does not know gives an error, as [refs.go](./refs.go) and [stall.go](./stall.go) say.
-- The launch keeps one fault of the script on purpose: a close of a new worktree's plain shell that fails stops the launch after the agent has started. The design lists its repair as a later change. [launchtab.go:launchTab]
+- A close of a new worktree's plain shell that fails is a warning: the agent has started by then, and the launch returns its record. [launchtab.go:launchTab]
 
 ## Side Effects
 

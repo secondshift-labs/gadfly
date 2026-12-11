@@ -31,7 +31,7 @@ Each entry below cites its source as `[file:symbol_or_flag]`.
 | `--risk-out FILE` | Also write `risk.loupe_risk` of the verdict to `FILE`, as one JSON object: the `risk` field of `loupe summary`'s input. |
 | `--risk-rules DIR` | The folder of the repo's risk rules, from the repository root. Default `risk.rulesDir` in `routing.json`, `docs/policy`. An absolute path, a `..` part, or a backslash is a usage error. |
 | `--line` | Print the one Coverage line in place of the JSON. |
-| `--lenses DIR` | A lens folder. Repeatable. The folders given replace the default ones from `default_lens_dirs`. |
+| `--lenses DIR` | A lens folder. Repeatable, and required: the caller names the lens folders in effect. |
 | `pathspec` | Positional, after `--`: limit `--base`, `--staged`, or `--working-tree` to these paths. |
 
 - Standard output without `--line` is the result of `route` as indented JSON. `[route.py:main]`
@@ -71,7 +71,6 @@ The facts are a dict with `files`, `signals`, and `wideReach`, and from `build_f
 - `DEPTHS`: `("quick", "standard", "deep")`, in rising order. `[route.py:DEPTHS]`
 - `MAX_GLOB_LENGTH`: 200. `[route.py:MAX_GLOB_LENGTH]`
 - `load_config(path=CONFIG_PATH)`: reads the config and adds the compiled patterns under `_kinds` and `_risk`. `[route.py:load_config]`
-- `default_lens_dirs()`: `core/lenses` under `ROOT`, plus `lenses` under the folder that `GADFLY_OVERLAY` names when that variable is set. `[route.py:default_lens_dirs]`
 - `load_lenses(dirs)`: one dict per `*.md` file: `id` (the file stem), `name`, `required`, `path_patterns`, `risk_signals`, `min_depth`, `source`. `[route.py:load_lenses]`
 - `read_frontmatter(text)`: parses scalars, booleans, and lists. Returns `None` when the text has no frontmatter. `[route.py:read_frontmatter]`
 - `classify(path, cfg)`: the kind of a path. `[route.py:classify]`
@@ -197,7 +196,7 @@ Helpers that the functions above call:
 - **Processes.** The script runs `git` through `subprocess.run`: `rev-parse`, `symbolic-ref`, `show-ref`, `show`, `ls-files`, `ls-tree`, `cat-file blob` (a rule file at the rules commit, and a moved file's old content at `HEAD`), `merge-base`, `diff`, and, in `--working-tree` mode only, `add -A`. `--facts` mode runs no git command. A failed `git` call through `git_out` raises `RouteError` with git's error text. `[route.py:git_out]`, `[route.py:Tree]`, `[route.py:facts_from_git]`, `[route.py:facts_from_numstat]`, `[route.py:working_tree_numstat]`
 - **Temporary files.** `--working-tree` creates a `route-` temporary folder that holds a copy of the git index and an empty object folder. The folder is removed when the diff is done. `[route.py:working_tree_numstat]`
 - **Child environment.** The `git add -A` and the staged diff run with `GIT_INDEX_FILE`, `GIT_OBJECT_DIRECTORY`, and `GIT_ALTERNATE_OBJECT_DIRECTORIES` set, and with `core.hooksPath` set to the null device. The plain diff that follows runs with hooks off and the two object variables, and without `GIT_INDEX_FILE`. The script does not change its own environment. A clean filter, such as Git LFS, still runs. `[route.py:working_tree_numstat]`
-- **Environment read.** `GADFLY_OVERLAY` and `GIT_ALTERNATE_OBJECT_DIRECTORIES`. `[route.py:default_lens_dirs]`, `[route.py:working_tree_numstat]`
+- **Environment read.** `GIT_ALTERNATE_OBJECT_DIRECTORIES`. `[route.py:working_tree_numstat]`
 - **Files read.** `routing.json`, every `*.md` file in each lens folder, the `--facts` or `--numstat` file, and, from the reviewed repository, `package.json`, `pnpm-workspace.yaml`, and `go.work`. `[route.py:load_config]`, `[route.py:load_lenses]`, `[route.py:main]`, `[route.py:workspace_patterns]`
 - **Streams.** The script reads standard input when `--facts` or `--numstat` is `-`. It prints the result to standard output and an error to standard error. Each entry of the result's `failures` goes to standard error as `route.py: warning: <failure>`, and the exit status stays 0. `[route.py:main]`
 - **Files written.** The script itself writes only inside the temporary folder, and to the file that `--risk-out` names. `--working-tree` writes an untracked moved file's old content to one more temporary file, which it removes. `[route.py:working_tree_numstat]`, `[route.py:main]`, `[route.py:RiskSource._untracked_lines]`
