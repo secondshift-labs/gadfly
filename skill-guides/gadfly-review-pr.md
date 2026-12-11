@@ -6,6 +6,7 @@ description: >-
 argument-hint: "<PR number or URL — run from inside a local clone> [--force]"
 allowed-tools:
   - Bash(gadfly method resolve *)
+  - Bash(gadfly --version)
   - Read(~/.local/state/gadfly/resolved/**)
 ---
 
@@ -126,7 +127,7 @@ fi
 
 **When the PR changes the review tooling itself** — this plugin or loupe — record which `loupe` and which SKILL.md ran in Coverage as `tooling: <path> @ <version>`.
 
-**When this guide's last line names another version than the `version:` line of the skill's `SKILL.md`**, which Step 3.6 reads into `SKILL_VERSION` — the binary and the plugin differ — Coverage MUST say so, as `guide: gadfly <version>`. The version that the review is recorded under is the plugin's, whose flow steps and slot files it read.
+**When this guide's last line names another version than the `version:` line of the skill's `SKILL.md`**, which Step 3.6 reads into `SKILL_VERSION` — the binary and the plugin differ — Coverage MUST say so, as `guide: gadfly <version>`. The review is recorded under the plugin's version, whose flow steps and slot files it read, unless the binary's version is a release with a suffix (Step 3.6).
 
 ## Step 3.6 — Capture the PR into loupe
 
@@ -136,14 +137,15 @@ Capture creates the draft this run reports into and pins the head every later st
 : "${PR_URL:?substitute the PR url from Step 2 before running this block}"
 : "${SKILL_DIR:?substitute the skill's folder, which the skill's file bound, before running this block}"
 SKILL_VERSION=$(awk '/^version: /{print $2; exit}' "$SKILL_DIR/SKILL.md")
+BUILD=$(gadfly --version | awk '{sub(/^v/,"",$2); if ($2 ~ /^[0-9]+\.[0-9]+\.[0-9]+[-+][0-9A-Za-z.+-]+$/ && $2 !~ /--/ && length($2) <= 47) print $2}'); SKILL_VERSION=${BUILD:-$SKILL_VERSION}
 loupe capture "$PR_URL" --repo "$(git rev-parse --show-toplevel)" \
   --source "gadfly-review-pr@${SKILL_VERSION:?no version: in this skill's SKILL.md frontmatter}" \
   --model "<your own model, normalized>" --json
 ```
 
-`--source` names this skill and version in the published review's footer. `--model` names **your own** model — the one that composes and files these findings, not the reviewers', which this skill runs across several. Normalize it to `^[a-z0-9][a-z0-9._/:-]*$`, no `--`, at most 64 characters, so `claude-opus-5[1m]` is written `anthropic/claude-opus-5`; omit the flag rather than guess.
+`--source` names this skill and version in the published review's footer. A build whose version is a release with a suffix, such as `4.1.0-12-gc128b70`, `4.1.0-dirty` or `4.2.0-rc.1`, names its own version, unless it holds `--` or runs past 47 characters, which `--source` refuses. Any other build names the plugin's. `--model` names **your own** model, which files these findings, not the reviewers'. Normalize it to `^[a-z0-9][a-z0-9._/:-]*$`, no `--`, at most 64 characters, so `claude-opus-5[1m]` is written `anthropic/claude-opus-5`; omit the flag rather than guess.
 
-Check first that `loupe --version` is 0.26.0 or later, this skill's minimum. An older loupe MAY also return a `usage` refusal naming `unknown flag: --source` or `unknown flag: --model`. In either case, stop and tell the user to reinstall loupe with `curl -fsSL https://secondshift-labs.github.io/loupe/install.sh | sh`, after `mise unuse -g github:eriksaulnier/loupe` if mise installed it. MUST NOT follow that refusal's printed fix, and MUST NOT drop the flag to get past it. This step is where an old loupe stops the run — at Step 10 the review is already paid for.
+Check first that `loupe --version` is 0.26.0 or later, this skill's minimum. An older loupe MAY also return a `usage` refusal naming `unknown flag: --source` or `unknown flag: --model`. Either way, stop and tell the user to reinstall loupe with `curl -fsSL https://secondshift-labs.github.io/loupe/install.sh | sh`, after `mise unuse -g github:eriksaulnier/loupe` if mise installed it. MUST NOT follow its printed fix or drop the flag. Stopping here, not at Step 10, spares the review's cost.
 
 Bind `run` from that JSON to `RUN`, `target.headSha` to `HEAD_FULL`, `CUR=${HEAD_FULL:0:7}` and `target.baseSha` to `BASE_FULL`, from the one result. `$CUR` anchors the worktree checkout, the reviewer prompts, every loupe location and loupe's footer. MUST NOT re-read the head later; moves belong to [head-reconcile.md](references/head-reconcile.md). Run its check now, before Step 4.
 

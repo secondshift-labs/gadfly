@@ -515,8 +515,10 @@ def verdict(files, signals, added_hunks, cfg, rules_dir, repo, status, failure, 
     if len(files) > size["maxFiles"]:
         evidence.append(f"{len(files)} changed files exceed {size['maxFiles']}")
     if evidence:
+        # A rule file can leave either limit at gadfly's default, so the reason names where both are set.
         reasons.append({"id": "size", "source": "repo" if repo else "ceiling",
-                        "reason": "The change is larger than the size limit", "paths": [], "evidence": evidence})
+                        "reason": f"The change is larger than the size limit, which {rules_dir}/risk-rules.yml can set",
+                        "paths": [], "evidence": evidence})
 
     tier = "high" if reasons else ("unknown" if failures else "not-high")
     return {"tier": tier, "reasons": reasons, "failures": failures}
@@ -586,7 +588,10 @@ def loupe_risk(v):
             where = _code(r["paths"][0]) + (f" and {len(r['paths']) - 1} more" if len(r["paths"]) > 1 else "")
         else:
             where = _md(r["evidence"][0]) if r["evidence"] else ""
-        line = _fit(([f"{head} ({where})"] if where else []) + [head, _md(r["id"])])
+        rid = _md(r["id"])
+        full, short = ([f"{head} ({where})"], [f"{rid} ({where})"]) if where else ([], [])
+        # A reason without paths has only its evidence to show what fired, such as the size rule's count.
+        line = _fit(full + (short + [head] if not r["paths"] else [head] + short) + [rid])
         if line:
             reasons.append(line)
     if v["tier"] == "unknown":
