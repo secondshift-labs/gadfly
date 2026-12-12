@@ -1,5 +1,38 @@
 # Changelog
 
+## [4.2.0](https://github.com/secondshift-labs/gadfly/compare/v4.1.0...v4.2.0) (2026-12-12)
+
+
+### ⚠ BREAKING CHANGES
+
+* gadfly bot and gadfly doctor --for bot are gone. Use orca-bots gadfly-review and orca-bots doctor --for gadfly-review.
+
+### Features
+
+* remove gadfly bot, which moved to orca-bots ([8f739ed](https://github.com/secondshift-labs/gadfly/commit/8f739ed4d62fb67ab60c170389ab55b87bfd6185))
+* **review-local:** show which lenses found each finding ([e073428](https://github.com/secondshift-labs/gadfly/commit/e07342899c29026645e0781557274ffc0e64425a))
+* **review-pr:** send each finding's lenses to loupe ([8edc6d5](https://github.com/secondshift-labs/gadfly/commit/8edc6d52bfe0e9da00fbb999d96e978a23f07d11))
+* **review-pr:** send the recommended action as loupe's verdict ([#60](https://github.com/secondshift-labs/gadfly/issues/60)) ([d354a3a](https://github.com/secondshift-labs/gadfly/commit/d354a3a4ea6f0c7d8a1d642a720089d245a3dc11))
+* **reviewer:** tag each team-review finding with its lens ([0d91069](https://github.com/secondshift-labs/gadfly/commit/0d91069cabecce94335ccc06647e009cb2b2d144))
+* **risk:** rate risk low, medium or high ([#67](https://github.com/secondshift-labs/gadfly/issues/67)) ([2103706](https://github.com/secondshift-labs/gadfly/commit/2103706c1a20dda6bae0a855a543c67e3f8955ef))
+* **routing:** give each review a risk verdict ([#38](https://github.com/secondshift-labs/gadfly/issues/38)) ([42c0d93](https://github.com/secondshift-labs/gadfly/commit/42c0d9387eb65c81c6c29596644bf13b9f46a7ca))
+* **settings:** keep the bot's keys for orca-bots and refuse to set them ([869769b](https://github.com/secondshift-labs/gadfly/commit/869769b65ca5bc2324ed72b5cea48753db42f88b))
+* **update:** say an update that nobody watched, with the handover ([fdfe1b1](https://github.com/secondshift-labs/gadfly/commit/fdfe1b130499725fcb1f41e0ec80be7fccebe161))
+* **update:** say what to run while the Orca bot waits for orca-bots ([b1cf113](https://github.com/secondshift-labs/gadfly/commit/b1cf1135a6ce8d31e61817f8e1b04800697df00b))
+
+
+### Bug Fixes
+
+* address six findings of the 2026-12-11 deep review ([#68](https://github.com/secondshift-labs/gadfly/issues/68)) ([c81ab98](https://github.com/secondshift-labs/gadfly/commit/c81ab98b9507f047bcc7acb482a6f2774a46f82f))
+* **extension:** keep the name bot from an extension ([ea7049d](https://github.com/secondshift-labs/gadfly/commit/ea7049dca74068ce036710e5161e47f38185f990))
+* **review-pr:** name a pre-release build and the size limit's home ([#65](https://github.com/secondshift-labs/gadfly/issues/65)) ([216fe11](https://github.com/secondshift-labs/gadfly/commit/216fe1143314cabda978aeb74b78ca787ad7d9fd))
+* **routing:** read only plain table names in a multi-table delete ([#66](https://github.com/secondshift-labs/gadfly/issues/66)) ([312e0d3](https://github.com/secondshift-labs/gadfly/commit/312e0d38d907b99d5e18de10d4259be8f9d8410f))
+* **settings:** say how to clear a bot key, and mend the stale docs ([9eec425](https://github.com/secondshift-labs/gadfly/commit/9eec425efa4e9d1bc3a2ad576a4b467f9d7c59f7))
+* **settings:** stop checking that the bot's folders are on this machine ([679a31e](https://github.com/secondshift-labs/gadfly/commit/679a31e933ace47ca330c431b9b5960264df019c))
+* **sweep:** close a published round's loupe review tab ([#57](https://github.com/secondshift-labs/gadfly/issues/57)) ([c128b70](https://github.com/secondshift-labs/gadfly/commit/c128b70f34acf893d480e87f3c1fd9ea19868323))
+* **update:** say an update in the background once, though said mid-step ([0118d17](https://github.com/secondshift-labs/gadfly/commit/0118d170e2124729378713cf12bb5e999f825fde))
+* **update:** say only a turned-on automation fails, and what to remove ([ebc8d45](https://github.com/secondshift-labs/gadfly/commit/ebc8d45bb2576700ac825f7e4a19853f5c053a10))
+
 ## [4.1.0](https://github.com/secondshift-labs/gadfly/compare/v4.0.3...v4.1.0) (2026-12-08)
 
 
