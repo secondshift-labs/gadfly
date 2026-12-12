@@ -1,5 +1,12 @@
 # Changelog
 
+## [4.2.0](https://github.com/secondshift-labs/gadfly/compare/v4.2.0...v4.2.0) (2026-12-12)
+
+
+### Bug Fixes
+
+* **update:** name the mise or brew command in the release notice ([#71](https://github.com/secondshift-labs/gadfly/issues/71)) ([4d4db6a](https://github.com/secondshift-labs/gadfly/commit/4d4db6acae4ed6d7c32df5ae07d602348236a570))
+
 ## [4.2.0](https://github.com/secondshift-labs/gadfly/compare/v4.1.0...v4.2.0) (2026-12-12)
 
 
