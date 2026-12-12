@@ -18,6 +18,8 @@ import (
 	"testing"
 	"time"
 
+	"golang.org/x/sys/unix"
+
 	"github.com/secondshift-labs/gadfly/internal/lock"
 	"github.com/secondshift-labs/gadfly/internal/proc"
 	"github.com/secondshift-labs/gadfly/internal/settings"
@@ -651,10 +653,11 @@ func TestTheRefusalsNameTheCommandToRun(t *testing.T) {
 		t.Errorf("gh was called: %q", calls)
 	}
 	for path, fix := range map[string]string{
-		"mise/installs/gadfly/3.4.0/gadfly":            "mise use -g github:secondshift-labs/gadfly@latest",
-		"usr/local/Cellar/gadfly/3.4.0/bin/gadfly":     "brew upgrade gadfly",
-		"opt/homebrew/Cellar/gadfly/3.4.0/bin/gadfly":  "brew upgrade gadfly",
-		"linuxbrew/.linuxbrew/Cellar/gadfly/3.4.0/bin": "brew upgrade gadfly",
+		"mise/installs/gadfly/3.4.0/gadfly":                         "mise upgrade --bump github:secondshift-labs/gadfly, or mise use -g github:secondshift-labs/gadfly@latest where no mise config names gadfly",
+		"data/installs/github-secondshift-labs-gadfly/3.4.0/gadfly": "mise upgrade --bump github:secondshift-labs/gadfly, or mise use -g github:secondshift-labs/gadfly@latest where no mise config names gadfly",
+		"usr/local/Cellar/gadfly/3.4.0/bin/gadfly":                  "brew upgrade gadfly",
+		"opt/homebrew/Cellar/gadfly/3.4.0/bin/gadfly":               "brew upgrade gadfly",
+		"linuxbrew/.linuxbrew/Cellar/gadfly/3.4.0/bin":              "brew upgrade gadfly",
 	} {
 		m = newMachine(t, "3.4.0")
 		managed := filepath.Join(t.TempDir(), path)
@@ -670,20 +673,77 @@ func TestTheRefusalsNameTheCommandToRun(t *testing.T) {
 			t.Errorf("%s: %+v, want the fix %q", path, r, fix)
 		}
 	}
+	// mise's marker in the tool's folder makes any layout and any folder mise's, and names gadfly as mise's
+	// config does: an alias, or another backend. A marker that names no tool, or a name that is no tool's,
+	// leaves mise's own name.
+	for _, c := range []struct{ tool, bin, marker, fix string }{
+		{"opt/tools/gadfly-1a2b3c", "4.1.0/gadfly", "short = \"gadfly\"\nfull = \"github:secondshift-labs/gadfly\"\n", "mise upgrade --bump gadfly, or mise use -g github:secondshift-labs/gadfly@latest where no mise config names gadfly"},
+		{"x/installs/aqua-secondshift-labs-gadfly", "4.1.0/bin/gadfly", "short = \"aqua:secondshift-labs/gadfly\"\nfull = \"aqua:secondshift-labs/gadfly\"\n", "mise upgrade --bump aqua:secondshift-labs/gadfly, or mise use -g aqua:secondshift-labs/gadfly@latest where no mise config names gadfly"},
+		{"y/gadfly", "4.1.0/gadfly", "full = \"github:secondshift-labs/gadfly\"\n", "mise upgrade --bump github:secondshift-labs/gadfly, or mise use -g github:secondshift-labs/gadfly@latest where no mise config names gadfly"},
+		{"w/gadfly", "4.1.0/gadfly", "short = \"gadfly; touch pwned\"\nfull = \"github:secondshift-labs/gadfly\"\n", "mise upgrade --bump github:secondshift-labs/gadfly, or mise use -g github:secondshift-labs/gadfly@latest where no mise config names gadfly"},
+		// GitHub reads a repository's name in any case, and mise keeps the case it was given.
+		{"v/gadfly", "4.1.0/gadfly", "short = \"gadfly\"\nfull = \"github:SecondShift-Labs/Gadfly\"\n", "mise upgrade --bump gadfly, or mise use -g github:SecondShift-Labs/Gadfly@latest where no mise config names gadfly"},
+		// The identity layout keeps the name in .mise-install.toml, in the install's own folder, which below
+		// is the tool's.
+		{"z/installs/gadfly-hlencrst", "gadfly", "", "mise upgrade --bump gadfly, or mise use -g github:secondshift-labs/gadfly@latest where no mise config names gadfly"},
+	} {
+		m = newMachine(t, "3.4.0")
+		root := filepath.Join(t.TempDir(), c.tool)
+		managed := filepath.Join(root, c.bin)
+		if err := os.MkdirAll(filepath.Dir(managed), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(managed, []byte("#!/bin/sh\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		marker, data := ".mise.backend.toml", c.marker
+		if c.marker == "" {
+			marker, data = ".mise-install.toml", "digest = \"hlencrst\"\ndir = \"gadfly-hlencrst\"\nrequested_as = \"gadfly\"\n\n[identity]\nbackend = \"github:secondshift-labs/gadfly\"\nversion = \"4.1.0\"\n"
+		}
+		if err := os.WriteFile(filepath.Join(root, marker), []byte(data), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		m.env.Executable = func() (string, error) { return managed, nil }
+		_, err = Install(context.Background(), m.env)
+		if r := refusal(t, err); r.Fix != c.fix || !strings.Contains(r.Msg, "was installed by mise") {
+			t.Errorf("%s with a marker: %+v, want the fix %q", c.tool, r, c.fix)
+		}
+	}
 	// A binary that somebody put into Homebrew's bin folder is not Homebrew's, and is updated like any other.
-	m = newMachine(t, "3.4.0")
-	byHand := filepath.Join(t.TempDir(), "opt/homebrew/bin/gadfly")
-	if err := os.MkdirAll(filepath.Dir(byHand), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(byHand, []byte(binary("3.4.0", m.marker, 1)), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	m.env.Executable = func() (string, error) { return byHand, nil }
-	m.publish("3.5.0", binary("3.5.0", m.marker, 1), "")
-	m.noAttestation()
-	if got, err := Install(context.Background(), m.env); err != nil || !got.Installed {
-		t.Errorf("a binary in Homebrew's bin folder: %+v, %v", got, err)
+	// So is one in a folder of one's own whose name ends as mise's folder for gadfly does, one inside another
+	// tool's mise install, and one below a pipe in a marker's place, which the look must not wait on.
+	for _, path := range []string{"opt/homebrew/bin/gadfly", "bin/vendor-secondshift-labs-gadfly/gadfly", "mise/installs/node/22.1.0/bin/gadfly", "tools/gadfly-helper/1.0.0/gadfly", "piped/4.1.0/gadfly"} {
+		m = newMachine(t, "3.4.0")
+		top := t.TempDir()
+		byHand := filepath.Join(top, path)
+		if err := os.MkdirAll(filepath.Dir(byHand), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		switch {
+		case strings.HasPrefix(path, "mise/installs/node/"):
+			// Another tool's marker wins over the path, which says mise.
+			if err := os.WriteFile(filepath.Join(top, "mise/installs/node/.mise.backend.toml"), []byte("short = \"node\"\nfull = \"core:node\"\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		case strings.HasPrefix(path, "tools/gadfly-helper/"):
+			// A repository whose name starts as gadfly's is another tool.
+			if err := os.WriteFile(filepath.Join(top, "tools/gadfly-helper/.mise.backend.toml"), []byte("full = \"github:secondshift-labs/gadfly-helper\"\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		case strings.HasPrefix(path, "piped/"):
+			if err := unix.Mkfifo(filepath.Join(top, "piped/.mise.backend.toml"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := os.WriteFile(byHand, []byte(binary("3.4.0", m.marker, 1)), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		m.env.Executable = func() (string, error) { return byHand, nil }
+		m.publish("3.5.0", binary("3.5.0", m.marker, 1), "")
+		m.noAttestation()
+		if got, err := Install(context.Background(), m.env); err != nil || !got.Installed {
+			t.Errorf("a binary in %s: %+v, %v", path, got, err)
+		}
 	}
 	// A folder that cannot be written.
 	m = newMachine(t, "3.4.0")
@@ -1419,9 +1479,15 @@ func TestTheUpdateInTheBackgroundObeysItsSettings(t *testing.T) {
 		t.Errorf("a pin: state = %+v, auto %+v; the pinned release is not the latest one", st, st.Auto)
 	}
 
-	// Where update would refuse the binary's place, a command starts none, and says what a person can run:
-	// update names the tool that installed the binary.
-	for _, tool := range []string{"mise/installs/gadfly/3.4.0", "Cellar/gadfly/3.4.0/bin"} {
+	// Where update would refuse the binary's place, a command starts none, and names what a person can run:
+	// the command of the tool that installed the binary, which update would name too. A MISE_DATA_DIR of
+	// one's own keeps mise's name for gadfly's folder.
+	for tool, run := range map[string]string{
+		"mise/installs/gadfly/3.4.0":                         "run `mise upgrade --bump github:secondshift-labs/gadfly`, or `mise use -g github:secondshift-labs/gadfly@latest` where no mise config names gadfly",
+		"data/installs/github-secondshift-labs-gadfly/3.4.0": "run `mise upgrade --bump github:secondshift-labs/gadfly`, or `mise use -g github:secondshift-labs/gadfly@latest` where no mise config names gadfly",
+		"Cellar/gadfly/3.4.0/bin":                            "run `brew upgrade gadfly`",
+		"tools/aliased/3.4.0":                                "run `mise upgrade --bump gadfly`, or `mise use -g github:secondshift-labs/gadfly@latest` where no mise config names gadfly",
+	} {
 		kept := newMachine(t, "3.4.0")
 		kept.gh.Add("gh", latest)
 		back = kept.background()
@@ -1429,12 +1495,18 @@ func TestTheUpdateInTheBackgroundObeysItsSettings(t *testing.T) {
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			t.Fatal(err)
 		}
+		if strings.HasPrefix(tool, "tools/aliased/") {
+			// mise's marker, in the tool's folder, names gadfly by the config's alias.
+			if err := os.WriteFile(filepath.Join(filepath.Dir(dir), ".mise.backend.toml"), []byte("short = \"gadfly\"\nfull = \"github:secondshift-labs/gadfly\"\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
 		elsewhere := filepath.Join(dir, "gadfly")
 		if err := os.WriteFile(elsewhere, []byte(binary("3.4.0", kept.marker, 1)), 0o755); err != nil {
 			t.Fatal(err)
 		}
 		kept.env.Executable = func() (string, error) { return elsewhere, nil }
-		if got := after(kept); got != "gadfly 3.5.0 is out, and this is 3.4.0; run `gadfly update`" || len(back.started) != 0 {
+		if got := after(kept); got != "gadfly 3.5.0 is out, and this is 3.4.0; "+run || len(back.started) != 0 {
 			t.Errorf("under %s: %q, %d updates started", tool, got, len(back.started))
 		}
 		if st, _ := ReadState(kept.env.Settings); st.Auto != nil {
@@ -1452,6 +1524,78 @@ func TestTheUpdateInTheBackgroundObeysItsSettings(t *testing.T) {
 	}
 	if st, _ := ReadState(broken.env.Settings); st.Auto != nil || st.CheckedAt == "" {
 		t.Errorf("a start that failed: state = %+v, auto %+v", st, st.Auto)
+	}
+}
+
+// For its own install, mise answers which config asks for the running gadfly, from the home folder for the
+// global config and from the working folder for a project's, and whether it has a newer release for it. The
+// notice and update's refusal say what mise answers, and the notice says nothing where mise holds the release
+// back, as mise's guide for tools that update themselves says.
+func TestAMiseInstallIsToldWhatMiseAnswers(t *testing.T) {
+	latest := standin.Answer{When: []string{"release", "view"}, Stdout: `{"tagName":"v3.5.0"}`}
+	for name, c := range map[string]struct {
+		// global and project are the config that mise ls names from each view, or no text.
+		global, project string
+		// outdated says whether mise outdated lists the tool.
+		outdated    bool
+		notice, fix string
+	}{
+		"the global config":  {"/home/u/.config/mise/config.toml", "", true, "run `mise upgrade --global --bump gadfly`", "mise upgrade --global --bump gadfly"},
+		"a project's config": {"", "/proj/mise.toml", true, "run `mise upgrade --bump gadfly`, which edits /proj/mise.toml", "mise upgrade --bump gadfly, which edits /proj/mise.toml"},
+		"a held release":     {"/home/u/.config/mise/config.toml", "", false, "", "mise has no newer gadfly to install yet; `mise outdated --bump` says why"},
+		"no config":          {"", "", false, "run `mise use -g github:secondshift-labs/gadfly@latest`", "mise use -g github:secondshift-labs/gadfly@latest"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			m := newMachine(t, "3.4.0")
+			m.gh.Add("gh", latest)
+			tool, err := filepath.EvalSymlinks(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			install := filepath.Join(tool, "installs", "gadfly", "3.4.0")
+			if err := os.MkdirAll(install, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			binaryPath := filepath.Join(install, "gadfly")
+			if err := os.WriteFile(binaryPath, []byte(binary("3.4.0", m.marker, 1)), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(filepath.Dir(install), ".mise.backend.toml"), []byte("short = \"gadfly\"\nfull = \"github:secondshift-labs/gadfly\"\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			m.env.Executable = func() (string, error) { return binaryPath, nil }
+			home, err := filepath.EvalSymlinks(m.env.Settings.Home)
+			if err != nil {
+				t.Fatal(err)
+			}
+			ls := func(source string) string {
+				if source == "" {
+					return `[{"version":"3.4.0","install_path":"` + install + `"}]`
+				}
+				return `[{"version":"3.4.0","install_path":"` + install + `","source":{"path":"` + source + `"}}]`
+			}
+			outdated := `{}`
+			if c.outdated {
+				outdated = `{"gadfly":{"source":{"path":"` + c.global + c.project + `"}}}`
+			}
+			m.gh.Add("mise",
+				standin.Answer{When: []string{"ls"}, Run: `if [ "$(pwd -P)" = "` + home + `" ]; then printf '%s' '` + ls(c.global) + `'; else printf '%s' '` + ls(c.project) + `'; fi`},
+				standin.Answer{When: []string{"outdated"}, Stdout: outdated},
+			)
+			back := m.background()
+			want := ""
+			if c.notice != "" {
+				want = "gadfly 3.5.0 is out, and this is 3.4.0; " + c.notice
+			}
+			if got := after(m); got != want || len(back.started) != 0 {
+				t.Errorf("the notice = %q, with %d updates started; want %q", got, len(back.started), want)
+			}
+			m.env.Run = proc.OS{}
+			_, err = Install(context.Background(), m.env)
+			if r := refusal(t, err); r.Fix != c.fix {
+				t.Errorf("update's refusal: %+v, want the fix %q", r, c.fix)
+			}
+		})
 	}
 }
 
