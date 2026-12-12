@@ -217,10 +217,10 @@ func Install(ctx context.Context, e Env) (Result, error) {
 		if errors.As(err, &managed) && managed.Managed {
 			// Where mise has nothing newer to install, its command would install nothing, and a refusal that named
 			// it would come back after it.
-			if managed.Held {
-				return Result{From: e.Version, To: e.Version}, nil
-			}
-			if due, cerr := Check(ctx, e); cerr == nil && !due.Install {
+			// A hold answers for mise's release, not for the setting update.version: where that names another
+			// release, the binary is not the one for this machine, whatever mise holds.
+			due, cerr := Check(ctx, e)
+			if (managed.Held && (cerr != nil || !due.Pinned || !due.Install)) || (cerr == nil && !due.Install) {
 				return Result{From: e.Version, To: e.Version}, nil
 			}
 		}

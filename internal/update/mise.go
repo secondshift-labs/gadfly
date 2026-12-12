@@ -320,15 +320,16 @@ type miseView struct {
 	upgrade string
 }
 
-// views are the places that askMise asks mise from, in turn. First the home folder, where only the global
-// config counts: a global gadfly run by its path inside a project that pins gadfly is the global config's.
+// views are the places that askMise asks mise from, in turn. First neutral, an empty folder of its own, where
+// only the global config counts: a global gadfly run by its path inside a project that pins gadfly is the global
+// config's. The home folder would also load ~/mise.toml, whose request mise merges over the global one.
 // Then the working folder, where a project's config counts too, and from below the home folder its own
 // mise.toml as well. Last the home folder again, where its own mise.toml counts, for a working folder outside
 // it, with mise's -C so that the command acts there wherever it runs. mise is asked there even where the home folder
 // cannot go into a command, with no upgrade, so that its mise.toml is not taken for absent.
-func (e Env) views() []miseView {
+func (e Env) views(neutral string) []miseView {
 	home := e.Settings.Home
-	views := []miseView{{dir: home, global: true, upgrade: "mise upgrade --global --bump "}, {dir: "", upgrade: "mise upgrade --bump "}}
+	views := []miseView{{dir: neutral, global: true, upgrade: "mise upgrade --global --bump "}, {dir: "", upgrade: "mise upgrade --bump "}}
 	wd, err := os.Getwd()
 	if !filepath.IsAbs(home) || err != nil {
 		return views
@@ -359,7 +360,15 @@ func (e Env) askMise(ctx context.Context, mc miseCopy, path string) (miseAdvice,
 		return miseAdvice{}, false
 	}
 	asked := false
-	for _, v := range e.views() {
+	// The global config is read from an empty folder of its own. From the home folder, mise also loads ~/mise.toml,
+	// and merges its request for gadfly over the global one before --global filters them, so a ~/mise.toml that
+	// asks for another copy hides the global config's request.
+	neutral, err := os.MkdirTemp("", "gadfly-mise-")
+	if err != nil {
+		return miseAdvice{}, false
+	}
+	defer func() { _ = os.Remove(neutral) }()
+	for _, v := range e.views(neutral) {
 		config, bound, ok := e.miseConfig(ctx, mise, v, mc.name, path)
 		if !ok {
 			return miseAdvice{}, false
@@ -431,21 +440,32 @@ func trustedProgram(path string) (string, bool) {
 	if err != nil {
 		return "", false
 	}
+	if !trustedChain(resolved) {
+		return "", false
+	}
+	return resolved, true
+}
+
+// trustedChain says whether path, and every folder above it up to the root, is this user's or root's and written
+// by no group and nobody else, a sticky folder aside.
+func trustedChain(resolved string) bool {
 	me := uint32(os.Getuid()) //nolint:gosec // G115: a user id fits.
 	// Every folder up to the root counts, since anybody who can write one can rename what is below it. A sticky folder,
 	// such as /tmp, lets nobody rename what another user owns.
+	// Each entry is read as it is, without following a link: the resolved path holds none, and a link that turns up
+	// after the resolve could point the check at one folder and the run at another.
 	for p := resolved; ; p = filepath.Dir(p) {
-		info, err := os.Stat(p)
-		if err != nil {
-			return "", false
+		info, err := os.Lstat(p)
+		if err != nil || info.Mode()&os.ModeSymlink != 0 {
+			return false
 		}
 		st, ok := info.Sys().(*syscall.Stat_t)
 		writable := info.Mode().Perm()&0o022 != 0 && (p == resolved || info.Mode()&os.ModeSticky == 0)
 		if !ok || (st.Uid != me && st.Uid != 0) || writable {
-			return "", false
+			return false
 		}
 		if filepath.Dir(p) == p {
-			return resolved, true
+			return true
 		}
 	}
 }

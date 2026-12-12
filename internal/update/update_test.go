@@ -1655,8 +1655,8 @@ func TestAMiseInstallIsToldWhatMiseAnswers(t *testing.T) {
 			}
 			m.gh.Add("mise",
 				standin.Answer{When: []string{"ls"}, Run: `case " $* " in *" --global "*) g=1;; *) g=0;; esac; ` +
-					`if [ "$(pwd -P)" != "` + home + `" ]; then printf '%s' '` + ls(c.project) + `'; ` +
-					`elif [ $g = 1 ]; then printf '%s' '` + ls(c.global) + `'; else printf '%s' '` + ls(c.home) + `'; fi`},
+					`if [ $g = 1 ]; then printf '%s' '` + ls(c.global) + `'; ` +
+					`elif [ "$(pwd -P)" != "` + home + `" ]; then printf '%s' '` + ls(c.project) + `'; else printf '%s' '` + ls(c.home) + `'; fi`},
 				standin.Answer{When: []string{"outdated"}, Stdout: outdated, Stderr: c.stderr},
 			)
 			back := m.background()
@@ -2381,6 +2381,25 @@ func TestOnlyATrustedMiseIsRun(t *testing.T) {
 	if err := os.Chmod(dir, 0o777); err != nil {
 		t.Fatal(err)
 	}
+	// A folder that is a link where the check reads it, as after the resolve, is refused, and not followed to a
+	// folder that would pass.
+	resolvedDir, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	linkedDir := filepath.Join(t.TempDir(), "linked")
+	if err := os.Symlink(resolvedDir, linkedDir); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if !trustedChain(filepath.Join(resolvedDir, "mise")) || trustedChain(filepath.Join(linkedDir, "mise")) {
+		t.Error("trustedChain followed a link in the path, or refused the path that it points to")
+	}
+	if err := os.Chmod(dir, 0o777); err != nil {
+		t.Fatal(err)
+	}
 	if _, ok := trustedProgram(filepath.Join(dir, "missing")); ok {
 		t.Error("trustedProgram took a mise that is not there")
 	}
@@ -2535,6 +2554,108 @@ func TestAManagedCopyWithNothingNewerIsNotRefused(t *testing.T) {
 		}
 		if err != nil || got.Installed || got.From != "3.5.0" || got.To != "3.5.0" {
 			t.Errorf("with %s out: %+v, %v; want nothing installed and no refusal", latest, got, err)
+		}
+	}
+}
+
+// The global config is read from an empty folder of its own, never from the home folder, where mise also loads
+// ~/mise.toml and lets its request for gadfly hide the global config's.
+func TestTheGlobalConfigIsReadFromAnEmptyFolder(t *testing.T) {
+	const install = "/data/mise/installs/gadfly/3.4.0"
+	home := t.TempDir()
+	var dirs []string
+	e := Env{Settings: settings.Env{Home: home}, Run: miseAt(func(dir string, args []string) string {
+		if slices.Contains(args, "--global") {
+			entries, err := os.ReadDir(dir)
+			if dir == "" || dir == home || err != nil || len(entries) != 0 {
+				t.Errorf("mise %q ran in %q, holding %v, %v; want an empty folder of its own", args, dir, entries, err)
+			}
+			dirs = append(dirs, dir)
+			if args[0] == "ls" {
+				return `[{"version":"3.4.0","install_path":"` + install + `","source":{"path":"/home/u/.config/mise/config.toml"}}]`
+			}
+			return `{"gadfly":{"latest":"3.5.0","source":{"path":"/home/u/.config/mise/config.toml"}}}`
+		}
+		return `[]`
+	})}
+
+	a, ok := e.askMise(context.Background(), miseCopy{name: "gadfly", backend: miseName}, install+"/gadfly")
+	if !ok || a.command != "mise upgrade --global --bump gadfly" || len(dirs) != 2 {
+		t.Fatalf("askMise = %+v, %v, from %q; want the global command from mise ls and mise outdated", a, ok, dirs)
+	}
+	if _, err := os.Stat(dirs[0]); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("the folder %s is still there after askMise: %v", dirs[0], err)
+	}
+}
+
+// A hold answers for mise's release, not for the setting update.version: where the pin names another release than
+// the one that runs, update refuses a binary of mise's even where mise holds its release back.
+func TestAMiseHoldDoesNotAnswerForAPin(t *testing.T) {
+	for pin, refused := range map[string]bool{"": false, "3.5.0": true} {
+		m := newMachine(t, "3.4.0")
+		if pin != "" {
+			m.settings(`{"update": {"version": "` + pin + `"}}`)
+		}
+		m.gh.Add("gh", standin.Answer{When: []string{"release", "view"}, Stdout: `{"tagName":"v3.5.0"}`})
+		tool, err := filepath.EvalSymlinks(t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+		install := filepath.Join(tool, "installs", "gadfly", "3.4.0")
+		if err := os.MkdirAll(install, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		binaryPath := filepath.Join(install, "gadfly")
+		if err := os.WriteFile(binaryPath, []byte(binary("3.4.0", m.marker, 1)), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(filepath.Dir(install), ".mise.backend.toml"), []byte("short = \"gadfly\"\nfull = \"github:secondshift-labs/gadfly\"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		m.env.Executable = func() (string, error) { return binaryPath, nil }
+		m.gh.Add("mise",
+			standin.Answer{When: []string{"ls"}, Run: `case " $* " in *" --global "*) printf '%s' '[{"version":"3.4.0","install_path":"` + install + `","source":{"path":"/home/u/.config/mise/config.toml"}}]';; *) printf '[]';; esac`},
+			standin.Answer{When: []string{"outdated"}, Stdout: `{}`},
+		)
+		m.env.Run = proc.OS{}
+		_, err = Install(context.Background(), m.env)
+		if !refused {
+			if err != nil {
+				t.Errorf("with no pin: %v, want the held release taken as current", err)
+			}
+			continue
+		}
+		if r := refusal(t, err); r.Fix != "mise upgrade --global --bump gadfly, then "+finish {
+			t.Errorf("with update.version %s: %+v, want mise's command", pin, r)
+		}
+	}
+}
+
+// A binary that mise or Homebrew installed never starts an update in the background, so the update on record is
+// another copy's, at the same release maybe, and the managed one's plugin step does not say that it has ended.
+func TestAManagedCopyLeavesTheBackgroundRecordAlone(t *testing.T) {
+	for name, managed := range map[string]bool{"a copy of Homebrew's": true, "a copy of gadfly's own": false} {
+		m := newMachine(t, "3.5.0")
+		if managed {
+			cellar := filepath.Join(t.TempDir(), "opt/homebrew/Cellar/gadfly/3.5.0/bin/gadfly")
+			if err := os.MkdirAll(filepath.Dir(cellar), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(cellar, []byte("#!/bin/sh\n"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			m.env.Executable = func() (string, error) { return cellar, nil }
+		}
+		if err := WriteState(m.env.Settings, State{Auto: &Auto{StartedAt: time.Now().UTC().Format(time.RFC3339), From: "3.4.0", Tag: "v3.5.0"}}); err != nil {
+			t.Fatal(err)
+		}
+		m.env.pluginsEnded(context.Background(), nil, false)
+		st, err := ReadState(m.env.Settings)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if ended := st.Auto != nil && st.Auto.Plugins != nil; ended == managed {
+			t.Errorf("%s: the plugin step on record ended = %v, want %v", name, ended, !managed)
 		}
 	}
 }
