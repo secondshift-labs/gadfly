@@ -423,6 +423,13 @@ const (
 // It tries again only for a lock that another command holds or is taking over, which a rest can outlast. A
 // state folder that cannot be written stays so, and is given up at once.
 func (e Env) pluginsEnded(ctx context.Context, behind []string, stopped bool) {
+	// A binary that mise or Homebrew installed never starts an update in the background, so the one on record is
+	// another copy's, at the same release maybe, whose step this one must not say has ended.
+	if path, err := e.running(); err == nil {
+		if tool, _ := installedBy(path); tool != "" {
+			return
+		}
+	}
 	mine := func(st State) bool { return st.Auto != nil && versionOf(st.Auto.Tag) == e.Version }
 	if st, err := ReadState(e.Settings); err != nil || !mine(st) {
 		return
