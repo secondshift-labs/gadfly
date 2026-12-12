@@ -65,6 +65,9 @@ func (e Env) gh() ghcli.Client { return ghcli.Client{Run: e.Run} }
 type Refusal struct {
 	Msg string
 	Fix string
+	// Managed says that mise or Homebrew installed the binary, and replaces it. Held says that mise has nothing
+	// newer to install for the config that asks for it, as for a release that its minimum_release_age holds back.
+	Managed, Held bool
 }
 
 func (r *Refusal) Error() string { return r.Msg }
@@ -113,8 +116,33 @@ func Check(ctx context.Context, e Env) (Due, error) {
 }
 
 // target returns the path of the binary that runs, through its links, after the refusals that depend on
-// where it is: a binary that another tool installed, and a folder that cannot be written.
-func (e Env) target() (string, error) {
+// where it is: a binary that another tool installed, and a folder that cannot be written. With ask, the
+// refusal of a mise install names the command that mise answers, and without it the command that gadfly
+// guesses, which is for a caller that only needs to know that update would refuse.
+func (e Env) target(ctx context.Context, ask bool) (string, error) {
+	path, err := e.running()
+	if err != nil {
+		return "", err
+	}
+	if tool, mc := installedBy(path); tool != "" {
+		advice := mc.guess()
+		switch {
+		case tool == "Homebrew":
+			advice = miseAdvice{command: "brew upgrade gadfly"}
+		case ask:
+			advice = e.advice(ctx, tool, mc, path)
+		}
+		return "", &Refusal{Msg: "gadfly at " + path + " was installed by " + tool, Fix: advice.fix(), Managed: true, Held: advice.held}
+	}
+	if err := unix.Access(filepath.Dir(path), unix.W_OK); err != nil {
+		return "", &Refusal{Msg: "the folder " + filepath.Dir(path) + " cannot be written, so gadfly cannot be replaced there",
+			Fix: "install into a folder of your own: GADFLY_INSTALL_DIR=\"$HOME/.local/bin\"; export GADFLY_INSTALL_DIR; " + installCommand}
+	}
+	return path, nil
+}
+
+// running returns the path of the binary that runs, through its links.
+func (e Env) running() (string, error) {
 	executable := e.Executable
 	if executable == nil {
 		executable = os.Executable
@@ -125,18 +153,6 @@ func (e Env) target() (string, error) {
 	}
 	if path, err = filepath.EvalSymlinks(path); err != nil {
 		return "", fmt.Errorf("resolve the running gadfly: %w", err)
-	}
-	switch {
-	case strings.Contains(path, "/mise/installs/"):
-		return "", &Refusal{Msg: "gadfly at " + path + " was installed by mise", Fix: "mise use -g github:secondshift-labs/gadfly@latest"}
-	// Homebrew keeps what it installs in its Cellar, and the path is resolved through the link in its bin
-	// folder. A binary that somebody put into Homebrew's bin folder by hand is not Homebrew's.
-	case strings.Contains(path, "/Cellar/"):
-		return "", &Refusal{Msg: "gadfly at " + path + " was installed by Homebrew", Fix: "brew upgrade gadfly"}
-	}
-	if err := unix.Access(filepath.Dir(path), unix.W_OK); err != nil {
-		return "", &Refusal{Msg: "the folder " + filepath.Dir(path) + " cannot be written, so gadfly cannot be replaced there",
-			Fix: "install into a folder of your own: GADFLY_INSTALL_DIR=\"$HOME/.local/bin\"; export GADFLY_INSTALL_DIR; " + installCommand}
 	}
 	return path, nil
 }
@@ -192,8 +208,22 @@ func Install(ctx context.Context, e Env) (Result, error) {
 	if !isRelease(e.Version) {
 		return Result{}, &Refusal{Msg: "this gadfly is a build from a clone (" + e.Version + "), and update installs a release over a release", Fix: installCommand}
 	}
-	target, err := e.target()
+	target, err := e.target(ctx, true)
 	if err != nil {
+		// A binary that mise or Homebrew installed is that tool's to replace. With nothing newer than it, as after
+		// that tool installed the release, update is not refused: it does its last step all the same, and brings
+		// the plugin and the extensions to this binary's release.
+		var managed *Refusal
+		if errors.As(err, &managed) && managed.Managed {
+			// Where mise has nothing newer to install, its command would install nothing, and a refusal that named
+			// it would come back after it.
+			if managed.Held {
+				return Result{From: e.Version, To: e.Version}, nil
+			}
+			if due, cerr := Check(ctx, e); cerr == nil && !due.Install {
+				return Result{From: e.Version, To: e.Version}, nil
+			}
+		}
 		return Result{}, err
 	}
 	due, err := Check(ctx, e)

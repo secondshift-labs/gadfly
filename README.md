@@ -30,7 +30,7 @@ pi install npm:pi-subagents
 pi install git:github.com/secondshift-labs/gadfly@vX.Y.Z
 ```
 
-Every skill needs the `gadfly` binary. The `gadfly` binary checks a machine with `gadfly doctor`, keeps the settings, updates itself and the plugin with `gadfly update`, prints the queue of pull requests with `gadfly queue`, and prints each skill's guide with `gadfly skills get`, which is where a skill's file sends the agent. The command above installs it.
+Every skill needs the `gadfly` binary. The `gadfly` binary checks a machine with `gadfly doctor`, keeps the settings, updates itself and the plugin with `gadfly update`, prints the queue of pull requests with `gadfly queue`, and prints each skill's guide with `gadfly skills get`, which is where a skill's file sends the agent. The command above installs it. A `gadfly` that mise or Homebrew installed does not update itself: a command says when a release is out, and names that tool's command, then `gadfly update`, which installs the plugin at the new release.
 
 Then open a session in a repository that has uncommitted changes and ask for `review my changes`. The findings come back in the session.
 

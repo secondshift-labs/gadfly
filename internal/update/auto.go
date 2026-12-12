@@ -118,9 +118,31 @@ func AfterCommand(ctx context.Context, e Env, tell bool) []string {
 		}
 	}
 	if tell && notice && !pinned {
-		lines = append(lines, out+"; run `gadfly update`")
+		// A mise install whose release mise still holds back gets no line: mise's guide says not to install
+		// that release another way.
+		// mise is asked within the look's own deadline, so that a command waits no longer for both than for the
+		// look.
+		if say := e.updateAdvice(lookCtx); say != "" {
+			lines = append(lines, out+"; "+say)
+		}
 	}
 	return lines
+}
+
+// updateAdvice says what installs the latest release over the binary that runs: `gadfly update`, or for a
+// binary that mise or Homebrew installed, which update refuses and which therefore never updates itself, that
+// tool's own command, as mise answers it for a mise install. It has no text where mise has nothing to
+// install.
+func (e Env) updateAdvice(ctx context.Context) string {
+	if path, err := e.running(); err == nil {
+		if tool, mc := installedBy(path); tool != "" {
+			if a := e.advice(ctx, tool, mc, path); !a.held {
+				return a.notice()
+			}
+			return ""
+		}
+	}
+	return "run `gadfly update`"
 }
 
 // claim does what one command at a time may do: it says how an update that an earlier command started has
@@ -264,7 +286,7 @@ func (e Env) start(tag string) int {
 			return inFlight
 		}
 	}
-	target, err := e.target()
+	target, err := e.target(context.Background(), false)
 	if err != nil {
 		return cannot
 	}
