@@ -2185,3 +2185,68 @@ func TestTheHomeFolderGoesIntoMisesCommandAsOneWord(t *testing.T) {
 		})
 	}
 }
+
+// mise lists gadfly from another config than the one that ls named, as where the config changed between the two
+// calls. That is no answer: the command for the config that ls named stands, with no release, and the release is
+// not taken for held.
+func TestAnotherConfigInMiseOutdatedIsNoAnswer(t *testing.T) {
+	const install = "/data/mise/installs/gadfly/3.4.0"
+	e := Env{Settings: settings.Env{Home: "/home/u"}, Run: miseAt(func(dir string, args []string) string {
+		switch {
+		case args[0] == "ls" && slices.Contains(args, "--global"):
+			return `[{"version":"3.4.0","install_path":"` + install + `","source":{"path":"/home/u/.config/mise/config.toml"}}]`
+		case args[0] == "outdated":
+			return `{"gadfly":{"latest":"3.5.0","source":{"path":"/proj/mise.toml"}}}`
+		}
+		return `[]`
+	})}
+
+	a, ok := e.askMise(context.Background(), miseCopy{name: "gadfly", backend: miseName}, install+"/gadfly")
+	if want := (miseAdvice{command: "mise upgrade --global --bump gadfly"}); !ok || a != want {
+		t.Errorf("askMise = %+v, %v; want %+v, true", a, ok, want)
+	}
+}
+
+// A session's MISE_<NAME>_VERSION takes the place of every config in mise's answers, so mise cannot name the
+// config that asks for gadfly, and gadfly guesses. So it does where a config asks for gadfly, and for another copy
+// than the one that runs: that no config asks for gadfly would not be so.
+func TestAMiseAnswerThatCannotNameTheConfigLeavesTheGuess(t *testing.T) {
+	const install = "/data/mise/installs/gadfly/3.4.0"
+	for name, c := range map[string]struct {
+		variable, installed string
+		ok                  bool
+	}{
+		"mise's answer":                  {"", install, true},
+		"the session's version":          {"MISE_GADFLY_VERSION", install, false},
+		"the session's version, dashed":  {"MISE_GADFLY_VERSION", install, false},
+		"a config that asks for another": {"", "/data/mise/installs/gadfly/3.5.0", false},
+		// The copy that runs, which no config asks for, listed before one that a config asks for.
+		"a config that asks for another, listed second": {"", "", false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			lookup := func(v string) (string, bool) {
+				if v != c.variable {
+					return "", false
+				}
+				return "3.4.0", true
+			}
+			e := Env{Settings: settings.Env{Home: "/home/u", Lookup: lookup}, Run: miseAt(func(dir string, args []string) string {
+				switch {
+				case args[0] == "ls" && slices.Contains(args, "--global") && c.installed == "":
+					return `[{"version":"3.4.0","install_path":"` + install + `"},` +
+						`{"version":"3.5.0","install_path":"/data/mise/installs/gadfly/3.5.0","source":{"path":"/home/u/.config/mise/config.toml"}}]`
+				case args[0] == "ls" && slices.Contains(args, "--global"):
+					return `[{"version":"3.4.0","install_path":"` + c.installed + `","source":{"path":"/home/u/.config/mise/config.toml"}}]`
+				case args[0] == "outdated":
+					return `{"gadfly":{"latest":"3.5.0","source":{"path":"/home/u/.config/mise/config.toml"}}}`
+				}
+				return `[]`
+			})}
+
+			_, ok := e.askMise(context.Background(), miseCopy{name: "gadfly", backend: miseName}, install+"/gadfly")
+			if ok != c.ok {
+				t.Errorf("askMise answered %v, want %v", ok, c.ok)
+			}
+		})
+	}
+}
