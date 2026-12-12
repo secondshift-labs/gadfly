@@ -193,7 +193,9 @@ func readMarker(path string, owner uint32) ([]byte, bool) {
 	if err != nil || !info.Mode().IsRegular() {
 		return nil, false
 	}
-	if st, ok := info.Sys().(*syscall.Stat_t); !ok || (st.Uid != owner && st.Uid != 0) {
+	if st, ok := info.Sys().(*syscall.Stat_t); !ok || (st.Uid != owner && st.Uid != 0) || info.Mode().Perm()&0o022 != 0 {
+		// A marker that a group or anybody else can write can be changed by somebody who could not write the
+		// binary.
 		return nil, false
 	}
 	data, err := io.ReadAll(io.LimitReader(f, markerMax))
@@ -342,8 +344,14 @@ func (e Env) views() []miseView {
 // names the config and then cannot say whether it has a newer release, the command for that config stands,
 // with no release. It returns false where mise cannot be asked at all, and the caller guesses.
 func (e Env) askMise(ctx context.Context, mc miseCopy, path string) (miseAdvice, bool) {
-	mise, err := e.Run.LookPath("mise")
+	found, err := e.Run.LookPath("mise")
 	if err != nil || e.overridden(mc.name) {
+		return miseAdvice{}, false
+	}
+	// Every call runs the program that was checked, by its resolved path, so a link that somebody changes after
+	// the check runs nothing else.
+	mise, ok := trustedProgram(found)
+	if !ok {
 		return miseAdvice{}, false
 	}
 	asked := false
@@ -359,6 +367,14 @@ func (e Env) askMise(ctx context.Context, mc miseCopy, path string) (miseAdvice,
 		if v.upgrade == "" {
 			// mise names a config here, and no command that a person runs can name the folder to upgrade it from.
 			return miseAdvice{}, false
+		}
+		if v.global {
+			// A project's config that asks for this same copy, where gadfly runs, selects it there as much as the
+			// global config does, and the global command would leave the project's request as it is: mise cannot
+			// say which config the command should edit.
+			if project, _, ok := e.miseConfig(ctx, mise, miseView{}, mc.name, path); !ok || (project != "" && project != config) {
+				return miseAdvice{}, false
+			}
 		}
 		advice := miseAdvice{command: v.upgrade + mc.name}
 		// The config's path goes into a line on a terminal, so one with a control character is left out.
@@ -401,6 +417,28 @@ func (e Env) askMise(ctx context.Context, mc miseCopy, path string) (miseAdvice,
 		return miseAdvice{}, false
 	}
 	return miseAdvice{command: "mise use -g " + mc.backend + "@latest"}, true
+}
+
+// trustedProgram says whether the program at path, through its links, is one that only this user or root can
+// change: the file and its folder are owned by one of them, and neither a group nor anybody else can write
+// them. It returns the resolved path, which the caller runs. gadfly runs mise as the user, so a mise that somebody else put on the PATH is not run.
+func trustedProgram(path string) (string, bool) {
+	resolved, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		return "", false
+	}
+	me := uint32(os.Getuid()) //nolint:gosec // G115: a user id fits.
+	for _, p := range []string{resolved, filepath.Dir(resolved)} {
+		info, err := os.Stat(p)
+		if err != nil {
+			return "", false
+		}
+		st, ok := info.Sys().(*syscall.Stat_t)
+		if !ok || (st.Uid != me && st.Uid != 0) || info.Mode().Perm()&0o022 != 0 {
+			return "", false
+		}
+	}
+	return resolved, true
 }
 
 // simpleName is a tool's name that mise reads from a variable of the session's: MISE_<NAME>_VERSION.

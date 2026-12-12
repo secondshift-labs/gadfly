@@ -2155,7 +2155,8 @@ func (miseAt) LookPath(name string) (string, error) {
 	if name != "mise" {
 		return "", proc.ErrNotFound
 	}
-	return "/bin/mise", nil
+	// A program that root owns, which trustedProgram lets run.
+	return "/bin/sh", nil
 }
 
 func (f miseAt) Capture(_ context.Context, c proc.Cmd) (proc.Result, error) {
@@ -2298,6 +2299,91 @@ func TestReadMarkerReadsOnlyTheOwnersMarker(t *testing.T) {
 	if _, ok := readMarker(link, me); ok {
 		t.Error("readMarker read a marker through a link")
 	}
+	// Nor is one that a group can write, whose owner says nothing of who changed it.
+	if err := os.Chmod(path, 0o664); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := readMarker(path, me); ok {
+		t.Error("readMarker read a marker that a group can write")
+	}
+}
+
+// gadfly runs only a mise that this user or root owns, and that no group and nobody else can write, nor its folder.
+func TestOnlyATrustedMiseIsRun(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Chmod(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	mise := filepath.Join(dir, "mise")
+	if err := os.WriteFile(mise, []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(t.TempDir(), "mise")
+	if err := os.Symlink(mise, link); err != nil {
+		t.Fatal(err)
+	}
+	resolved, err := filepath.EvalSymlinks(mise)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, ok := trustedProgram(link); !ok || got != resolved {
+		t.Errorf("trustedProgram(a link to the user's mise) = %q, %v; want the resolved %q, which the caller runs", got, ok, resolved)
+	}
+	if _, ok := trustedProgram("/bin/sh"); !ok {
+		t.Error("trustedProgram refused root's /bin/sh")
+	}
+	if err := os.Chmod(mise, 0o775); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := trustedProgram(mise); ok {
+		t.Error("trustedProgram took a mise that a group can write")
+	}
+	if err := os.Chmod(mise, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(dir, 0o777); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := trustedProgram(mise); ok {
+		t.Error("trustedProgram took a mise in a folder that anybody can write")
+	}
+	if _, ok := trustedProgram(filepath.Join(dir, "missing")); ok {
+		t.Error("trustedProgram took a mise that is not there")
+	}
+	// askMise runs the mise that it checked by its resolved path, so that a link changed after the check runs
+	// nothing else.
+	if err := os.Chmod(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(mise, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	ran := &linkedMise{path: link}
+	e := Env{Settings: settings.Env{Home: "/home/u"}, Run: ran}
+	e.askMise(context.Background(), miseCopy{name: "gadfly", backend: miseName}, "/data/mise/installs/gadfly/3.4.0/gadfly")
+	if len(ran.names) == 0 || slices.IndexFunc(ran.names, func(n string) bool { return n != resolved }) >= 0 {
+		t.Errorf("askMise ran %q, want only the resolved %q", ran.names, resolved)
+	}
+	if err := os.Chmod(dir, 0o777); err != nil {
+		t.Fatal(err)
+	}
+	// askMise asks no mise that it does not trust, and the caller guesses.
+	e = Env{Settings: settings.Env{Home: "/home/u"}, Run: untrustedMise{path: mise}}
+	if a, ok := e.askMise(context.Background(), miseCopy{name: "gadfly", backend: miseName}, "/data/mise/installs/gadfly/3.4.0/gadfly"); ok {
+		t.Errorf("askMise = %+v, true; want no answer from a mise that it does not trust", a)
+	}
+}
+
+// untrustedMise is a Runner whose mise is at path, and which answers every call with a config that asks for gadfly.
+type untrustedMise struct {
+	miseAt
+	path string
+}
+
+func (u untrustedMise) LookPath(string) (string, error) { return u.path, nil }
+
+func (untrustedMise) Capture(context.Context, proc.Cmd) (proc.Result, error) {
+	return proc.Result{Stdout: []byte(`[{"version":"3.4.0","install_path":"/data/mise/installs/gadfly/3.4.0","source":{"path":"/home/u/.config/mise/config.toml"}}]`)}, nil
 }
 
 // A marker of a kind that is none of mise's backends identifies no tool, and the look goes on above it to gadfly'
@@ -2340,4 +2426,53 @@ func TestAnotherConfigInMiseOutdatedNamesNoConfig(t *testing.T) {
 	if want := (miseAdvice{command: "mise upgrade --bump gadfly"}); !ok || a != want {
 		t.Errorf("askMise = %+v, %v; want %+v, true", a, ok, want)
 	}
+}
+
+// Where the global config and a project's config both ask for the copy that runs, gadfly does not say which config
+// the command should edit, and guesses. Where the working folder sees the global config itself, the global command
+// stands.
+func TestTheSameCopyInTwoConfigsLeavesTheGuess(t *testing.T) {
+	const install = "/data/mise/installs/gadfly/3.4.0"
+	const global = "/home/u/.config/mise/config.toml"
+	for name, c := range map[string]struct {
+		here string
+		ok   bool
+	}{
+		"the global config, seen from the working folder": {global, true},
+		"no config, seen from the working folder":         {"", true},
+		"a project's config for the same copy":            {"/proj/mise.toml", false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := Env{Settings: settings.Env{Home: "/home/u"}, Run: miseAt(func(dir string, args []string) string {
+				switch {
+				case args[0] == "ls" && slices.Contains(args, "--global"):
+					return `[{"version":"3.4.0","install_path":"` + install + `","source":{"path":"` + global + `"}}]`
+				case args[0] == "ls" && dir == "" && c.here != "":
+					return `[{"version":"3.4.0","install_path":"` + install + `","source":{"path":"` + c.here + `"}}]`
+				case args[0] == "outdated":
+					return `{"gadfly":{"latest":"3.5.0","source":{"path":"` + global + `"}}}`
+				}
+				return `[]`
+			})}
+
+			a, ok := e.askMise(context.Background(), miseCopy{name: "gadfly", backend: miseName}, install+"/gadfly")
+			if ok != c.ok || (ok && a.command != "mise upgrade --global --bump gadfly") {
+				t.Errorf("askMise = %+v, %v; want %v", a, ok, c.ok)
+			}
+		})
+	}
+}
+
+// linkedMise is a Runner whose mise is a link at path, and which records the program that each call runs.
+type linkedMise struct {
+	miseAt
+	path  string
+	names []string
+}
+
+func (l *linkedMise) LookPath(string) (string, error) { return l.path, nil }
+
+func (l *linkedMise) Capture(_ context.Context, c proc.Cmd) (proc.Result, error) {
+	l.names = append(l.names, c.Name)
+	return proc.Result{Stdout: []byte(`[]`)}, nil
 }
