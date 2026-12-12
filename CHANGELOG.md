@@ -1,5 +1,22 @@
 # Changelog
 
+## [5.0.0](https://github.com/secondshift-labs/gadfly/compare/v4.2.0...v5.0.0) (2026-12-12)
+
+
+### ⚠ BREAKING CHANGES
+
+* gadfly 5 loads only a flavor whose `supports` is 5. A flavor that says `supports: 4` stops every review that loads it, with "supports gadfly 4, and this is gadfly 5", until it says 5 or, as an extension can, writes the major of the gadfly that asks. `update.auto` installs 5 on its own within a day, so such a flavor moves before the release. `gadfly bot` is gone since 4.2.0, and orca-bots runs the review bot.
+
+### Features
+
+* release gadfly 5, which flavors must declare as supports 5 ([#75](https://github.com/secondshift-labs/gadfly/issues/75)) ([5262a0a](https://github.com/secondshift-labs/gadfly/commit/5262a0aaf5ee6de3dab318deb03bf24ed773f339))
+
+
+### Bug Fixes
+
+* **update:** close the last gaps in the mise advice ([#76](https://github.com/secondshift-labs/gadfly/issues/76)) ([de25056](https://github.com/secondshift-labs/gadfly/commit/de2505687b13621f0c28b7593675bef3625f8bc8))
+* **update:** name the mise or brew command in the release notice ([#71](https://github.com/secondshift-labs/gadfly/issues/71)) ([4d4db6a](https://github.com/secondshift-labs/gadfly/commit/4d4db6acae4ed6d7c32df5ae07d602348236a570))
+
 ## [4.2.0](https://github.com/secondshift-labs/gadfly/compare/v4.2.0...v4.2.0) (2026-12-12)
 
 
