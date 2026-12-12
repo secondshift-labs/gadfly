@@ -423,14 +423,14 @@ def glob_match(glob, path):
 SQL_RULES = ("destructive-sql",)
 # An unclosed /* runs to the end and is kept, so a comment that closes outside the hunk hides nothing.
 # MySQL runs the body of /*! */, and /*+ */ is a hint, so neither is a comment.
-# A name in backticks or brackets holds no `;`, and one in brackets no quote, so that an array's brackets cannot
-# swallow a string or a statement.
+# A name in backticks or brackets holds no `;`, and one in brackets no quote and follows no name, so that an array's
+# brackets and subscripts cannot swallow a string or a statement or hide the column they index.
 SQL_NOISE = re.compile(r"/\*(?![!+]).*?(?:\*/|\Z)|--[^\n]*|'(?:[^'\n]|'')*'" r'|"(?:[^"\n]|"")*"'
-                       r"|`(?:[^`\n;]|``)*`|\[[^\]\n'\";]*\]", re.S)
+                       r"|`(?:[^`\n;]|``)*`|(?<![\w\])\"])\[[^\]\n'\";]*\]", re.S)
 
 
 def sql_code(lines):
-    """One hunk's `;`-separated statements as the patterns see them, each with the index of the line it starts on.
+    """One hunk's statements as the patterns see them, each with the index of the line it starts on.
     SQL comments are dropped, quoted strings emptied, and an identifier in double quotes, backticks or brackets read as
     "q_<name>", so that none of them fires or clears a rule.
     A line matched raw below also adds each raw statement that touches it.
@@ -462,14 +462,22 @@ def sql_code(lines):
         (i, t) for i, last, t in _statements(text) if raw.intersection(range(i, last + 1))]
 
 
+STATEMENT_END = re.compile(r";|^[ \t]*go[ \t]*$", re.M | re.I)
+
+
 def _statements(text):
-    """Each `;`-separated statement of a hunk's text, with the indexes of its first and last lines."""
+    """Each statement of a hunk's text, ended by a `;` or by a line of T-SQL's `GO`, with the indexes of its first and
+    last lines."""
     breaks = [i for i, c in enumerate(text) if c == "\n"]
     out = []
-    for m in re.finditer(r"[^;]+", text):
-        lead = len(m.group()) - len(m.group().lstrip())
-        if lead < len(m.group()):
-            out.append((bisect.bisect(breaks, m.start() + lead), bisect.bisect(breaks, m.end() - 1), m.group()))
+    seps = list(STATEMENT_END.finditer(text))
+    starts = [0] + [m.end() for m in seps]
+    ends = [m.start() for m in seps] + [len(text)]
+    for start, end in zip(starts, ends):
+        body = text[start:end]
+        lead = len(body) - len(body.lstrip())
+        if lead < len(body):
+            out.append((bisect.bisect(breaks, start + lead), bisect.bisect(breaks, end - 1), body))
     return out
 
 

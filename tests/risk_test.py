@@ -500,6 +500,13 @@ class TestVerdict(unittest.TestCase):
             "SET NOCOUNT ON;\nGO\nUPDATE users SET a = 1;": True,
             "SET NOCOUNT ON;\nGO\nDELETE TOP (10) FROM users;": True,
             "SET NOCOUNT ON;\nGO\nUPDATE users SET a = 1 WHERE id = 1;": False,
+            "SET NOCOUNT ON\nGO\nUPDATE teams SET nickname = NULL": True,
+            "SET NOCOUNT ON\n  go  \nDELETE TOP (10) FROM users": True,
+            "SELECT 1 AS go\nFROM t WHERE x = 1;": False,
+            "UPDATE teams SET permissions[1] = 7 WHERE id = 5;": True,
+            "UPDATE teams SET permissions[i] = 7 WHERE id = 5;": True,
+            "UPDATE teams SET roles[1:2] = '{}' WHERE id = 5;": True,
+            "UPDATE [dbo].[users] SET [role_id] = 2 WHERE id = 3;": True,
             'DELETE FROM t WHERE "where" = 1;': False,
         }
         for line, want in cases.items():
