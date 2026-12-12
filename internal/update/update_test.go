@@ -683,6 +683,8 @@ func TestTheRefusalsNameTheCommandToRun(t *testing.T) {
 		{"w/gadfly", "4.1.0/gadfly", "short = \"gadfly; touch pwned\"\nfull = \"github:secondshift-labs/gadfly\"\n", "mise upgrade --bump github:secondshift-labs/gadfly, or mise use -g github:secondshift-labs/gadfly@latest where no mise config names gadfly"},
 		// GitHub reads a repository's name in any case, and mise keeps the case it was given.
 		{"v/gadfly", "4.1.0/gadfly", "short = \"gadfly\"\nfull = \"github:SecondShift-Labs/Gadfly\"\n", "mise upgrade --bump gadfly, or mise use -g github:SecondShift-Labs/Gadfly@latest where no mise config names gadfly"},
+		// A marker with no backend says nothing, and the path, which says mise, decides.
+		{"u/mise/installs/gadfly", "3.4.0/gadfly", "short = \"gadfly\"\n", "mise upgrade --bump github:secondshift-labs/gadfly, or mise use -g github:secondshift-labs/gadfly@latest where no mise config names gadfly"},
 		// The identity layout keeps the name in .mise-install.toml, in the install's own folder, which below
 		// is the tool's.
 		{"z/installs/gadfly-hlencrst", "gadfly", "", "mise upgrade --bump gadfly, or mise use -g github:secondshift-labs/gadfly@latest where no mise config names gadfly"},
@@ -708,6 +710,24 @@ func TestTheRefusalsNameTheCommandToRun(t *testing.T) {
 		if r := refusal(t, err); r.Fix != c.fix || !strings.Contains(r.Msg, "was installed by mise") {
 			t.Errorf("%s with a marker: %+v, want the fix %q", c.tool, r, c.fix)
 		}
+	}
+	// Homebrew's Cellar is Homebrew's whatever marker sits above it.
+	m = newMachine(t, "3.4.0")
+	cellarTop := t.TempDir()
+	cellar := filepath.Join(cellarTop, "opt/homebrew/Cellar/gadfly/3.4.0/bin/gadfly")
+	if err := os.MkdirAll(filepath.Dir(cellar), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(cellar, []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(cellarTop, "opt/homebrew/.mise.backend.toml"), []byte("full = \"core:node\"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	m.env.Executable = func() (string, error) { return cellar, nil }
+	_, err = Install(context.Background(), m.env)
+	if r := refusal(t, err); r.Fix != "brew upgrade gadfly" {
+		t.Errorf("Homebrew's Cellar below another tool's marker: %+v", r)
 	}
 	// A binary that somebody put into Homebrew's bin folder is not Homebrew's, and is updated like any other.
 	// So is one in a folder of one's own whose name ends as mise's folder for gadfly does, one inside another
@@ -1534,22 +1554,33 @@ func TestTheUpdateInTheBackgroundObeysItsSettings(t *testing.T) {
 func TestAMiseInstallIsToldWhatMiseAnswers(t *testing.T) {
 	latest := standin.Answer{When: []string{"release", "view"}, Stdout: `{"tagName":"v3.5.0"}`}
 	for name, c := range map[string]struct {
-		// global and project are the config that mise ls names from each view, or no text.
-		global, project string
+		// global, project and home are the config that mise ls names from each view, or no text: the home
+		// folder with --global, the working folder, and the home folder without it, which finds its own
+		// mise.toml.
+		global, project, home string
 		// outdated says whether mise outdated lists the tool, bump is the release that it would install, and
 		// stderr is what mise says beside its answer.
 		outdated     bool
 		bump, stderr string
 		notice, fix  string
 	}{
-		"the global config":  {"/home/u/.config/mise/config.toml", "", true, "3.5.0", "", "run `mise upgrade --global --bump gadfly`, which installs 3.5.0", "mise upgrade --global --bump gadfly, which installs 3.5.0"},
-		"a project's config": {"", "/proj/mise.toml", true, "3.4.2", "", "run `mise upgrade --bump gadfly`, which installs 3.4.2 and edits /proj/mise.toml", "mise upgrade --bump gadfly, which installs 3.4.2 and edits /proj/mise.toml"},
-		"a held release":     {"/home/u/.config/mise/config.toml", "", false, "", "", "", "mise has no newer gadfly to install yet; its minimum_release_age may still hold the release back"},
-		"no config":          {"", "", false, "", "", "run `mise use -g github:secondshift-labs/gadfly@latest`", "mise use -g github:secondshift-labs/gadfly@latest"},
-		// mise prints {} and exits 0 when it could not look the tool up, and says so on stderr.
-		"a lookup that mise could not make": {"/home/u/.config/mise/config.toml", "", false, "", "mise WARN  Could not check 1 tool for updates: gadfly\n",
-			"run `mise upgrade --bump gadfly`, or `mise use -g github:secondshift-labs/gadfly@latest` where no mise config names gadfly",
-			"mise upgrade --bump gadfly, or mise use -g github:secondshift-labs/gadfly@latest where no mise config names gadfly"},
+		"the global config":  {"/home/u/.config/mise/config.toml", "", "", true, "3.5.0", "", "run `mise upgrade --global --bump gadfly`, which installs 3.5.0", "mise upgrade --global --bump gadfly, which installs 3.5.0"},
+		"a project's config": {"", "/proj/mise.toml", "", true, "3.4.2", "", "run `mise upgrade --bump gadfly`, which installs 3.4.2 and edits /proj/mise.toml", "mise upgrade --bump gadfly, which installs 3.4.2 and edits /proj/mise.toml"},
+		// A held release gets no notice, and update's refusal still names the command: gadfly can be current.
+		"a held release": {"/home/u/.config/mise/config.toml", "", "", false, "", "", "", "mise upgrade --global --bump gadfly"},
+		"no config":      {"", "", "", false, "", "", "run `mise use -g github:secondshift-labs/gadfly@latest`", "mise use -g github:secondshift-labs/gadfly@latest"},
+		// bump is the request at the config's precision, and latest the release, which the line names.
+		"a request of a minor": {"/home/u/.config/mise/config.toml", "", "", true, "3.5", "", "run `mise upgrade --global --bump gadfly`, which installs 3.5.2", "mise upgrade --global --bump gadfly, which installs 3.5.2"},
+		// A request of latest has no bump, and mise names the release in latest.
+		"a request of latest": {"/home/u/.config/mise/config.toml", "", "", true, "", "", "run `mise upgrade --global --bump gadfly`, which installs 3.4.7", "mise upgrade --global --bump gadfly, which installs 3.4.7"},
+		// mise prints {} and exits 0 when it could not look the tool up, and says so on stderr, in either of
+		// two ways. The config that it named still stands, with no release.
+		"a lookup that mise could not make": {"/home/u/.config/mise/config.toml", "", "", false, "", "mise WARN  Could not check 1 tool for updates: gadfly\n",
+			"run `mise upgrade --global --bump gadfly`", "mise upgrade --global --bump gadfly"},
+		"a lookup that failed for the latest version": {"/home/u/.config/mise/config.toml", "", "", false, "", "mise WARN  Error getting latest version for gadfly: offline\n",
+			"run `mise upgrade --global --bump gadfly`", "mise upgrade --global --bump gadfly"},
+		// The home folder's own mise.toml, for a working folder outside the home folder, is upgraded there.
+		"a mise.toml in the home folder": {"", "", "HOME/mise.toml", true, "3.5.0", "", "run `mise -C HOME upgrade --bump gadfly`, which installs 3.5.0 and edits HOME/mise.toml", "mise -C HOME upgrade --bump gadfly, which installs 3.5.0 and edits HOME/mise.toml"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			m := newMachine(t, "3.4.0")
@@ -1574,6 +1605,9 @@ func TestAMiseInstallIsToldWhatMiseAnswers(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			c.home = strings.ReplaceAll(c.home, "HOME", m.env.Settings.Home)
+			c.notice = strings.ReplaceAll(c.notice, "HOME", m.env.Settings.Home)
+			c.fix = strings.ReplaceAll(c.fix, "HOME", m.env.Settings.Home)
 			ls := func(source string) string {
 				if source == "" {
 					return `[{"version":"3.4.0","install_path":"` + install + `"}]`
@@ -1582,10 +1616,19 @@ func TestAMiseInstallIsToldWhatMiseAnswers(t *testing.T) {
 			}
 			outdated := `{}`
 			if c.outdated {
-				outdated = `{"gadfly":{"bump":"` + c.bump + `","source":{"path":"` + c.global + c.project + `"}}}`
+				bump := `"` + c.bump + `"`
+				switch c.bump {
+				case "":
+					bump = `null,"latest":"3.4.7"`
+				case "3.5":
+					bump = `"3.5","latest":"3.5.2"`
+				}
+				outdated = `{"node":{"source":{"path":"/other/mise.toml"}},"gadfly":{"bump":` + bump + `,"source":{"path":"` + c.global + c.project + c.home + `"}}}`
 			}
 			m.gh.Add("mise",
-				standin.Answer{When: []string{"ls"}, Run: `if [ "$(pwd -P)" = "` + home + `" ]; then printf '%s' '` + ls(c.global) + `'; else printf '%s' '` + ls(c.project) + `'; fi`},
+				standin.Answer{When: []string{"ls"}, Run: `case " $* " in *" --global "*) g=1;; *) g=0;; esac; ` +
+					`if [ "$(pwd -P)" != "` + home + `" ]; then printf '%s' '` + ls(c.project) + `'; ` +
+					`elif [ $g = 1 ]; then printf '%s' '` + ls(c.global) + `'; else printf '%s' '` + ls(c.home) + `'; fi`},
 				standin.Answer{When: []string{"outdated"}, Stdout: outdated, Stderr: c.stderr},
 			)
 			back := m.background()

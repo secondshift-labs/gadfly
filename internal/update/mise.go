@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"golang.org/x/sys/unix"
 
@@ -39,6 +40,10 @@ const markerMax = 64 << 10
 // so that a marker which somebody else wrote puts no shell syntax in it.
 var toolName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9@:/._+-]*$`)
 
+// plainPath is what a folder must look like to go into a command that a person runs: an absolute path with no
+// character that a shell reads.
+var plainPath = regexp.MustCompile(`^/[A-Za-z0-9@:/._+-]*$`)
+
 // miseLimit is how long one call of mise may take. `mise outdated` asks the network for the latest versions.
 const miseLimit = 10 * time.Second
 
@@ -61,11 +66,18 @@ const (
 // text, and for mise what its marker says. Such a binary is the tool's to replace, and the tool puts its own
 // back.
 //
-// mise is recognized by its markers, which it writes wherever MISE_DATA_DIR or MISE_INSTALLS_DIR puts the
-// install, in either layout. A binary below another tool's marker is nobody's but its owner's. Without any
-// marker, as from a mise that writes none, a path under mise's installs folder, or in the folder that mise
-// names after gadfly's backend and repository, counts.
+// Homebrew is checked first, and on its own: a marker above its Cellar says nothing of it. mise is recognized
+// by its markers, which it writes wherever MISE_DATA_DIR or MISE_INSTALLS_DIR puts the install, in either
+// layout. A binary below another tool's marker is nobody's but its owner's. A marker whose backend cannot be
+// read says nothing either way, and the look goes on above it. Without any marker, as from a mise that writes
+// none, a path under mise's installs folder, or in the folder that mise names after gadfly's backend and
+// repository, counts.
 func installedBy(path string) (string, miseCopy) {
+	// Homebrew keeps what it installs in its Cellar, and the path is resolved through the link in its bin
+	// folder. A binary that somebody put into Homebrew's bin folder by hand is not Homebrew's.
+	if strings.Contains(path, "/Cellar/") {
+		return "Homebrew", miseCopy{}
+	}
 	mc, found := miseInstall(path)
 	switch found {
 	case gadflyMarker:
@@ -73,13 +85,8 @@ func installedBy(path string) (string, miseCopy) {
 	case otherMarker:
 		return "", miseCopy{}
 	}
-	switch {
-	case strings.Contains(path, "/mise/installs/"), strings.Contains(path, "/installs/github-secondshift-labs-gadfly/"):
+	if strings.Contains(path, "/mise/installs/") || strings.Contains(path, "/installs/github-secondshift-labs-gadfly/") {
 		return "mise", miseCopy{name: miseName, backend: miseName}
-	// Homebrew keeps what it installs in its Cellar, and the path is resolved through the link in its bin
-	// folder. A binary that somebody put into Homebrew's bin folder by hand is not Homebrew's.
-	case strings.Contains(path, "/Cellar/"):
-		return "Homebrew", miseCopy{}
 	}
 	return "", miseCopy{}
 }
@@ -96,7 +103,12 @@ func miseInstall(path string) (miseCopy, int) {
 				continue
 			}
 			backend := markerValue(data, m.backend)
-			if !namesGadfly(backend) {
+			repo, ok := markerRepo(backend)
+			if !ok {
+				// No backend to read: the marker says nothing, and a marker above it may.
+				continue
+			}
+			if !strings.EqualFold(repo, miseRepo) {
 				return miseCopy{}, otherMarker
 			}
 			mc := miseCopy{name: miseName, backend: miseName}
@@ -114,16 +126,18 @@ func miseInstall(path string) (miseCopy, int) {
 	}
 }
 
-// namesGadfly reports whether a backend of mise's, such as github:secondshift-labs/gadfly, aqua:… or
-// ubi:…[exe=gadfly], names gadfly's repository and no other.
-func namesGadfly(backend string) bool {
+// markerRepo returns the repository that a backend of mise's names, such as github:secondshift-labs/gadfly,
+// aqua:… or ubi:…[exe=gadfly], and false for a backend that names none. GitHub reads a repository's name in
+// any case, so the caller compares it so.
+func markerRepo(backend string) (string, bool) {
 	_, repo, ok := strings.Cut(backend, ":")
 	if !ok {
-		return false
+		return "", false
 	}
 	repo, _, _ = strings.Cut(repo, "[")
 	repo, _, _ = strings.Cut(repo, "@")
-	return strings.EqualFold(strings.TrimSpace(repo), miseRepo)
+	repo = strings.TrimSpace(repo)
+	return repo, repo != ""
 }
 
 // readMarker reads a marker that is a regular file, up to markerMax. It opens the file without blocking, so
@@ -160,9 +174,12 @@ func markerValue(data []byte, key string) string {
 
 // miseAdvice is how to install the latest release over gadfly's mise install.
 type miseAdvice struct {
-	// command installs it. It has no text where mise has nothing to install: no newer release, or one that
-	// mise's minimum_release_age still holds back, which mise's guide says not to install another way.
+	// command installs it.
 	command string
+	// held says that mise answered that it has nothing newer to install there: no newer release, or one that
+	// its minimum_release_age still holds back, which mise's guide says not to install another way. The notice
+	// then says nothing, and a refusal still names command, since gadfly can be current already.
+	held bool
 	// config is the mise config that command edits, where it is a project's.
 	config string
 	// version is the release that command installs, as mise reports it: minimum_release_age can make it an
@@ -198,9 +215,6 @@ func (a miseAdvice) notice() string {
 
 // fix is the advice as a refusal's fix.
 func (a miseAdvice) fix() string {
-	if a.command == "" {
-		return "mise has no newer gadfly to install yet; its minimum_release_age may still hold the release back"
-	}
 	s := a.command + a.which()
 	if a.otherwise != "" {
 		s += ", or " + a.otherwise + " where no mise config names gadfly"
@@ -222,75 +236,114 @@ type lsEntry struct {
 	} `json:"source"`
 }
 
-// uncheckedLine is how mise says, on stderr, that it could not look a tool up. It still prints {} and exits 0,
-// which would read as nothing to install.
-const uncheckedLine = "Could not check "
+// uncheckedLines are how mise says, on stderr, that it could not look a tool up, as its versions say it. It
+// still prints {} and exits 0, which would read as nothing to install.
+var uncheckedLines = []string{"Could not check ", "Error getting latest version"}
 
-// outdatedEntry is one tool that `mise outdated --json` lists. Bump is the release that `mise upgrade --bump`
-// would install.
+// unchecked reports whether mise said on stderr that it could not look a tool up.
+func unchecked(stderr []byte) bool {
+	for _, line := range uncheckedLines {
+		if strings.Contains(string(stderr), line) {
+			return true
+		}
+	}
+	return false
+}
+
+// outdatedEntry is one tool that `mise outdated --json` lists. Latest is the release that `mise upgrade --bump`
+// would install. Bump is the request that it writes into the config, at the config's precision, such as 3.5 for
+// 3.5.2, and null for a request of latest.
 type outdatedEntry struct {
 	Bump   string `json:"bump"`
+	Latest string `json:"latest"`
 	Source struct {
 		Path string `json:"path"`
 	} `json:"source"`
 }
 
+// miseView is one place that askMise asks mise from: dir, and whether only the global config counts there.
+// upgrade is the command that upgrades gadfly in the config that mise finds there, up to the name.
+type miseView struct {
+	dir     string
+	global  bool
+	upgrade string
+}
+
+// views are the places that askMise asks mise from, in turn. First the home folder, where only the global
+// config counts: a global gadfly run by its path inside a project that pins gadfly is the global config's.
+// Then the working folder, where a project's config counts too, and from below the home folder its own
+// mise.toml as well. Last the home folder again, where its own mise.toml counts, for a working folder outside
+// it, with mise's -C so that the command acts there wherever it runs.
+func (e Env) views() []miseView {
+	home := e.Settings.Home
+	views := []miseView{{dir: home, global: true, upgrade: "mise upgrade --global --bump "}, {dir: "", upgrade: "mise upgrade --bump "}}
+	wd, err := os.Getwd()
+	if home == "" || err != nil || !plainPath.MatchString(home) {
+		return views
+	}
+	if rel, err := filepath.Rel(home, wd); err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return views
+	}
+	return append(views, miseView{dir: home, upgrade: "mise -C " + home + " upgrade --bump "})
+}
+
 // askMise asks mise which of its configs asks for the binary at path, and what upgrading it there would
-// install, as mise's guide for tools that update themselves says. It looks first as from the home folder,
-// where only the global config counts, then as from the working folder, where a project's config counts
-// too: a global gadfly run by its path inside a project that pins gadfly is the global config's. It returns
-// false where mise cannot be asked, and the caller guesses.
+// install, as mise's guide for tools that update themselves says, from each of the views in turn. Where mise
+// names the config and then cannot say whether it has a newer release, the command for that config stands,
+// with no release. It returns false where mise cannot be asked at all, and the caller guesses.
 func (e Env) askMise(ctx context.Context, mc miseCopy, path string) (miseAdvice, bool) {
 	mise, err := e.Run.LookPath("mise")
 	if err != nil {
 		return miseAdvice{}, false
 	}
-	views := []struct {
-		dir    string
-		global bool
-	}{{e.Settings.Home, true}, {"", false}}
-	for _, v := range views {
-		config, ok := e.miseConfig(ctx, mise, v.dir, mc.name, path)
+	for _, v := range e.views() {
+		config, ok := e.miseConfig(ctx, mise, v, mc.name, path)
 		if !ok {
 			return miseAdvice{}, false
 		}
 		if config == "" {
 			continue
 		}
+		advice := miseAdvice{command: v.upgrade + mc.name}
+		// The config's path goes into a line on a terminal, so one with a control character is left out.
+		if !v.global && strings.IndexFunc(config, unicode.IsControl) < 0 {
+			advice.config = config
+		}
 		args := []string{"outdated", "--bump", "--json"}
 		if v.global {
 			args = append(args, "--global")
 		}
 		res, err := e.Run.Capture(ctx, proc.Cmd{Name: mise, Args: append(args, mc.name), Dir: v.dir, Limit: miseLimit, MaxOutput: 1 << 20})
-		if err != nil || res.Status != 0 || strings.Contains(string(res.Stderr), uncheckedLine) {
-			return miseAdvice{}, false
-		}
 		var outdated map[string]outdatedEntry
-		if err := json.Unmarshal(res.Stdout, &outdated); err != nil {
-			return miseAdvice{}, false
+		if err != nil || res.Status != 0 || unchecked(res.Stderr) || json.Unmarshal(res.Stdout, &outdated) != nil {
+			return advice, true
 		}
+		advice.held = true
 		for _, o := range outdated {
 			if o.Source.Path != config {
 				continue
 			}
-			version := ""
-			if toolName.MatchString(o.Bump) {
-				version = o.Bump
+			advice.held = false
+			for _, version := range []string{o.Latest, o.Bump} {
+				if toolName.MatchString(version) {
+					advice.version = version
+					break
+				}
 			}
-			if v.global {
-				return miseAdvice{command: "mise upgrade --global --bump " + mc.name, version: version}, true
-			}
-			return miseAdvice{command: "mise upgrade --bump " + mc.name, config: config, version: version}, true
 		}
-		return miseAdvice{}, true
+		return advice, true
 	}
 	return miseAdvice{command: "mise use -g " + mc.backend + "@latest"}, true
 }
 
 // miseConfig returns the config that asks for the install which holds the binary at path, as mise sees it
-// from dir, or no text where none does. It returns false where mise could not be asked.
-func (e Env) miseConfig(ctx context.Context, mise, dir, name, path string) (string, bool) {
-	res, err := e.Run.Capture(ctx, proc.Cmd{Name: mise, Args: []string{"ls", "--json", name}, Dir: dir, Limit: miseLimit, MaxOutput: 1 << 20})
+// from the view, or no text where none does. It returns false where mise could not be asked.
+func (e Env) miseConfig(ctx context.Context, mise string, v miseView, name, path string) (string, bool) {
+	args := []string{"ls", "--json", name}
+	if v.global {
+		args = []string{"ls", "--global", "--json", name}
+	}
+	res, err := e.Run.Capture(ctx, proc.Cmd{Name: mise, Args: args, Dir: v.dir, Limit: miseLimit, MaxOutput: 1 << 20})
 	if err != nil || res.Status != 0 {
 		return "", false
 	}

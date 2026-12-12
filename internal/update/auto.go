@@ -136,7 +136,7 @@ func AfterCommand(ctx context.Context, e Env, tell bool) []string {
 func (e Env) updateAdvice(ctx context.Context) string {
 	if path, err := e.running(); err == nil {
 		if tool, mc := installedBy(path); tool != "" {
-			if a := e.advice(ctx, tool, mc, path); a.command != "" {
+			if a := e.advice(ctx, tool, mc, path); !a.held {
 				return a.notice()
 			}
 			return ""
