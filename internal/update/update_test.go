@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -2117,5 +2118,65 @@ func TestTheWordThatAnUpdatePutThisReleaseInPlaceCarriesTheHandover(t *testing.T
 	m.env.RecordUnwatched()()
 	if st, _ := ReadState(m.env.Settings); st.Unwatched != nil {
 		t.Errorf("a record for a build from a clone: %+v", st.Unwatched)
+	}
+}
+
+// miseAt is a Runner whose one program is a mise that answers from what it is asked and the folder that it runs
+// in.
+type miseAt func(dir string, args []string) string
+
+func (miseAt) LookPath(name string) (string, error) {
+	if name != "mise" {
+		return "", proc.ErrNotFound
+	}
+	return "/bin/mise", nil
+}
+
+func (f miseAt) Capture(_ context.Context, c proc.Cmd) (proc.Result, error) {
+	return proc.Result{Stdout: []byte(f(c.Dir, c.Args))}, nil
+}
+
+func (miseAt) Pass(context.Context, proc.Cmd) (int, error) {
+	return 0, errors.New("mise is only asked")
+}
+
+func (miseAt) Detach(proc.Cmd, string) error { return errors.New("mise is only asked") }
+
+// The home folder's own mise.toml, for a working folder outside the home folder, is upgraded with mise -C and the
+// home folder as one word that a shell reads whole. Where no word carries it, mise is still asked there, and a
+// config that it names there is advice that askMise cannot give, so gadfly guesses.
+func TestTheHomeFolderGoesIntoMisesCommandAsOneWord(t *testing.T) {
+	for name, c := range map[string]struct {
+		home, command string
+		ok            bool
+	}{
+		"a plain home folder":    {"/home/u", "mise -C /home/u upgrade --bump gadfly", true},
+		"a space":                {"/home/A B", "mise -C '/home/A B' upgrade --bump gadfly", true},
+		"a letter outside ASCII": {"/home/Zo\u00eb", "mise -C '/home/Zo\u00eb' upgrade --bump gadfly", true},
+		"a quote":                {"/home/it's", "", false},
+		"a backslash":            {`/home/a\b`, "", false},
+		"a format character":     {"/home/a\u202eb", "", false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			const install = "/data/mise/installs/gadfly/3.4.0"
+			config := strconv.Quote(c.home + "/mise.toml")
+			e := Env{Settings: settings.Env{Home: c.home}, Run: miseAt(func(dir string, args []string) string {
+				own := dir == c.home && !slices.Contains(args, "--global")
+				switch {
+				case own && args[0] == "ls":
+					return `[{"version":"3.4.0","install_path":"` + install + `","source":{"path":` + config + `}}]`
+				case args[0] == "ls":
+					return `[]`
+				case own && args[0] == "outdated":
+					return `{"gadfly":{"latest":"3.5.0","source":{"path":` + config + `}}}`
+				}
+				return ""
+			})}
+
+			a, ok := e.askMise(context.Background(), miseCopy{name: "gadfly", backend: miseName}, install+"/gadfly")
+			if ok != c.ok || a.command != c.command {
+				t.Errorf("askMise = %+v, %v; want the command %q, %v", a, ok, c.command, c.ok)
+			}
+		})
 	}
 }
