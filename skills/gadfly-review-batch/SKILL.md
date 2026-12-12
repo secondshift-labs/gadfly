@@ -1,6 +1,6 @@
 ---
 name: gadfly-review-batch
-version: 4.2.0 # x-release-please-version
+version: 5.0.0 # x-release-please-version
 description: >-
   Launch PR reviews as background agents — one Orca worktree and agent terminal per PR — after working out how the PRs interact, so a review of one PR in a stack stops re-reporting the PR beneath it. Works for one PR or a dozen. Trigger on: "kick off this PR", "launch a review for 802", "review it in its own agent", "review these PRs", "kick off reviews for 795 796 800", "batch review", "fan out reviews in Orca", "review my whole review queue", "sweep my review queue", "review the never-reviewed PRs" — anything asking for a review to run somewhere else rather than here in this session. To review a PR inline in this conversation instead, use gadfly-review-pr, which this skill drives once per PR. Dispatch only: it launches the agents, reports which worktree each one is in, and stops. A sweep then closes its own idle tab. It does not supervise them, relay their questions, or report their findings. Never publishes, never merges.
 argument-hint: "sweep [--max N] [--dry-run] [--quiet-repeats] | <PR refs — numbers, owner/repo#N, or URLs> [--max N] [--neighbors repo,...] [--force] [--review-cmd <cmd>]"
