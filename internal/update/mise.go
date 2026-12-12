@@ -257,8 +257,12 @@ func (a miseAdvice) notice() string {
 	if a.otherwise != "" {
 		s += ", or `" + a.otherwise + "` where no mise config names gadfly"
 	}
-	return s
+	return s + ", then `" + finish + "`"
 }
+
+// finish is what follows the tool's command: update, with nothing newer to install, brings the plugin to the
+// release that the tool installed.
+const finish = "gadfly update"
 
 // fix is the advice as a refusal's fix.
 func (a miseAdvice) fix() string {
@@ -266,7 +270,7 @@ func (a miseAdvice) fix() string {
 	if a.otherwise != "" {
 		s += ", or " + a.otherwise + " where no mise config names gadfly"
 	}
-	return s
+	return s + ", then " + finish
 }
 
 // guess is the advice where mise cannot be asked: an upgrade that edits the config which names gadfly where

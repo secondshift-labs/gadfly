@@ -670,7 +670,7 @@ func TestTheRefusalsNameTheCommandToRun(t *testing.T) {
 		}
 		m.env.Executable = func() (string, error) { return managed, nil }
 		_, err = Install(context.Background(), m.env)
-		if r := refusal(t, err); r.Fix != fix {
+		if r := refusal(t, err); r.Fix != fix+", then "+finish {
 			t.Errorf("%s: %+v, want the fix %q", path, r, fix)
 		}
 	}
@@ -713,7 +713,7 @@ func TestTheRefusalsNameTheCommandToRun(t *testing.T) {
 		}
 		m.env.Executable = func() (string, error) { return managed, nil }
 		_, err = Install(context.Background(), m.env)
-		if r := refusal(t, err); r.Fix != c.fix || !strings.Contains(r.Msg, "was installed by mise") {
+		if r := refusal(t, err); r.Fix != c.fix+", then "+finish || !strings.Contains(r.Msg, "was installed by mise") {
 			t.Errorf("%s with a marker: %+v, want the fix %q", c.tool, r, c.fix)
 		}
 	}
@@ -738,7 +738,7 @@ func TestTheRefusalsNameTheCommandToRun(t *testing.T) {
 		}
 		m.env.Executable = func() (string, error) { return managed, nil }
 		_, err = Install(context.Background(), m.env)
-		if r := refusal(t, err); r.Fix != "mise upgrade --bump github:secondshift-labs/gadfly, or mise use -g github:secondshift-labs/gadfly@latest where no mise config names gadfly" {
+		if r := refusal(t, err); r.Fix != "mise upgrade --bump github:secondshift-labs/gadfly, or mise use -g github:secondshift-labs/gadfly@latest where no mise config names gadfly, then gadfly update" {
 			t.Errorf("%s below another tool's marker: %+v", c.path, r)
 		}
 	}
@@ -757,7 +757,7 @@ func TestTheRefusalsNameTheCommandToRun(t *testing.T) {
 	}
 	m.env.Executable = func() (string, error) { return cellar, nil }
 	_, err = Install(context.Background(), m.env)
-	if r := refusal(t, err); r.Fix != "brew upgrade gadfly" {
+	if r := refusal(t, err); r.Fix != "brew upgrade gadfly, then gadfly update" {
 		t.Errorf("Homebrew's Cellar below another tool's marker: %+v", r)
 	}
 	// A binary that somebody put into Homebrew's bin folder is not Homebrew's, and is updated like any other.
@@ -1553,7 +1553,7 @@ func TestTheUpdateInTheBackgroundObeysItsSettings(t *testing.T) {
 			t.Fatal(err)
 		}
 		kept.env.Executable = func() (string, error) { return elsewhere, nil }
-		if got := after(kept); got != "gadfly 3.5.0 is out, and this is 3.4.0; "+run || len(back.started) != 0 {
+		if got := after(kept); got != "gadfly 3.5.0 is out, and this is 3.4.0; "+run+", then `"+finish+"`" || len(back.started) != 0 {
 			t.Errorf("under %s: %q, %d updates started", tool, got, len(back.started))
 		}
 		if st, _ := ReadState(kept.env.Settings); st.Auto != nil {
@@ -1593,8 +1593,9 @@ func TestAMiseInstallIsToldWhatMiseAnswers(t *testing.T) {
 	}{
 		"the global config":  {"/home/u/.config/mise/config.toml", "", "", true, "3.5.0", "", "run `mise upgrade --global --bump gadfly`, which installs 3.5.0", "mise upgrade --global --bump gadfly, which installs 3.5.0"},
 		"a project's config": {"", "/proj/mise.toml", "", true, "3.4.2", "", "run `mise upgrade --bump gadfly`, which installs 3.4.2 and edits /proj/mise.toml", "mise upgrade --bump gadfly, which installs 3.4.2 and edits /proj/mise.toml"},
-		// A held release gets no notice, and update's refusal still names the command: gadfly can be current.
-		"a held release": {"/home/u/.config/mise/config.toml", "", "", false, "", "", "", "mise upgrade --global --bump gadfly"},
+		// A held release gets no notice, and update is not refused: mise has nothing newer to install, and update
+		// does its last step, as for a current binary.
+		"a held release": {"/home/u/.config/mise/config.toml", "", "", false, "", "", "", ""},
 		"no config":      {"", "", "", false, "", "", "run `mise use -g github:secondshift-labs/gadfly@latest`", "mise use -g github:secondshift-labs/gadfly@latest"},
 		// bump is the request at the config's precision, and latest the release, which the line names.
 		"a request of a minor": {"/home/u/.config/mise/config.toml", "", "", true, "3.5", "", "run `mise upgrade --global --bump gadfly`, which installs 3.5.2", "mise upgrade --global --bump gadfly, which installs 3.5.2"},
@@ -1661,14 +1662,18 @@ func TestAMiseInstallIsToldWhatMiseAnswers(t *testing.T) {
 			back := m.background()
 			want := ""
 			if c.notice != "" {
-				want = "gadfly 3.5.0 is out, and this is 3.4.0; " + c.notice
+				want = "gadfly 3.5.0 is out, and this is 3.4.0; " + c.notice + ", then `" + finish + "`"
 			}
 			if got := after(m); got != want || len(back.started) != 0 {
 				t.Errorf("the notice = %q, with %d updates started; want %q", got, len(back.started), want)
 			}
 			m.env.Run = proc.OS{}
 			_, err = Install(context.Background(), m.env)
-			if r := refusal(t, err); r.Fix != c.fix {
+			if c.fix == "" {
+				if err != nil {
+					t.Errorf("update = %v, want no refusal where mise has nothing newer", err)
+				}
+			} else if r := refusal(t, err); r.Fix != c.fix+", then "+finish {
 				t.Errorf("update's refusal: %+v, want the fix %q", r, c.fix)
 			}
 		})
@@ -1700,7 +1705,7 @@ func TestAMiseThatHangsHoldsTheCommandNoLongerThanTheLook(t *testing.T) {
 	if took := time.Since(start); took > 5*time.Second {
 		t.Errorf("the command waited %v for mise, want about the look's second", took)
 	}
-	if want := "gadfly 3.5.0 is out, and this is 3.4.0; run `mise upgrade --bump gadfly`, or `mise use -g github:secondshift-labs/gadfly@latest` where no mise config names gadfly"; got != want {
+	if want := "gadfly 3.5.0 is out, and this is 3.4.0; run `mise upgrade --bump gadfly`, or `mise use -g github:secondshift-labs/gadfly@latest` where no mise config names gadfly, then `gadfly update`"; got != want {
 		t.Errorf("the notice = %q, want %q", got, want)
 	}
 }
@@ -2475,4 +2480,32 @@ func (l *linkedMise) LookPath(string) (string, error) { return l.path, nil }
 func (l *linkedMise) Capture(_ context.Context, c proc.Cmd) (proc.Result, error) {
 	l.names = append(l.names, c.Name)
 	return proc.Result{Stdout: []byte(`[]`)}, nil
+}
+
+// A binary that mise or Homebrew installed, with nothing newer than it, as after that tool installed the release, is
+// not refused: update does its last step, which brings the plugin to this release. With a newer release, update
+// refuses and names the tool's command, then update.
+func TestAManagedCopyWithNothingNewerIsNotRefused(t *testing.T) {
+	for latest, refused := range map[string]bool{"v3.5.0": false, "v3.6.0": true} {
+		m := newMachine(t, "3.5.0")
+		m.gh.Add("gh", standin.Answer{When: []string{"release", "view"}, Stdout: `{"tagName":"` + latest + `"}`})
+		cellar := filepath.Join(t.TempDir(), "opt/homebrew/Cellar/gadfly/3.5.0/bin/gadfly")
+		if err := os.MkdirAll(filepath.Dir(cellar), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(cellar, []byte("#!/bin/sh\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		m.env.Executable = func() (string, error) { return cellar, nil }
+		got, err := Install(context.Background(), m.env)
+		if refused {
+			if r := refusal(t, err); r.Fix != "brew upgrade gadfly, then gadfly update" || !r.Managed {
+				t.Errorf("with %s out: %+v, want Homebrew's command, then update", latest, r)
+			}
+			continue
+		}
+		if err != nil || got.Installed || got.From != "3.5.0" || got.To != "3.5.0" {
+			t.Errorf("with %s out: %+v, %v; want nothing installed and no refusal", latest, got, err)
+		}
+	}
 }
