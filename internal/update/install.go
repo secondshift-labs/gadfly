@@ -141,6 +141,15 @@ func (e Env) target(ctx context.Context, ask bool) (string, error) {
 	return path, nil
 }
 
+// pin returns the release that the setting update.version names, or no text.
+func (e Env) pin() (string, error) {
+	s, err := settings.Load(e.Settings)
+	if err != nil {
+		return "", err //nolint:wrapcheck // the settings error names the file.
+	}
+	return s.Text("update.version") //nolint:wrapcheck // as above.
+}
+
 // running returns the path of the binary that runs, through its links.
 func (e Env) running() (string, error) {
 	executable := e.Executable
@@ -217,10 +226,28 @@ func Install(ctx context.Context, e Env) (Result, error) {
 		if errors.As(err, &managed) && managed.Managed {
 			// Where mise has nothing newer to install, its command would install nothing, and a refusal that named
 			// it would come back after it.
-			// A hold answers for mise's release, not for the setting update.version: where that names another
-			// release, the binary is not the one for this machine, whatever mise holds.
-			due, cerr := Check(ctx, e)
-			if (managed.Held && (cerr != nil || !due.Pinned || !due.Install)) || (cerr == nil && !due.Install) {
+			// A hold answers for mise's release, not for the setting update.version. With no pin, the hold
+			// decides, and no lookup is needed. With one, the lookup decides: a pin that names another release
+			// is one that mise's command cannot reach, and a lookup that failed has not shown otherwise.
+			if managed.Held {
+				pin, perr := e.pin()
+				if perr == nil && pin == "" {
+					return Result{From: e.Version, To: e.Version}, nil
+				}
+				due, cerr := Check(ctx, e)
+				if cerr == nil && !due.Install {
+					return Result{From: e.Version, To: e.Version}, nil
+				}
+				if cerr == nil {
+					return Result{}, &Refusal{
+						Msg:     "the setting update.version names " + versionOf(due.Tag) + ", and mise has no newer release of gadfly to install for the config that asks for it",
+						Fix:     "ask for " + versionOf(due.Tag) + " in that mise config, as `mise use` with that version does, or unset the pin: gadfly settings unset update.version",
+						Managed: true,
+					}
+				}
+				return Result{}, err
+			}
+			if due, cerr := Check(ctx, e); cerr == nil && !due.Install {
 				return Result{From: e.Version, To: e.Version}, nil
 			}
 		}

@@ -2588,15 +2588,24 @@ func TestTheGlobalConfigIsReadFromAnEmptyFolder(t *testing.T) {
 	}
 }
 
-// A hold answers for mise's release, not for the setting update.version: where the pin names another release than
-// the one that runs, update refuses a binary of mise's even where mise holds its release back.
+// A hold answers for mise's release, not for the setting update.version. With no pin, the hold decides, with no
+// lookup. Where the pin names another release than the one that runs, update refuses, and says that mise's config
+// has to ask for it, and so it does where the lookup of the pin fails.
 func TestAMiseHoldDoesNotAnswerForAPin(t *testing.T) {
-	for pin, refused := range map[string]bool{"": false, "3.5.0": true} {
+	for name, c := range map[string]struct {
+		pin     string
+		lookup  standin.Answer
+		refused string
+	}{
+		"no pin":                   {"", standin.Answer{When: []string{"release", "view"}, Stdout: `{"tagName":"v3.5.0"}`}, ""},
+		"a pin to another release": {"3.5.0", standin.Answer{When: []string{"release", "view"}, Stdout: `{"tagName":"v3.5.0"}`}, "the setting update.version names 3.5.0"},
+		"a pin whose lookup fails": {"3.5.0", standin.Answer{When: []string{"release", "view"}, Stderr: "HTTP 503", Status: 1}, "was installed by mise"},
+	} {
 		m := newMachine(t, "3.4.0")
-		if pin != "" {
-			m.settings(`{"update": {"version": "` + pin + `"}}`)
+		if c.pin != "" {
+			m.settings(`{"update": {"version": "` + c.pin + `"}}`)
 		}
-		m.gh.Add("gh", standin.Answer{When: []string{"release", "view"}, Stdout: `{"tagName":"v3.5.0"}`})
+		m.gh.Add("gh", c.lookup)
 		tool, err := filepath.EvalSymlinks(t.TempDir())
 		if err != nil {
 			t.Fatal(err)
@@ -2619,14 +2628,14 @@ func TestAMiseHoldDoesNotAnswerForAPin(t *testing.T) {
 		)
 		m.env.Run = proc.OS{}
 		_, err = Install(context.Background(), m.env)
-		if !refused {
-			if err != nil {
-				t.Errorf("with no pin: %v, want the held release taken as current", err)
+		if c.refused == "" {
+			if err != nil || len(m.gh.Calls("gh")) != 0 {
+				t.Errorf("%s: %v, after %d lookups; want the held release taken as current, with no lookup", name, err, len(m.gh.Calls("gh")))
 			}
 			continue
 		}
-		if r := refusal(t, err); r.Fix != "mise upgrade --global --bump gadfly, then "+finish {
-			t.Errorf("with update.version %s: %+v, want mise's command", pin, r)
+		if r := refusal(t, err); !strings.Contains(r.Msg, c.refused) {
+			t.Errorf("%s: %+v, want a refusal that says %q", name, r, c.refused)
 		}
 	}
 }
