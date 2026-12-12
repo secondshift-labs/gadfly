@@ -684,8 +684,13 @@ func TestTheRefusalsNameTheCommandToRun(t *testing.T) {
 		{"w/gadfly", "4.1.0/gadfly", "short = \"gadfly; touch pwned\"\nfull = \"github:secondshift-labs/gadfly\"\n", "mise upgrade --bump github:secondshift-labs/gadfly, or mise use -g github:secondshift-labs/gadfly@latest where no mise config names gadfly"},
 		// GitHub reads a repository's name in any case, and mise keeps the case it was given.
 		{"v/gadfly", "4.1.0/gadfly", "short = \"gadfly\"\nfull = \"github:SecondShift-Labs/Gadfly\"\n", "mise upgrade --bump gadfly, or mise use -g github:SecondShift-Labs/Gadfly@latest where no mise config names gadfly"},
-		// A marker with no backend says nothing, and the path, which says mise, decides.
+		// A marker with no backend, or one that identifies no tool, says nothing, and the path, which says mise,
+		// decides: a GitHub backend with no repository, an empty one, a name with a space, or no backend's kind.
 		{"u/mise/installs/gadfly", "3.4.0/gadfly", "short = \"gadfly\"\n", "mise upgrade --bump github:secondshift-labs/gadfly, or mise use -g github:secondshift-labs/gadfly@latest where no mise config names gadfly"},
+		{"t/mise/installs/gadfly", "3.4.0/gadfly", "short = \"gadfly\"\nfull = \"github:nobody\"\n", "mise upgrade --bump github:secondshift-labs/gadfly, or mise use -g github:secondshift-labs/gadfly@latest where no mise config names gadfly"},
+		{"s/mise/installs/gadfly", "3.4.0/gadfly", "short = \"gadfly\"\nfull = \"github:\"\n", "mise upgrade --bump github:secondshift-labs/gadfly, or mise use -g github:secondshift-labs/gadfly@latest where no mise config names gadfly"},
+		{"r/mise/installs/gadfly", "3.4.0/gadfly", "short = \"gadfly\"\nfull = \"core:no de\"\n", "mise upgrade --bump github:secondshift-labs/gadfly, or mise use -g github:secondshift-labs/gadfly@latest where no mise config names gadfly"},
+		{"q/mise/installs/gadfly", "3.4.0/gadfly", "short = \"gadfly\"\nfull = \"Git Hub:secondshift-labs/node\"\n", "mise upgrade --bump github:secondshift-labs/gadfly, or mise use -g github:secondshift-labs/gadfly@latest where no mise config names gadfly"},
 		// The identity layout keeps the name in .mise-install.toml, in the install's own folder, which below
 		// is the tool's.
 		{"z/installs/gadfly-hlencrst", "gadfly", "", "mise upgrade --bump gadfly, or mise use -g github:secondshift-labs/gadfly@latest where no mise config names gadfly"},
