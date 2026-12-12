@@ -462,7 +462,7 @@ def sql_code(lines):
         (i, t) for i, last, t in _statements(text) if raw.intersection(range(i, last + 1))]
 
 
-STATEMENT_END = re.compile(r";|^[ \t]*go[ \t]*$", re.M | re.I)
+STATEMENT_END = re.compile(r";|^[ \t]*go[ \t\r]*$", re.M | re.I)
 
 
 def _statements(text):
