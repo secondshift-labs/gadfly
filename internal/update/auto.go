@@ -120,7 +120,9 @@ func AfterCommand(ctx context.Context, e Env, tell bool) []string {
 	if tell && notice && !pinned {
 		// A mise install whose release mise still holds back gets no line: mise's guide says not to install
 		// that release another way.
-		if say := e.updateAdvice(ctx); say != "" {
+		// mise is asked within the look's own deadline, so that a command waits no longer for both than for the
+		// look.
+		if say := e.updateAdvice(lookCtx); say != "" {
 			lines = append(lines, out+"; "+say)
 		}
 	}

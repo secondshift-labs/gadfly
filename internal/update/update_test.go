@@ -1536,14 +1536,20 @@ func TestAMiseInstallIsToldWhatMiseAnswers(t *testing.T) {
 	for name, c := range map[string]struct {
 		// global and project are the config that mise ls names from each view, or no text.
 		global, project string
-		// outdated says whether mise outdated lists the tool.
-		outdated    bool
-		notice, fix string
+		// outdated says whether mise outdated lists the tool, bump is the release that it would install, and
+		// stderr is what mise says beside its answer.
+		outdated     bool
+		bump, stderr string
+		notice, fix  string
 	}{
-		"the global config":  {"/home/u/.config/mise/config.toml", "", true, "run `mise upgrade --global --bump gadfly`", "mise upgrade --global --bump gadfly"},
-		"a project's config": {"", "/proj/mise.toml", true, "run `mise upgrade --bump gadfly`, which edits /proj/mise.toml", "mise upgrade --bump gadfly, which edits /proj/mise.toml"},
-		"a held release":     {"/home/u/.config/mise/config.toml", "", false, "", "mise has no newer gadfly to install yet; `mise outdated --bump` says why"},
-		"no config":          {"", "", false, "run `mise use -g github:secondshift-labs/gadfly@latest`", "mise use -g github:secondshift-labs/gadfly@latest"},
+		"the global config":  {"/home/u/.config/mise/config.toml", "", true, "3.5.0", "", "run `mise upgrade --global --bump gadfly`, which installs 3.5.0", "mise upgrade --global --bump gadfly, which installs 3.5.0"},
+		"a project's config": {"", "/proj/mise.toml", true, "3.4.2", "", "run `mise upgrade --bump gadfly`, which installs 3.4.2 and edits /proj/mise.toml", "mise upgrade --bump gadfly, which installs 3.4.2 and edits /proj/mise.toml"},
+		"a held release":     {"/home/u/.config/mise/config.toml", "", false, "", "", "", "mise has no newer gadfly to install yet; its minimum_release_age may still hold the release back"},
+		"no config":          {"", "", false, "", "", "run `mise use -g github:secondshift-labs/gadfly@latest`", "mise use -g github:secondshift-labs/gadfly@latest"},
+		// mise prints {} and exits 0 when it could not look the tool up, and says so on stderr.
+		"a lookup that mise could not make": {"/home/u/.config/mise/config.toml", "", false, "", "mise WARN  Could not check 1 tool for updates: gadfly\n",
+			"run `mise upgrade --bump gadfly`, or `mise use -g github:secondshift-labs/gadfly@latest` where no mise config names gadfly",
+			"mise upgrade --bump gadfly, or mise use -g github:secondshift-labs/gadfly@latest where no mise config names gadfly"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			m := newMachine(t, "3.4.0")
@@ -1576,11 +1582,11 @@ func TestAMiseInstallIsToldWhatMiseAnswers(t *testing.T) {
 			}
 			outdated := `{}`
 			if c.outdated {
-				outdated = `{"gadfly":{"source":{"path":"` + c.global + c.project + `"}}}`
+				outdated = `{"gadfly":{"bump":"` + c.bump + `","source":{"path":"` + c.global + c.project + `"}}}`
 			}
 			m.gh.Add("mise",
 				standin.Answer{When: []string{"ls"}, Run: `if [ "$(pwd -P)" = "` + home + `" ]; then printf '%s' '` + ls(c.global) + `'; else printf '%s' '` + ls(c.project) + `'; fi`},
-				standin.Answer{When: []string{"outdated"}, Stdout: outdated},
+				standin.Answer{When: []string{"outdated"}, Stdout: outdated, Stderr: c.stderr},
 			)
 			back := m.background()
 			want := ""
@@ -1596,6 +1602,36 @@ func TestAMiseInstallIsToldWhatMiseAnswers(t *testing.T) {
 				t.Errorf("update's refusal: %+v, want the fix %q", r, c.fix)
 			}
 		})
+	}
+}
+
+// mise is asked within the look's own deadline, update.noticeSeconds, so a mise that hangs holds a command no
+// longer than the look does, and the notice names the command that gadfly guesses.
+func TestAMiseThatHangsHoldsTheCommandNoLongerThanTheLook(t *testing.T) {
+	m := newMachine(t, "3.4.0")
+	m.settings(`{"update": {"noticeSeconds": 1}}`)
+	m.gh.Add("gh", standin.Answer{When: []string{"release", "view"}, Stdout: `{"tagName":"v3.5.0"}`})
+	m.gh.Add("mise", standin.Answer{Run: "/bin/sleep 30"})
+	install := filepath.Join(t.TempDir(), "installs", "gadfly", "3.4.0")
+	if err := os.MkdirAll(install, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	binaryPath := filepath.Join(install, "gadfly")
+	if err := os.WriteFile(binaryPath, []byte(binary("3.4.0", m.marker, 1)), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(filepath.Dir(install), ".mise.backend.toml"), []byte("short = \"gadfly\"\nfull = \"github:secondshift-labs/gadfly\"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	m.env.Executable = func() (string, error) { return binaryPath, nil }
+	m.background()
+	start := time.Now()
+	got := after(m)
+	if took := time.Since(start); took > 5*time.Second {
+		t.Errorf("the command waited %v for mise, want about the look's second", took)
+	}
+	if want := "gadfly 3.5.0 is out, and this is 3.4.0; run `mise upgrade --bump gadfly`, or `mise use -g github:secondshift-labs/gadfly@latest` where no mise config names gadfly"; got != want {
+		t.Errorf("the notice = %q, want %q", got, want)
 	}
 }
 

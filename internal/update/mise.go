@@ -165,16 +165,31 @@ type miseAdvice struct {
 	command string
 	// config is the mise config that command edits, where it is a project's.
 	config string
+	// version is the release that command installs, as mise reports it: minimum_release_age can make it an
+	// earlier one than the latest.
+	version string
 	// otherwise is the command for an install that no mise config names, where mise could not be asked.
 	otherwise string
 }
 
+// which says what the command does beyond its name: the release that it installs and the config that it edits.
+func (a miseAdvice) which() string {
+	var does []string
+	if a.version != "" {
+		does = append(does, "installs "+a.version)
+	}
+	if a.config != "" {
+		does = append(does, "edits "+a.config)
+	}
+	if len(does) == 0 {
+		return ""
+	}
+	return ", which " + strings.Join(does, " and ")
+}
+
 // notice is the advice as the end of the notice that a release is out: what to run, in backticks.
 func (a miseAdvice) notice() string {
-	s := "run `" + a.command + "`"
-	if a.config != "" {
-		s += ", which edits " + a.config
-	}
+	s := "run `" + a.command + "`" + a.which()
 	if a.otherwise != "" {
 		s += ", or `" + a.otherwise + "` where no mise config names gadfly"
 	}
@@ -184,12 +199,9 @@ func (a miseAdvice) notice() string {
 // fix is the advice as a refusal's fix.
 func (a miseAdvice) fix() string {
 	if a.command == "" {
-		return "mise has no newer gadfly to install yet; `mise outdated --bump` says why"
+		return "mise has no newer gadfly to install yet; its minimum_release_age may still hold the release back"
 	}
-	s := a.command
-	if a.config != "" {
-		s += ", which edits " + a.config
-	}
+	s := a.command + a.which()
 	if a.otherwise != "" {
 		s += ", or " + a.otherwise + " where no mise config names gadfly"
 	}
@@ -210,8 +222,14 @@ type lsEntry struct {
 	} `json:"source"`
 }
 
-// outdatedEntry is one tool that `mise outdated --json` lists.
+// uncheckedLine is how mise says, on stderr, that it could not look a tool up. It still prints {} and exits 0,
+// which would read as nothing to install.
+const uncheckedLine = "Could not check "
+
+// outdatedEntry is one tool that `mise outdated --json` lists. Bump is the release that `mise upgrade --bump`
+// would install.
 type outdatedEntry struct {
+	Bump   string `json:"bump"`
 	Source struct {
 		Path string `json:"path"`
 	} `json:"source"`
@@ -244,7 +262,7 @@ func (e Env) askMise(ctx context.Context, mc miseCopy, path string) (miseAdvice,
 			args = append(args, "--global")
 		}
 		res, err := e.Run.Capture(ctx, proc.Cmd{Name: mise, Args: append(args, mc.name), Dir: v.dir, Limit: miseLimit, MaxOutput: 1 << 20})
-		if err != nil || res.Status != 0 {
+		if err != nil || res.Status != 0 || strings.Contains(string(res.Stderr), uncheckedLine) {
 			return miseAdvice{}, false
 		}
 		var outdated map[string]outdatedEntry
@@ -255,10 +273,14 @@ func (e Env) askMise(ctx context.Context, mc miseCopy, path string) (miseAdvice,
 			if o.Source.Path != config {
 				continue
 			}
-			if v.global {
-				return miseAdvice{command: "mise upgrade --global --bump " + mc.name}, true
+			version := ""
+			if toolName.MatchString(o.Bump) {
+				version = o.Bump
 			}
-			return miseAdvice{command: "mise upgrade --bump " + mc.name, config: config}, true
+			if v.global {
+				return miseAdvice{command: "mise upgrade --global --bump " + mc.name, version: version}, true
+			}
+			return miseAdvice{command: "mise upgrade --bump " + mc.name, config: config, version: version}, true
 		}
 		return miseAdvice{}, true
 	}
